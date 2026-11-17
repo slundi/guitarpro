@@ -187,8 +187,8 @@ impl SongTrackOps for Song {
         }
         //println!("tuning: {:?}", track.strings);
         track.port = read_int(data, seek)?.clamp(0, 255) as u8;
-        let index = self.read_channel(data, seek)?;
-        if self.channels[index].channel == 9 {
+        track.channel_index = self.read_channel(data, seek)?;
+        if self.channels[track.channel_index].is_percussion_channel() {
             track.percussion_track = true;
         }
         track.fret_count = read_int(data, seek)?.clamp(0, 255) as u8;
@@ -265,8 +265,8 @@ impl SongTrackOps for Song {
             }
         }
         track.port = read_int(data, seek)?.clamp(0, 255) as u8;
-        self.read_channel(data, seek)?;
-        if self.channels[number].channel == 9 {
+        track.channel_index = self.read_channel(data, seek)?;
+        if self.channels[track.channel_index].is_percussion_channel() {
             track.percussion_track = true;
         }
         track.fret_count = read_int(data, seek)?.clamp(0, 255) as u8;
@@ -289,7 +289,7 @@ impl SongTrackOps for Song {
         track.settings.extend_rhythmic = (flags2 & 0x0800) == 0x0800;
 
         track.rse.auto_accentuation = get_accentuation(read_byte(data, seek)?)?;
-        self.channels[number].bank = read_byte(data, seek)?;
+        self.channels[track.channel_index].bank = read_byte(data, seek)?;
         self.read_track_rse(data, seek, &mut track)?;
         self.tracks.push(track);
         Ok(())

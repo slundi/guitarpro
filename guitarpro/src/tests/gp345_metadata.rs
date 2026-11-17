@@ -150,3 +150,65 @@ fn gpif_writes_the_nearest_dynamic_level() {
     assert_eq!(nearest_dynamic_name(i16::MIN), "PPP");
     assert_eq!(nearest_dynamic_name(i16::MAX), "FFF");
 }
+
+/// Each track reads back on the MIDI channel it was written to (not the
+/// one numbered like the track), so its program, bank and drum flag are
+/// its own channel's.
+fn assert_tracks_keep_their_channels(path: &str, version: (u8, u8, u8)) {
+    let mut song = Song::default();
+    let read = |song: &mut Song, data: &[u8]| match version.0 {
+        3 => song.read_gp3(data),
+        4 => song.read_gp4(data),
+        _ => song.read_gp5(data),
+    };
+    read(&mut song, &read_file(String::from(path))).unwrap();
+    let template = song.tracks[0].clone();
+    // Track 1 on channel 3, track 2 on 10 (drums), track 3 on 5.
+    song.tracks = [2usize, 9, 4]
+        .iter()
+        .enumerate()
+        .map(|(i, &channel)| {
+            let mut track = template.clone();
+            track.number = i as i32 + 1;
+            track.channel_index = channel;
+            track.percussion_track = channel == 9;
+            track
+        })
+        .collect();
+    song.channels[2].instrument = 40;
+    song.channels[2].bank = 3;
+    song.channels[4].instrument = 73;
+    let bytes = song.write(version, None).unwrap();
+
+    let mut back = Song::default();
+    read(&mut back, &bytes).unwrap();
+    let channels: Vec<usize> = back.tracks.iter().map(|t| t.channel_index).collect();
+    assert_eq!(channels, vec![2, 9, 4]);
+    let drums: Vec<bool> = back.tracks.iter().map(|t| t.percussion_track).collect();
+    assert_eq!(drums, vec![false, true, false]);
+    let programs: Vec<i32> = back
+        .tracks
+        .iter()
+        .map(|t| back.channels[t.channel_index].instrument)
+        .collect();
+    assert_eq!(programs[0], 40);
+    assert_eq!(programs[2], 73);
+    if version.0 == 5 {
+        assert_eq!(back.channels[2].bank, 3);
+    }
+}
+
+#[test]
+fn gp3_tracks_keep_their_channels() {
+    assert_tracks_keep_their_channels("test/tempo.gp3", (3, 0, 0));
+}
+
+#[test]
+fn gp4_tracks_keep_their_channels() {
+    assert_tracks_keep_their_channels("test/tempo.gp4", (4, 0, 0));
+}
+
+#[test]
+fn gp5_tracks_keep_their_channels() {
+    assert_tracks_keep_their_channels("test/tempo.gp5", (5, 0, 0));
+}
