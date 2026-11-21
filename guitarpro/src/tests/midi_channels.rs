@@ -4,7 +4,7 @@
 //! 1-based channel.
 
 use super::common::{TestResult, read_file, read_gp7};
-use crate::audio::midi::{ChannelSlots, MidiChannel};
+use crate::audio::midi::{ChannelSlots, MidiChannel, SongMidiOps};
 use crate::convert::guitarpro::musicxml_to_legacy_song;
 use crate::convert::legacy::loaded_score_to_legacy_song;
 use crate::convert::musicxml::song_to_score_partwise;
@@ -209,16 +209,18 @@ fn channel_port_and_number() {
 }
 
 /// A taken pitched channel sends the next track to a free pitched slot on
-/// the same port, then on the next; drum tracks share channel 10.
+/// the same port, then on the next; drum tracks share channel 10, which a
+/// pitched track never gets.
 #[test]
 fn slots_fall_back_to_a_free_slot_on_the_port() {
     let mut slots = ChannelSlots::default();
-    let pitched: Vec<usize> = (0..16).map(|_| slots.claim(0, 0)).collect();
+    let pitched: Vec<usize> = (0..16).map(|_| slots.claim(0, 0, false)).collect();
     let mut expected: Vec<usize> = (0..16).filter(|&s| s != 9).collect();
     expected.push(16);
     assert_eq!(pitched, expected);
-    let drums: Vec<usize> = (0..2).map(|_| slots.claim(0, 9)).collect();
+    let drums: Vec<usize> = (0..2).map(|_| slots.claim(0, 9, true)).collect();
     assert_eq!(drums, vec![9, 9]);
+    assert_eq!(slots.claim(1, 9, false), 17);
 }
 
 /// Effect channels go to free pitched channels on the track's port, never
@@ -461,5 +463,226 @@ fn last_slot_effect_channel_stays_in_range() -> TestResult {
     let mut gp5 = Song::default();
     gp5.read_gp5(&bytes)?;
     assert_eq!(slots(&gp5)[0], 63);
+    Ok(())
+}
+
+/// A GPIF track without MIDI settings doesn't take the effect channel
+/// another track names.
+#[test]
+fn gpif_track_without_midi_avoids_named_effect_channels() -> TestResult {
+    let mut song = song_on_three_ports()?;
+    song.tracks[0].channel_index = 0;
+    song.channels[0].effect_channel = 1;
+    let xml = song.write_gpif_xml();
+    // Drop the MIDI settings of the third track.
+    let third = xml
+        .match_indices("<GeneralMidi>")
+        .nth(2)
+        .ok_or("no third track")?
+        .0;
+    let end =
+        third + xml[third..].find("</GeneralMidi>").ok_or("unclosed")? + "</GeneralMidi>".len();
+    let xml = format!("{}{}", &xml[..third], &xml[end..]);
+    let gpif: Gpif = quick_xml::de::from_str(&xml)?;
+    let mut back = Song::default();
+    back.read_gpif(&gpif);
+    assert_eq!(slots(&back), vec![0, 25, 2]);
+    assert_eq!(back.channels[0].effect_channel, 1);
+    assert_ne!(back.channels[2].effect_channel, 1);
+    Ok(())
+}
+
+/// A program the user changed on the instrument wins over the one an
+/// earlier conversion stored.
+#[test]
+fn changed_instrument_program_reaches_gpif() -> TestResult {
+    let song = loaded_score_to_legacy_song(&legacy_song_to_loaded_score(&song_on_three_ports()?));
+    let mut loaded = legacy_song_to_loaded_score(&song);
+    loaded.score.instruments[0].midi_program = 30;
+    let xml = loaded_score_to_legacy_song(&loaded).write_gpif_xml();
+    assert!(xml.contains("<Program>30</Program>"), "{xml}");
+    assert!(!xml.contains("<Program>40</Program>"), "{xml}");
+    Ok(())
+}
+
+/// A save from before format 3 kept the GP channel slot (0–63) in
+/// `midi_channel`; loading it splits that into port and channel.
+#[test]
+fn older_saves_split_the_channel_slot_into_port_and_channel() -> TestResult {
+    let loaded = legacy_song_to_loaded_score(&song_on_three_ports()?);
+    let mut json = serde_json::to_value(&loaded.score)?;
+    json["format_version"] = 2.into();
+    let instruments = json["instruments"].as_array_mut().ok_or("no instruments")?;
+    for instrument in instruments.iter_mut() {
+        let object = instrument.as_object_mut().ok_or("not an object")?;
+        let port = object
+            .remove("midi_port")
+            .and_then(|p| p.as_u64())
+            .unwrap_or(0);
+        let channel = object["midi_channel"].as_u64().ok_or("no channel")?;
+        object.insert("midi_channel".into(), (port * 16 + channel).into());
+    }
+    let score: crate::model::optimized::global::Score = serde_json::from_value(json)?;
+    let ports: Vec<(u8, u8)> = score
+        .instruments
+        .iter()
+        .map(|i| (i.midi_port, i.midi_channel))
+        .collect();
+    assert_eq!(ports, vec![(0, 2), (1, 9), (0, 4)]);
+    assert_eq!(
+        score.format_version,
+        crate::model::optimized::global::SCORE_FORMAT_VERSION
+    );
+    Ok(())
+}
+
+/// Drum parts sharing channel 10 keep the first part's settings, and the
+/// shared channel gets one effect channel, not one per part.
+#[test]
+fn shared_drum_channel_keeps_the_first_parts_settings() -> TestResult {
+    let kit = r#"<score-part id="P1"><part-name>Kit</part-name>
+        <midi-instrument id="P1-I1"><midi-channel>10</midi-channel><volume>80</volume><midi-unpitched>36</midi-unpitched></midi-instrument>
+        </score-part>"#;
+    let perc = r#"<score-part id="P2"><part-name>Perc</part-name>
+        <midi-instrument id="P2-I1"><midi-channel>10</midi-channel><volume>40</volume><midi-unpitched>60</midi-unpitched></midi-instrument>
+        </score-part>"#;
+    let xml = format!(
+        r#"<score-partwise version="4.0"><part-list>{kit}{perc}{}</part-list>{}{}{}</score-partwise>"#,
+        musicxml_part("P3", Some(1), 30, false),
+        musicxml_measure("P1"),
+        musicxml_measure("P2"),
+        musicxml_measure("P3"),
+    );
+    let src: ScorePartwise = quick_xml::de::from_str(&xml)?;
+    let song = musicxml_to_legacy_song(&src);
+    assert_eq!(slots(&song), vec![9, 9, 0]);
+    assert_eq!(song.channels[9].volume, (0.8f64 * 127.0).round() as i8);
+    // A drum part without a program plays the standard kit.
+    assert_eq!(song.channels[9].instrument, 0);
+    assert_eq!(song.channels[0].effect_channel, 1);
+    Ok(())
+}
+
+/// A pitched instrument on channel 10 doesn't share the drum channel: GP4
+/// would read it back as a drum track.
+#[test]
+fn pitched_instrument_on_channel_ten_gets_a_pitched_slot() -> TestResult {
+    let mut loaded = legacy_song_to_loaded_score(&song_on_three_ports()?);
+    loaded.score.instruments[0].midi_channel = 9;
+    loaded.score.instruments[0].midi_port = 1;
+    if let Some(id) = loaded.score.metadata.identification.as_mut() {
+        id.miscellaneous.clear();
+    }
+    let back = loaded_score_to_legacy_song(&loaded);
+    assert_eq!(slots(&back), vec![16, 25, 4]);
+    assert!(!back.tracks[0].percussion_track);
+    Ok(())
+}
+
+/// The port of a converted track is the one its slot is on.
+#[test]
+fn converted_port_follows_the_slot() -> TestResult {
+    let mut song = song_on_three_ports()?;
+    song.tracks[0].port = 2;
+    let back = loaded_score_to_legacy_song(&legacy_song_to_loaded_score(&song));
+    assert_eq!(slots(&back), vec![2, 25, 4]);
+    assert_eq!(ports(&back), vec![1, 2, 1]);
+    Ok(())
+}
+
+/// A track whose stored channel index is out of range gets a channel no
+/// earlier track uses instead of the first track's.
+#[test]
+fn bad_channel_index_takes_a_free_channel() -> TestResult {
+    let song = song_on_three_ports()?;
+    let mut reader = Song {
+        channels: song.channels.clone(),
+        tracks: song.tracks[..1].to_vec(),
+        ..Default::default()
+    };
+    reader.tracks[0].channel_index = 0;
+    let mut data = Vec::new();
+    data.extend_from_slice(&0i32.to_le_bytes());
+    data.extend_from_slice(&0i32.to_le_bytes());
+    let mut seek = 0;
+    assert_eq!(reader.read_channel(&data, &mut seek, false, 1)?, 1);
+    Ok(())
+}
+
+/// Every MusicXML import counts a part on channel 10 as drums.
+#[test]
+fn musicxml_channel_ten_is_drums_in_every_import() -> TestResult {
+    let xml = format!(
+        r#"<score-partwise version="4.0"><part-list>{}</part-list>{}</score-partwise>"#,
+        musicxml_part("P1", Some(10), 1, false),
+        musicxml_measure("P1")
+    );
+    let src: ScorePartwise = quick_xml::de::from_str(&xml)?;
+    let song = musicxml_to_legacy_song(&src);
+    assert!(song.tracks[0].percussion_track);
+    assert_eq!(slots(&song), vec![9]);
+    Ok(())
+}
+
+/// GPIF tracks asking for the same channel and effect channel: the moved
+/// track doesn't keep the effect channel it named (now its own channel or
+/// the first track's effects), and a named drum channel is no effect.
+#[test]
+fn gpif_named_effects_avoid_moved_tracks_and_drums() -> TestResult {
+    let mut song = song_on_three_ports()?;
+    song.tracks[0].channel_index = 0;
+    song.channels[0].effect_channel = 1;
+    song.tracks[1].channel_index = 0;
+    song.tracks[1].percussion_track = false;
+    song.tracks[2].channel_index = 8;
+    song.channels[8].effect_channel = 9;
+    let gpif: Gpif = quick_xml::de::from_str(&song.write_gpif_xml())?;
+    let mut back = Song::default();
+    back.read_gpif(&gpif);
+    assert_eq!(slots(&back), vec![0, 2, 8]);
+    let effects: Vec<u8> = slots(&back)
+        .iter()
+        .map(|&slot| back.channels[slot].effect_channel)
+        .collect();
+    assert_eq!(effects, vec![1, 3, 10]);
+    Ok(())
+}
+
+/// GPIF drum tracks sharing channel 10 keep the first track's program.
+#[test]
+fn gpif_shared_drum_channel_keeps_the_first_program() -> TestResult {
+    let mut song = song_on_three_ports()?;
+    for index in [0, 2] {
+        song.tracks[index].channel_index = 9;
+        song.tracks[index].percussion_track = true;
+    }
+    song.tracks[0].midi_program_gpif = Some(0);
+    song.tracks[2].midi_program_gpif = Some(48);
+    let gpif: Gpif = quick_xml::de::from_str(&song.write_gpif_xml())?;
+    let mut back = Song::default();
+    back.read_gpif(&gpif);
+    assert_eq!(back.channels[9].instrument, 0);
+    Ok(())
+}
+
+/// A drum track whose stored channel is out of range goes on channel 10
+/// of its port; a pitched one avoids earlier tracks' effect channels.
+#[test]
+fn bad_channel_index_respects_drums_and_effects() -> TestResult {
+    let song = song_on_three_ports()?;
+    let mut reader = Song {
+        channels: song.channels.clone(),
+        tracks: song.tracks[..1].to_vec(),
+        ..Default::default()
+    };
+    reader.tracks[0].channel_index = 0;
+    reader.channels[0].effect_channel = 1;
+    let mut data = Vec::new();
+    for _ in 0..4 {
+        data.extend_from_slice(&0i32.to_le_bytes());
+    }
+    let mut seek = 0;
+    assert_eq!(reader.read_channel(&data, &mut seek, true, 2)?, 25);
+    assert_eq!(reader.read_channel(&data, &mut seek, false, 1)?, 2);
     Ok(())
 }

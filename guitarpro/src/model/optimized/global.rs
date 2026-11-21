@@ -33,12 +33,16 @@ pub struct MeasureIndex(pub u16); // max 65535 measures; Ord needed for BTreeMap
 /// The form a [`Score`] is saved in now ([`Score::format_version`]).
 /// Saves without one (0) are from before it was kept: loading migrates
 /// them to this form, telling their older forms apart by what they hold,
-/// as nothing else says. A save with one is in its form: loading
-/// migrates nothing; one newer than this is refused.
+/// as nothing else says. A save with one is in its form, migrated only by
+/// what changed since; one newer than this is refused.
 ///
 /// It starts at 2: a binary save from before it was kept starts with an
 /// `Option` tag (0 or 1), which a binary reader would take for the version.
-pub const SCORE_FORMAT_VERSION: u32 = 2;
+///
+/// 3: [`Instrument::midi_channel`] is the channel on its port (0–15),
+/// the port in [`Instrument::midi_port`]; before, it was the GP channel
+/// slot (0–63) and there was no port.
+pub const SCORE_FORMAT_VERSION: u32 = 3;
 
 #[derive(Serialize, Debug)]
 pub struct Score {
@@ -214,8 +218,8 @@ impl TryFrom<SerializedScore> for Score {
             defaults: serialized.defaults,
             format_version: serialized.format_version,
         };
-        // Only an unversioned save can be in an older form (its timeline's
-        // `volta`s are migrated above: see `SerializedTimeline`).
+        // Only an unversioned save can be in these older forms (its
+        // timeline's `volta`s are migrated above: see `SerializedTimeline`).
         if score.format_version == 0 {
             crate::model::directions::migrate_direction_signs(&mut score);
             // The migrations change nothing that tells where it's from.
@@ -224,9 +228,23 @@ impl TryFrom<SerializedScore> for Score {
                 crate::convert::optimized::legacy::migrate_tie_starts(&mut score);
                 crate::convert::optimized::legacy::migrate_dynamics(&mut score);
             }
-            score.format_version = SCORE_FORMAT_VERSION;
         }
+        if score.format_version < 3 {
+            migrate_midi_ports(&mut score.instruments);
+        }
+        score.format_version = SCORE_FORMAT_VERSION;
         Ok(score)
+    }
+}
+
+/// Before format 3, an instrument's `midi_channel` was its GP channel slot
+/// (0–63, port × 16 + channel); it splits into port and channel.
+fn migrate_midi_ports(instruments: &mut [Instrument]) {
+    for instrument in instruments {
+        if instrument.midi_channel >= 16 {
+            instrument.midi_port = (instrument.midi_channel / 16).min(3);
+            instrument.midi_channel %= 16;
+        }
     }
 }
 

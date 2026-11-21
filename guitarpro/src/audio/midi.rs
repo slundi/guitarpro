@@ -204,7 +204,13 @@ pub trait SongMidiOps {
         seek: &mut usize,
         channel: u8,
     ) -> GpResult<MidiChannel>;
-    fn read_channel(&mut self, data: &[u8], seek: &mut usize) -> GpResult<usize>;
+    fn read_channel(
+        &mut self,
+        data: &[u8],
+        seek: &mut usize,
+        percussion: bool,
+        port: u8,
+    ) -> GpResult<usize>;
     fn write_midi_channels(&self, data: &mut Vec<u8>);
 }
 
@@ -255,7 +261,16 @@ impl SongMidiOps for Song {
     }
 
     /// Read MIDI channel. MIDI channel in Guitar Pro is represented by two integers. First is zero-based number of channel, second is zero-based number of channel used for effects.
-    fn read_channel(&mut self, data: &[u8], seek: &mut usize) -> GpResult<usize> {
+    ///
+    /// `percussion` (the track's drum flag) and `port` (its 1-based port)
+    /// place a track whose stored channel is out of range.
+    fn read_channel(
+        &mut self,
+        data: &[u8],
+        seek: &mut usize,
+        percussion: bool,
+        port: u8,
+    ) -> GpResult<usize> {
         //TODO: fixme for writing
         let index = read_int(data, seek)? - 1;
         let effect_channel = read_int(data, seek)? - 1;
@@ -273,10 +288,29 @@ impl SongMidiOps for Song {
             }
             return Ok(idx);
         }
-        // Malformed file: raw index is out of range. Clamp to a safe slot so
-        // callers indexing `self.channels[…]` don't panic. `channels` is
-        // always initialised with at least one entry before this is called.
-        Ok(0)
+        // Malformed file: the index is out of range. Put a drum track on
+        // channel 10 of its port, any other on a pitched channel that no
+        // earlier track plays or sends its effects on, so it doesn't play
+        // with another track's program; with none free, a shared one.
+        // `channels` always holds all 64 before this is called.
+        let mut slots = ChannelSlots::default();
+        for track in &self.tracks {
+            slots.mark(track.channel_index);
+            if let Some(channel) = self.channels.get(track.channel_index) {
+                slots.mark(usize::from(channel.effect_channel));
+            }
+        }
+        let port = port.saturating_sub(1);
+        let slot = slots.claim(
+            port,
+            if percussion {
+                DEFAULT_PERCUSSION_CHANNEL
+            } else {
+                0
+            },
+            percussion,
+        );
+        Ok(slot.min(self.channels.len().saturating_sub(1)))
     }
 
     fn write_midi_channels(&self, data: &mut Vec<u8>) {
@@ -329,17 +363,22 @@ pub(crate) struct ChannelSlots {
 }
 
 impl ChannelSlots {
-    /// The slot for `channel` (0–15) on `port` (0–3) if it is free. Drum
-    /// tracks (channel 10) share it when it is taken, as Guitar Pro lets
-    /// a kit and a percussion track do. A pitched track whose channel is
-    /// taken gets a free pitched slot on the same port, else on any port,
-    /// so it keeps its own program without moving to a port that may not
-    /// be connected; once all are taken, it shares its slot.
-    pub(crate) fn claim(&mut self, port: u8, channel: u8) -> usize {
+    /// The slot for `channel` (0–15) on `port` (0–3) if it is free. A
+    /// drum track (`percussion`) goes on channel 10 of `port`, shared when
+    /// it is taken, as Guitar Pro lets a kit and a percussion track do. A pitched track
+    /// whose channel is taken, or is the drum channel (which would make it
+    /// a drum track in GP3/4), gets a free pitched slot on the same port,
+    /// else on any port, so it keeps its own program without moving to a
+    /// port that may not be connected; once all are taken, it shares its
+    /// slot.
+    pub(crate) fn claim(&mut self, port: u8, channel: u8, percussion: bool) -> usize {
         let channel = usize::from(channel % 16);
         let port = usize::from(port.min(3));
         let wanted = port * 16 + channel;
-        let slot = if !self.is_used(wanted) || channel == usize::from(DEFAULT_PERCUSSION_CHANNEL) {
+        let drum_channel = usize::from(DEFAULT_PERCUSSION_CHANNEL);
+        let slot = if percussion {
+            port * 16 + drum_channel
+        } else if channel != drum_channel && !self.is_used(wanted) {
             wanted
         } else {
             self.free_pitched_slot_on(port)
@@ -372,6 +411,15 @@ impl ChannelSlots {
         effect
     }
 
+    /// Takes `slot` if it is free; whether it was.
+    pub(crate) fn take(&mut self, slot: usize) -> bool {
+        let free = slot < MIDI_CHANNEL_COUNT as usize && !self.is_used(slot);
+        if free {
+            self.mark(slot);
+        }
+        free
+    }
+
     /// Marks `slot` as taken, e.g. by an effect channel the source names.
     pub(crate) fn mark(&mut self, slot: usize) {
         if slot < MIDI_CHANNEL_COUNT as usize {
@@ -397,13 +445,19 @@ impl ChannelSlots {
 }
 
 /// Gives each pitched track's channel an effect channel nobody plays on
-/// (see [`ChannelSlots::claim_effect`]); a drum channel is its own.
+/// (see [`ChannelSlots::claim_effect`]), once per channel however many
+/// tracks share it; a drum channel is its own.
 pub(crate) fn assign_effect_channels(
     channels: &mut [MidiChannel],
     track_slots: &[usize],
     slots: &mut ChannelSlots,
 ) {
+    let mut done = 0u64;
     for &slot in track_slots {
+        if slot >= MIDI_CHANNEL_COUNT as usize || done & (1 << slot) != 0 {
+            continue;
+        }
+        done |= 1 << slot;
         let effect = if slot % 16 == usize::from(DEFAULT_PERCUSSION_CHANNEL) {
             slot
         } else {

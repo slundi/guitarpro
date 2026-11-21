@@ -284,31 +284,7 @@ fn instrument_kind(
     part_idx: usize,
     sp: &crate::model::musicxml::part_list::ScorePart,
 ) -> InstrumentKind {
-    // Check instrument sound for percussion: drums and cymbals, but not
-    // the pitched timpani or pitched percussion (xylophone, …), as the
-    // MSCZ import tells them apart.
-    let is_percussion = sp
-        .score_instruments
-        .first()
-        .and_then(|si| si.instrument_sound.as_deref())
-        .is_some_and(|s| {
-            (s.starts_with("drum.") && s != "drum.timpani")
-                || s.contains("cymbal")
-                || (s.contains("percussion") && !s.starts_with("pitched-percussion."))
-        });
-
-    if is_percussion {
-        return InstrumentKind::Percussion;
-    }
-
-    // Check MIDI channel 9 (0-based) → percussion
-    let midi_channel_0based = sp
-        .midi_instruments
-        .first()
-        .and_then(|m| m.midi_channel)
-        .map(|c| c.saturating_sub(1))
-        .unwrap_or(0);
-    if midi_channel_0based == 9 {
+    if sp.is_percussion() {
         return InstrumentKind::Percussion;
     }
 

@@ -10,7 +10,7 @@ use crate::convert::loss::LossReport;
 use crate::model::directions::{direction_to_jump, jump_to_direction};
 use crate::model::endings::ending_numbers_mask;
 use crate::{
-    audio::midi::{ChannelSlots, DEFAULT_PERCUSSION_CHANNEL, MidiChannel, assign_effect_channels},
+    audio::midi::{ChannelSlots, MidiChannel, assign_effect_channels},
     model::{
         legacy::{
             beat::{Beat as LBeat, BeatStroke, Voice as LVoice},
@@ -565,13 +565,10 @@ fn build_channels(
         .iter()
         .map(|ins| {
             // GP3/4 know a drum track only by its channel, so drums go on
-            // channel 10 whatever channel the source gave (MuseScore: 0).
-            let channel = if matches!(ins.kind, InstrumentKind::Percussion) {
-                DEFAULT_PERCUSSION_CHANNEL
-            } else {
-                ins.midi_channel
-            };
-            slots.claim(ins.midi_port, channel)
+            // channel 10 whatever channel the source gave (MuseScore: 0),
+            // and pitched instruments never do.
+            let percussion = matches!(ins.kind, InstrumentKind::Percussion);
+            slots.claim(ins.midi_port, ins.midi_channel, percussion)
         })
         .collect();
     let mut channels: Vec<MidiChannel> = Vec::with_capacity(64);
@@ -705,15 +702,15 @@ fn build_tracks(
             let channel_index = get_track("channel_index")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(channel_index);
-            // Without a stored port, the port is the one the slot is on.
-            let port = get_track("port")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or((channel_index / 16).min(3) as u8 + 1);
-            // The instrument's program reaches GPX/GP7 export even when the
-            // score didn't come from a GPIF file that stored one.
-            let midi_program_gpif: Option<i32> = get_track("midi_program_gpif")
-                .and_then(|v| v.parse().ok())
-                .or(instrument.map(|ins| i32::from(ins.midi_program)));
+            // The slot is the one source of the port, as for every other
+            // export; GP3/4/5 files keep the two in step.
+            let port = (channel_index / 16).min(3) as u8 + 1;
+            // The instrument's program (which the user may have changed)
+            // reaches GPX/GP7 export, also for a score that didn't come
+            // from a GPIF file.
+            let midi_program_gpif: Option<i32> = instrument
+                .map(|ins| i32::from(ins.midi_program))
+                .or_else(|| get_track("midi_program_gpif").and_then(|v| v.parse().ok()));
 
             LTrack {
                 number: (opt_track.id.0 + 1) as i32,

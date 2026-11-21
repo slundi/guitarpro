@@ -149,20 +149,13 @@ fn build_metadata(song: &mut Song, src: &ScorePartwise) {
 // Channels (one per score-part)
 // ---------------------------------------------------------------------------
 
-/// A part plays unpitched percussion: its instrument names a
-/// `<midi-unpitched>` sound.
-fn part_is_percussion(sp: &ScorePart) -> bool {
-    sp.midi_instruments
-        .first()
-        .is_some_and(|m| m.midi_unpitched.is_some())
-}
-
 /// Fill the song's 64 channel slots from the parts' `<midi-instrument>`s
 /// and return each score part's slot, in part-list order. A part goes in
 /// the slot of its `<midi-channel>` on its `<midi-device port>` (or the
 /// first port where that channel is still free), so it keeps its channel.
-/// Parts without a channel get a free slot (channel 10 if unpitched)
-/// after every part with one has claimed its own.
+/// Parts without a channel get a free slot after every part with one has
+/// claimed its own. Drum parts ([`ScorePart::is_percussion`]) all go on
+/// channel 10.
 fn build_channels(song: &mut Song, src: &ScorePartwise) -> Vec<usize> {
     song.channels = default_channel_table();
     let score_parts: Vec<&ScorePart> = src
@@ -179,9 +172,10 @@ fn build_channels(song: &mut Song, src: &ScorePartwise) -> Vec<usize> {
         .iter()
         .map(|sp| {
             let midi = sp.midi_instruments.first()?;
-            // GP knows a drum track by its channel, so an unpitched part
-            // goes on channel 10 whatever channel it names.
-            let channel = if part_is_percussion(sp) {
+            // GP knows a drum track by its channel, so a drum part goes on
+            // channel 10 whatever channel it names.
+            let percussion = sp.is_percussion();
+            let channel = if percussion {
                 DEFAULT_PERCUSSION_CHANNEL
             } else {
                 midi.midi_channel?.saturating_sub(1)
@@ -192,25 +186,33 @@ fn build_channels(song: &mut Song, src: &ScorePartwise) -> Vec<usize> {
                 .find(|d| d.id.as_deref().is_none_or(|id| id == midi.id))
                 .and_then(|d| d.port)
                 .map_or(0, |p| p.saturating_sub(1));
-            Some(slots.claim(port, channel))
+            Some(slots.claim(port, channel, percussion))
         })
         .collect();
-    let mut part_slots = Vec::with_capacity(score_parts.len());
+    let mut part_slots: Vec<usize> = Vec::with_capacity(score_parts.len());
     for (sp, explicit) in score_parts.iter().zip(explicit) {
-        let midi = sp.midi_instruments.first();
         let slot = match explicit {
             Some(slot) => slot,
-            None if part_is_percussion(sp) => slots.claim(0, DEFAULT_PERCUSSION_CHANNEL),
+            None if sp.is_percussion() => slots.claim(0, DEFAULT_PERCUSSION_CHANNEL, true),
             None => slots.claim_any_pitched(),
         };
+        // Parts sharing a slot (drum parts on channel 10) share its
+        // settings: the first part's.
+        let first_on_slot = !part_slots.contains(&slot);
         part_slots.push(slot);
+        let Some(channel) = song.channels.get_mut(slot).filter(|_| first_on_slot) else {
+            continue;
+        };
+        let midi = sp.midi_instruments.first();
+        // A drum part without a program plays the standard kit, program 0.
+        match midi.and_then(|m| m.midi_program) {
+            Some(prog) => channel.instrument = (prog as i32).saturating_sub(1),
+            None if sp.is_percussion() => channel.instrument = 0,
+            None => {}
+        }
         let Some(midi) = midi else {
             continue;
         };
-        let channel = &mut song.channels[slot];
-        if let Some(prog) = midi.midi_program {
-            channel.instrument = (prog as i32).saturating_sub(1);
-        }
         if let Some(vol) = midi.volume {
             channel.volume = (vol / 100.0 * 127.0).round().clamp(0.0, 127.0) as i8;
         }
@@ -388,7 +390,7 @@ fn build_tracks(
         .map(|(ti, sp)| {
             let part = src.parts.iter().find(|p| p.id == sp.id);
             let strings = extract_string_tunings(part);
-            let percussion = part_is_percussion(sp);
+            let percussion = sp.is_percussion();
             let midi_program_gpif = sp
                 .midi_instruments
                 .first()

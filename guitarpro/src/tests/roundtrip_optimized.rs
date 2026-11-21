@@ -210,7 +210,7 @@ fn binary_saves_of_another_version_are_refused_first() {
 
     use crate::model::optimized::global::Score;
 
-    for version in [0, 1, 3] {
+    for version in [0, 1, 2, 4] {
         let json = format!(r#"[{version}, "not a score"]"#);
         let mut deserializer = serde_json::Deserializer::from_str(&json);
         let error = match Score::deserialize(Positional(&mut deserializer)) {

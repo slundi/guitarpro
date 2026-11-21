@@ -88,6 +88,30 @@ pub struct ScorePart {
     pub midi_instruments: Vec<MidiInstrument>,
 }
 
+impl ScorePart {
+    /// Whether it is a drum or percussion part: its sound is drums,
+    /// cymbals or unpitched percussion (not timpani or pitched percussion
+    /// such as a xylophone, as the MSCZ import tells them apart), its
+    /// first MIDI instrument is unpitched, or it plays on MIDI channel 10.
+    /// Every MusicXML import decides it this way.
+    pub fn is_percussion(&self) -> bool {
+        let sound_is_percussion = self
+            .score_instruments
+            .first()
+            .and_then(|si| si.instrument_sound.as_deref())
+            .is_some_and(|s| {
+                (s.starts_with("drum.") && s != "drum.timpani")
+                    || s.contains("cymbal")
+                    || (s.contains("percussion") && !s.starts_with("pitched-percussion."))
+            });
+        sound_is_percussion
+            || self
+                .midi_instruments
+                .first()
+                .is_some_and(|m| m.midi_unpitched.is_some() || m.midi_channel == Some(10))
+    }
+}
+
 /// The display name of a part.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PartName {

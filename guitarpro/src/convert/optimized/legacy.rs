@@ -277,7 +277,6 @@ fn build_metadata(song: &Song, timeline: &[MeasureDef]) -> Metadata {
         if let Some(prog) = track.midi_program_gpif {
             misc.push((format!("gp.track.{i}.midi_program_gpif"), prog.to_string()));
         }
-        misc.push((format!("gp.track.{i}.port"), track.port.to_string()));
         misc.push((format!("gp.track.{i}.color"), track.color.to_string()));
         misc.push((format!("gp.track.{i}.offset"), track.offset.to_string()));
         misc.push((
