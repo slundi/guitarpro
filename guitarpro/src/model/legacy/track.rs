@@ -54,10 +54,10 @@ pub struct Track {
     pub percussion_track: bool,
     pub twelve_stringed_guitar_track: bool,
     pub banjo_track: bool,
-    /// The 1-based MIDI port as the GP3/4/5 file stores it, kept so the
-    /// file writes back unchanged. Conversions take the port from
-    /// `channel_index` (`channel_index / 16 + 1`), which Guitar Pro keeps
-    /// in step with it.
+    /// The 1-based MIDI port as the GP3/4/5 file stores it, kept (also
+    /// through the optimized model) so the file writes back unchanged.
+    /// Exports to other formats take the port from `channel_index`
+    /// (`channel_index / 16 + 1`), which Guitar Pro keeps in step with it.
     pub port: u8,
     pub fret_count: u8,
     pub indicate_tuning: bool,
@@ -191,7 +191,8 @@ impl SongTrackOps for Song {
         }
         //println!("tuning: {:?}", track.strings);
         track.port = read_int(data, seek)?.clamp(0, 255) as u8;
-        track.channel_index = self.read_channel(data, seek, track.percussion_track, track.port)?;
+        track.channel_index =
+            self.read_track_channel(data, seek, track.percussion_track, track.port)?;
         if self.channels[track.channel_index].is_percussion_channel() {
             track.percussion_track = true;
         }
@@ -270,7 +271,8 @@ impl SongTrackOps for Song {
             }
         }
         track.port = read_int(data, seek)?.clamp(0, 255) as u8;
-        track.channel_index = self.read_channel(data, seek, track.percussion_track, track.port)?;
+        track.channel_index =
+            self.read_track_channel(data, seek, track.percussion_track, track.port)?;
         if self.channels[track.channel_index].is_percussion_channel() {
             track.percussion_track = true;
         }

@@ -204,13 +204,7 @@ pub trait SongMidiOps {
         seek: &mut usize,
         channel: u8,
     ) -> GpResult<MidiChannel>;
-    fn read_channel(
-        &mut self,
-        data: &[u8],
-        seek: &mut usize,
-        percussion: bool,
-        port: u8,
-    ) -> GpResult<usize>;
+    fn read_channel(&mut self, data: &[u8], seek: &mut usize) -> GpResult<usize>;
     fn write_midi_channels(&self, data: &mut Vec<u8>);
 }
 
@@ -262,9 +256,47 @@ impl SongMidiOps for Song {
 
     /// Read MIDI channel. MIDI channel in Guitar Pro is represented by two integers. First is zero-based number of channel, second is zero-based number of channel used for effects.
     ///
-    /// `percussion` (the track's drum flag) and `port` (its 1-based port)
-    /// place a track whose stored channel is out of range.
-    fn read_channel(
+    /// A channel out of range is read as one no earlier track uses, as
+    /// for a pitched track on port 1; the track readers place it by the
+    /// track's drum flag and port instead.
+    fn read_channel(&mut self, data: &[u8], seek: &mut usize) -> GpResult<usize> {
+        self.read_track_channel(data, seek, false, 1)
+    }
+
+    fn write_midi_channels(&self, data: &mut Vec<u8>) {
+        // The format always stores `MIDI_CHANNEL_COUNT` channels, and
+        // `read_midi_channels` always consumes that many. A `Song` built by a
+        // converter rather than read from a GP file carries only the channels
+        // it actually uses, so pad the rest with defaults — writing fewer
+        // truncates the stream and every later section is misread.
+        for index in 0..MIDI_CHANNEL_COUNT as usize {
+            let fallback = MidiChannel {
+                channel: index as u8,
+                ..Default::default()
+            };
+            let channel = self.channels.get(index).unwrap_or(&fallback);
+
+            if channel.is_percussion_channel() && channel.instrument == 0 {
+                write_i32(data, -1);
+            } else {
+                write_i32(data, channel.instrument);
+            }
+            write_signed_byte(data, channel.volume);
+            write_signed_byte(data, channel.balance);
+            write_signed_byte(data, channel.chorus);
+            write_signed_byte(data, channel.reverb);
+            write_signed_byte(data, channel.phaser);
+            write_signed_byte(data, channel.tremolo);
+            write_placeholder_default(data, 2); //Backward compatibility with version 3.0
+        }
+    }
+}
+
+impl Song {
+    /// [`SongMidiOps::read_channel`] for a track: `percussion` (its drum
+    /// flag) and `port` (its 1-based port) place it when its stored
+    /// channel is out of range.
+    pub(crate) fn read_track_channel(
         &mut self,
         data: &[u8],
         seek: &mut usize,
@@ -311,34 +343,6 @@ impl SongMidiOps for Song {
             percussion,
         );
         Ok(slot.min(self.channels.len().saturating_sub(1)))
-    }
-
-    fn write_midi_channels(&self, data: &mut Vec<u8>) {
-        // The format always stores `MIDI_CHANNEL_COUNT` channels, and
-        // `read_midi_channels` always consumes that many. A `Song` built by a
-        // converter rather than read from a GP file carries only the channels
-        // it actually uses, so pad the rest with defaults — writing fewer
-        // truncates the stream and every later section is misread.
-        for index in 0..MIDI_CHANNEL_COUNT as usize {
-            let fallback = MidiChannel {
-                channel: index as u8,
-                ..Default::default()
-            };
-            let channel = self.channels.get(index).unwrap_or(&fallback);
-
-            if channel.is_percussion_channel() && channel.instrument == 0 {
-                write_i32(data, -1);
-            } else {
-                write_i32(data, channel.instrument);
-            }
-            write_signed_byte(data, channel.volume);
-            write_signed_byte(data, channel.balance);
-            write_signed_byte(data, channel.chorus);
-            write_signed_byte(data, channel.reverb);
-            write_signed_byte(data, channel.phaser);
-            write_signed_byte(data, channel.tremolo);
-            write_placeholder_default(data, 2); //Backward compatibility with version 3.0
-        }
     }
 }
 

@@ -352,10 +352,6 @@ impl Transpose {
 
 // --- Instrument ---------------------------------------------------------------
 
-fn is_zero_u8(value: &u8) -> bool {
-    *value == 0
-}
-
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Instrument {
     /// Full instrument name shown at the start of the first system (e.g. `"Violin I"`).
@@ -371,8 +367,10 @@ pub struct Instrument {
     /// conventionally reserved for percussion.
     pub midi_channel: u8,
     /// MIDI port (0–3) the channel is on. Guitar Pro spreads 64 channels
-    /// over four ports; other formats use port 0.
-    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    /// over four ports; other formats use port 0. Always written, so a
+    /// positional (binary) save keeps its fields in place; JSON saves from
+    /// before it was kept read as port 0.
+    #[serde(default)]
     pub midi_port: u8,
     /// MIDI program number (0–127, GM patch).
     pub midi_program: u8,

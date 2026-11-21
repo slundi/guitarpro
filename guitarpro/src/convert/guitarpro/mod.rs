@@ -153,8 +153,8 @@ fn build_metadata(song: &mut Song, src: &ScorePartwise) {
 /// and return each score part's slot, in part-list order. A part goes in
 /// the slot of its `<midi-channel>` on its `<midi-device port>` (or the
 /// first port where that channel is still free), so it keeps its channel.
-/// Parts without a channel get a free slot after every part with one has
-/// claimed its own. Drum parts ([`ScorePart::is_percussion`]) all go on
+/// Parts without a channel get a free slot (on their port, if they name
+/// one) after every part with one has claimed its own. Drum parts ([`ScorePart::is_percussion`]) all go on
 /// channel 10.
 fn build_channels(song: &mut Song, src: &ScorePartwise) -> Vec<usize> {
     song.channels = default_channel_table();
@@ -180,13 +180,7 @@ fn build_channels(song: &mut Song, src: &ScorePartwise) -> Vec<usize> {
             } else {
                 midi.midi_channel?.saturating_sub(1)
             };
-            let port = sp
-                .midi_devices
-                .iter()
-                .find(|d| d.id.as_deref().is_none_or(|id| id == midi.id))
-                .and_then(|d| d.port)
-                .map_or(0, |p| p.saturating_sub(1));
-            Some(slots.claim(port, channel, percussion))
+            Some(slots.claim(part_port(sp).unwrap_or(0), channel, percussion))
         })
         .collect();
     let mut part_slots: Vec<usize> = Vec::with_capacity(score_parts.len());
@@ -194,7 +188,11 @@ fn build_channels(song: &mut Song, src: &ScorePartwise) -> Vec<usize> {
         let slot = match explicit {
             Some(slot) => slot,
             None if sp.is_percussion() => slots.claim(0, DEFAULT_PERCUSSION_CHANNEL, true),
-            None => slots.claim_any_pitched(),
+            // A port without a channel: a free channel on that port.
+            None => match part_port(sp) {
+                Some(port) => slots.claim(port, 0, false),
+                None => slots.claim_any_pitched(),
+            },
         };
         // Parts sharing a slot (drum parts on channel 10) share its
         // settings: the first part's.
@@ -225,6 +223,17 @@ fn build_channels(song: &mut Song, src: &ScorePartwise) -> Vec<usize> {
     }
     assign_effect_channels(&mut song.channels, &part_slots, &mut slots);
     part_slots
+}
+
+/// The 0-based port of the part's first `<midi-instrument>`, from the
+/// `<midi-device>` for it (or for every instrument of the part).
+fn part_port(sp: &ScorePart) -> Option<u8> {
+    let midi = sp.midi_instruments.first()?;
+    sp.midi_devices
+        .iter()
+        .find(|d| d.id.as_deref().is_none_or(|id| id == midi.id))
+        .and_then(|d| d.port)
+        .map(|p| p.saturating_sub(1))
 }
 
 // ---------------------------------------------------------------------------

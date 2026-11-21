@@ -277,6 +277,7 @@ fn build_metadata(song: &Song, timeline: &[MeasureDef]) -> Metadata {
         if let Some(prog) = track.midi_program_gpif {
             misc.push((format!("gp.track.{i}.midi_program_gpif"), prog.to_string()));
         }
+        misc.push((format!("gp.track.{i}.port"), track.port.to_string()));
         misc.push((format!("gp.track.{i}.color"), track.color.to_string()));
         misc.push((format!("gp.track.{i}.offset"), track.offset.to_string()));
         misc.push((
@@ -549,7 +550,12 @@ fn build_instruments(song: &Song) -> Vec<Instrument> {
                 instrument_sound: None,
                 midi_channel: channel.midi_channel(),
                 midi_port: channel.midi_port(),
-                midi_program: channel.instrument.clamp(0, 127) as u8,
+                // The track's own program (GPX/GP7 keep one per track, and
+                // tracks may share a channel), else its channel's.
+                midi_program: track
+                    .midi_program_gpif
+                    .unwrap_or(channel.instrument)
+                    .clamp(0, 127) as u8,
                 midi_bank: None,
                 volume: Some(channel.volume as f32 / 127.0),
                 pan: Some((channel.balance as f32 - 64.0) / 64.0),

@@ -4,7 +4,7 @@
 //! 1-based channel.
 
 use super::common::{TestResult, read_file, read_gp7};
-use crate::audio::midi::{ChannelSlots, MidiChannel, SongMidiOps};
+use crate::audio::midi::{ChannelSlots, MidiChannel};
 use crate::convert::guitarpro::musicxml_to_legacy_song;
 use crate::convert::legacy::loaded_score_to_legacy_song;
 use crate::convert::musicxml::song_to_score_partwise;
@@ -579,14 +579,69 @@ fn pitched_instrument_on_channel_ten_gets_a_pitched_slot() -> TestResult {
     Ok(())
 }
 
-/// The port of a converted track is the one its slot is on.
+/// A GP5 track's stored port survives the optimized model, so the file
+/// writes back unchanged; GPIF export still takes the port from the slot.
 #[test]
-fn converted_port_follows_the_slot() -> TestResult {
+fn stored_gp5_port_survives_the_optimized_model() -> TestResult {
     let mut song = song_on_three_ports()?;
     song.tracks[0].port = 2;
     let back = loaded_score_to_legacy_song(&legacy_song_to_loaded_score(&song));
     assert_eq!(slots(&back), vec![2, 25, 4]);
-    assert_eq!(ports(&back), vec![1, 2, 1]);
+    assert_eq!(ports(&back), vec![2, 2, 1]);
+    assert!(
+        back.write_gpif_xml()
+            .contains("<Port>0</Port><PrimaryChannel>2</PrimaryChannel>")
+    );
+    Ok(())
+}
+
+/// Tracks sharing a channel keep their own GPIF programs through the
+/// optimized model.
+#[test]
+fn shared_channel_tracks_keep_their_own_programs() -> TestResult {
+    let mut song = song_on_three_ports()?;
+    for index in [0, 2] {
+        song.tracks[index].channel_index = 9;
+        song.tracks[index].percussion_track = true;
+    }
+    song.tracks[0].midi_program_gpif = Some(0);
+    song.tracks[2].midi_program_gpif = Some(48);
+    let gpif: Gpif = quick_xml::de::from_str(&song.write_gpif_xml())?;
+    let mut read = Song::default();
+    read.read_gpif(&gpif);
+    let back = loaded_score_to_legacy_song(&legacy_song_to_loaded_score(&read));
+    let programs: Vec<Option<i32>> = back.tracks.iter().map(|t| t.midi_program_gpif).collect();
+    assert_eq!(programs[0], Some(0));
+    assert_eq!(programs[2], Some(48));
+    Ok(())
+}
+
+/// A MusicXML part naming a port but no channel gets a channel on that
+/// port.
+#[test]
+fn musicxml_part_with_port_but_no_channel_keeps_its_port() -> TestResult {
+    let part = r#"<score-part id="P1"><part-name>P1</part-name>
+        <midi-device id="P1-I1" port="3"></midi-device>
+        <midi-instrument id="P1-I1"><midi-program>30</midi-program></midi-instrument>
+        </score-part>"#;
+    let xml = format!(
+        r#"<score-partwise version="4.0"><part-list>{part}</part-list>{}</score-partwise>"#,
+        musicxml_measure("P1")
+    );
+    let src: ScorePartwise = quick_xml::de::from_str(&xml)?;
+    let song = musicxml_to_legacy_song(&src);
+    assert_eq!(slots(&song), vec![32]);
+    assert_eq!(ports(&song), vec![3]);
+    Ok(())
+}
+
+/// `midi_port` is always saved, also when it is 0, so a positional save
+/// keeps every later field in place.
+#[test]
+fn midi_port_is_always_saved() -> TestResult {
+    let loaded = legacy_song_to_loaded_score(&song_on_three_ports()?);
+    let json = serde_json::to_value(&loaded.score)?;
+    assert_eq!(json["instruments"][0]["midi_port"], 0);
     Ok(())
 }
 
@@ -605,7 +660,7 @@ fn bad_channel_index_takes_a_free_channel() -> TestResult {
     data.extend_from_slice(&0i32.to_le_bytes());
     data.extend_from_slice(&0i32.to_le_bytes());
     let mut seek = 0;
-    assert_eq!(reader.read_channel(&data, &mut seek, false, 1)?, 1);
+    assert_eq!(reader.read_track_channel(&data, &mut seek, false, 1)?, 1);
     Ok(())
 }
 
@@ -682,7 +737,7 @@ fn bad_channel_index_respects_drums_and_effects() -> TestResult {
         data.extend_from_slice(&0i32.to_le_bytes());
     }
     let mut seek = 0;
-    assert_eq!(reader.read_channel(&data, &mut seek, true, 2)?, 25);
-    assert_eq!(reader.read_channel(&data, &mut seek, false, 1)?, 2);
+    assert_eq!(reader.read_track_channel(&data, &mut seek, true, 2)?, 25);
+    assert_eq!(reader.read_track_channel(&data, &mut seek, false, 1)?, 2);
     Ok(())
 }

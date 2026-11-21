@@ -702,9 +702,12 @@ fn build_tracks(
             let channel_index = get_track("channel_index")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(channel_index);
-            // The slot is the one source of the port, as for every other
-            // export; GP3/4/5 files keep the two in step.
-            let port = (channel_index / 16).min(3) as u8 + 1;
+            // The port the GP3/4/5 file stored, so it writes back unchanged;
+            // without one, the port the slot is on. Every other export
+            // takes the port from the slot.
+            let port = get_track("port")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or((channel_index / 16).min(3) as u8 + 1);
             // The instrument's program (which the user may have changed)
             // reaches GPX/GP7 export, also for a score that didn't come
             // from a GPIF file.
