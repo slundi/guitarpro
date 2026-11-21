@@ -152,8 +152,31 @@ pub struct Track {
     /// GP7: the track's MIDI port and channels (no program).
     #[serde(rename = "MidiConnection", default)]
     pub midi_connection: Option<GeneralMidi>,
+    /// GP7: the track's sounds; the first one's `<MIDI>` holds the
+    /// program the track starts with.
+    #[serde(rename = "Sounds", default)]
+    pub sounds: Option<SoundsWrapper>,
     #[serde(rename = "Transpose", default)]
     pub transpose: Option<Transpose>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SoundsWrapper {
+    #[serde(rename = "Sound", default)]
+    pub sounds: Vec<Sound>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Sound {
+    #[serde(rename = "MIDI", default)]
+    pub midi: Option<SoundMidi>,
+}
+
+/// A GP7 sound's MIDI patch; the program is 0-based.
+#[derive(Debug, Deserialize)]
+pub struct SoundMidi {
+    #[serde(rename = "Program", default)]
+    pub program: Option<i32>,
 }
 
 #[derive(Debug, Deserialize)]

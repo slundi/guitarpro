@@ -165,7 +165,7 @@ fn musicxml_measure(id: &str) -> String {
 
 /// MusicXML parts keep their `<midi-channel>`: a drum part on channel 10
 /// is written to GP5 on channel 10, and two parts asking for channel 1
-/// get channel 1 on two ports instead of one slot.
+/// get a channel each on the first port instead of sharing one slot.
 #[test]
 fn musicxml_parts_keep_their_channels_in_gp5() -> TestResult {
     let parts = [
@@ -184,13 +184,13 @@ fn musicxml_parts_keep_their_channels_in_gp5() -> TestResult {
     );
     let src: ScorePartwise = quick_xml::de::from_str(&xml)?;
     let song = musicxml_to_legacy_song(&src);
-    assert_eq!(slots(&song), vec![9, 0, 16, 1]);
+    assert_eq!(slots(&song), vec![9, 0, 1, 2]);
 
     let bytes = song.write((5, 0, 0), None)?;
     let mut back = Song::default();
     back.read_gp5(&bytes)?;
-    assert_eq!(slots(&back), vec![9, 0, 16, 1]);
-    assert_eq!(ports(&back), vec![1, 1, 2, 1]);
+    assert_eq!(slots(&back), vec![9, 0, 1, 2]);
+    assert_eq!(ports(&back), vec![1, 1, 1, 1]);
     assert!(back.tracks[0].percussion_track);
     // MusicXML programs are 1-based.
     assert_eq!(programs(&back)[1..], [29, 33, 40]);
@@ -208,15 +208,46 @@ fn channel_port_and_number() {
     assert!(channel.is_percussion_channel());
 }
 
-/// A channel taken on all four ports sends the next pitched track to any
-/// free slot instead of sharing one; drums stay on a drum channel.
+/// A taken pitched channel sends the next track to a free pitched slot on
+/// the same port, then on the next; drum tracks share channel 10.
 #[test]
-fn slots_fall_back_to_any_free_slot() {
+fn slots_fall_back_to_a_free_slot_on_the_port() {
     let mut slots = ChannelSlots::default();
-    let pitched: Vec<usize> = (0..6).map(|_| slots.claim(0, 0)).collect();
-    assert_eq!(pitched, vec![0, 16, 32, 48, 1, 2]);
-    let drums: Vec<usize> = (0..5).map(|_| slots.claim(0, 9)).collect();
-    assert_eq!(drums, vec![9, 25, 41, 57, 9]);
+    let pitched: Vec<usize> = (0..16).map(|_| slots.claim(0, 0)).collect();
+    let mut expected: Vec<usize> = (0..16).filter(|&s| s != 9).collect();
+    expected.push(16);
+    assert_eq!(pitched, expected);
+    let drums: Vec<usize> = (0..2).map(|_| slots.claim(0, 9)).collect();
+    assert_eq!(drums, vec![9, 9]);
+}
+
+/// Effect channels go to free pitched channels on the track's port, never
+/// on another track's channel or the drum channel.
+#[test]
+fn effect_channels_avoid_track_and_drum_channels() -> TestResult {
+    let parts = [
+        ("P1", Some(1), 30, false),
+        ("P2", Some(2), 34, false),
+        ("P3", Some(9), 41, false),
+    ];
+    let part_list: String = parts
+        .iter()
+        .map(|&(id, ch, prog, unpitched)| musicxml_part(id, ch, prog, unpitched))
+        .collect();
+    let bodies: String = parts.iter().map(|&(id, ..)| musicxml_measure(id)).collect();
+    let xml = format!(
+        r#"<score-partwise version="4.0"><part-list>{part_list}</part-list>{bodies}</score-partwise>"#
+    );
+    let src: ScorePartwise = quick_xml::de::from_str(&xml)?;
+    let song = musicxml_to_legacy_song(&src);
+    let mains = slots(&song);
+    assert_eq!(mains, vec![0, 1, 8]);
+    let effects: Vec<usize> = mains
+        .iter()
+        .map(|&slot| usize::from(song.channels[slot].effect_channel))
+        .collect();
+    assert_eq!(effects, vec![2, 3, 10]);
+    Ok(())
 }
 
 /// Instruments on one channel (as MuseScore gives them all) get slots of
@@ -233,8 +264,8 @@ fn optimized_tracks_on_one_channel_get_own_slots_and_ports() -> TestResult {
         id.miscellaneous.clear();
     }
     let back = loaded_score_to_legacy_song(&loaded);
-    assert_eq!(slots(&back), vec![0, 9, 16]);
-    assert_eq!(ports(&back), vec![1, 1, 2]);
+    assert_eq!(slots(&back), vec![0, 9, 1]);
+    assert_eq!(ports(&back), vec![1, 1, 1]);
     let bytes = back.write((4, 0, 0), None)?;
     let mut gp4 = Song::default();
     gp4.read_gp4(&bytes)?;
@@ -242,13 +273,93 @@ fn optimized_tracks_on_one_channel_get_own_slots_and_ports() -> TestResult {
     Ok(())
 }
 
-/// GP7 tracks have no program; exporting one must not invent the default
-/// channel's program 25 for every track.
+/// GP7 keeps the program in the track's `<Sounds>`, not in
+/// `<MidiConnection>`; it reaches GPX and the GP5 channel table.
 #[test]
-fn gp7_export_writes_no_default_program() {
+fn gp7_program_comes_from_its_sound() -> TestResult {
+    let song = read_gp7("test/bend.gp");
+    assert_eq!(song.tracks[0].midi_program_gpif, Some(29));
+    let xml = song.write_gpif_xml();
+    assert!(xml.contains("<Program>29</Program>"), "{xml}");
+    let bytes = song.write((5, 0, 0), None)?;
+    let mut gp5 = Song::default();
+    gp5.read_gp5(&bytes)?;
+    assert_eq!(programs(&gp5)[0], 29);
+    Ok(())
+}
+
+/// A GP7 track without a sound gets no invented program.
+#[test]
+fn gp7_track_without_sound_writes_no_program() -> TestResult {
     let song = read_gp7("test/volta.gp");
     let xml = song.write_gpif_xml();
-    assert!(!xml.contains("<Program>"), "{xml}");
+    let without_program = xml.replace("<Program>25</Program>", "");
+    let gpif: Gpif = quick_xml::de::from_str(&without_program)?;
+    let mut back = Song::default();
+    back.read_gpif(&gpif);
+    assert!(!back.write_gpif_xml().contains("<Program>"));
+    Ok(())
+}
+
+/// A score built from another format (here: GP5 through the internal
+/// model, with no GP data kept) still exports each track's program.
+#[test]
+fn programs_reach_gpif_from_the_internal_model() -> TestResult {
+    let mut loaded = legacy_song_to_loaded_score(&song_on_three_ports()?);
+    if let Some(id) = loaded.score.metadata.identification.as_mut() {
+        id.miscellaneous.clear();
+    }
+    let xml = loaded_score_to_legacy_song(&loaded).write_gpif_xml();
+    assert!(xml.contains("<Program>40</Program>"), "{xml}");
+    assert!(xml.contains("<Program>73</Program>"), "{xml}");
+    Ok(())
+}
+
+/// Two GPIF drum tracks on the same channel 10 (a kit and a percussion
+/// track) keep sharing it instead of one moving to another port.
+#[test]
+fn gpif_drum_tracks_share_channel_ten() -> TestResult {
+    let mut song = song_on_three_ports()?;
+    song.tracks[0].channel_index = 9;
+    song.tracks[0].percussion_track = true;
+    song.tracks[2].channel_index = 9;
+    song.tracks[2].percussion_track = true;
+    let gpif: Gpif = quick_xml::de::from_str(&song.write_gpif_xml())?;
+    let mut back = Song::default();
+    back.read_gpif(&gpif);
+    assert_eq!(slots(&back), vec![9, 25, 9]);
+    Ok(())
+}
+
+/// An effect channel on another port can't be written to GPIF, so the
+/// track plays its effects on its own channel, not on channel 0.
+#[test]
+fn gpif_effect_channel_on_another_port_falls_back() -> TestResult {
+    let mut song = song_on_three_ports()?;
+    song.tracks[0].channel_index = 15;
+    song.channels[15].effect_channel = 16;
+    let xml = song.write_gpif_xml();
+    assert!(
+        xml.contains("<PrimaryChannel>15</PrimaryChannel><SecondaryChannel>15</SecondaryChannel>"),
+        "{xml}"
+    );
+    Ok(())
+}
+
+/// A MusicXML drum part naming a channel other than 10 still goes on
+/// channel 10, the only way GP knows a drum track.
+#[test]
+fn musicxml_drum_part_goes_on_channel_ten() -> TestResult {
+    let xml = format!(
+        r#"<score-partwise version="4.0"><part-list>{}</part-list>{}</score-partwise>"#,
+        musicxml_part("P1", Some(1), 1, true),
+        musicxml_measure("P1")
+    );
+    let src: ScorePartwise = quick_xml::de::from_str(&xml)?;
+    let song = musicxml_to_legacy_song(&src);
+    assert_eq!(slots(&song), vec![9]);
+    assert!(song.tracks[0].percussion_track);
+    Ok(())
 }
 
 /// A track without MIDI data doesn't take a channel a later track names.
@@ -331,8 +442,8 @@ fn musicxml_programs_reach_gpif_only_when_given() -> TestResult {
     Ok(())
 }
 
-/// The last slot's effect channel wraps to the first instead of naming a
-/// 65th channel.
+/// The last slot's effect channel stays on its port, off the other tracks'
+/// channels, instead of naming a 65th channel.
 #[test]
 fn last_slot_effect_channel_stays_in_range() -> TestResult {
     let mut loaded = legacy_song_to_loaded_score(&song_on_three_ports()?);
@@ -344,7 +455,8 @@ fn last_slot_effect_channel_stays_in_range() -> TestResult {
         id.miscellaneous.clear();
     }
     let back = loaded_score_to_legacy_song(&loaded);
-    assert_eq!(back.channels[63].effect_channel, 0);
+    assert_eq!(slots(&back), vec![63, 57, 48]);
+    assert_eq!(back.channels[63].effect_channel, 49);
     let bytes = back.write((5, 0, 0), None)?;
     let mut gp5 = Song::default();
     gp5.read_gp5(&bytes)?;

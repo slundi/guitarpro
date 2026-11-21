@@ -11,7 +11,9 @@ use crate::convert::HeldStrings;
 use crate::convert::loss::LossReport;
 
 use crate::{
-    audio::midi::{ChannelSlots, DEFAULT_PERCUSSION_CHANNEL, default_channel_table},
+    audio::midi::{
+        ChannelSlots, DEFAULT_PERCUSSION_CHANNEL, assign_effect_channels, default_channel_table,
+    },
     model::{
         legacy::{
             beat::{Beat, Voice},
@@ -177,7 +179,13 @@ fn build_channels(song: &mut Song, src: &ScorePartwise) -> Vec<usize> {
         .iter()
         .map(|sp| {
             let midi = sp.midi_instruments.first()?;
-            let channel = midi.midi_channel?.saturating_sub(1);
+            // GP knows a drum track by its channel, so an unpitched part
+            // goes on channel 10 whatever channel it names.
+            let channel = if part_is_percussion(sp) {
+                DEFAULT_PERCUSSION_CHANNEL
+            } else {
+                midi.midi_channel?.saturating_sub(1)
+            };
             let port = sp
                 .midi_devices
                 .iter()
@@ -213,6 +221,7 @@ fn build_channels(song: &mut Song, src: &ScorePartwise) -> Vec<usize> {
             channel.bank = bank as u8;
         }
     }
+    assign_effect_channels(&mut song.channels, &part_slots, &mut slots);
     part_slots
 }
 

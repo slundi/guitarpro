@@ -329,24 +329,24 @@ pub(crate) struct ChannelSlots {
 }
 
 impl ChannelSlots {
-    /// The slot for `channel` (0–15) on `port` (0–3) if it is free, else
-    /// the same channel on the first free port. A pitched channel taken on
-    /// every port falls back to any free pitched slot, so the track keeps
-    /// its own program; a drum channel stays a drum channel and shares its
-    /// slot on `port` (as does anything once all 64 slots are taken).
+    /// The slot for `channel` (0–15) on `port` (0–3) if it is free. Drum
+    /// tracks (channel 10) share it when it is taken, as Guitar Pro lets
+    /// a kit and a percussion track do. A pitched track whose channel is
+    /// taken gets a free pitched slot on the same port, else on any port,
+    /// so it keeps its own program without moving to a port that may not
+    /// be connected; once all are taken, it shares its slot.
     pub(crate) fn claim(&mut self, port: u8, channel: u8) -> usize {
         let channel = usize::from(channel % 16);
         let port = usize::from(port.min(3));
         let wanted = port * 16 + channel;
-        let same_channel = std::iter::once(wanted)
-            .chain((0..4).map(|p| p * 16 + channel))
-            .find(|&slot| !self.is_used(slot));
-        let slot = match same_channel {
-            Some(slot) => slot,
-            None if channel == usize::from(DEFAULT_PERCUSSION_CHANNEL) => wanted,
-            None => self.free_pitched_slot().unwrap_or(wanted),
+        let slot = if !self.is_used(wanted) || channel == usize::from(DEFAULT_PERCUSSION_CHANNEL) {
+            wanted
+        } else {
+            self.free_pitched_slot_on(port)
+                .or_else(|| self.free_pitched_slot())
+                .unwrap_or(wanted)
         };
-        self.used |= 1 << slot;
+        self.mark(slot);
         slot
     }
 
@@ -354,8 +354,35 @@ impl ChannelSlots {
     /// track with no channel of its own; once all are taken, slot 0.
     pub(crate) fn claim_any_pitched(&mut self) -> usize {
         let slot = self.free_pitched_slot().unwrap_or(0);
-        self.used |= 1 << slot;
+        self.mark(slot);
         slot
+    }
+
+    /// The effect channel (bends, whammy) for the pitched track on `slot`:
+    /// the next free pitched slot on the same port, so effects don't play
+    /// on another track's channel or the drum channel. With none free, the
+    /// track's own slot.
+    pub(crate) fn claim_effect(&mut self, slot: usize) -> usize {
+        let base = slot - slot % 16;
+        let effect = (1..16)
+            .map(|offset| base + (slot % 16 + offset) % 16)
+            .find(|&s| !self.is_used(s) && s % 16 != usize::from(DEFAULT_PERCUSSION_CHANNEL))
+            .unwrap_or(slot);
+        self.mark(effect);
+        effect
+    }
+
+    /// Marks `slot` as taken, e.g. by an effect channel the source names.
+    pub(crate) fn mark(&mut self, slot: usize) {
+        if slot < MIDI_CHANNEL_COUNT as usize {
+            self.used |= 1 << slot;
+        }
+    }
+
+    fn free_pitched_slot_on(&self, port: usize) -> Option<usize> {
+        (port * 16..port * 16 + 16).find(|&slot| {
+            !self.is_used(slot) && slot % 16 != usize::from(DEFAULT_PERCUSSION_CHANNEL)
+        })
     }
 
     fn free_pitched_slot(&self) -> Option<usize> {
@@ -366,5 +393,24 @@ impl ChannelSlots {
 
     fn is_used(&self, slot: usize) -> bool {
         self.used & (1 << slot) != 0
+    }
+}
+
+/// Gives each pitched track's channel an effect channel nobody plays on
+/// (see [`ChannelSlots::claim_effect`]); a drum channel is its own.
+pub(crate) fn assign_effect_channels(
+    channels: &mut [MidiChannel],
+    track_slots: &[usize],
+    slots: &mut ChannelSlots,
+) {
+    for &slot in track_slots {
+        let effect = if slot % 16 == usize::from(DEFAULT_PERCUSSION_CHANNEL) {
+            slot
+        } else {
+            slots.claim_effect(slot)
+        };
+        if let Some(channel) = channels.get_mut(slot) {
+            channel.effect_channel = effect as u8;
+        }
     }
 }

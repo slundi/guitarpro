@@ -10,7 +10,7 @@ use crate::convert::loss::LossReport;
 use crate::model::directions::{direction_to_jump, jump_to_direction};
 use crate::model::endings::ending_numbers_mask;
 use crate::{
-    audio::midi::{ChannelSlots, DEFAULT_PERCUSSION_CHANNEL, MidiChannel},
+    audio::midi::{ChannelSlots, DEFAULT_PERCUSSION_CHANNEL, MidiChannel, assign_effect_channels},
     model::{
         legacy::{
             beat::{Beat as LBeat, BeatStroke, Voice as LVoice},
@@ -599,6 +599,7 @@ fn build_channels(
         }
         channels.push(ch);
     }
+    assign_effect_channels(&mut channels, &channel_for_instrument, &mut slots);
     (channels, channel_for_instrument)
 }
 
@@ -708,8 +709,11 @@ fn build_tracks(
             let port = get_track("port")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or((channel_index / 16).min(3) as u8 + 1);
-            let midi_program_gpif: Option<i32> =
-                get_track("midi_program_gpif").and_then(|v| v.parse().ok());
+            // The instrument's program reaches GPX/GP7 export even when the
+            // score didn't come from a GPIF file that stored one.
+            let midi_program_gpif: Option<i32> = get_track("midi_program_gpif")
+                .and_then(|v| v.parse().ok())
+                .or(instrument.map(|ins| i32::from(ins.midi_program)));
 
             LTrack {
                 number: (opt_track.id.0 + 1) as i32,

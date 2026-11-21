@@ -420,12 +420,16 @@ impl SongGpifExportOps for Song {
                 xml.push_str(&format!("<Program>{prog}</Program>"));
             }
             let primary_channel = slot % 16;
+            // GPIF has no port for the effect channel: one on another port
+            // can't be written, so the track plays its effects on its own
+            // channel rather than on a channel of another track.
             let secondary_channel = if track.percussion_track {
                 primary_channel
             } else {
-                channel.map_or((primary_channel + 1).min(15), |c| {
-                    usize::from(c.effect_channel % 16)
-                })
+                channel
+                    .map(|c| usize::from(c.effect_channel))
+                    .filter(|&effect| effect / 16 == slot / 16)
+                    .map_or(primary_channel, |effect| effect % 16)
             };
             xml.push_str(&format!("<Port>{}</Port>", (slot / 16).min(3)));
             xml.push_str(&format!(
