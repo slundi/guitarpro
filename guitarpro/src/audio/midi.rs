@@ -179,6 +179,10 @@ impl MidiChannel {
     pub fn midi_channel(&self) -> u8 {
         self.channel % 16
     }
+    /// The 0-based MIDI port (0–3) this channel is on.
+    pub fn midi_port(&self) -> u8 {
+        self.channel / 16
+    }
     pub(crate) fn set_instrument(&mut self, instrument: i32) {
         if instrument == -1 && self.is_percussion_channel() {
             self.instrument = 0;
@@ -301,5 +305,66 @@ impl SongMidiOps for Song {
             write_signed_byte(data, channel.tremolo);
             write_placeholder_default(data, 2); //Backward compatibility with version 3.0
         }
+    }
+}
+
+/// The 64 legacy channel slots (4 ports × 16 channels) with default
+/// settings: slot `i` is channel `i`, its effect channel the slot after.
+pub(crate) fn default_channel_table() -> Vec<MidiChannel> {
+    (0..MIDI_CHANNEL_COUNT)
+        .map(|i| MidiChannel {
+            channel: i,
+            effect_channel: (i + 1) % MIDI_CHANNEL_COUNT,
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// Hands out the 64 legacy channel slots to tracks that each want a MIDI
+/// channel, so tracks with their own settings don't share a slot.
+#[derive(Debug, Default)]
+pub(crate) struct ChannelSlots {
+    /// Bit `i` is set once slot `i` is taken.
+    used: u64,
+}
+
+impl ChannelSlots {
+    /// The slot for `channel` (0–15) on `port` (0–3) if it is free, else
+    /// the same channel on the first free port. A pitched channel taken on
+    /// every port falls back to any free pitched slot, so the track keeps
+    /// its own program; a drum channel stays a drum channel and shares its
+    /// slot on `port` (as does anything once all 64 slots are taken).
+    pub(crate) fn claim(&mut self, port: u8, channel: u8) -> usize {
+        let channel = usize::from(channel % 16);
+        let port = usize::from(port.min(3));
+        let wanted = port * 16 + channel;
+        let same_channel = std::iter::once(wanted)
+            .chain((0..4).map(|p| p * 16 + channel))
+            .find(|&slot| !self.is_used(slot));
+        let slot = match same_channel {
+            Some(slot) => slot,
+            None if channel == usize::from(DEFAULT_PERCUSSION_CHANNEL) => wanted,
+            None => self.free_pitched_slot().unwrap_or(wanted),
+        };
+        self.used |= 1 << slot;
+        slot
+    }
+
+    /// The first free slot that isn't a percussion channel, for a pitched
+    /// track with no channel of its own; once all are taken, slot 0.
+    pub(crate) fn claim_any_pitched(&mut self) -> usize {
+        let slot = self.free_pitched_slot().unwrap_or(0);
+        self.used |= 1 << slot;
+        slot
+    }
+
+    fn free_pitched_slot(&self) -> Option<usize> {
+        (0..MIDI_CHANNEL_COUNT as usize).find(|&slot| {
+            !self.is_used(slot) && slot % 16 != usize::from(DEFAULT_PERCUSSION_CHANNEL)
+        })
+    }
+
+    fn is_used(&self, slot: usize) -> bool {
+        self.used & (1 << slot) != 0
     }
 }

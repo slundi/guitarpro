@@ -147,7 +147,7 @@ pub fn print_text(song: &Song, path: &str, fmt: &str) {
     const W_INSTR: usize = 24;
 
     println!(
-        "  {:>2}  {:<name$}  {:<kind$}  {:>8}  {:<tuning$}  {:>6}  {:>3}  {:<instr$}  Flags",
+        "  {:>2}  {:<name$}  {:<kind$}  {:>8}  {:<tuning$}  {:>6}  {:>5}  {:<instr$}  Flags",
         "#",
         "Name",
         "Type",
@@ -176,7 +176,7 @@ pub fn print_text(song: &Song, path: &str, fmt: &str) {
                 + 2
                 + 6
                 + 2
-                + 3
+                + 5
                 + 2
                 + W_INSTR
                 + 2
@@ -196,9 +196,15 @@ pub fn print_text(song: &Song, path: &str, fmt: &str) {
         };
 
         let channel = song.channels.get(track.channel_index);
-        let (ch_num, prog) = channel
-            .map(|c| (c.midi_channel(), c.instrument))
-            .unwrap_or((0, 25));
+        let (port, ch_num, prog) = channel
+            .map(|c| (c.midi_port(), c.midi_channel(), c.instrument))
+            .unwrap_or((0, 0, 25));
+        // Port 1 is the common case; other ports show as `port:channel`.
+        let ch_label = if port == 0 {
+            (ch_num + 1).to_string()
+        } else {
+            format!("{}:{}", port + 1, ch_num + 1)
+        };
         let instr = if track.percussion_track {
             "Drums / Percussion"
         } else {
@@ -235,14 +241,14 @@ pub fn print_text(song: &Song, path: &str, fmt: &str) {
         }
 
         println!(
-            "  {:>2}  {:<name$}  {:<kind$}  {:>8}  {:<tuning$}  {:>6}  {:>3}  {:<instr$}  {}",
+            "  {:>2}  {:<name$}  {:<kind$}  {:>8}  {:<tuning$}  {:>6}  {:>5}  {:<instr$}  {}",
             i + 1,
             truncate(&track.name, W_NAME),
             kind,
             track.measures.len(),
             truncate(&tuning, W_TUNING),
             max_voices,
-            ch_num + 1,
+            ch_label,
             truncate(instr, W_INSTR),
             flags.join(","),
             name = W_NAME,
@@ -389,6 +395,9 @@ struct TrackJson {
     frets: u8,
     measure_count: usize,
     max_voices: usize,
+    /// 1-based MIDI port (1–4) of `midi_channel`.
+    midi_port: u8,
+    /// 1-based MIDI channel (1–16) on `midi_port`.
     midi_channel: u8,
     midi_program: i32,
     instrument: String,
@@ -436,9 +445,9 @@ fn build_json(song: &Song, path: &str, fmt: &str) -> InfoOutput {
             };
 
             let channel = song.channels.get(track.channel_index);
-            let (ch_num, prog) = channel
-                .map(|c| (c.midi_channel(), c.instrument))
-                .unwrap_or((0, 25));
+            let (port, ch_num, prog) = channel
+                .map(|c| (c.midi_port(), c.midi_channel(), c.instrument))
+                .unwrap_or((0, 0, 25));
             let instr = if track.percussion_track {
                 "Drums / Percussion".to_owned()
             } else {
@@ -474,6 +483,7 @@ fn build_json(song: &Song, path: &str, fmt: &str) -> InfoOutput {
                 frets: track.fret_count,
                 measure_count: track.measures.len(),
                 max_voices,
+                midi_port: port + 1,
                 midi_channel: ch_num + 1,
                 midi_program: prog,
                 instrument: instr,

@@ -461,7 +461,9 @@ fn track_channel_slot(track: &Track) -> usize {
 
 /// Write the track's channel pair: the 1-based channel slot that
 /// `read_channel` turns back into `channel_index`, then the 1-based effect
-/// channel. A song without that channel (one built by a converter) gets the
+/// channel. Both index all 64 channels (1–64, port 1 channel 1 first), not
+/// a channel within the track's port, as PyGuitarPro also reads and writes
+/// them. A song without that channel (one built by a converter) gets the
 /// default effect channel, the slot after its own.
 fn write_track_channel(
     data: &mut Vec<u8>,

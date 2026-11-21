@@ -18,6 +18,7 @@ fn instrument_of_kind(
         abbreviation: None,
         instrument_sound: sound.map(str::to_string),
         midi_channel: 0,
+        midi_port: 0,
         midi_program: program,
         midi_bank: None,
         volume: None,

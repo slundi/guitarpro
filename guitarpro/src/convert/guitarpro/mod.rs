@@ -11,7 +11,7 @@ use crate::convert::HeldStrings;
 use crate::convert::loss::LossReport;
 
 use crate::{
-    audio::midi::MidiChannel,
+    audio::midi::{ChannelSlots, DEFAULT_PERCUSSION_CHANNEL, default_channel_table},
     model::{
         legacy::{
             beat::{Beat, Voice},
@@ -29,7 +29,7 @@ use crate::{
             Part, ScorePartwise, ScoreTimewise,
             measure::MusicData,
             note::{Note as XmlNote, NoteTypeValue},
-            part_list::PartListItem,
+            part_list::{PartListItem, ScorePart},
         },
     },
 };
@@ -54,7 +54,7 @@ pub fn musicxml_to_legacy_song_with_losses(src: &ScorePartwise) -> (Song, LossRe
     let mut placement = Placement::default();
 
     build_metadata(&mut song, src);
-    build_channels(&mut song, src);
+    let channel_slots = build_channels(&mut song, src);
 
     // Extract global tempo from first part's first measure
     let global_tempo = extract_global_tempo(src).unwrap_or(song.tempo);
@@ -62,7 +62,7 @@ pub fn musicxml_to_legacy_song_with_losses(src: &ScorePartwise) -> (Song, LossRe
 
     song.measure_headers = build_measure_headers(src, global_tempo);
     let measure_count = song.measure_headers.len();
-    song.tracks = build_tracks(src, measure_count, &mut placement);
+    song.tracks = build_tracks(src, measure_count, &channel_slots, &mut placement);
 
     let mut report = LossReport::new();
     report.note_n("Note on no free string of its track", placement.unplaced);
@@ -147,37 +147,73 @@ fn build_metadata(song: &mut Song, src: &ScorePartwise) {
 // Channels (one per score-part)
 // ---------------------------------------------------------------------------
 
-fn build_channels(song: &mut Song, src: &ScorePartwise) {
-    for item in &src.part_list.items {
-        let PartListItem::ScorePart(sp) = item else {
+/// A part plays unpitched percussion: its instrument names a
+/// `<midi-unpitched>` sound.
+fn part_is_percussion(sp: &ScorePart) -> bool {
+    sp.midi_instruments
+        .first()
+        .is_some_and(|m| m.midi_unpitched.is_some())
+}
+
+/// Fill the song's 64 channel slots from the parts' `<midi-instrument>`s
+/// and return each score part's slot, in part-list order. A part goes in
+/// the slot of its `<midi-channel>` on its `<midi-device port>` (or the
+/// first port where that channel is still free), so it keeps its channel.
+/// Parts without a channel get a free slot (channel 10 if unpitched)
+/// after every part with one has claimed its own.
+fn build_channels(song: &mut Song, src: &ScorePartwise) -> Vec<usize> {
+    song.channels = default_channel_table();
+    let score_parts: Vec<&ScorePart> = src
+        .part_list
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            PartListItem::ScorePart(sp) => Some(sp),
+            _ => None,
+        })
+        .collect();
+    let mut slots = ChannelSlots::default();
+    let explicit: Vec<Option<usize>> = score_parts
+        .iter()
+        .map(|sp| {
+            let midi = sp.midi_instruments.first()?;
+            let channel = midi.midi_channel?.saturating_sub(1);
+            let port = sp
+                .midi_devices
+                .iter()
+                .find(|d| d.id.as_deref().is_none_or(|id| id == midi.id))
+                .and_then(|d| d.port)
+                .map_or(0, |p| p.saturating_sub(1));
+            Some(slots.claim(port, channel))
+        })
+        .collect();
+    let mut part_slots = Vec::with_capacity(score_parts.len());
+    for (sp, explicit) in score_parts.iter().zip(explicit) {
+        let midi = sp.midi_instruments.first();
+        let slot = match explicit {
+            Some(slot) => slot,
+            None if part_is_percussion(sp) => slots.claim(0, DEFAULT_PERCUSSION_CHANNEL),
+            None => slots.claim_any_pitched(),
+        };
+        part_slots.push(slot);
+        let Some(midi) = midi else {
             continue;
         };
-        let mut channel = MidiChannel::default();
-        if let Some(midi) = sp.midi_instruments.first() {
-            if let Some(ch) = midi.midi_channel {
-                channel.channel = ch.saturating_sub(1);
-                channel.effect_channel = ch; // GP convention: effect = ch + 1
-            }
-            if let Some(prog) = midi.midi_program {
-                channel.instrument = (prog as i32).saturating_sub(1);
-            }
-            if let Some(vol) = midi.volume {
-                channel.volume = (vol / 100.0 * 127.0).round().clamp(0.0, 127.0) as i8;
-            }
-            if let Some(pan) = midi.pan {
-                channel.balance = ((pan / 90.0 * 63.0) + 64.0).round().clamp(0.0, 127.0) as i8;
-            }
-            if let Some(bank) = midi.midi_bank {
-                channel.bank = bank as u8;
-            }
+        let channel = &mut song.channels[slot];
+        if let Some(prog) = midi.midi_program {
+            channel.instrument = (prog as i32).saturating_sub(1);
         }
-        song.channels.push(channel);
+        if let Some(vol) = midi.volume {
+            channel.volume = (vol / 100.0 * 127.0).round().clamp(0.0, 127.0) as i8;
+        }
+        if let Some(pan) = midi.pan {
+            channel.balance = ((pan / 90.0 * 63.0) + 64.0).round().clamp(0.0, 127.0) as i8;
+        }
+        if let Some(bank) = midi.midi_bank {
+            channel.bank = bank as u8;
+        }
     }
-
-    // Always ensure at least one channel
-    if song.channels.is_empty() {
-        song.channels.push(MidiChannel::default());
-    }
+    part_slots
 }
 
 // ---------------------------------------------------------------------------
@@ -321,6 +357,7 @@ fn build_measure_headers(src: &ScorePartwise, global_tempo: i16) -> Vec<MeasureH
 fn build_tracks(
     src: &ScorePartwise,
     measure_count: usize,
+    channel_slots: &[usize],
     placement: &mut Placement,
 ) -> Vec<Track> {
     let score_parts: Vec<_> = src
@@ -342,11 +379,12 @@ fn build_tracks(
         .map(|(ti, sp)| {
             let part = src.parts.iter().find(|p| p.id == sp.id);
             let strings = extract_string_tunings(part);
-            let percussion = sp
+            let percussion = part_is_percussion(sp);
+            let midi_program_gpif = sp
                 .midi_instruments
                 .first()
-                .map(|m| m.midi_unpitched.is_some())
-                .unwrap_or(false);
+                .and_then(|m| m.midi_program)
+                .map(|p| i32::from(p.saturating_sub(1)));
             let name = sp
                 .part_name
                 .as_ref()
@@ -365,8 +403,12 @@ fn build_tracks(
                 name,
                 short_name,
                 strings: strings.clone(),
-                channel_index: ti.min(63), // channels capped at 64
+                channel_index: channel_slots.get(ti).copied().unwrap_or(0),
+                port: channel_slots
+                    .get(ti)
+                    .map_or(1, |slot| (slot / 16) as u8 + 1),
                 percussion_track: percussion,
+                midi_program_gpif,
                 ..Track::default()
             };
 

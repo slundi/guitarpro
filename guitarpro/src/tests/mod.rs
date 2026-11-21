@@ -11,6 +11,7 @@ mod gp8_audio_sync;
 mod gpx;
 mod io_primitive;
 mod key_signatures;
+mod midi_channels;
 mod mscz;
 mod mscz_convert;
 mod mscz_docs;

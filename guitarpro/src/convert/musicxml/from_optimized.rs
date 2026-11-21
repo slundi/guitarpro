@@ -186,6 +186,10 @@ fn build_part_list(score: &Score) -> musicxml::part_list::PartList {
                 .and_then(|ins| ins.abbreviation.clone())
                 .filter(|s| !s.is_empty());
 
+            let midi_devices = super::metadata::midi_port_device(
+                &instrument_id,
+                instrument.map_or(0, |ins| ins.midi_port),
+            );
             PartListItem::ScorePart(ScorePart {
                 id: part_id,
                 identification: None,
@@ -211,7 +215,7 @@ fn build_part_list(score: &Score) -> musicxml::part_list::PartList {
                     ensemble: None,
                 }],
                 players: vec![],
-                midi_devices: vec![],
+                midi_devices,
                 midi_instruments: vec![midi_instrument],
             })
         })

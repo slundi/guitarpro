@@ -164,6 +164,7 @@ pub(super) fn build_part_list(song: &Song) -> musicxml::part_list::PartList {
                 elevation: None,
             };
 
+            let midi_devices = midi_port_device(&instrument_id, channel.midi_port());
             PartListItem::ScorePart(ScorePart {
                 id: part_id,
                 identification: None,
@@ -193,13 +194,30 @@ pub(super) fn build_part_list(song: &Song) -> musicxml::part_list::PartList {
                     ensemble: None,
                 }],
                 players: vec![],
-                midi_devices: vec![],
+                midi_devices,
                 midi_instruments: vec![midi_instrument],
             })
         })
         .collect();
 
     musicxml::part_list::PartList { items }
+}
+
+/// The `<midi-device>` naming the MIDI port of a part's instrument, given
+/// the 0-based `port` (0–3); MusicXML numbers ports from 1. None for the
+/// first port, MusicXML's default.
+pub(crate) fn midi_port_device(
+    instrument_id: &str,
+    port: u8,
+) -> Vec<musicxml::part_list::MidiDevice> {
+    if port == 0 {
+        return Vec::new();
+    }
+    vec![musicxml::part_list::MidiDevice {
+        id: Some(instrument_id.to_owned()),
+        port: Some(port + 1),
+        value: None,
+    }]
 }
 
 // ---------------------------------------------------------------------------

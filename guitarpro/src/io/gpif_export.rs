@@ -403,19 +403,36 @@ impl SongGpifExportOps for Song {
             ));
             xml.push_str("</Properties>");
             xml.push_str("<GeneralMidi>");
-            if let Some(prog) = track.midi_program_gpif {
+            // `channel_index` is the track's slot among the 64 legacy
+            // channels (4 ports × 16); GPIF numbers the port and the
+            // channel on it from 0.
+            let slot = track.channel_index;
+            let channel = self.channels.get(slot);
+            // Only a song read from a GP3/4/5 file has channels that carry
+            // real programs; elsewhere (GP7's `<MidiConnection>` has none, a
+            // MusicXML part may give none) the channel holds only the
+            // default, so the track's own program is all there is.
+            let read_from_legacy_file = self.version.number.0 < 6 && !self.version.data.is_empty();
+            let program = track.midi_program_gpif.or(channel
+                .filter(|_| read_from_legacy_file)
+                .map(|c| c.instrument));
+            if let Some(prog) = program {
                 xml.push_str(&format!("<Program>{prog}</Program>"));
             }
-            xml.push_str(&format!("<Port>{}</Port>", track.port));
-            // `channel_index` numbers the 64 legacy channels across four
-            // ports; GPIF wants the channel on the track's port (0–15).
-            let primary_channel = track.channel_index % 16;
+            let primary_channel = slot % 16;
+            let secondary_channel = if track.percussion_track {
+                primary_channel
+            } else {
+                channel.map_or((primary_channel + 1).min(15), |c| {
+                    usize::from(c.effect_channel % 16)
+                })
+            };
+            xml.push_str(&format!("<Port>{}</Port>", (slot / 16).min(3)));
             xml.push_str(&format!(
                 "<PrimaryChannel>{primary_channel}</PrimaryChannel>"
             ));
             xml.push_str(&format!(
-                "<SecondaryChannel>{}</SecondaryChannel>",
-                (primary_channel + 1).min(15)
+                "<SecondaryChannel>{secondary_channel}</SecondaryChannel>"
             ));
             xml.push_str("</GeneralMidi>");
             if track.transpose_chromatic != 0 || track.transpose_octave != 0 {

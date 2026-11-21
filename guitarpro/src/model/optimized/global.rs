@@ -334,6 +334,10 @@ impl Transpose {
 
 // --- Instrument ---------------------------------------------------------------
 
+fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Instrument {
     /// Full instrument name shown at the start of the first system (e.g. `"Violin I"`).
@@ -345,8 +349,13 @@ pub struct Instrument {
     pub instrument_sound: Option<String>,
 
     // --- MIDI playback definition ---
-    /// MIDI channel (0–15). Channel 9 is conventionally reserved for percussion.
+    /// MIDI channel (0–15) on [`midi_port`](Self::midi_port). Channel 9 is
+    /// conventionally reserved for percussion.
     pub midi_channel: u8,
+    /// MIDI port (0–3) the channel is on. Guitar Pro spreads 64 channels
+    /// over four ports; other formats use port 0.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub midi_port: u8,
     /// MIDI program number (0–127, GM patch).
     pub midi_program: u8,
     /// MIDI bank number (combines CC0 coarse + CC32 fine: `bank = cc0 * 128 + cc32`).

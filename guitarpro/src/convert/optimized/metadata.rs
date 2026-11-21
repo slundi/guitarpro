@@ -239,6 +239,15 @@ pub fn build_instruments(
                 .and_then(|m| m.midi_channel)
                 .map(|c| c.saturating_sub(1)) // MusicXML is 1-based; optimized is 0-based
                 .unwrap_or(0);
+            // `<midi-device port>` is 1-based (1–16); Guitar Pro has 4 ports.
+            let midi_port = midi
+                .and_then(|m| {
+                    sp.midi_devices
+                        .iter()
+                        .find(|d| d.id.as_deref().is_none_or(|id| id == m.id))
+                })
+                .and_then(|d| d.port)
+                .map_or(0, |p| p.saturating_sub(1).min(3));
             let midi_program = midi
                 .and_then(|m| m.midi_program)
                 .map(|p| p.saturating_sub(1)) // MusicXML is 1-based
@@ -257,6 +266,7 @@ pub fn build_instruments(
                 abbreviation,
                 instrument_sound,
                 midi_channel,
+                midi_port,
                 midi_program,
                 midi_bank,
                 volume,

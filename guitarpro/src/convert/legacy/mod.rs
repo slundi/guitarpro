@@ -10,7 +10,7 @@ use crate::convert::loss::LossReport;
 use crate::model::directions::{direction_to_jump, jump_to_direction};
 use crate::model::endings::ending_numbers_mask;
 use crate::{
-    audio::midi::MidiChannel,
+    audio::midi::{ChannelSlots, DEFAULT_PERCUSSION_CHANNEL, MidiChannel},
     model::{
         legacy::{
             beat::{Beat as LBeat, BeatStroke, Voice as LVoice},
@@ -508,11 +508,11 @@ fn build_channels(
     instruments: &[Instrument],
     misc: &[(String, String)],
 ) -> (Vec<MidiChannel>, Vec<usize>) {
-    // GP3/4/5 always write exactly 64 MIDI channels.
-    let channel_for_instrument: Vec<usize> = instruments
-        .iter()
-        .map(|ins| ins.midi_channel as usize)
-        .collect();
+    // GP3/4/5 always write exactly 64 MIDI channels: 16 on each of 4 ports.
+    let slot = |ins: &Instrument| {
+        usize::from(ins.midi_port.min(3)) * 16 + usize::from(ins.midi_channel % 16)
+    };
+    let channel_for_instrument: Vec<usize> = instruments.iter().map(slot).collect();
 
     // Restore all 64 channels verbatim from the packed misc entry.
     if let Some((_, packed)) = misc.iter().find(|(k, _)| k == "gp.channels") {
@@ -521,9 +521,9 @@ fn build_channels(
             let f: Vec<&str> = part.split(',').collect();
             if f.len() >= 8 {
                 let effect_channel = if f.len() >= 9 {
-                    f[8].parse().unwrap_or((i as u8).saturating_add(1))
+                    f[8].parse().unwrap_or(((i + 1) % 64) as u8)
                 } else {
-                    (i as u8).saturating_add(1)
+                    ((i + 1) % 64) as u8
                 };
                 channels.push(MidiChannel {
                     channel: i as u8,
@@ -543,7 +543,7 @@ fn build_channels(
             let i = channels.len() as u8;
             channels.push(MidiChannel {
                 channel: i,
-                effect_channel: i.saturating_add(1),
+                effect_channel: (i + 1) % 64,
                 instrument: 25,
                 volume: 95,
                 balance: 64,
@@ -557,12 +557,28 @@ fn build_channels(
         return (channels, channel_for_instrument);
     }
 
-    // Fallback: build from instrument data only.
+    // Fallback: build from instrument data only. Instruments from formats
+    // without ports (or a shared channel) each get a slot of their own, on
+    // their channel where a port has it free.
+    let mut slots = ChannelSlots::default();
+    let channel_for_instrument: Vec<usize> = instruments
+        .iter()
+        .map(|ins| {
+            // GP3/4 know a drum track only by its channel, so drums go on
+            // channel 10 whatever channel the source gave (MuseScore: 0).
+            let channel = if matches!(ins.kind, InstrumentKind::Percussion) {
+                DEFAULT_PERCUSSION_CHANNEL
+            } else {
+                ins.midi_channel
+            };
+            slots.claim(ins.midi_port, channel)
+        })
+        .collect();
     let mut channels: Vec<MidiChannel> = Vec::with_capacity(64);
     for i in 0u8..64u8 {
         let mut ch = MidiChannel {
             channel: i,
-            effect_channel: i.saturating_add(1),
+            effect_channel: (i + 1) % 64,
             instrument: 25,
             volume: 95,
             balance: 64,
@@ -572,7 +588,11 @@ fn build_channels(
             tremolo: 0,
             bank: 0,
         };
-        if let Some(instr) = instruments.iter().find(|ins| ins.midi_channel == i) {
+        if let Some(instr) = channel_for_instrument
+            .iter()
+            .position(|&slot| slot == usize::from(i))
+            .and_then(|index| instruments.get(index))
+        {
             ch.instrument = instr.midi_program as i32;
             ch.volume = instr.volume.map_or(95, |v| (v * 127.0) as i8);
             ch.balance = instr.pan.map_or(64, |p| ((p * 64.0) + 64.0) as i8);
@@ -632,9 +652,6 @@ fn build_tracks(
                 misc.iter().find(|(k, _)| k == &key).map(|(_, v)| v.clone())
             };
 
-            let port = get_track("port")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1u8);
             let color = get_track("color")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0xff0000i32);
@@ -687,6 +704,10 @@ fn build_tracks(
             let channel_index = get_track("channel_index")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(channel_index);
+            // Without a stored port, the port is the one the slot is on.
+            let port = get_track("port")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or((channel_index / 16).min(3) as u8 + 1);
             let midi_program_gpif: Option<i32> =
                 get_track("midi_program_gpif").and_then(|v| v.parse().ok());
 

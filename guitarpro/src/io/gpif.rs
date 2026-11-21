@@ -146,8 +146,12 @@ pub struct Track {
     /// GP7: staves with per-staff properties
     #[serde(rename = "Staves", default)]
     pub staves: Option<StavesWrapper>,
+    /// GP6: the track's MIDI program, port and channels.
     #[serde(rename = "GeneralMidi", default)]
     pub general_midi: Option<GeneralMidi>,
+    /// GP7: the track's MIDI port and channels (no program).
+    #[serde(rename = "MidiConnection", default)]
+    pub midi_connection: Option<GeneralMidi>,
     #[serde(rename = "Transpose", default)]
     pub transpose: Option<Transpose>,
 }
@@ -176,6 +180,9 @@ pub struct StaffPropertiesWrapper {
     pub properties: Vec<Property>,
 }
 
+/// A track's MIDI output: GP6's `<GeneralMidi>`, or GP7's
+/// `<MidiConnection>`, which has no `<Program>`. Port and channels are
+/// 0-based.
 #[derive(Debug, Deserialize)]
 pub struct GeneralMidi {
     #[serde(rename = "Program", default)]

@@ -302,6 +302,7 @@ fn convert_instrument(index: usize, part: &MscxPart) -> Instrument {
         abbreviation,
         instrument_sound,
         midi_channel: 0,
+        midi_port: 0,
         midi_program: inst.and_then(|i| i.program).unwrap_or(0),
         midi_bank: None,
         volume: None,

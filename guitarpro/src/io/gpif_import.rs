@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::audio::midi::{ChannelSlots, DEFAULT_PERCUSSION_CHANNEL, default_channel_table};
 use crate::io::gpif::*;
 use crate::model::legacy::{
     beat::{Beat as SongBeat, Voice as SongVoice},
@@ -30,6 +31,37 @@ fn automation_tempo(auto: &Automation) -> Option<&str> {
         .as_ref()
         .and_then(|v| v.items.first())
         .and_then(|s| s.split_whitespace().next())
+}
+
+/// A track's MIDI output: GP6's `<GeneralMidi>` or GP7's `<MidiConnection>`.
+fn track_midi(track: &Track) -> Option<&GeneralMidi> {
+    track
+        .general_midi
+        .as_ref()
+        .or(track.midi_connection.as_ref())
+}
+
+/// Each track's slot among the 64 legacy channels; GPIF numbers ports and
+/// channels from 0. Tracks that name a port and channel claim theirs
+/// first, so a track without one can't take a channel a later track asks
+/// for.
+fn assign_track_slots(gpif: &Gpif) -> Vec<usize> {
+    let tracks = &gpif.tracks.tracks;
+    let mut slots = ChannelSlots::default();
+    let explicit: Vec<Option<usize>> = tracks
+        .iter()
+        .map(|track| {
+            track_midi(track).map(|gm| {
+                let port = gm.port.unwrap_or(0).clamp(0, 3) as u8;
+                let primary = gm.primary_channel.unwrap_or(0).clamp(0, 15) as u8;
+                slots.claim(port, primary)
+            })
+        })
+        .collect();
+    explicit
+        .into_iter()
+        .map(|slot| slot.unwrap_or_else(|| slots.claim_any_pitched()))
+        .collect()
 }
 
 /// Convert GPIF note value string to Duration.value.
@@ -357,6 +389,8 @@ impl SongGpifOps for Song {
         // 5. Tracks
         self.tracks.clear();
 
+        self.channels = default_channel_table();
+        let track_slots = assign_track_slots(gpif);
         for (t_idx, g_track) in gpif.tracks.tracks.iter().enumerate() {
             let mut track = SongTrack {
                 name: g_track.name.clone(),
@@ -398,16 +432,29 @@ impl SongGpifOps for Song {
 
             track.fret_count = 24;
 
-            // MIDI
-            if let Some(gm) = &g_track.general_midi {
-                if let Some(ch) = gm.primary_channel {
-                    track.channel_index = ch as usize;
-                    track.percussion_track = ch == 9;
-                }
+            // MIDI: GPIF numbers ports and channels from 0; the legacy
+            // model keeps the track's slot among all 64 channels and a
+            // 1-based port.
+            if let Some(gm) = track_midi(g_track) {
+                let primary = gm.primary_channel.unwrap_or(0).clamp(0, 15) as u8;
+                let slot = track_slots.get(t_idx).copied().unwrap_or(0);
+                track.channel_index = slot;
+                track.port = (slot / 16) as u8 + 1;
+                track.percussion_track = primary == DEFAULT_PERCUSSION_CHANNEL;
                 track.midi_program_gpif = gm.program;
-                if let Some(port) = gm.port {
-                    track.port = port as u8;
+                let channel = &mut self.channels[slot];
+                if let Some(secondary) = gm.secondary_channel {
+                    channel.effect_channel =
+                        (slot - slot % 16) as u8 + secondary.clamp(0, 15) as u8;
                 }
+                if let Some(program) = gm.program {
+                    channel.instrument = program.clamp(0, 127);
+                } else if track.percussion_track {
+                    channel.instrument = 0;
+                }
+            } else {
+                track.channel_index = track_slots.get(t_idx).copied().unwrap_or(0);
+                track.port = (track.channel_index / 16) as u8 + 1;
             }
 
             // Transpose
