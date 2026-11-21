@@ -563,7 +563,7 @@ fn build_channels(
                 bank: 0,
             });
         }
-        move_edited_instruments(
+        apply_instrument_edits(
             &mut channels,
             &mut channel_for_instrument,
             instruments,
@@ -623,14 +623,15 @@ fn build_channels(
     (channels, channel_for_instrument)
 }
 
-/// Instruments whose port or channel the user changed after a GP import
+/// Carries the score model's instrument edits into a restored GP channel
+/// table. Instruments whose port or channel the user changed after a GP import
 /// (their slot no longer is the one their track stored) get the channel
 /// they name unless an unchanged track plays on it (drum tracks share
 /// channel 10), else a free one away from the unchanged tracks' effect
 /// channels. They carry the instrument's program, volume and pan there,
 /// as the restored channel table holds another track's settings or
 /// defaults; a slot an unchanged track is on keeps its settings.
-fn move_edited_instruments(
+fn apply_instrument_edits(
     channels: &mut [MidiChannel],
     channel_for_instrument: &mut [usize],
     instruments: &[Instrument],
@@ -655,6 +656,24 @@ fn move_edited_instruments(
                 })
         })
         .collect();
+    // Instruments on their stored slot: an edit of their program, volume
+    // or pan reaches the restored table (the first instrument's, for a
+    // shared slot), so GP3/4/5 export writes it as GPX/GP7 export does.
+    let mut synced: Vec<usize> = Vec::new();
+    for ((ins, &slot), _) in instruments
+        .iter()
+        .zip(channel_for_instrument.iter())
+        .zip(&edited)
+        .filter(|(_, edited)| !**edited)
+    {
+        if synced.contains(&slot) {
+            continue;
+        }
+        synced.push(slot);
+        if let Some(channel) = channels.get_mut(slot) {
+            apply_instrument_settings(channel, ins);
+        }
+    }
     if !edited.contains(&true) {
         return;
     }
@@ -728,15 +747,21 @@ fn move_edited_instruments(
             slots.claim_effect(slot)
         };
         if let Some(channel) = channels.get_mut(slot) {
-            channel.instrument = i32::from(ins.midi_program);
-            if let Some(volume) = ins.volume {
-                channel.volume = (volume * 127.0) as i8;
-            }
-            if let Some(pan) = ins.pan {
-                channel.balance = ((pan * 64.0) + 64.0) as i8;
-            }
+            apply_instrument_settings(channel, ins);
             channel.effect_channel = effect as u8;
         }
+    }
+}
+
+/// The instrument's program, volume and pan on its channel, rounded the
+/// way the GP import scaled them, so unchanged values stay as stored.
+fn apply_instrument_settings(channel: &mut MidiChannel, ins: &Instrument) {
+    channel.instrument = i32::from(ins.midi_program);
+    if let Some(volume) = ins.volume {
+        channel.volume = (volume * 127.0).round().clamp(0.0, 127.0) as i8;
+    }
+    if let Some(pan) = ins.pan {
+        channel.balance = (pan * 64.0 + 64.0).round().clamp(0.0, 127.0) as i8;
     }
 }
 

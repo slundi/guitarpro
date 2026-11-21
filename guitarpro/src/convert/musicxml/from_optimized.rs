@@ -176,15 +176,7 @@ fn build_part_list(score: &Score) -> musicxml::part_list::PartList {
                         .unwrap_or(0)
                         .saturating_add(1),
                 ),
-                // What marks a drum part on import (as for a GP song's).
-                midi_unpitched: instrument
-                    .is_some_and(|ins| {
-                        matches!(
-                            ins.kind,
-                            crate::model::optimized::global::InstrumentKind::Percussion
-                        )
-                    })
-                    .then_some(60),
+                midi_unpitched: None,
                 volume: None,
                 pan: None,
                 elevation: None,
@@ -218,7 +210,19 @@ fn build_part_list(score: &Score) -> musicxml::part_list::PartList {
                     id: instrument_id,
                     instrument_name: track.name.clone(),
                     instrument_abbreviation: None,
-                    instrument_sound: None,
+                    // The instrument's own sound; a drum part without one
+                    // is marked as a drum set, which every import reads as
+                    // drums (a single `<midi-unpitched>` would make other
+                    // readers play every hit as that one note).
+                    instrument_sound: instrument.and_then(|ins| {
+                        ins.instrument_sound.clone().or_else(|| {
+                            matches!(
+                                ins.kind,
+                                crate::model::optimized::global::InstrumentKind::Percussion
+                            )
+                            .then(|| String::from("drum.group.set"))
+                        })
+                    }),
                     solo: None,
                     ensemble: None,
                 }],

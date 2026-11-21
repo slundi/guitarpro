@@ -41,6 +41,34 @@ fn track_midi(track: &Track) -> Option<&GeneralMidi> {
         .or(track.midi_connection.as_ref())
 }
 
+/// A GP7 track's program from the sound it starts with: the one its
+/// earliest `Sound` automation in bar 0 names (`path;name;role`), else its
+/// first sound.
+fn starting_sound_program(track: &crate::io::gpif::Track) -> Option<i32> {
+    let sounds = &track.sounds.as_ref()?.sounds;
+    let selected = track
+        .automations
+        .iter()
+        .flat_map(|a| &a.automations)
+        .filter(|a| a.automation_type == "Sound" && a.bar == 0)
+        .min_by(|a, b| a.position.total_cmp(&b.position))
+        .and_then(|a| a.value.as_ref())
+        .map(|value| value.items.concat())
+        .and_then(|value| {
+            let mut parts = value.split(';');
+            let path = parts.next().unwrap_or_default().trim().to_owned();
+            let name = parts.next().unwrap_or_default().trim().to_owned();
+            sounds.iter().find(|sound| {
+                sound.name.as_deref().map(str::trim) == Some(name.as_str())
+                    && sound.path.as_deref().unwrap_or_default().trim() == path
+            })
+        });
+    selected
+        .or(sounds.first())
+        .and_then(|sound| sound.midi.as_ref())
+        .and_then(|midi| midi.program)
+}
+
 /// Whether a GPIF track is a drum track: GP7 marks a drum kit by its
 /// instrument set's type, GP6 (and GP7) by MIDI channel 10.
 fn track_is_percussion(track: &crate::io::gpif::Track) -> bool {
@@ -496,16 +524,11 @@ impl SongGpifOps for Song {
             let (slot, effect) = track_slots.get(t_idx).copied().unwrap_or((0, 1));
             track.channel_index = slot;
             track.port = (slot / 16) as u8 + 1;
-            // GP6 keeps the program in `<GeneralMidi>`, GP7 in the
-            // track's first `<Sound>`.
-            let program = track_midi(g_track).and_then(|gm| gm.program).or_else(|| {
-                g_track
-                    .sounds
-                    .as_ref()
-                    .and_then(|s| s.sounds.first())
-                    .and_then(|s| s.midi.as_ref())
-                    .and_then(|m| m.program)
-            });
+            // GP6 keeps the program in `<GeneralMidi>`, GP7 in the sound
+            // the track starts with.
+            let program = track_midi(g_track)
+                .and_then(|gm| gm.program)
+                .or_else(|| starting_sound_program(g_track));
             track.percussion_track = track_is_percussion(g_track);
             track.midi_program_gpif = program;
             // Tracks sharing a slot (drum tracks on channel 10) share its

@@ -157,11 +157,7 @@ pub(super) fn build_part_list(song: &Song) -> musicxml::part_list::PartList {
                     None
                 },
                 midi_program,
-                midi_unpitched: if track.percussion_track {
-                    Some(60)
-                } else {
-                    None
-                },
+                midi_unpitched: None,
                 volume: Some(f64::from(channel.volume) / 127.0 * 100.0),
                 pan: Some((f64::from(channel.balance) - 64.0) / 63.0 * 90.0),
                 elevation: None,
@@ -192,7 +188,12 @@ pub(super) fn build_part_list(song: &Song) -> musicxml::part_list::PartList {
                     id: instrument_id,
                     instrument_name: track.name.clone(),
                     instrument_abbreviation: None,
-                    instrument_sound: None,
+                    // Marks a drum part on import; a single
+                    // `<midi-unpitched>` would make other readers play
+                    // every hit as that one note.
+                    instrument_sound: track
+                        .percussion_track
+                        .then(|| String::from("drum.group.set")),
                     solo: None,
                     ensemble: None,
                 }],

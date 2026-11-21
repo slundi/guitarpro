@@ -156,10 +156,14 @@ pub struct Track {
     /// drum kit.
     #[serde(rename = "InstrumentSet", default)]
     pub instrument_set: Option<InstrumentSet>,
-    /// GP7: the track's sounds; the first one's `<MIDI>` holds the
-    /// program the track starts with.
+    /// GP7: the track's sounds, each with its `<MIDI>` program. The one
+    /// the track starts with is the one its bar-0 `Sound` automation
+    /// names, else the first.
     #[serde(rename = "Sounds", default)]
     pub sounds: Option<SoundsWrapper>,
+    /// GP7: the track's automations (e.g. `Sound`, which switches sounds).
+    #[serde(rename = "Automations", default)]
+    pub automations: Option<AutomationsWrapper>,
     #[serde(rename = "Transpose", default)]
     pub transpose: Option<Transpose>,
 }
@@ -179,6 +183,10 @@ pub struct SoundsWrapper {
 
 #[derive(Debug, Deserialize)]
 pub struct Sound {
+    #[serde(rename = "Name", default)]
+    pub name: Option<String>,
+    #[serde(rename = "Path", default)]
+    pub path: Option<String>,
     #[serde(rename = "MIDI", default)]
     pub midi: Option<SoundMidi>,
 }

@@ -887,14 +887,15 @@ fn edited_instrument_channel_carries_its_settings() -> TestResult {
     assert!(![25, 4].contains(&moved), "{moved}");
     assert_eq!(moved / 16, 0);
     assert_eq!(back.channels[moved].instrument, 40);
-    assert_eq!(back.channels[moved].volume, 63);
+    assert_eq!(back.channels[moved].volume, 64);
     assert_eq!(back.channels[4].instrument, 73);
     Ok(())
 }
 
 /// A track with an out-of-range channel index gets its fallback slot
-/// cleaned up like any other (no negative program), and a free effect
-/// channel rather than the file's, likely bad as well.
+/// cleaned up like any other (no negative program), and plays its effects
+/// on its own channel rather than the file's (likely bad as well) or one a
+/// later track may use.
 #[test]
 fn bad_channel_index_slot_is_cleaned_up() -> TestResult {
     let song = song_on_three_ports()?;
@@ -910,7 +911,7 @@ fn bad_channel_index_slot_is_cleaned_up() -> TestResult {
     let slot = reader.read_track_channel(&data, &mut seek, false, 1)?;
     assert_eq!(slot, 0);
     assert_eq!(reader.channels[0].instrument, 0);
-    assert_eq!(reader.channels[0].effect_channel, 1);
+    assert_eq!(reader.channels[0].effect_channel, 0);
     Ok(())
 }
 
@@ -998,5 +999,185 @@ fn gp7_drum_track_sound_is_a_drum_kit() -> TestResult {
     let xml = song_on_three_ports()?.write_gpif_xml_gp7();
     assert!(xml.contains("<Name><![CDATA[Drumkit]]></Name>"), "{xml}");
     assert!(!xml.contains("Piano"), "{xml}");
+    Ok(())
+}
+
+/// A drum channel keeps its program through GPIF export, also 25 (the
+/// TR-808 kit).
+#[test]
+fn gpif_keeps_a_drum_kit_program_of_25() -> TestResult {
+    let mut song = song_on_three_ports()?;
+    song.channels[25].instrument = 25;
+    let xml = song.write_gpif_xml();
+    assert!(
+        xml.contains("<Program>25</Program><Port>1</Port><PrimaryChannel>9</PrimaryChannel>"),
+        "{xml}"
+    );
+    Ok(())
+}
+
+/// A MusicXML part on channel 10 without a program is a drum part (as
+/// TuxGuitar marks drums); with a program, it stays pitched.
+#[test]
+fn musicxml_channel_ten_without_program_is_drums() -> TestResult {
+    let drums = r#"<score-part id="P1"><part-name>P1</part-name>
+        <midi-instrument id="P1-I1"><midi-channel>10</midi-channel></midi-instrument>
+        </score-part>"#;
+    let xml = format!(
+        r#"<score-partwise version="4.0"><part-list>{drums}{}</part-list>{}{}</score-partwise>"#,
+        musicxml_part("P2", Some(10), 1, false),
+        musicxml_measure("P1"),
+        musicxml_measure("P2"),
+    );
+    let src: ScorePartwise = quick_xml::de::from_str(&xml)?;
+    let song = musicxml_to_legacy_song(&src);
+    assert!(song.tracks[0].percussion_track);
+    assert!(!song.tracks[1].percussion_track);
+    assert_eq!(slots(&song), vec![9, 0]);
+    let loaded = crate::convert::optimized::score_partwise_to_loaded_score(&src);
+    assert!(matches!(
+        loaded.score.instruments[0].kind,
+        crate::model::optimized::global::InstrumentKind::Percussion
+    ));
+    Ok(())
+}
+
+/// A GP7 track starts with the sound its bar-0 `Sound` automation names,
+/// not necessarily its first.
+#[test]
+fn gp7_program_comes_from_the_starting_sound() -> TestResult {
+    let mut gpif = crate::io::gpx::read_gp(&read_file(String::from("test/bend.gp")))?;
+    let track = gpif.tracks.tracks.first_mut().ok_or("no track")?;
+    let sounds = &mut track.sounds.as_mut().ok_or("no sounds")?.sounds;
+    let first = sounds.first().ok_or("no sound")?;
+    let second = crate::io::gpif::Sound {
+        name: Some(String::from("Distortion")),
+        path: Some(String::from("Stringed/Electric Guitars/Distortion")),
+        midi: Some(crate::io::gpif::SoundMidi { program: Some(30) }),
+    };
+    assert_ne!(first.name, second.name);
+    sounds.push(second);
+    track.automations = Some(crate::io::gpif::AutomationsWrapper {
+        automations: vec![crate::io::gpif::Automation {
+            automation_type: String::from("Sound"),
+            value: Some(crate::io::gpif::AutomationValue {
+                items: vec![String::from(
+                    "Stringed/Electric Guitars/Distortion;Distortion;User",
+                )],
+                ..Default::default()
+            }),
+            bar: 0,
+            position: 0.0,
+        }],
+    });
+    let mut song = Song::default();
+    song.read_gpif(&gpif);
+    assert_eq!(song.tracks[0].midi_program_gpif, Some(30));
+    Ok(())
+}
+
+/// A program, volume or pan edited on an instrument that keeps its
+/// channel reaches GP5 as it reaches GPX; unchanged ones stay as stored.
+#[test]
+fn edited_settings_on_the_same_channel_reach_gp5() -> TestResult {
+    let song = song_on_three_ports()?;
+    let mut loaded = legacy_song_to_loaded_score(&song);
+    let unchanged = loaded_score_to_legacy_song(&loaded);
+    for slot in [2, 25, 4] {
+        assert_eq!(unchanged.channels[slot].volume, song.channels[slot].volume);
+        assert_eq!(
+            unchanged.channels[slot].balance,
+            song.channels[slot].balance
+        );
+        assert_eq!(
+            unchanged.channels[slot].instrument,
+            song.channels[slot].instrument
+        );
+    }
+    loaded.score.instruments[0].midi_program = 30;
+    loaded.score.instruments[0].volume = Some(0.25);
+    let back = loaded_score_to_legacy_song(&loaded);
+    assert_eq!(slots(&back), vec![2, 25, 4]);
+    assert_eq!(back.channels[2].instrument, 30);
+    assert_eq!(back.channels[2].volume, 32);
+    Ok(())
+}
+
+/// Drum parts are exported to MusicXML as a drum set sound, not as one
+/// unpitched note for every hit.
+#[test]
+fn musicxml_marks_drum_parts_by_sound() -> TestResult {
+    let song = song_on_three_ports()?;
+    let loaded = legacy_song_to_loaded_score(&song);
+    for partwise in [
+        song_to_score_partwise(&song),
+        crate::convert::musicxml::from_optimized::loaded_score_to_score_partwise(&loaded),
+    ] {
+        let drums = partwise
+            .part_list
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                PartListItem::ScorePart(sp) => Some(sp),
+                _ => None,
+            })
+            .nth(1)
+            .ok_or("no drum part")?;
+        assert_eq!(
+            drums.score_instruments[0].instrument_sound.as_deref(),
+            Some("drum.group.set")
+        );
+        assert!(drums.midi_instruments[0].midi_unpitched.is_none());
+        assert!(drums.is_percussion());
+    }
+    Ok(())
+}
+
+/// A drum channel's stored effect channel is written back unchanged.
+#[test]
+fn drum_channel_effect_channel_round_trips() -> TestResult {
+    let mut song = song_on_three_ports()?;
+    song.channels[25].effect_channel = 26;
+    let bytes = song.write((5, 0, 0), None)?;
+    let mut back = Song::default();
+    back.read_gp5(&bytes)?;
+    assert_eq!(back.channels[25].effect_channel, 26);
+    Ok(())
+}
+
+/// A .gp drum track carries GP7's drum kit instrument set, and each drum
+/// note names the kit articulation playing its MIDI note; the file reads
+/// back with its drums and notes. GPX output has no kit.
+#[test]
+fn gp7_drum_track_writes_the_drum_kit() -> TestResult {
+    let mut song = song_on_three_ports()?;
+    for measure in &mut song.tracks[1].measures {
+        for voice in &mut measure.voices {
+            for beat in &mut voice.beats {
+                for note in &mut beat.notes {
+                    note.value = 38;
+                }
+            }
+        }
+    }
+    let xml = song.write_gpif_xml_gp7();
+    assert_eq!(xml.matches("<Type>drumKit</Type>").count(), 1);
+    assert!(xml.contains(
+        "<InstrumentArticulation>0</InstrumentArticulation><Properties><Property name=\"Midi\"><Number>38</Number></Property>"
+    ));
+    assert!(!song.write_gpif_xml().contains("drumKit"));
+
+    let bytes = crate::io::gpx::write_gp_bytes(&song)?;
+    let gpif = crate::io::gpx::read_gp(&bytes)?;
+    let mut back = Song::default();
+    back.read_gpif(&gpif);
+    assert!(back.tracks[1].percussion_track);
+    assert!(!back.tracks[0].percussion_track);
+    let values: Vec<i16> = back.tracks[1].measures[0].voices[0].beats[0]
+        .notes
+        .iter()
+        .map(|n| n.value)
+        .collect();
+    assert!(values.iter().all(|&v| v == 38), "{values:?}");
     Ok(())
 }

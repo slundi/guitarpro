@@ -307,27 +307,27 @@ impl Song {
         let effect_channel = read_int(data, seek)? - 1;
         let channels_len = self.channels.len().to_i32_gp("channels length")?;
         // A bad index means the effect channel stored with it is likely
-        // bad too: the free slot gets a free effect channel instead.
+        // bad too: the free slot plays its effects on itself, which can't
+        // be another track's channel (tracks read later included).
         let (idx, effect_channel) = if 0 <= index && index < channels_len {
             (
                 index.to_usize_gp("channel index")?,
                 effect_channel.clamp(0, 255) as u8,
             )
         } else {
-            let (slot, effect) = self.free_slot_for_track(percussion, port);
-            (slot, effect as u8)
+            let slot = self.free_slot_for_track(percussion, port);
+            (slot, slot as u8)
         };
         // Cleaned up the same way whether the file's index or a free slot.
         if let Some(channel) = self.channels.get_mut(idx) {
             if channel.instrument < 0 {
                 channel.instrument = 0;
             }
-            if !channel.is_percussion_channel() {
-                // Some legacy files store junk in the second int of the
-                // channel pair (GP2 upgraded to GP3, byte-mis-alignment). Cap
-                // to u8 rather than fail.
-                channel.effect_channel = effect_channel;
-            }
+            // Kept for drum channels too (playback doesn't use it there),
+            // so the file writes back unchanged. Some legacy files store
+            // junk in the second int of the channel pair (GP2 upgraded to
+            // GP3, byte-mis-alignment): capped to u8 rather than failing.
+            channel.effect_channel = effect_channel;
         }
         Ok(idx)
     }
@@ -336,9 +336,8 @@ impl Song {
     /// malformed file): a drum track goes on channel 10 of its port, any
     /// other on a pitched channel that no earlier track plays or sends its
     /// effects on, so it doesn't play with another track's program; with
-    /// none free, a shared one. `channels` always holds all 64 here. With
-    /// it, the effect channel for it (see [`ChannelSlots::claim_effect`]).
-    fn free_slot_for_track(&self, percussion: bool, port: u8) -> (usize, usize) {
+    /// none free, a shared one. `channels` always holds all 64 here.
+    fn free_slot_for_track(&self, percussion: bool, port: u8) -> usize {
         let mut slots = ChannelSlots::default();
         for track in &self.tracks {
             slots.mark(track.channel_index);
@@ -351,10 +350,9 @@ impl Song {
         } else {
             0
         };
-        let slot = slots
+        slots
             .claim(port.saturating_sub(1), channel, percussion)
-            .min(self.channels.len().saturating_sub(1));
-        (slot, slots.claim_effect(slot))
+            .min(self.channels.len().saturating_sub(1))
     }
 }
 

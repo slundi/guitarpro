@@ -69,8 +69,41 @@ fn harmonic_type_str(kind: &HarmonicType) -> &'static str {
 // Note export
 // ---------------------------------------------------------------------------
 
-fn build_note_xml(note: &Note, note_id: i32) -> String {
-    let mut s = format!("<Note id=\"{note_id}\"><Properties>");
+/// GP7's standard drum kit (`<InstrumentSet>`), as Guitar Pro writes it.
+/// A drum note names one of its articulations by its index in document
+/// order, and that articulation's `<OutputMidiNumber>` is the note played.
+const GP7_DRUM_KIT: &str = include_str!("gp7_drum_kit.xml");
+
+/// The MIDI note each articulation of [`GP7_DRUM_KIT`] plays, in order.
+fn drum_kit_notes() -> Vec<i32> {
+    GP7_DRUM_KIT
+        .split("<OutputMidiNumber>")
+        .skip(1)
+        .filter_map(|rest| rest.split('<').next()?.trim().parse().ok())
+        .collect()
+}
+
+/// `drum_kit`: for a drum note in a GP7 file, the kit's articulation
+/// notes (see [`drum_kit_notes`]); the note (its fret is the MIDI note)
+/// names the articulation playing it, or -1 if the kit has none.
+fn build_note_xml(note: &Note, note_id: i32, drum_kit: Option<&[i32]>) -> String {
+    let mut s = format!("<Note id=\"{note_id}\">");
+    if let Some(kit) = drum_kit {
+        let articulation = kit
+            .iter()
+            .position(|&midi| midi == i32::from(note.value))
+            .map_or(-1, |index| index as i64);
+        s.push_str(&format!(
+            "<InstrumentArticulation>{articulation}</InstrumentArticulation>"
+        ));
+    }
+    s.push_str("<Properties>");
+    if drum_kit.is_some() {
+        s.push_str(&format!(
+            "<Property name=\"Midi\"><Number>{}</Number></Property>",
+            note.value
+        ));
+    }
 
     s.push_str(&format!(
         "<Property name=\"Fret\"><Fret>{}</Fret></Property>",
@@ -186,6 +219,7 @@ fn build_beat_xml(
     rhythm_id: i32,
     next_note_id: &mut i32,
     prev_velocity: &mut i16,
+    drum_kit: Option<&[i32]>,
 ) -> BeatExport {
     let mut note_xmls: Vec<String> = Vec::new();
     let mut note_ids: Vec<i32> = Vec::new();
@@ -199,7 +233,7 @@ fn build_beat_xml(
             let note_id = *next_note_id;
             *next_note_id += 1;
             note_ids.push(note_id);
-            note_xmls.push(build_note_xml(note, note_id));
+            note_xmls.push(build_note_xml(note, note_id, drum_kit));
         }
     }
 
@@ -452,6 +486,11 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
             let g = (track.color >> 8) & 0xFF;
             let b = track.color & 0xFF;
             xml.push_str(&format!("<Color>{r} {g} {b}</Color>"));
+            // GP7 knows a drum kit by its instrument set; a pitched track
+            // needs none (Guitar Pro defaults to a pitched one).
+            if gp7 && track.percussion_track {
+                xml.push_str(GP7_DRUM_KIT.trim());
+            }
             xml.push_str("<Properties>");
             let pitches: Vec<String> = track.strings.iter().map(|(_, p)| p.to_string()).collect();
             xml.push_str(&format!(
@@ -466,18 +505,12 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
             let slot = track.channel_index;
             let channel = song.channels.get(slot);
             // The track's own program (GPX/GP7 keep one per track), else
-            // its channel's. Guitar Pro always writes one; a channel nobody
-            // set still holds the default of a new Guitar Pro track (25, or
-            // the standard kit for drums), which plays as Guitar Pro would.
-            let program = track.midi_program_gpif.or(channel.map(|c| {
-                if track.percussion_track
-                    && c.instrument == crate::audio::midi::MidiChannel::default().instrument
-                {
-                    0
-                } else {
-                    c.instrument
-                }
-            }));
+            // its channel's, as stored: for a drum channel that picks the
+            // kit (25 is the TR-808 there). Guitar Pro always writes one; a
+            // pitched channel nobody set holds the default of a new Guitar
+            // Pro track (25), and the importers put drum channels nobody set
+            // on the standard kit (0).
+            let program = track.midi_program_gpif.or(channel.map(|c| c.instrument));
             if let Some(prog) = program {
                 xml.push_str(&format!("<Program>{prog}</Program>"));
             }
@@ -546,8 +579,11 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
         let mut next_rhythm_id: i32 = 0;
 
         // bar_id = t_idx * num_measures + m_idx
+        let kit_notes = drum_kit_notes();
         for t_idx in 0..song.tracks.len() {
             let track = &song.tracks[t_idx];
+            // A GP7 drum note names the kit articulation that plays it.
+            let drum_kit = (gp7 && track.percussion_track).then_some(kit_notes.as_slice());
             // Velocity persists across all measures/voices for a given track
             let mut prev_velocity: i16 = FORTE;
 
@@ -579,6 +615,7 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
                             rhythm_id,
                             &mut next_note_id,
                             &mut prev_velocity,
+                            drum_kit,
                         );
                         beats_xml.push(export.beat_xml);
                         rhythms_xml.push(export.rhythm_xml);
