@@ -247,8 +247,9 @@ impl SongTrackOps for Song {
         let flags1 = read_byte(data, seek)?;
         //println!("read_track_v5(), flags1: {} \t seek: {}", flags1, *seek);
         track.percussion_track = (flags1 & 0x01) == 0x01;
-        track.banjo_track = (flags1 & 0x02) == 0x02;
-        track.visible = (flags1 & 0x04) == 0x04;
+        track.twelve_stringed_guitar_track = (flags1 & 0x02) == 0x02;
+        track.banjo_track = (flags1 & 0x04) == 0x04;
+        track.visible = (flags1 & 0x08) == 0x08;
         track.solo = (flags1 & 0x10) == 0x10;
         track.mute = (flags1 & 0x20) == 0x20;
         track.use_rse = (flags1 & 0x40) == 0x40;
@@ -333,22 +334,7 @@ impl SongTrackOps for Song {
             write_i32(data, tuning.to_i32_gp("string tuning")?);
         }
         write_i32(data, self.tracks[number].port.to_i32_gp("port")?);
-        //write channel
-        write_i32(
-            data,
-            self.channels[self.tracks[number].channel_index]
-                .channel
-                .to_i32_gp("channel")?
-                + 1,
-        );
-        write_i32(
-            data,
-            self.channels[self.tracks[number].channel_index]
-                .effect_channel
-                .to_i32_gp("effect channel")?
-                + 1,
-        );
-        //end write channel
+        write_track_channel(data, &self.channels, &self.tracks[number])?;
         write_i32(
             data,
             self.tracks[number].fret_count.to_i32_gp("fret count")?,
@@ -407,22 +393,7 @@ impl SongTrackOps for Song {
             write_i32(data, tuning.to_i32_gp("string tuning")?);
         }
         write_i32(data, self.tracks[number].port.to_i32_gp("port")?);
-        //write channel
-        write_i32(
-            data,
-            self.channels[self.tracks[number].channel_index]
-                .channel
-                .to_i32_gp("channel")?
-                + 1,
-        );
-        write_i32(
-            data,
-            self.channels[self.tracks[number].channel_index]
-                .effect_channel
-                .to_i32_gp("effect channel")?
-                + 1,
-        );
-        //end write channel
+        write_track_channel(data, &self.channels, &self.tracks[number])?;
         write_i32(
             data,
             self.tracks[number].fret_count.to_i32_gp("fret count")?,
@@ -470,8 +441,40 @@ impl SongTrackOps for Song {
             data,
             from_accentuation(&self.tracks[number].rse.auto_accentuation),
         );
-        write_byte(data, self.channels[self.tracks[number].channel_index].bank);
+        write_byte(
+            data,
+            self.channels
+                .get(track_channel_slot(&self.tracks[number]))
+                .map_or(0, |c| c.bank),
+        );
         self.write_track_rse(data, &self.tracks[number].rse, version);
         Ok(())
     }
+}
+
+/// The slot of `track`'s channel among the 64 the legacy formats store,
+/// capped so a bad index (e.g. from converter metadata) still writes a
+/// channel the reader accepts.
+fn track_channel_slot(track: &Track) -> usize {
+    track.channel_index.min(MIDI_CHANNEL_COUNT as usize - 1)
+}
+
+/// Write the track's channel pair: the 1-based channel slot that
+/// `read_channel` turns back into `channel_index`, then the 1-based effect
+/// channel. A song without that channel (one built by a converter) gets the
+/// default effect channel, the slot after its own.
+fn write_track_channel(
+    data: &mut Vec<u8>,
+    channels: &[MidiChannel],
+    track: &Track,
+) -> GpResult<()> {
+    let slot = track_channel_slot(track);
+    let effect_channel = channels
+        .get(slot)
+        .map_or((slot + 1) % MIDI_CHANNEL_COUNT as usize, |c| {
+            c.effect_channel as usize
+        });
+    write_i32(data, (slot + 1).to_i32_gp("channel")?);
+    write_i32(data, (effect_channel + 1).to_i32_gp("effect channel")?);
+    Ok(())
 }

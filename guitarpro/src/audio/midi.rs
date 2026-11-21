@@ -172,7 +172,12 @@ impl Default for MidiChannel {
 }
 impl MidiChannel {
     pub(crate) fn is_percussion_channel(&self) -> bool {
-        (self.channel % 16) == DEFAULT_PERCUSSION_CHANNEL
+        self.midi_channel() == DEFAULT_PERCUSSION_CHANNEL
+    }
+    /// The 0-based channel (0–15) on this channel's MIDI port. `channel`
+    /// itself numbers all 64 channels across the four ports.
+    pub fn midi_channel(&self) -> u8 {
+        self.channel % 16
     }
     pub(crate) fn set_instrument(&mut self, instrument: i32) {
         if instrument == -1 && self.is_percussion_channel() {

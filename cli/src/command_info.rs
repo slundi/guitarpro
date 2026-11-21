@@ -197,7 +197,7 @@ pub fn print_text(song: &Song, path: &str, fmt: &str) {
 
         let channel = song.channels.get(track.channel_index);
         let (ch_num, prog) = channel
-            .map(|c| (c.channel, c.instrument))
+            .map(|c| (c.midi_channel(), c.instrument))
             .unwrap_or((0, 25));
         let instr = if track.percussion_track {
             "Drums / Percussion"
@@ -437,7 +437,7 @@ fn build_json(song: &Song, path: &str, fmt: &str) -> InfoOutput {
 
             let channel = song.channels.get(track.channel_index);
             let (ch_num, prog) = channel
-                .map(|c| (c.channel, c.instrument))
+                .map(|c| (c.midi_channel(), c.instrument))
                 .unwrap_or((0, 25));
             let instr = if track.percussion_track {
                 "Drums / Percussion".to_owned()

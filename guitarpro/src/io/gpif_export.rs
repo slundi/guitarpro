@@ -407,13 +407,15 @@ impl SongGpifExportOps for Song {
                 xml.push_str(&format!("<Program>{prog}</Program>"));
             }
             xml.push_str(&format!("<Port>{}</Port>", track.port));
+            // `channel_index` numbers the 64 legacy channels across four
+            // ports; GPIF wants the channel on the track's port (0–15).
+            let primary_channel = track.channel_index % 16;
             xml.push_str(&format!(
-                "<PrimaryChannel>{}</PrimaryChannel>",
-                track.channel_index
+                "<PrimaryChannel>{primary_channel}</PrimaryChannel>"
             ));
             xml.push_str(&format!(
                 "<SecondaryChannel>{}</SecondaryChannel>",
-                (track.channel_index + 1).min(15)
+                (primary_channel + 1).min(15)
             ));
             xml.push_str("</GeneralMidi>");
             if track.transpose_chromatic != 0 || track.transpose_octave != 0 {

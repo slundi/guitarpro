@@ -1,5 +1,10 @@
 use super::common::read_file;
+use crate::convert::musicxml::song_to_score_partwise;
+use crate::convert::optimized::legacy::legacy_song_to_loaded_score;
+use crate::error::GpResult;
+use crate::io::gpif_export::SongGpifExportOps;
 use crate::model::legacy::song::Song;
+use crate::model::musicxml::part_list::PartListItem;
 
 #[test]
 fn test_gp3_copyright() {
@@ -151,39 +156,50 @@ fn gpif_writes_the_nearest_dynamic_level() {
     assert_eq!(nearest_dynamic_name(i16::MAX), "FFF");
 }
 
-/// Each track reads back on the MIDI channel it was written to (not the
-/// one numbered like the track), so its program, bank and drum flag are
-/// its own channel's.
-fn assert_tracks_keep_their_channels(path: &str, version: (u8, u8, u8)) {
-    let mut song = Song::default();
-    let read = |song: &mut Song, data: &[u8]| match version.0 {
+type Version = (u8, u8, u8);
+
+fn read_legacy(song: &mut Song, data: &[u8], version: Version) -> GpResult<()> {
+    match version.0 {
         3 => song.read_gp3(data),
         4 => song.read_gp4(data),
         _ => song.read_gp5(data),
-    };
-    read(&mut song, &read_file(String::from(path))).unwrap();
-    let template = song.tracks[0].clone();
-    // Track 1 on channel 3, track 2 on 10 (drums), track 3 on 5.
-    song.tracks = [2usize, 9, 4]
+    }
+}
+
+/// A song read from `path` with three tracks on the legacy channel slots
+/// 3 (port 1), 26 (port 2, channel 10: drums) and 5 (port 1). No track is
+/// flagged as drums: that must come from its channel.
+fn song_on_channels(path: &str, version: Version) -> GpResult<Song> {
+    let mut song = Song::default();
+    read_legacy(&mut song, &read_file(String::from(path)), version)?;
+    let template = song.tracks.first().cloned().unwrap_or_default();
+    song.tracks = [2usize, 25, 4]
         .iter()
         .enumerate()
         .map(|(i, &channel)| {
             let mut track = template.clone();
             track.number = i as i32 + 1;
             track.channel_index = channel;
-            track.percussion_track = channel == 9;
+            track.percussion_track = false;
             track
         })
         .collect();
     song.channels[2].instrument = 40;
     song.channels[2].bank = 3;
     song.channels[4].instrument = 73;
-    let bytes = song.write(version, None).unwrap();
+    Ok(song)
+}
+
+/// Each track reads back on the MIDI channel it was written to (not the
+/// one numbered like the track), so its program, bank and drum flag are
+/// its own channel's.
+fn assert_tracks_keep_their_channels(path: &str, version: Version) -> GpResult<()> {
+    let bytes = song_on_channels(path, version)?.write(version, None)?;
 
     let mut back = Song::default();
-    read(&mut back, &bytes).unwrap();
+    read_legacy(&mut back, &bytes, version)?;
     let channels: Vec<usize> = back.tracks.iter().map(|t| t.channel_index).collect();
-    assert_eq!(channels, vec![2, 9, 4]);
+    assert_eq!(channels, vec![2, 25, 4]);
     let drums: Vec<bool> = back.tracks.iter().map(|t| t.percussion_track).collect();
     assert_eq!(drums, vec![false, true, false]);
     let programs: Vec<i32> = back
@@ -196,19 +212,112 @@ fn assert_tracks_keep_their_channels(path: &str, version: (u8, u8, u8)) {
     if version.0 == 5 {
         assert_eq!(back.channels[2].bank, 3);
     }
+    Ok(())
 }
 
 #[test]
-fn gp3_tracks_keep_their_channels() {
-    assert_tracks_keep_their_channels("test/tempo.gp3", (3, 0, 0));
+fn gp3_tracks_keep_their_channels() -> GpResult<()> {
+    assert_tracks_keep_their_channels("test/tempo.gp3", (3, 0, 0))
 }
 
 #[test]
-fn gp4_tracks_keep_their_channels() {
-    assert_tracks_keep_their_channels("test/tempo.gp4", (4, 0, 0));
+fn gp4_tracks_keep_their_channels() -> GpResult<()> {
+    assert_tracks_keep_their_channels("test/tempo.gp4", (4, 0, 0))
 }
 
 #[test]
-fn gp5_tracks_keep_their_channels() {
-    assert_tracks_keep_their_channels("test/tempo.gp5", (5, 0, 0));
+fn gp5_tracks_keep_their_channels() -> GpResult<()> {
+    assert_tracks_keep_their_channels("test/tempo.gp5", (5, 0, 0))
+}
+
+/// A song from a converter carries no MIDI channels; writing its tracks'
+/// channels must not index past them, and the slot still round-trips.
+#[test]
+fn tracks_write_without_midi_channels() -> GpResult<()> {
+    for (path, version) in [
+        ("test/tempo.gp3", (3, 0, 0)),
+        ("test/tempo.gp4", (4, 0, 0)),
+        ("test/tempo.gp5", (5, 0, 0)),
+    ] {
+        let mut song = song_on_channels(path, version)?;
+        song.channels.clear();
+        song.tracks[2].channel_index = 500;
+        let bytes = song.write(version, None)?;
+
+        let mut back = Song::default();
+        read_legacy(&mut back, &bytes, version)?;
+        let channels: Vec<usize> = back.tracks.iter().map(|t| t.channel_index).collect();
+        assert_eq!(channels, vec![2, 25, 63], "{path}");
+    }
+    Ok(())
+}
+
+/// GP5 stores the 12-string, banjo and visible flags in bits 0x02, 0x04
+/// and 0x08 of the track's first flag byte.
+#[test]
+fn gp5_track_flags_round_trip() -> GpResult<()> {
+    let version = (5, 0, 0);
+    let mut song = song_on_channels("test/tempo.gp5", version)?;
+    let flags = [
+        (true, false, true),
+        (false, true, false),
+        (false, false, true),
+    ];
+    for (track, &(twelve, banjo, visible)) in song.tracks.iter_mut().zip(&flags) {
+        track.twelve_stringed_guitar_track = twelve;
+        track.banjo_track = banjo;
+        track.visible = visible;
+    }
+    let bytes = song.write(version, None)?;
+
+    let mut back = Song::default();
+    read_legacy(&mut back, &bytes, version)?;
+    let read: Vec<(bool, bool, bool)> = back
+        .tracks
+        .iter()
+        .map(|t| (t.twelve_stringed_guitar_track, t.banjo_track, t.visible))
+        .collect();
+    assert_eq!(read, flags);
+    Ok(())
+}
+
+/// Exporters write the channel on the track's port (0–15, or 1–16 in
+/// MusicXML), not the legacy slot numbering all four ports.
+#[test]
+fn exports_use_the_channel_on_the_port() -> GpResult<()> {
+    let version = (5, 0, 0);
+    let mut song = Song::default();
+    let bytes = song_on_channels("test/tempo.gp5", version)?.write(version, None)?;
+    read_legacy(&mut song, &bytes, version)?;
+
+    let gpif = song.write_gpif_xml();
+    for channel in ["2", "9", "4"] {
+        assert!(
+            gpif.contains(&format!("<PrimaryChannel>{channel}</PrimaryChannel>")),
+            "missing PrimaryChannel {channel}"
+        );
+    }
+    assert!(!gpif.contains("<PrimaryChannel>25</PrimaryChannel>"));
+
+    let partwise = song_to_score_partwise(&song);
+    let midi_channels: Vec<Option<u8>> = partwise
+        .part_list
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            PartListItem::ScorePart(sp) => sp.midi_instruments.first().map(|m| m.midi_channel),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(midi_channels, vec![Some(3), Some(10), Some(5)]);
+
+    let loaded = legacy_song_to_loaded_score(&song);
+    let instrument_channels: Vec<u8> = loaded
+        .score
+        .instruments
+        .iter()
+        .map(|i| i.midi_channel)
+        .collect();
+    assert_eq!(instrument_channels, vec![2, 9, 4]);
+    Ok(())
 }

@@ -548,7 +548,7 @@ fn build_instruments(song: &Song) -> Vec<Instrument> {
                 name: track.name.clone(),
                 abbreviation: None,
                 instrument_sound: None,
-                midi_channel: channel.channel,
+                midi_channel: channel.midi_channel(),
                 midi_program: channel.instrument.clamp(0, 127) as u8,
                 midi_bank: None,
                 volume: Some(channel.volume as f32 / 127.0),

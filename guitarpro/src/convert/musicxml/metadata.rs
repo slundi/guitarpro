@@ -146,7 +146,7 @@ pub(super) fn build_part_list(song: &Song) -> musicxml::part_list::PartList {
 
             let midi_instrument = MidiInstrument {
                 id: instrument_id.clone(),
-                midi_channel: Some(channel.channel + 1), // MusicXML channels are 1-based
+                midi_channel: Some(channel.midi_channel() + 1), // MusicXML channels are 1-based (1–16)
                 midi_name: None,
                 midi_bank: if channel.bank > 0 {
                     Some(channel.bank as u16)
