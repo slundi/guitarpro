@@ -303,28 +303,42 @@ impl Song {
         percussion: bool,
         port: u8,
     ) -> GpResult<usize> {
-        //TODO: fixme for writing
         let index = read_int(data, seek)? - 1;
         let effect_channel = read_int(data, seek)? - 1;
         let channels_len = self.channels.len().to_i32_gp("channels length")?;
-        if 0 <= index && index < channels_len {
-            let idx = index.to_usize_gp("channel index")?;
-            if self.channels[idx].instrument < 0 {
-                self.channels[idx].instrument = 0;
+        // A bad index means the effect channel stored with it is likely
+        // bad too: the free slot gets a free effect channel instead.
+        let (idx, effect_channel) = if 0 <= index && index < channels_len {
+            (
+                index.to_usize_gp("channel index")?,
+                effect_channel.clamp(0, 255) as u8,
+            )
+        } else {
+            let (slot, effect) = self.free_slot_for_track(percussion, port);
+            (slot, effect as u8)
+        };
+        // Cleaned up the same way whether the file's index or a free slot.
+        if let Some(channel) = self.channels.get_mut(idx) {
+            if channel.instrument < 0 {
+                channel.instrument = 0;
             }
-            if !self.channels[idx].is_percussion_channel() {
+            if !channel.is_percussion_channel() {
                 // Some legacy files store junk in the second int of the
                 // channel pair (GP2 upgraded to GP3, byte-mis-alignment). Cap
                 // to u8 rather than fail.
-                self.channels[idx].effect_channel = effect_channel.clamp(0, 255) as u8;
+                channel.effect_channel = effect_channel;
             }
-            return Ok(idx);
         }
-        // Malformed file: the index is out of range. Put a drum track on
-        // channel 10 of its port, any other on a pitched channel that no
-        // earlier track plays or sends its effects on, so it doesn't play
-        // with another track's program; with none free, a shared one.
-        // `channels` always holds all 64 before this is called.
+        Ok(idx)
+    }
+
+    /// The slot for a track whose stored channel index is out of range (a
+    /// malformed file): a drum track goes on channel 10 of its port, any
+    /// other on a pitched channel that no earlier track plays or sends its
+    /// effects on, so it doesn't play with another track's program; with
+    /// none free, a shared one. `channels` always holds all 64 here. With
+    /// it, the effect channel for it (see [`ChannelSlots::claim_effect`]).
+    fn free_slot_for_track(&self, percussion: bool, port: u8) -> (usize, usize) {
         let mut slots = ChannelSlots::default();
         for track in &self.tracks {
             slots.mark(track.channel_index);
@@ -332,17 +346,15 @@ impl Song {
                 slots.mark(usize::from(channel.effect_channel));
             }
         }
-        let port = port.saturating_sub(1);
-        let slot = slots.claim(
-            port,
-            if percussion {
-                DEFAULT_PERCUSSION_CHANNEL
-            } else {
-                0
-            },
-            percussion,
-        );
-        Ok(slot.min(self.channels.len().saturating_sub(1)))
+        let channel = if percussion {
+            DEFAULT_PERCUSSION_CHANNEL
+        } else {
+            0
+        };
+        let slot = slots
+            .claim(port.saturating_sub(1), channel, percussion)
+            .min(self.channels.len().saturating_sub(1));
+        (slot, slots.claim_effect(slot))
     }
 }
 

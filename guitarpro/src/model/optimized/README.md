@@ -35,6 +35,12 @@ also reads a binary save's version first and refuses any other before
 decoding the rest. A JSON save newer than
 `SCORE_FORMAT_VERSION` is refused.
 
+Version 3 split `Instrument::midi_channel` (the GP channel slot, 0–63)
+into `midi_port` and `midi_channel` (0–15). JSON saves of version 2 or
+older are migrated on load; a binary save of version 2 is refused and
+has to be loaded with the version that wrote it and re-saved (as JSON,
+or as binary by this one).
+
 Before a binary format is added: many fields use `skip_serializing_if`
 (keeping JSON saves small), which a positional format can't read back —
 a skipped field shifts every one after it. A binary writer needs those

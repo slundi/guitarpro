@@ -7,6 +7,10 @@ use crate::model::legacy::song::Song;
 pub trait SongGpifExportOps {
     /// Serialize this `Song` to a GPIF XML string (GP6 flavour).
     fn write_gpif_xml(&self) -> String;
+    /// Serialize this `Song` to a GPIF XML string for a GP7+ (.gp) file:
+    /// the GP6 form plus each track's GP7 `<Sounds>` and `<MidiConnection>`,
+    /// where GP7 reads its program, port and channels.
+    fn write_gpif_xml_gp7(&self) -> String;
 }
 
 // ---------------------------------------------------------------------------
@@ -320,44 +324,97 @@ fn build_beat_xml(
     }
 }
 
+/// A GP7 track's `<Sounds>` (its program, as a General MIDI sound, or a
+/// drum kit) and `<MidiConnection>` (0-based port and channels).
+fn write_gp7_midi(
+    xml: &mut String,
+    percussion: bool,
+    program: Option<i32>,
+    port: usize,
+    primary_channel: usize,
+    secondary_channel: usize,
+) {
+    if let Some(program) = program {
+        let program = program.clamp(0, 127);
+        // A drum track's program picks a kit, not a General MIDI sound
+        // (program 0 there is a piano).
+        let name = if percussion {
+            "Drumkit"
+        } else {
+            crate::audio::midi::CHANNEL_DEFAULT_NAMES
+                .get(program as usize)
+                .copied()
+                .unwrap_or_default()
+        };
+        xml.push_str("<Sounds><Sound>");
+        xml.push_str(&format!("<Name><![CDATA[{name}]]></Name>"));
+        xml.push_str(&format!("<Label><![CDATA[{name}]]></Label>"));
+        xml.push_str("<Path></Path><Role>User</Role>");
+        xml.push_str(&format!(
+            "<MIDI><LSB>0</LSB><MSB>0</MSB><Program>{program}</Program></MIDI>"
+        ));
+        xml.push_str("</Sound></Sounds>");
+    }
+    xml.push_str("<MidiConnection>");
+    xml.push_str(&format!("<Port>{port}</Port>"));
+    xml.push_str(&format!(
+        "<PrimaryChannel>{primary_channel}</PrimaryChannel>"
+    ));
+    xml.push_str(&format!(
+        "<SecondaryChannel>{secondary_channel}</SecondaryChannel>"
+    ));
+    xml.push_str("<ForeOneChannelPerString>false</ForeOneChannelPerString>");
+    xml.push_str("</MidiConnection>");
+}
+
 // ---------------------------------------------------------------------------
 // Main implementation
 // ---------------------------------------------------------------------------
 
 impl SongGpifExportOps for Song {
     fn write_gpif_xml(&self) -> String {
+        write_gpif(self, false)
+    }
+
+    fn write_gpif_xml_gp7(&self) -> String {
+        write_gpif(self, true)
+    }
+}
+
+fn write_gpif(song: &Song, gp7: bool) -> String {
+    {
         let mut xml = String::new();
         xml.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?><GPIF>");
 
         // Score
         xml.push_str("<Score>");
-        xml.push_str(&format!("<Title>{}</Title>", escape_xml(&self.name)));
+        xml.push_str(&format!("<Title>{}</Title>", escape_xml(&song.name)));
         xml.push_str(&format!(
             "<SubTitle>{}</SubTitle>",
-            escape_xml(&self.subtitle)
+            escape_xml(&song.subtitle)
         ));
-        xml.push_str(&format!("<Artist>{}</Artist>", escape_xml(&self.artist)));
-        xml.push_str(&format!("<Album>{}</Album>", escape_xml(&self.album)));
-        xml.push_str(&format!("<Words>{}</Words>", escape_xml(&self.words)));
-        xml.push_str(&format!("<Music>{}</Music>", escape_xml(&self.author)));
+        xml.push_str(&format!("<Artist>{}</Artist>", escape_xml(&song.artist)));
+        xml.push_str(&format!("<Album>{}</Album>", escape_xml(&song.album)));
+        xml.push_str(&format!("<Words>{}</Words>", escape_xml(&song.words)));
+        xml.push_str(&format!("<Music>{}</Music>", escape_xml(&song.author)));
         xml.push_str(&format!(
             "<Copyright>{}</Copyright>",
-            escape_xml(&self.copyright)
+            escape_xml(&song.copyright)
         ));
         xml.push_str(&format!(
             "<Tabber>{}</Tabber>",
-            escape_xml(&self.transcriber)
+            escape_xml(&song.transcriber)
         ));
         xml.push_str(&format!(
             "<Instructions>{}</Instructions>",
-            escape_xml(&self.comments)
+            escape_xml(&song.comments)
         ));
-        let notices = self.notice.join("\n");
+        let notices = song.notice.join("\n");
         xml.push_str(&format!("<Notices>{}</Notices>", escape_xml(&notices)));
         xml.push_str("</Score>");
 
         // MasterTrack
-        let num_tracks = self.tracks.len();
+        let num_tracks = song.tracks.len();
         let track_ids: Vec<String> = (0..num_tracks).map(|i| i.to_string()).collect();
         xml.push_str("<MasterTrack>");
         xml.push_str(&format!("<Tracks>{}</Tracks>", track_ids.join(" ")));
@@ -365,10 +422,10 @@ impl SongGpifExportOps for Song {
         // Bar-0 tempo (always)
         xml.push_str(&format!(
             "<Automation><Type>Tempo</Type><Value>{} 2</Value><Bar>0</Bar><Position>0</Position></Automation>",
-            self.tempo
+            song.tempo
         ));
         // Per-measure tempo changes
-        for (i, mh) in self.measure_headers.iter().enumerate() {
+        for (i, mh) in song.measure_headers.iter().enumerate() {
             if i == 0 {
                 continue;
             }
@@ -384,7 +441,7 @@ impl SongGpifExportOps for Song {
 
         // Tracks
         xml.push_str("<Tracks>");
-        for (t_idx, track) in self.tracks.iter().enumerate() {
+        for (t_idx, track) in song.tracks.iter().enumerate() {
             xml.push_str(&format!("<Track id=\"{t_idx}\">"));
             xml.push_str(&format!("<Name>{}</Name>", escape_xml(&track.name)));
             xml.push_str(&format!(
@@ -407,22 +464,20 @@ impl SongGpifExportOps for Song {
             // channels (4 ports × 16); GPIF numbers the port and the
             // channel on it from 0.
             let slot = track.channel_index;
-            let channel = self.channels.get(slot);
-            // A song read from a GP3/4/5 file has channels that carry real
-            // programs; elsewhere (GP7's `<MidiConnection>` has none, a
-            // MusicXML part may give none) a channel still on its default
-            // program (the kit for drums) says nothing, so the track's own
-            // program is all there is. One set on the channel otherwise
-            // (e.g. a song built in code) is written.
-            let read_from_legacy_file = self.version.number.0 < 6 && !self.version.data.is_empty();
-            let default_program = if track.percussion_track {
-                0
-            } else {
-                crate::audio::midi::MidiChannel::default().instrument
-            };
-            let program = track.midi_program_gpif.or(channel
-                .map(|c| c.instrument)
-                .filter(|&program| read_from_legacy_file || program != default_program));
+            let channel = song.channels.get(slot);
+            // The track's own program (GPX/GP7 keep one per track), else
+            // its channel's. Guitar Pro always writes one; a channel nobody
+            // set still holds the default of a new Guitar Pro track (25, or
+            // the standard kit for drums), which plays as Guitar Pro would.
+            let program = track.midi_program_gpif.or(channel.map(|c| {
+                if track.percussion_track
+                    && c.instrument == crate::audio::midi::MidiChannel::default().instrument
+                {
+                    0
+                } else {
+                    c.instrument
+                }
+            }));
             if let Some(prog) = program {
                 xml.push_str(&format!("<Program>{prog}</Program>"));
             }
@@ -452,6 +507,16 @@ impl SongGpifExportOps for Song {
                 "<SecondaryChannel>{secondary_channel}</SecondaryChannel>"
             ));
             xml.push_str("</GeneralMidi>");
+            if gp7 {
+                write_gp7_midi(
+                    &mut xml,
+                    track.percussion_track,
+                    program,
+                    (slot / 16).min(3),
+                    primary_channel,
+                    secondary_channel,
+                );
+            }
             if track.transpose_chromatic != 0 || track.transpose_octave != 0 {
                 xml.push_str("<Transpose>");
                 xml.push_str(&format!(
@@ -466,7 +531,7 @@ impl SongGpifExportOps for Song {
         xml.push_str("</Tracks>");
 
         // Build all bars/voices/beats/notes/rhythms with sequential IDs
-        let num_measures = self.measure_headers.len();
+        let num_measures = song.measure_headers.len();
 
         // (bar_id, voice_ids_string)
         let mut bars: Vec<(i32, String)> = Vec::new();
@@ -481,8 +546,8 @@ impl SongGpifExportOps for Song {
         let mut next_rhythm_id: i32 = 0;
 
         // bar_id = t_idx * num_measures + m_idx
-        for t_idx in 0..self.tracks.len() {
-            let track = &self.tracks[t_idx];
+        for t_idx in 0..song.tracks.len() {
+            let track = &song.tracks[t_idx];
             // Velocity persists across all measures/voices for a given track
             let mut prev_velocity: i16 = FORTE;
 
@@ -542,7 +607,7 @@ impl SongGpifExportOps for Song {
 
         // MasterBars
         xml.push_str("<MasterBars>");
-        for (m_idx, mh) in self.measure_headers.iter().enumerate() {
+        for (m_idx, mh) in song.measure_headers.iter().enumerate() {
             xml.push_str("<MasterBar>");
             xml.push_str(&format!(
                 "<Time>{}/{}</Time>",
@@ -557,7 +622,7 @@ impl SongGpifExportOps for Song {
                 "<Key><AccidentalCount>{}</AccidentalCount><Mode>{mode}</Mode></Key>",
                 mh.key_signature.key
             ));
-            let bar_ids: Vec<String> = (0..self.tracks.len())
+            let bar_ids: Vec<String> = (0..song.tracks.len())
                 .map(|t| (t * num_measures + m_idx).to_string())
                 .collect();
             xml.push_str(&format!("<Bars>{}</Bars>", bar_ids.join(" ")));

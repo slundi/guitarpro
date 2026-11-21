@@ -91,8 +91,9 @@ pub struct ScorePart {
 impl ScorePart {
     /// Whether it is a drum or percussion part: its sound is drums,
     /// cymbals or unpitched percussion (not timpani or pitched percussion
-    /// such as a xylophone, as the MSCZ import tells them apart), its
-    /// first MIDI instrument is unpitched, or it plays on MIDI channel 10.
+    /// such as a xylophone, as the MSCZ import tells them apart), or its
+    /// first MIDI instrument is unpitched. MIDI channel 10 alone doesn't
+    /// count: tools numbering channels in order put pitched parts there.
     /// Every MusicXML import decides it this way.
     pub fn is_percussion(&self) -> bool {
         let sound_is_percussion = self
@@ -108,7 +109,7 @@ impl ScorePart {
             || self
                 .midi_instruments
                 .first()
-                .is_some_and(|m| m.midi_unpitched.is_some() || m.midi_channel == Some(10))
+                .is_some_and(|m| m.midi_unpitched.is_some())
     }
 }
 

@@ -145,7 +145,7 @@ pub fn write_gp_bytes(song: &crate::model::legacy::song::Song) -> GpResult<Vec<u
     use std::io::Write as IoWrite;
     use zip::write::SimpleFileOptions;
 
-    let xml = song.write_gpif_xml();
+    let xml = song.write_gpif_xml_gp7();
     let buf = Vec::new();
     let cursor = std::io::Cursor::new(buf);
     let mut zip = zip::ZipWriter::new(cursor);

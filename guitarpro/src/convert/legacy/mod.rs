@@ -306,7 +306,13 @@ fn convert(score: &LoadedScore, spans: &[EndingSpan<'_>], branches: &[Option<usi
         .as_ref()
         .map(|id| id.miscellaneous.as_slice())
         .unwrap_or(&[]);
-    let (channels, channel_for_instrument) = build_channels(&s.instruments, misc);
+    let track_instruments: Vec<usize> = s
+        .tracks
+        .iter()
+        .map(|track| usize::from(track.instrument.0))
+        .collect();
+    let (channels, channel_for_instrument) =
+        build_channels(&s.instruments, &track_instruments, misc);
     song.channels = channels;
 
     song.tracks = build_tracks(score, &channel_for_instrument, misc);
@@ -504,15 +510,18 @@ fn default_beams(numerator: u8) -> Vec<u8> {
 // MIDI channels
 // ---------------------------------------------------------------------------
 
+/// The 64 legacy channels and each instrument's slot among them.
+/// `track_instruments`: each track's instrument index.
 fn build_channels(
     instruments: &[Instrument],
+    track_instruments: &[usize],
     misc: &[(String, String)],
 ) -> (Vec<MidiChannel>, Vec<usize>) {
     // GP3/4/5 always write exactly 64 MIDI channels: 16 on each of 4 ports.
     let slot = |ins: &Instrument| {
         usize::from(ins.midi_port.min(3)) * 16 + usize::from(ins.midi_channel % 16)
     };
-    let channel_for_instrument: Vec<usize> = instruments.iter().map(slot).collect();
+    let mut channel_for_instrument: Vec<usize> = instruments.iter().map(slot).collect();
 
     // Restore all 64 channels verbatim from the packed misc entry.
     if let Some((_, packed)) = misc.iter().find(|(k, _)| k == "gp.channels") {
@@ -554,6 +563,13 @@ fn build_channels(
                 bank: 0,
             });
         }
+        move_edited_instruments(
+            &mut channels,
+            &mut channel_for_instrument,
+            instruments,
+            track_instruments,
+            misc,
+        );
         return (channels, channel_for_instrument);
     }
 
@@ -605,6 +621,123 @@ fn build_channels(
     }
     assign_effect_channels(&mut channels, &channel_for_instrument, &mut slots);
     (channels, channel_for_instrument)
+}
+
+/// Instruments whose port or channel the user changed after a GP import
+/// (their slot no longer is the one their track stored) get the channel
+/// they name unless an unchanged track plays on it (drum tracks share
+/// channel 10), else a free one away from the unchanged tracks' effect
+/// channels. They carry the instrument's program, volume and pan there,
+/// as the restored channel table holds another track's settings or
+/// defaults; a slot an unchanged track is on keeps its settings.
+fn move_edited_instruments(
+    channels: &mut [MidiChannel],
+    channel_for_instrument: &mut [usize],
+    instruments: &[Instrument],
+    track_instruments: &[usize],
+    misc: &[(String, String)],
+) {
+    let stored = |track: usize| -> Option<usize> {
+        let key = format!("gp.track.{track}.channel_index");
+        misc.iter()
+            .find(|(k, _)| k == &key)
+            .and_then(|(_, v)| v.parse().ok())
+    };
+    let edited: Vec<bool> = (0..instruments.len())
+        .map(|index| {
+            track_instruments
+                .iter()
+                .enumerate()
+                .any(|(track, &instrument)| {
+                    instrument == index
+                        && stored(track)
+                            .is_some_and(|slot| Some(&slot) != channel_for_instrument.get(index))
+                })
+        })
+        .collect();
+    if !edited.contains(&true) {
+        return;
+    }
+    // The unchanged instruments' channels are taken; their effect channels
+    // only after the edited instruments got the channels they name, so a
+    // channel the user picks wins over another track's effects (which
+    // then move).
+    let unchanged: Vec<usize> = channel_for_instrument
+        .iter()
+        .zip(&edited)
+        .filter(|(_, edited)| !**edited)
+        .map(|(&slot, _)| slot)
+        .collect();
+    let mut slots = ChannelSlots::default();
+    for &slot in &unchanged {
+        slots.mark(slot);
+    }
+    let requests: Vec<Option<(u8, u8, bool)>> = instruments
+        .iter()
+        .zip(&edited)
+        .map(|(ins, &edited)| {
+            let percussion = matches!(ins.kind, InstrumentKind::Percussion);
+            edited.then_some((ins.midi_port, ins.midi_channel, percussion))
+        })
+        .collect();
+    let granted = slots.take_requested(&requests);
+    let effect_of = |channels: &[MidiChannel], slot: usize| {
+        channels.get(slot).map(|c| usize::from(c.effect_channel))
+    };
+    for &slot in &unchanged {
+        if let Some(effect) = effect_of(channels, slot)
+            && !granted.contains(&Some(effect))
+        {
+            slots.mark(effect);
+        }
+    }
+    let placed = slots.place_moved(&requests, &granted);
+    let edited_slots: Vec<usize> = placed.iter().flatten().copied().collect();
+    // An unchanged track whose effect channel an edited one now plays on
+    // gets another.
+    for &slot in &unchanged {
+        if slot % 16 != usize::from(crate::audio::midi::DEFAULT_PERCUSSION_CHANNEL)
+            && effect_of(channels, slot).is_some_and(|effect| edited_slots.contains(&effect))
+        {
+            let effect = slots.claim_effect(slot);
+            if let Some(channel) = channels.get_mut(slot) {
+                channel.effect_channel = effect as u8;
+            }
+        }
+    }
+    let mut written: Vec<usize> = Vec::new();
+    for ((ins, slot), target) in instruments
+        .iter()
+        .zip(placed)
+        .zip(channel_for_instrument.iter_mut())
+    {
+        let Some(slot) = slot else {
+            continue;
+        };
+        *target = slot;
+        // A slot an unchanged track is on (drum tracks share channel 10)
+        // keeps that track's settings; one written already, the first's.
+        if unchanged.contains(&slot) || written.contains(&slot) {
+            continue;
+        }
+        written.push(slot);
+        let percussion = matches!(ins.kind, InstrumentKind::Percussion);
+        let effect = if percussion {
+            slot
+        } else {
+            slots.claim_effect(slot)
+        };
+        if let Some(channel) = channels.get_mut(slot) {
+            channel.instrument = i32::from(ins.midi_program);
+            if let Some(volume) = ins.volume {
+                channel.volume = (volume * 127.0) as i8;
+            }
+            if let Some(pan) = ins.pan {
+                channel.balance = ((pan * 64.0) + 64.0) as i8;
+            }
+            channel.effect_channel = effect as u8;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -705,23 +838,17 @@ fn build_tracks(
             let transpose_octave = get_track("transpose_octave")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0i32);
-            // The stored channel_index while it is still the instrument's
-            // port and channel; one the user changed on the instrument wins.
-            let stored_index: Option<usize> = get_track("channel_index")
-                .and_then(|v| v.parse().ok())
-                .filter(|&stored: &usize| {
-                    instrument.is_none_or(|ins| {
-                        stored % 16 == usize::from(ins.midi_channel % 16)
-                            && (stored / 16).min(3) == usize::from(ins.midi_port.min(3))
-                    })
-                });
-            let channel_index = stored_index.unwrap_or(channel_index);
+            // The instrument's slot is the stored channel_index unless the
+            // user changed its port or channel (see `build_channels`).
+            let unchanged = get_track("channel_index")
+                .and_then(|v| v.parse::<usize>().ok())
+                .is_some_and(|stored| stored == channel_index);
             // The port the GP3/4/5 file stored, so it writes back unchanged,
             // unless the channel changed; else the port the slot is on.
             // Every other export takes the port from the slot.
             let port = get_track("port")
                 .and_then(|v| v.parse().ok())
-                .filter(|_| stored_index.is_some())
+                .filter(|_| unchanged)
                 .unwrap_or((channel_index / 16).min(3) as u8 + 1);
             // The instrument's program (which the user may have changed)
             // reaches GPX/GP7 export, also for a score that didn't come

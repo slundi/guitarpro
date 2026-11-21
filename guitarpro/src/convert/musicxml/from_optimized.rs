@@ -176,7 +176,15 @@ fn build_part_list(score: &Score) -> musicxml::part_list::PartList {
                         .unwrap_or(0)
                         .saturating_add(1),
                 ),
-                midi_unpitched: None,
+                // What marks a drum part on import (as for a GP song's).
+                midi_unpitched: instrument
+                    .is_some_and(|ins| {
+                        matches!(
+                            ins.kind,
+                            crate::model::optimized::global::InstrumentKind::Percussion
+                        )
+                    })
+                    .then_some(60),
                 volume: None,
                 pan: None,
                 elevation: None,

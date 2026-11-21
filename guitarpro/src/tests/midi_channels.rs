@@ -290,16 +290,17 @@ fn gp7_program_comes_from_its_sound() -> TestResult {
     Ok(())
 }
 
-/// A GP7 track without a sound gets no invented program.
+/// A GP7 track without a sound gets the program of a new Guitar Pro
+/// track, as Guitar Pro would play it; GPIF always has one.
 #[test]
-fn gp7_track_without_sound_writes_no_program() -> TestResult {
+fn gp7_track_without_sound_gets_guitar_pros_default_program() -> TestResult {
     let song = read_gp7("test/volta.gp");
-    let xml = song.write_gpif_xml();
-    let without_program = xml.replace("<Program>25</Program>", "");
-    let gpif: Gpif = quick_xml::de::from_str(&without_program)?;
+    let xml = song.write_gpif_xml().replace("<Program>25</Program>", "");
+    let gpif: Gpif = quick_xml::de::from_str(&xml)?;
     let mut back = Song::default();
     back.read_gpif(&gpif);
-    assert!(!back.write_gpif_xml().contains("<Program>"));
+    assert_eq!(back.tracks[0].midi_program_gpif, None);
+    assert!(back.write_gpif_xml().contains("<Program>25</Program>"));
     Ok(())
 }
 
@@ -421,10 +422,10 @@ fn musicxml_round_trip_keeps_the_port() -> TestResult {
     Ok(())
 }
 
-/// A MusicXML part's program reaches GPIF; a part without one gets no
-/// invented default program.
+/// A MusicXML part's program reaches GPIF; a drum part without one plays
+/// the standard kit.
 #[test]
-fn musicxml_programs_reach_gpif_only_when_given() -> TestResult {
+fn musicxml_programs_reach_gpif() -> TestResult {
     let part_list = format!(
         "{}{}",
         musicxml_part("P1", Some(1), 30, false),
@@ -439,8 +440,8 @@ fn musicxml_programs_reach_gpif_only_when_given() -> TestResult {
     );
     let src: ScorePartwise = quick_xml::de::from_str(&xml)?;
     let gpif = musicxml_to_legacy_song(&src).write_gpif_xml();
-    assert_eq!(gpif.matches("<Program>").count(), 1, "{gpif}");
-    assert!(gpif.contains("<Program>29</Program>"));
+    assert!(gpif.contains("<Program>29</Program>"), "{gpif}");
+    assert!(gpif.contains("<Program>0</Program>"), "{gpif}");
     Ok(())
 }
 
@@ -664,9 +665,11 @@ fn bad_channel_index_takes_a_free_channel() -> TestResult {
     Ok(())
 }
 
-/// Every MusicXML import counts a part on channel 10 as drums.
+/// A pitched MusicXML part on channel 10 (tools numbering channels in
+/// order put one there) stays pitched in every import, and the GP import
+/// moves it off the drum channel.
 #[test]
-fn musicxml_channel_ten_is_drums_in_every_import() -> TestResult {
+fn musicxml_pitched_part_on_channel_ten_stays_pitched() -> TestResult {
     let xml = format!(
         r#"<score-partwise version="4.0"><part-list>{}</part-list>{}</score-partwise>"#,
         musicxml_part("P1", Some(10), 1, false),
@@ -674,8 +677,13 @@ fn musicxml_channel_ten_is_drums_in_every_import() -> TestResult {
     );
     let src: ScorePartwise = quick_xml::de::from_str(&xml)?;
     let song = musicxml_to_legacy_song(&src);
-    assert!(song.tracks[0].percussion_track);
-    assert_eq!(slots(&song), vec![9]);
+    assert!(!song.tracks[0].percussion_track);
+    assert_eq!(slots(&song), vec![0]);
+    let loaded = crate::convert::optimized::score_partwise_to_loaded_score(&src);
+    assert!(!matches!(
+        loaded.score.instruments[0].kind,
+        crate::model::optimized::global::InstrumentKind::Percussion
+    ));
     Ok(())
 }
 
@@ -851,7 +859,7 @@ fn gp7_drum_kit_without_channel_is_drums() -> TestResult {
 }
 
 /// A channel program set in code (no GP file read, no per-track program)
-/// is exported; the default program isn't.
+/// is exported.
 #[test]
 fn gpif_exports_a_channel_program_set_in_code() -> TestResult {
     let mut song = song_on_three_ports()?;
@@ -863,6 +871,132 @@ fn gpif_exports_a_channel_program_set_in_code() -> TestResult {
     let xml = song.write_gpif_xml();
     assert!(xml.contains("<Program>40</Program>"), "{xml}");
     assert!(xml.contains("<Program>73</Program>"), "{xml}");
-    assert_eq!(xml.matches("<Program>").count(), 2, "{xml}");
+    Ok(())
+}
+
+/// An instrument moved to another channel after a GP import takes its
+/// own program, volume and pan there, on a channel no other track uses.
+#[test]
+fn edited_instrument_channel_carries_its_settings() -> TestResult {
+    let mut loaded = legacy_song_to_loaded_score(&song_on_three_ports()?);
+    // Onto track 3's channel (slot 4): it moves to a free one instead.
+    loaded.score.instruments[0].midi_channel = 4;
+    loaded.score.instruments[0].volume = Some(0.5);
+    let back = loaded_score_to_legacy_song(&loaded);
+    let moved = back.tracks[0].channel_index;
+    assert!(![25, 4].contains(&moved), "{moved}");
+    assert_eq!(moved / 16, 0);
+    assert_eq!(back.channels[moved].instrument, 40);
+    assert_eq!(back.channels[moved].volume, 63);
+    assert_eq!(back.channels[4].instrument, 73);
+    Ok(())
+}
+
+/// A track with an out-of-range channel index gets its fallback slot
+/// cleaned up like any other (no negative program), and a free effect
+/// channel rather than the file's, likely bad as well.
+#[test]
+fn bad_channel_index_slot_is_cleaned_up() -> TestResult {
+    let song = song_on_three_ports()?;
+    let mut reader = Song {
+        channels: song.channels.clone(),
+        ..Default::default()
+    };
+    reader.channels[0].instrument = -1;
+    let mut data = Vec::new();
+    data.extend_from_slice(&99i32.to_le_bytes());
+    data.extend_from_slice(&6i32.to_le_bytes());
+    let mut seek = 0;
+    let slot = reader.read_track_channel(&data, &mut seek, false, 1)?;
+    assert_eq!(slot, 0);
+    assert_eq!(reader.channels[0].instrument, 0);
+    assert_eq!(reader.channels[0].effect_channel, 1);
+    Ok(())
+}
+
+/// A .gp file carries each track's GP7 `<Sounds>` program and
+/// `<MidiConnection>`, which Guitar Pro 7+ reads; the GPX doesn't.
+#[test]
+fn gp7_export_writes_sounds_and_midi_connection() -> TestResult {
+    let song = song_on_three_ports()?;
+    let gp7 = song.write_gpif_xml_gp7();
+    assert!(
+        gp7.contains("<MIDI><LSB>0</LSB><MSB>0</MSB><Program>40</Program></MIDI>"),
+        "{gp7}"
+    );
+    assert!(gp7.contains(
+        "<MidiConnection><Port>1</Port><PrimaryChannel>9</PrimaryChannel><SecondaryChannel>9</SecondaryChannel>"
+    ));
+    assert!(!song.write_gpif_xml().contains("<MidiConnection>"));
+    // Read back from GP7's elements alone.
+    let mut only_gp7 = gp7.clone();
+    while let (Some(start), Some(end)) = (
+        only_gp7.find("<GeneralMidi>"),
+        only_gp7.find("</GeneralMidi>"),
+    ) {
+        only_gp7.replace_range(start..end + "</GeneralMidi>".len(), "");
+    }
+    let gpif: Gpif = quick_xml::de::from_str(&only_gp7)?;
+    let mut back = Song::default();
+    back.read_gpif(&gpif);
+    assert_eq!(slots(&back), vec![2, 25, 4]);
+    assert_eq!(programs(&back), vec![40, 0, 73]);
+    Ok(())
+}
+
+/// A drum instrument exported from the score model to MusicXML is still a
+/// drum instrument when read back.
+#[test]
+fn musicxml_from_score_model_keeps_drums() -> TestResult {
+    let loaded = legacy_song_to_loaded_score(&song_on_three_ports()?);
+    let partwise =
+        crate::convert::musicxml::from_optimized::loaded_score_to_score_partwise(&loaded);
+    let back = crate::convert::optimized::score_partwise_to_loaded_score(&partwise);
+    assert!(matches!(
+        back.score.instruments[1].kind,
+        crate::model::optimized::global::InstrumentKind::Percussion
+    ));
+    assert!(musicxml_to_legacy_song(&partwise).tracks[1].percussion_track);
+    Ok(())
+}
+
+/// A drum instrument moved onto a port where another drum track sits
+/// shares its channel 10 without changing that track's settings.
+#[test]
+fn moved_drum_instrument_keeps_the_shared_channels_settings() -> TestResult {
+    let mut song = song_on_three_ports()?;
+    song.tracks[0].channel_index = 9;
+    song.tracks[0].percussion_track = true;
+    song.channels[9].volume = 100;
+    let mut loaded = legacy_song_to_loaded_score(&song);
+    loaded.score.instruments[1].midi_port = 0;
+    loaded.score.instruments[1].volume = Some(0.3);
+    let back = loaded_score_to_legacy_song(&loaded);
+    assert_eq!(slots(&back), vec![9, 9, 4]);
+    assert_eq!(back.channels[9].volume, 100);
+    Ok(())
+}
+
+/// A channel the user picks that is only another track's effect channel
+/// is kept; that track's effects move.
+#[test]
+fn picked_channel_wins_over_another_tracks_effects() -> TestResult {
+    let mut song = song_on_three_ports()?;
+    song.channels[2].effect_channel = 3;
+    let mut loaded = legacy_song_to_loaded_score(&song);
+    loaded.score.instruments[2].midi_channel = 3;
+    let back = loaded_score_to_legacy_song(&loaded);
+    assert_eq!(slots(&back), vec![2, 25, 3]);
+    let effect = usize::from(back.channels[2].effect_channel);
+    assert!(![2, 3, 9, 25].contains(&effect), "{effect}");
+    Ok(())
+}
+
+/// A .gp drum track's sound is a drum kit, not program 0's piano.
+#[test]
+fn gp7_drum_track_sound_is_a_drum_kit() -> TestResult {
+    let xml = song_on_three_ports()?.write_gpif_xml_gp7();
+    assert!(xml.contains("<Name><![CDATA[Drumkit]]></Name>"), "{xml}");
+    assert!(!xml.contains("Piano"), "{xml}");
     Ok(())
 }
