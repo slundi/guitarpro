@@ -168,7 +168,7 @@ fn build_channels(song: &mut Song, src: &ScorePartwise) -> Vec<usize> {
         })
         .collect();
     let mut slots = ChannelSlots::default();
-    let explicit: Vec<Option<usize>> = score_parts
+    let requests: Vec<Option<(u8, u8, bool)>> = score_parts
         .iter()
         .map(|sp| {
             let midi = sp.midi_instruments.first()?;
@@ -180,9 +180,11 @@ fn build_channels(song: &mut Song, src: &ScorePartwise) -> Vec<usize> {
             } else {
                 midi.midi_channel?.saturating_sub(1)
             };
-            Some(slots.claim(part_port(sp).unwrap_or(0), channel, percussion))
+            Some((part_port(sp).unwrap_or(0), channel, percussion))
         })
         .collect();
+    let granted = slots.take_requested(&requests);
+    let explicit = slots.place_moved(&requests, &granted);
     let mut part_slots: Vec<usize> = Vec::with_capacity(score_parts.len());
     for (sp, explicit) in score_parts.iter().zip(explicit) {
         let slot = match explicit {

@@ -397,8 +397,12 @@ struct TrackJson {
     max_voices: usize,
     /// 1-based MIDI port (1–4) of `midi_channel`.
     midi_port: u8,
-    /// 1-based MIDI channel (1–16) on `midi_port`.
+    /// 1-based MIDI channel (1–16) on `midi_port`. Before `midi_port`
+    /// existed, this was the slot that `midi_slot` now holds.
     midi_channel: u8,
+    /// 1-based slot (1–64) among Guitar Pro's 64 channels (4 ports × 16):
+    /// `(midi_port - 1) * 16 + midi_channel`.
+    midi_slot: u8,
     midi_program: i32,
     instrument: String,
     solo: bool,
@@ -485,6 +489,7 @@ fn build_json(song: &Song, path: &str, fmt: &str) -> InfoOutput {
                 max_voices,
                 midi_port: port + 1,
                 midi_channel: ch_num + 1,
+                midi_slot: port * 16 + ch_num + 1,
                 midi_program: prog,
                 instrument: instr,
                 solo: track.solo,

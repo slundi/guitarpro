@@ -137,11 +137,14 @@ pub(super) fn build_part_list(song: &Song) -> musicxml::part_list::PartList {
                 .cloned()
                 .unwrap_or_default();
 
-            // Guitar Pro program is 0-based; MusicXML midi-program is 1-based
+            // Guitar Pro program is 0-based; MusicXML midi-program is
+            // 1-based. The track's own program (GPX/GP7 keep one per track,
+            // and tracks may share a channel), else its channel's.
             let midi_program = if track.percussion_track {
                 None
             } else {
-                Some((channel.instrument as u8).saturating_add(1))
+                let program = track.midi_program_gpif.unwrap_or(channel.instrument);
+                Some((program.clamp(0, 127) as u8).saturating_add(1))
             };
 
             let midi_instrument = MidiInstrument {

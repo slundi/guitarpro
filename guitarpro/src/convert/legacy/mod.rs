@@ -560,16 +560,23 @@ fn build_channels(
     // Fallback: build from instrument data only. Instruments from formats
     // without ports (or a shared channel) each get a slot of their own, on
     // their channel where a port has it free.
+    // GP3/4 know a drum track only by its channel, so drums go on channel
+    // 10 whatever channel the source gave (MuseScore: 0), and pitched
+    // instruments never do. Instruments keep the channel they name where
+    // it is free; the others are placed after them.
     let mut slots = ChannelSlots::default();
-    let channel_for_instrument: Vec<usize> = instruments
+    let requests: Vec<Option<(u8, u8, bool)>> = instruments
         .iter()
         .map(|ins| {
-            // GP3/4 know a drum track only by its channel, so drums go on
-            // channel 10 whatever channel the source gave (MuseScore: 0),
-            // and pitched instruments never do.
             let percussion = matches!(ins.kind, InstrumentKind::Percussion);
-            slots.claim(ins.midi_port, ins.midi_channel, percussion)
+            Some((ins.midi_port, ins.midi_channel, percussion))
         })
+        .collect();
+    let granted = slots.take_requested(&requests);
+    let channel_for_instrument: Vec<usize> = slots
+        .place_moved(&requests, &granted)
+        .into_iter()
+        .map(|slot| slot.unwrap_or(0))
         .collect();
     let mut channels: Vec<MidiChannel> = Vec::with_capacity(64);
     for i in 0u8..64u8 {
@@ -698,15 +705,23 @@ fn build_tracks(
             let transpose_octave = get_track("transpose_octave")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0i32);
-            // Prefer stored channel_index (GPX/GP7 preserves exact MIDI channel assignment).
-            let channel_index = get_track("channel_index")
+            // The stored channel_index while it is still the instrument's
+            // port and channel; one the user changed on the instrument wins.
+            let stored_index: Option<usize> = get_track("channel_index")
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(channel_index);
-            // The port the GP3/4/5 file stored, so it writes back unchanged;
-            // without one, the port the slot is on. Every other export
-            // takes the port from the slot.
+                .filter(|&stored: &usize| {
+                    instrument.is_none_or(|ins| {
+                        stored % 16 == usize::from(ins.midi_channel % 16)
+                            && (stored / 16).min(3) == usize::from(ins.midi_port.min(3))
+                    })
+                });
+            let channel_index = stored_index.unwrap_or(channel_index);
+            // The port the GP3/4/5 file stored, so it writes back unchanged,
+            // unless the channel changed; else the port the slot is on.
+            // Every other export takes the port from the slot.
             let port = get_track("port")
                 .and_then(|v| v.parse().ok())
+                .filter(|_| stored_index.is_some())
                 .unwrap_or((channel_index / 16).min(3) as u8 + 1);
             // The instrument's program (which the user may have changed)
             // reaches GPX/GP7 export, also for a score that didn't come

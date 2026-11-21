@@ -152,12 +152,23 @@ pub struct Track {
     /// GP7: the track's MIDI port and channels (no program).
     #[serde(rename = "MidiConnection", default)]
     pub midi_connection: Option<GeneralMidi>,
+    /// GP7: the track's instrument set; its type says whether it is a
+    /// drum kit.
+    #[serde(rename = "InstrumentSet", default)]
+    pub instrument_set: Option<InstrumentSet>,
     /// GP7: the track's sounds; the first one's `<MIDI>` holds the
     /// program the track starts with.
     #[serde(rename = "Sounds", default)]
     pub sounds: Option<SoundsWrapper>,
     #[serde(rename = "Transpose", default)]
     pub transpose: Option<Transpose>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InstrumentSet {
+    /// E.g. `electricGuitar`, `drumKit`.
+    #[serde(rename = "Type", default)]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

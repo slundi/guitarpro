@@ -393,6 +393,51 @@ impl ChannelSlots {
         slot
     }
 
+    /// The first of two passes placing tracks that name a port and channel
+    /// (`requests`: port, channel, drum track): each gets the slot it
+    /// names where that is still free, and drum tracks channel 10 of
+    /// their port. `None` for a track without a request, and for one whose
+    /// slot was taken (or a pitched track naming the drum channel), which
+    /// [`place_moved`](Self::place_moved) places once every track that
+    /// can keep its channel has it, so a moved track can't take a channel
+    /// a later track names.
+    pub(crate) fn take_requested(
+        &mut self,
+        requests: &[Option<(u8, u8, bool)>],
+    ) -> Vec<Option<usize>> {
+        requests
+            .iter()
+            .map(|request| {
+                let (port, channel, percussion) = (*request)?;
+                if percussion {
+                    return Some(self.claim(port, channel, true));
+                }
+                let wanted = usize::from(port.min(3)) * 16 + usize::from(channel % 16);
+                let drum = wanted % 16 == usize::from(DEFAULT_PERCUSSION_CHANNEL);
+                (!drum && self.take(wanted)).then_some(wanted)
+            })
+            .collect()
+    }
+
+    /// The second pass after [`take_requested`](Self::take_requested):
+    /// the tracks it couldn't place get a free slot by [`claim`](Self::claim).
+    pub(crate) fn place_moved(
+        &mut self,
+        requests: &[Option<(u8, u8, bool)>],
+        granted: &[Option<usize>],
+    ) -> Vec<Option<usize>> {
+        requests
+            .iter()
+            .zip(granted)
+            .map(|(request, slot)| match (request, slot) {
+                (Some((port, channel, percussion)), None) => {
+                    Some(self.claim(*port, *channel, *percussion))
+                }
+                _ => *slot,
+            })
+            .collect()
+    }
+
     /// The first free slot that isn't a percussion channel, for a pitched
     /// track with no channel of its own; once all are taken, slot 0.
     pub(crate) fn claim_any_pitched(&mut self) -> usize {

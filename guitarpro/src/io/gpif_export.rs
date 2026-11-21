@@ -408,18 +408,31 @@ impl SongGpifExportOps for Song {
             // channel on it from 0.
             let slot = track.channel_index;
             let channel = self.channels.get(slot);
-            // Only a song read from a GP3/4/5 file has channels that carry
-            // real programs; elsewhere (GP7's `<MidiConnection>` has none, a
-            // MusicXML part may give none) the channel holds only the
-            // default, so the track's own program is all there is.
+            // A song read from a GP3/4/5 file has channels that carry real
+            // programs; elsewhere (GP7's `<MidiConnection>` has none, a
+            // MusicXML part may give none) a channel still on its default
+            // program (the kit for drums) says nothing, so the track's own
+            // program is all there is. One set on the channel otherwise
+            // (e.g. a song built in code) is written.
             let read_from_legacy_file = self.version.number.0 < 6 && !self.version.data.is_empty();
+            let default_program = if track.percussion_track {
+                0
+            } else {
+                crate::audio::midi::MidiChannel::default().instrument
+            };
             let program = track.midi_program_gpif.or(channel
-                .filter(|_| read_from_legacy_file)
-                .map(|c| c.instrument));
+                .map(|c| c.instrument)
+                .filter(|&program| read_from_legacy_file || program != default_program));
             if let Some(prog) = program {
                 xml.push_str(&format!("<Program>{prog}</Program>"));
             }
-            let primary_channel = slot % 16;
+            // GPIF knows a drum track by channel 10, so a drum track goes
+            // there (on its port) whatever channel it has.
+            let primary_channel = if track.percussion_track {
+                usize::from(crate::audio::midi::DEFAULT_PERCUSSION_CHANNEL)
+            } else {
+                slot % 16
+            };
             // GPIF has no port for the effect channel: one on another port
             // can't be written, so the track plays its effects on its own
             // channel rather than on a channel of another track.

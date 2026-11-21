@@ -41,6 +41,19 @@ fn track_midi(track: &Track) -> Option<&GeneralMidi> {
         .or(track.midi_connection.as_ref())
 }
 
+/// Whether a GPIF track is a drum track: GP7 marks a drum kit by its
+/// instrument set's type, GP6 (and GP7) by MIDI channel 10.
+fn track_is_percussion(track: &crate::io::gpif::Track) -> bool {
+    track
+        .instrument_set
+        .as_ref()
+        .and_then(|set| set.kind.as_deref())
+        .is_some_and(|kind| kind == "drumKit")
+        || track_midi(track)
+            .and_then(|gm| gm.primary_channel)
+            .is_some_and(|channel| channel == i32::from(DEFAULT_PERCUSSION_CHANNEL))
+}
+
 /// Each track's slot among the 64 legacy channels and the slot of its
 /// effect channel; GPIF numbers ports and channels from 0.
 ///
@@ -55,26 +68,17 @@ fn assign_track_slots(gpif: &Gpif) -> Vec<(usize, usize)> {
     let tracks = &gpif.tracks.tracks;
     let drum = usize::from(DEFAULT_PERCUSSION_CHANNEL);
     let mut slots = ChannelSlots::default();
-    // Each track's port and channel, if it names them.
-    let requests: Vec<Option<(u8, u8)>> = tracks
+    // Each track's port, channel and drum flag, if it names a channel.
+    let requests: Vec<Option<(u8, u8, bool)>> = tracks
         .iter()
         .map(|track| {
             let gm = track_midi(track)?;
             let primary = gm.primary_channel?.clamp(0, 15) as u8;
-            Some((gm.port.unwrap_or(0).clamp(0, 3) as u8, primary))
+            let port = gm.port.unwrap_or(0).clamp(0, 3) as u8;
+            Some((port, primary, track_is_percussion(track)))
         })
         .collect();
-    let granted: Vec<Option<usize>> = requests
-        .iter()
-        .map(|request| {
-            let (port, primary) = (*request)?;
-            if primary == DEFAULT_PERCUSSION_CHANNEL {
-                return Some(slots.claim(port, primary, true));
-            }
-            let wanted = usize::from(port) * 16 + usize::from(primary);
-            slots.take(wanted).then_some(wanted)
-        })
-        .collect();
+    let granted = slots.take_requested(&requests);
     let named_effects: Vec<Option<usize>> = tracks
         .iter()
         .zip(&granted)
@@ -90,17 +94,19 @@ fn assign_track_slots(gpif: &Gpif) -> Vec<(usize, usize)> {
     for &effect in named_effects.iter().flatten() {
         slots.mark(effect);
     }
-    let moved: Vec<Option<usize>> = requests
+    let moved = slots.place_moved(&requests, &granted);
+    let mains: Vec<usize> = tracks
         .iter()
-        .zip(&granted)
-        .map(|(request, slot)| match (request, slot) {
-            (Some((port, primary)), None) => Some(slots.claim(*port, *primary, false)),
-            _ => *slot,
+        .zip(moved)
+        .map(|(track, slot)| {
+            slot.unwrap_or_else(|| {
+                if track_is_percussion(track) {
+                    slots.claim(0, DEFAULT_PERCUSSION_CHANNEL, true)
+                } else {
+                    slots.claim_any_pitched()
+                }
+            })
         })
-        .collect();
-    let mains: Vec<usize> = moved
-        .into_iter()
-        .map(|slot| slot.unwrap_or_else(|| slots.claim_any_pitched()))
         .collect();
     mains
         .into_iter()
@@ -500,10 +506,7 @@ impl SongGpifOps for Song {
                     .and_then(|s| s.midi.as_ref())
                     .and_then(|m| m.program)
             });
-            if let Some(gm) = track_midi(g_track) {
-                track.percussion_track =
-                    gm.primary_channel == Some(i32::from(DEFAULT_PERCUSSION_CHANNEL));
-            }
+            track.percussion_track = track_is_percussion(g_track);
             track.midi_program_gpif = program;
             // Tracks sharing a slot (drum tracks on channel 10) share its
             // settings: the first track's, as in the MusicXML import.
