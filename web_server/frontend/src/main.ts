@@ -133,7 +133,10 @@ const PREF_SOUNDFONT = "soundFontUrl";
 const DEFAULT_MODE   = "notation-tab";
 const DEFAULT_LAYOUT = "page";
 const DEFAULT_SCALE  = "1";
-const DEFAULT_SOUNDFONT = "https://alphatab.net/soundfont/sonivox.sf2";
+/** alphaTab's own small GM SoundFont (~1 MB), copied into `dist/assets/` by
+ * the alphaTab vite plugin. Used when the server has no SoundFont configured. */
+const BUNDLED_SOUNDFONT = "/assets/soundfont/sonivox.sf3";
+const BUNDLED_SOUNDFONT_LABEL = "Sonivox (bundled)";
 
 const staveProfileMap: Record<string, alphaTab.StaveProfile> = {
   "notation-tab": alphaTab.StaveProfile.ScoreTab,
@@ -155,9 +158,11 @@ const api = new alphaTab.AlphaTabApi(atContainer, {
   core: { includeNoteBounds: true },
   // Player in automatic mode: scores with an embedded backing track (GP8)
   // play the original audio; others fall back to the SoundFont synthesizer.
+  // The SoundFont URL is resolved asynchronously (server font vs bundled),
+  // see `resolveSoundFont()` below.
   player: {
-    enablePlayer: true,
-    soundFont: DEFAULT_SOUNDFONT,
+    playerMode: alphaTab.PlayerMode.EnabledAutomatic,
+    soundFont: null,
   },
   display: {
     scale:        initScale,
@@ -1124,10 +1129,12 @@ api.scoreLoaded.on((score) => {
   };
   console.info("[score]", diag);
   (window as unknown as Record<string, unknown>).__scoreDiag = diag;
-  playBtn.disabled = false;
-  playBtn.title = diag.backingTrack > 0
-    ? "Play original audio (embedded backing track)"
-    : "Play (SoundFont synthesizer)";
+  scoreReady = true;
+  scoreHasBackingTrack = diag.backingTrack > 0;
+  updatePlayButton();
+  // alphaTab creates the player right after this event; hook it next tick
+  // (the worker boots asynchronously, so no SoundFont failure can be missed).
+  setTimeout(hookSoundFontFailure, 0);
 
   // Reflect play/pause state on the button. `playerStateChanged` is late-init
   // and only becomes available once a score is loaded. `state` is a numeric
@@ -1579,6 +1586,163 @@ function tryStop(): void {
 
 // ── Play button ──────────────────────────────────────────────────────────────
 playBtn.addEventListener("click", tryPlayPause);
+
+// ── SoundFont loading (Part 4.1) ─────────────────────────────────────────────
+// Priority: user override (Settings) > server SoundFont (`--soundfont`,
+// config, or ~/.local/share/guitar-io/soundfonts/) > alphaTab's bundled one.
+
+interface SoundFontInfo {
+  available: boolean;
+  name: string | null;
+  size_bytes: number | null;
+  url: string | null;
+}
+
+interface SoundFontChoice {
+  url: string;
+  label: string;
+  /** Where the choice came from — a failed non-bundled font falls back. */
+  source: "override" | "server" | "bundled";
+}
+
+const BUNDLED_CHOICE: SoundFontChoice = {
+  url: BUNDLED_SOUNDFONT,
+  label: BUNDLED_SOUNDFONT_LABEL,
+  source: "bundled",
+};
+
+const soundFontStatus   = document.getElementById("soundfont-status")!;
+const soundFontProgress = document.getElementById("soundfont-progress") as HTMLProgressElement;
+const soundFontLabel    = document.getElementById("soundfont-label")!;
+
+let scoreReady = false;
+let scoreHasBackingTrack = false;
+let soundFontReady = false;
+let currentSoundFont: SoundFontChoice | null = null;
+
+/** Play is usable once a score is loaded and either it carries its own
+ * audio (backing track) or the synthesizer has a SoundFont. */
+function updatePlayButton(): void {
+  if (!scoreReady) {
+    playBtn.disabled = true;
+    return;
+  }
+  if (scoreHasBackingTrack) {
+    playBtn.disabled = false;
+    playBtn.title = "Play original audio (embedded backing track)";
+    return;
+  }
+  playBtn.disabled = !soundFontReady;
+  playBtn.title = soundFontReady
+    ? `Play (SoundFont: ${currentSoundFont?.label ?? "?"})`
+    : "Loading SoundFont…";
+}
+
+type SoundFontState = "loading" | "ready" | "error";
+
+function setSoundFontStatus(state: SoundFontState, label: string, tooltip: string): void {
+  soundFontStatus.hidden = false;
+  soundFontStatus.className = state;
+  soundFontLabel.textContent = label;
+  soundFontStatus.title = tooltip;
+}
+
+function formatMegabytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Last path segment of a URL, for a readable label of a custom override. */
+function labelFromUrl(url: string): string {
+  const segment = url.split(/[?#]/)[0].split("/").filter(Boolean).pop() ?? url;
+  try { return decodeURIComponent(segment); } catch { return segment; }
+}
+
+async function resolveSoundFont(): Promise<SoundFontChoice> {
+  const override = localStorage.getItem(PREF_SOUNDFONT)?.trim();
+  if (override) return { url: override, label: labelFromUrl(override), source: "override" };
+  try {
+    const res = await fetch("/api/soundfont/info");
+    if (res.ok) {
+      const info = await res.json() as SoundFontInfo;
+      if (info.available && info.url) {
+        return { url: info.url, label: info.name ?? "Server SoundFont", source: "server" };
+      }
+    }
+  } catch { /* server unreachable — fall through to the bundled font */ }
+  return BUNDLED_CHOICE;
+}
+
+/** Point alphaTab at `choice`. The URL is always stored in settings because
+ * alphaTab reloads `settings.player.soundFont` whenever it (re)creates a
+ * synthesizer worker — at startup, and when switching back from a
+ * backing-track score. If a worker is already up, load it right away. */
+function applySoundFont(choice: SoundFontChoice): void {
+  currentSoundFont = choice;
+  soundFontReady = false;
+  updatePlayButton();
+  soundFontProgress.removeAttribute("value"); // indeterminate until first progress event
+
+  api.settings.player.soundFont = choice.url;
+  // In automatic mode the synthesizer only exists once a score is loaded, so
+  // the (possibly large) download is deferred until then; the status pill
+  // appears with the first progress event.
+  if (api.player?.isReady) {
+    setSoundFontStatus("loading", "SoundFont…", `Loading ${choice.label}`);
+    api.loadSoundFont(choice.url, false);
+  }
+}
+
+api.soundFontLoad.on((e) => {
+  if (!currentSoundFont) return;
+  if (e.total > 0) {
+    const pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
+    soundFontProgress.max = 100;
+    soundFontProgress.value = pct;
+    setSoundFontStatus("loading", `SoundFont ${pct}%`,
+      `Loading ${currentSoundFont.label}: ${formatMegabytes(e.loaded)} / ${formatMegabytes(e.total)}`);
+  } else {
+    setSoundFontStatus("loading", `SoundFont ${formatMegabytes(e.loaded)}`,
+      `Loading ${currentSoundFont.label}`);
+  }
+});
+
+api.soundFontLoaded.on(() => {
+  soundFontReady = true;
+  updatePlayButton();
+  const label = currentSoundFont?.label ?? "SoundFont";
+  setSoundFontStatus("ready", `♪ ${label}`, `SoundFont loaded: ${label}`);
+});
+
+// A bad override URL or a corrupt file surfaces here (a 404 body also lands
+// here, as the synthesizer fails to parse it). Fall back to the bundled font
+// once so playback still works.
+function onSoundFontLoadFailed(err: unknown): void {
+  const failed = currentSoundFont;
+  console.warn("[soundfont] load failed", failed, err);
+  if (failed && failed.source !== "bundled") {
+    showToast("error", "SoundFont failed to load",
+      `${failed.label} — falling back to ${BUNDLED_SOUNDFONT_LABEL}`);
+    applySoundFont(BUNDLED_CHOICE);
+    return;
+  }
+  soundFontReady = false;
+  updatePlayButton();
+  setSoundFontStatus("error", "SoundFont failed", "No SoundFont could be loaded — playback unavailable");
+}
+
+/** `api.player` stays null until alphaTab creates a player for the first
+ * score (just after `scoreLoaded` fires). It returns a long-lived wrapper
+ * that re-emits events from whichever synth instance is active, so
+ * subscribing once is enough. */
+let soundFontFailureHooked = false;
+function hookSoundFontFailure(): void {
+  const player = api.player;
+  if (soundFontFailureHooked || !player) return;
+  soundFontFailureHooked = true;
+  player.soundFontLoadFailed.on(onSoundFontLoadFailed);
+}
+
+void resolveSoundFont().then(applySoundFont);
 
 /** Truthy iff any dismissable overlay is currently visible. `Escape` should
  * dismiss the topmost overlay before falling through to `api.stop()`. */
@@ -2224,6 +2388,7 @@ const settingsLayout   = document.getElementById("settings-layout") as HTMLSelec
 const settingsZoom     = document.getElementById("settings-zoom") as HTMLInputElement;
 const settingsZoomVal  = document.getElementById("settings-zoom-val")!;
 const settingsSoundfont = document.getElementById("settings-soundfont") as HTMLInputElement;
+const settingsSoundfontCurrent = document.getElementById("settings-soundfont-current")!;
 const settingsSave     = document.getElementById("settings-save") as HTMLButtonElement;
 const settingsReset    = document.getElementById("settings-reset") as HTMLButtonElement;
 
@@ -2231,7 +2396,7 @@ function loadSettingsFromStorage(): void {
   const mode      = localStorage.getItem(PREF_MODE)      ?? DEFAULT_MODE;
   const layout    = localStorage.getItem(PREF_LAYOUT)    ?? DEFAULT_LAYOUT;
   const scale     = parseFloat(localStorage.getItem(PREF_SCALE) ?? DEFAULT_SCALE);
-  const soundfont = localStorage.getItem(PREF_SOUNDFONT) ?? DEFAULT_SOUNDFONT;
+  const soundfont = localStorage.getItem(PREF_SOUNDFONT) ?? "";
   const zoomPct   = Math.round((isNaN(scale) ? 1 : scale) * 100);
 
   settingsMode.value     = mode in staveProfileMap ? mode : DEFAULT_MODE;
@@ -2239,6 +2404,15 @@ function loadSettingsFromStorage(): void {
   settingsZoom.value     = String(zoomPct);
   settingsZoomVal.textContent = `${zoomPct}%`;
   settingsSoundfont.value = soundfont;
+  settingsSoundfontCurrent.textContent = currentSoundFont
+    ? `In use: ${currentSoundFont.label}${soundFontReady ? "" : " (not loaded yet)"}`
+    : "";
+}
+
+/** Re-resolve and reload the SoundFont after the override changed. */
+function reloadSoundFontIfChanged(previousOverride: string | null): void {
+  if ((localStorage.getItem(PREF_SOUNDFONT) ?? null) === previousOverride) return;
+  void resolveSoundFont().then(applySoundFont);
 }
 
 function openSettings(): void {
@@ -2282,6 +2456,7 @@ function saveSettings(): void {
   const zoomPct = parseInt(settingsZoom.value, 10);
   const scale   = (isNaN(zoomPct) ? 100 : zoomPct) / 100;
   const soundfont = settingsSoundfont.value.trim();
+  const previousSoundfont = localStorage.getItem(PREF_SOUNDFONT);
 
   localStorage.setItem(PREF_MODE, mode);
   localStorage.setItem(PREF_LAYOUT, layout);
@@ -2297,12 +2472,14 @@ function saveSettings(): void {
   applyZoomScale(scale);
   api.updateSettings();
   api.render();
+  reloadSoundFontIfChanged(previousSoundfont);
 
   showToast("success", "Settings saved");
   closeSettings();
 }
 
 function resetSettings(): void {
+  const previousSoundfont = localStorage.getItem(PREF_SOUNDFONT);
   localStorage.removeItem(PREF_MODE);
   localStorage.removeItem(PREF_LAYOUT);
   localStorage.removeItem(PREF_SCALE);
@@ -2314,6 +2491,7 @@ function resetSettings(): void {
   applyZoomScale(parseFloat(DEFAULT_SCALE));
   api.updateSettings();
   api.render();
+  reloadSoundFontIfChanged(previousSoundfont);
 
   showToast("info", "Settings reset to defaults");
 }

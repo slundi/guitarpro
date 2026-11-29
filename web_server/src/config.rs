@@ -45,6 +45,8 @@ pub struct ServerConfig {
     pub host: Option<String>,
     pub root: Option<PathBuf>,
     pub open: Option<bool>,
+    /// SoundFont (`.sf2` / `.sf3`) served to the alphaTab player.
+    pub soundfont: Option<PathBuf>,
 }
 
 impl ServerConfig {
@@ -73,6 +75,7 @@ impl ServerConfig {
             host: get_str(root_table, "host")?.map(str::to_owned),
             root: get_str(root_table, "root")?.map(PathBuf::from),
             open: get_bool(root_table, "open")?,
+            soundfont: get_str(root_table, "soundfont")?.map(PathBuf::from),
         })
     }
 
@@ -99,13 +102,17 @@ impl ServerConfig {
             },
             other => other,
         })?;
-        // Resolve relative `root` paths against the config file's directory
-        // so `root = "scores"` next to the config does what the operator meant.
-        if let Some(ref mut r) = cfg.root
-            && r.is_relative()
-            && let Some(parent) = path.parent()
-        {
-            *r = parent.join(&r);
+        // Resolve relative `root` / `soundfont` paths against the config
+        // file's directory so `root = "scores"` next to the config does what
+        // the operator meant.
+        if let Some(parent) = path.parent() {
+            for relative in [cfg.root.as_mut(), cfg.soundfont.as_mut()]
+                .into_iter()
+                .flatten()
+                .filter(|candidate| candidate.is_relative())
+            {
+                *relative = parent.join(&*relative);
+            }
         }
         Ok(cfg)
     }
@@ -199,12 +206,40 @@ mod tests {
             host = "0.0.0.0"
             root = "/srv/scores"
             open = false
+            soundfont = "/usr/share/sounds/sf3/FluidR3Mono_GM.sf3"
         "#;
         let cfg = ServerConfig::parse(toml).unwrap();
         assert_eq!(cfg.port, Some(8080));
         assert_eq!(cfg.host, Some("0.0.0.0".to_string()));
         assert_eq!(cfg.root, Some(PathBuf::from("/srv/scores")));
         assert_eq!(cfg.open, Some(false));
+        assert_eq!(
+            cfg.soundfont,
+            Some(PathBuf::from("/usr/share/sounds/sf3/FluidR3Mono_GM.sf3"))
+        );
+    }
+
+    #[test]
+    fn soundfont_wrong_type_reports_invalid_type() {
+        let err = ServerConfig::parse("soundfont = 42").unwrap_err();
+        assert!(
+            matches!(err, ConfigError::InvalidType { ref key, expected: "string", .. } if key == "soundfont")
+        );
+    }
+
+    #[test]
+    fn load_from_resolves_relative_soundfont_against_config_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("score_server.toml");
+        std::fs::write(
+            &cfg_path,
+            "soundfont = \"fonts/MS Basic.sf3\"\nroot = \"/abs\"",
+        )
+        .unwrap();
+
+        let cfg = ServerConfig::load_from(&cfg_path).unwrap();
+        assert_eq!(cfg.soundfont, Some(dir.path().join("fonts/MS Basic.sf3")));
+        assert_eq!(cfg.root, Some(PathBuf::from("/abs")));
     }
 
     #[test]
@@ -213,6 +248,7 @@ mod tests {
         assert_eq!(cfg.port, Some(4000));
         assert!(cfg.root.is_none());
         assert!(cfg.open.is_none());
+        assert!(cfg.soundfont.is_none());
     }
 
     #[test]

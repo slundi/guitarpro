@@ -15,7 +15,10 @@ mod extract;
 mod files;
 mod open;
 mod score;
+mod soundfont;
 mod upload;
+
+pub use soundfont::SOUNDFONT_URL;
 
 #[derive(Serialize)]
 pub struct ScoreSummary {
@@ -77,6 +80,8 @@ pub fn api_routes() -> Router<AppState> {
             post(upload::handler).layer(DefaultBodyLimit::max(MAX_MSCZ_FILE_SIZE)),
         )
         .route("/api/score/open", post(open::handler))
+        .route(SOUNDFONT_URL, get(soundfont::file))
+        .route("/api/soundfont/info", get(soundfont::info))
         .route("/api/score/{id}/extract", post(extract::handler))
         .route("/api/score/{id}/raw", get(score::raw))
         .route("/api/score/{id}/download", get(score::download))

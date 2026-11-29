@@ -13,6 +13,8 @@ use guitarpro::model::optimized::LoadedScore;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+use crate::soundfont::SoundFont;
+
 /// Legacy per-file cap for GP3/GP4/GP5/GP/GPX inputs.
 pub const MAX_FILE_SIZE: usize = 16 * 1024 * 1024; // 16 MB
 /// MSCZ archives bundle thumbnails and (optionally) soundfont overrides, so
@@ -111,6 +113,9 @@ impl LoadedFile {
 pub struct AppState {
     pub sessions: Arc<RwLock<HashMap<Uuid, LoadedFile>>>,
     pub root: std::path::PathBuf,
+    /// SoundFont served at `/api/soundfont`; `None` → frontend uses its
+    /// bundled fallback.
+    pub soundfont: Option<Arc<SoundFont>>,
 }
 
 impl AppState {
@@ -118,7 +123,15 @@ impl AppState {
         Self {
             sessions: Arc::new(RwLock::new(HashMap::new())),
             root,
+            soundfont: None,
         }
+    }
+
+    /// Attach the SoundFont resolved at startup.
+    #[must_use]
+    pub fn with_soundfont(mut self, soundfont: Option<SoundFont>) -> Self {
+        self.soundfont = soundfont.map(Arc::new);
+        self
     }
 
     /// Insert a session, evicting the least recently accessed one first if the

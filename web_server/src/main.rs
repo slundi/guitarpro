@@ -8,6 +8,7 @@ use tower_http::cors::CorsLayer;
 
 use web_server::api;
 use web_server::config::ServerConfig;
+use web_server::soundfont;
 use web_server::state::{AppState, LoadedFile, load_file_from_disk};
 
 const DEFAULT_PORT: u16 = 3000;
@@ -31,6 +32,11 @@ struct Args {
     /// root directory allowed for /api/score/open (default: $HOME)
     #[argh(option)]
     root: Option<std::path::PathBuf>,
+
+    /// path to the playback SoundFont, .sf2/.sf3 (default: first one in
+    /// ~/.local/share/guitar-io/soundfonts/, else alphaTab's bundled font)
+    #[argh(option)]
+    soundfont: Option<std::path::PathBuf>,
 
     /// path to a score_server.toml config file (default: search cwd + XDG paths)
     #[argh(option, short = 'c')]
@@ -81,7 +87,20 @@ async fn main() -> Result<()> {
     })?;
     tracing::info!(root = %root.display(), "file open root");
 
-    let state = AppState::new(root);
+    let soundfont_input = args.soundfont.or(file_config.soundfont);
+    let soundfont = soundfont::resolve(
+        soundfont_input.as_deref(),
+        &soundfont::default_soundfont_dirs(),
+    )
+    .context("Invalid --soundfont / `soundfont` config value")?;
+    match &soundfont {
+        Some(font) => tracing::info!(path = %font.path.display(), "serving SoundFont"),
+        None => tracing::info!(
+            "no SoundFont configured — playback uses alphaTab's bundled font (run `just soundfont` for a better one)"
+        ),
+    }
+
+    let state = AppState::new(root).with_soundfont(soundfont);
     state.spawn_sweep();
 
     let preloaded_id = match args.file.as_deref() {

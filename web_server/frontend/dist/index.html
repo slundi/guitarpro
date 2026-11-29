@@ -83,6 +83,23 @@
       /* ── Status bar ─────────────────────────────────────────── */
       #status-bar { font-size: 0.74rem; color: #666; min-width: 7ch; }
 
+      /* ── SoundFont load status (Part 4.1) ───────────────────── */
+      #soundfont-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 0.72rem;
+        color: #888;
+        white-space: nowrap;
+        max-width: 22ch;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #soundfont-status[hidden] { display: none; }
+      #soundfont-status progress { width: 56px; height: 6px; accent-color: #7bc; }
+      #soundfont-status:not(.loading) progress { display: none; }
+      #soundfont-status.error { color: #e57373; }
+
       /* ── File input ─────────────────────────────────────────── */
       #file-input { display: none; }
 
@@ -847,6 +864,8 @@
         border-color: #666;
       }
 
+      .settings-hint { font-size: 0.72rem; color: #777; }
+
       .settings-zoom-row {
         display: flex;
         align-items: center;
@@ -1006,7 +1025,7 @@
         #shortcuts-modal   { display: none !important; }
       }
     </style>
-    <script type="module" crossorigin src="/assets/index-CG4uf1ii.js"></script>
+    <script type="module" crossorigin src="/assets/index-CGa2OTUD.js"></script>
   </head>
   <body>
     <!-- Toolbar -->
@@ -1025,6 +1044,10 @@
       <div class="sep"></div>
 
       <button id="play-btn" title="Play / pause (Space)" disabled>▶ Play</button>
+      <span id="soundfont-status" role="status" aria-live="polite" hidden>
+        <progress id="soundfont-progress" max="100"></progress>
+        <span id="soundfont-label"></span>
+      </span>
 
       <div class="btn-group">
         <button class="mode-btn active" data-mode="notation-tab" title="Notation + Tab">N+T</button>
@@ -1255,8 +1278,9 @@
           </label>
 
           <label class="settings-field">
-            <span>SoundFont URL (playback, coming soon)</span>
-            <input type="text" id="settings-soundfont" placeholder="/soundfont/general-user.sf3">
+            <span>SoundFont URL override (playback)</span>
+            <input type="text" id="settings-soundfont" placeholder="Automatic: server SoundFont, else bundled Sonivox">
+            <span id="settings-soundfont-current" class="settings-hint"></span>
           </label>
 
           <div class="settings-actions">
@@ -1276,6 +1300,6 @@
 
     <!-- Toast notifications -->
     <div id="toast-container" role="status" aria-live="polite"></div>
-
+
   </body>
 </html>

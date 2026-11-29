@@ -25,6 +25,27 @@ frontend-dev:
     pnpm --dir {{frontend_dir}} install
     pnpm --dir {{frontend_dir}} dev
 
+# Download a MuseScore General MIDI SoundFont (MIT) for web playback into
+# $XDG_DATA_HOME/guitar-io/soundfonts/, where score_server picks it up.
+# Usage: just soundfont                  → FluidR3Mono_GM.sf3 (~24 MB)
+#        just soundfont "MS Basic.sf3"   → MS Basic (~51 MB, MuseScore 4 default)
+soundfont name="FluidR3Mono_GM.sf3":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{name}}" in
+        "FluidR3Mono_GM.sf3"|"MS Basic.sf3") ;;
+        *) echo "unknown SoundFont '{{name}}' (expected FluidR3Mono_GM.sf3 or 'MS Basic.sf3')" >&2; exit 1 ;;
+    esac
+    dir="${XDG_DATA_HOME:-$HOME/.local/share}/guitar-io/soundfonts"
+    mkdir -p "$dir"
+    target="$dir/{{name}}"
+    if [ -f "$target" ]; then echo "already present: $target"; exit 0; fi
+    url="https://github.com/musescore/MuseScore/raw/refs/heads/main/share/sound/{{replace(name, ' ', '%20')}}"
+    # Download to a .part file so a partial download is never served.
+    curl --fail --location --progress-bar --output "$target.part" "$url"
+    mv "$target.part" "$target"
+    echo "saved: $target"
+
 # Build everything for release: frontend then backend with embedded assets
 build-web: frontend-build
     cargo build -p web_server --release --features embed
