@@ -8,6 +8,27 @@ import {
   positionOfBeat,
   transportView,
 } from "./transport";
+import {
+  type BarRange,
+  type LoopSelection,
+  DEFAULT_SPEED_PCT,
+  IDLE_SELECTION,
+  SPEED_STEP_PCT,
+  beginLoopSelection,
+  clampSpeedPct,
+  countInVolume,
+  effectiveBpm,
+  formatBarRange,
+  formatBpm,
+  formatSpeed,
+  loopSelectionPrompt,
+  loopTickRange,
+  orderedBarRange,
+  parseStoredFlag,
+  selectLoopBar,
+  speedFactor,
+  storedFlag,
+} from "./practice";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -23,6 +44,15 @@ const playBtn           = document.getElementById("play-btn") as HTMLButtonEleme
 const stopBtn           = document.getElementById("stop-btn") as HTMLButtonElement;
 const transportPos      = document.getElementById("transport-pos")!;
 const transportTime     = document.getElementById("transport-time")!;
+const tempoSlider       = document.getElementById("tempo-slider") as HTMLInputElement;
+const tempoValue        = document.getElementById("tempo-value")!;
+const tempoBpm          = document.getElementById("tempo-bpm")!;
+const loopBtn           = document.getElementById("loop-btn") as HTMLButtonElement;
+const loopSetBtn        = document.getElementById("loop-set-btn") as HTMLButtonElement;
+const loopRange         = document.getElementById("loop-range")!;
+const loopRangeLabel    = document.getElementById("loop-range-label")!;
+const loopClearBtn      = document.getElementById("loop-clear-btn") as HTMLButtonElement;
+const countInBtn        = document.getElementById("count-in-btn") as HTMLButtonElement;
 const statusBar         = document.getElementById("status-bar")!;
 const scoreContainer    = document.getElementById("score-container")!;
 const repeatsDivider    = document.getElementById("repeats-divider")!;
@@ -1101,6 +1131,11 @@ function loadScore(id: string): void {
   updateTransportButtons();
   setTransportPosition(EMPTY_POSITION_TEXT);
   setTransportTime("");
+  // A loop range belongs to the previous score; looping/tempo are kept.
+  cancelLoopSelection();
+  api.playbackRange = null;
+  showLoopRange(null);
+  loopSetBtn.disabled = true;
   // Reset fingering state
   fingeringData = null;
   fingeringLookup.clear();
@@ -1150,6 +1185,8 @@ api.scoreLoaded.on((score) => {
   scoreHasBackingTrack = diag.backingTrack > 0;
   updateTransportButtons();
   setTransportPosition(formatPosition({ bar: 1, beat: 1, beatsPerBar: 1 }));
+  loopSetBtn.disabled = false;
+  updateTempoBpm();
   // alphaTab creates the player right after this event; hook it next tick
   // (the worker boots asynchronously, so no SoundFont failure can be missed).
   setTimeout(hookSoundFontFailure, 0);
@@ -1667,6 +1704,130 @@ api.playerPositionChanged.on((e) => {
   }
 });
 
+// ── Tempo, loop, count-in (Part 4.3) ─────────────────────────────────────────
+// alphaTab's player wrapper stores speed / looping / count-in and re-applies
+// them to every synth it creates, so these can be set before a score loads.
+
+const PREF_COUNT_IN = "countIn";
+
+let speedPct = DEFAULT_SPEED_PCT;
+
+function setSpeedPct(pct: number): void {
+  speedPct = clampSpeedPct(pct);
+  api.playbackSpeed = speedFactor(speedPct);
+  tempoSlider.value = String(speedPct);
+  tempoValue.textContent = formatSpeed(speedPct);
+  updateTempoBpm();
+}
+
+/** Effective tempo next to the slider — the score's initial tempo scaled. */
+function updateTempoBpm(): void {
+  tempoBpm.textContent = formatBpm(effectiveBpm(api.score?.tempo ?? 0, speedPct));
+}
+
+tempoSlider.addEventListener("input", () => setSpeedPct(parseInt(tempoSlider.value, 10)));
+tempoSlider.addEventListener("dblclick", () => setSpeedPct(DEFAULT_SPEED_PCT));
+
+function setLooping(enabled: boolean): void {
+  api.isLooping = enabled;
+  loopBtn.classList.toggle("active", enabled);
+  loopBtn.setAttribute("aria-pressed", String(enabled));
+}
+
+loopBtn.addEventListener("click", () => setLooping(!api.isLooping));
+
+// Two-click bar selection. Handled on `beatMouseUp`, which alphaTab fires
+// *after* its own click handling — a plain click clears the playback range
+// there, so the range has to be applied afterwards to stick.
+let loopSelection: LoopSelection = IDLE_SELECTION;
+
+function setLoopSelection(selection: LoopSelection): void {
+  loopSelection = selection;
+  const prompt = loopSelectionPrompt(selection);
+  const selecting = prompt !== null;
+  loopSetBtn.classList.toggle("active", selecting);
+  loopSetBtn.setAttribute("aria-pressed", String(selecting));
+  scoreContainer.classList.toggle("selecting-loop", selecting);
+  statusBar.textContent = prompt ?? `Measure ${currentMeasure}`;
+}
+
+/** Leave loop-selection mode. Returns whether it was active (for Escape). */
+function cancelLoopSelection(): boolean {
+  if (loopSelection.phase === "idle") return false;
+  setLoopSelection(IDLE_SELECTION);
+  return true;
+}
+
+function toggleLoopSelection(): void {
+  if (cancelLoopSelection() || !api.score) return;
+  setLoopSelection(beginLoopSelection());
+}
+
+loopSetBtn.addEventListener("click", toggleLoopSelection);
+
+/** Turn a bar range into a whole-bar MIDI tick range and loop it. Setting
+ * `api.playbackRange` also makes alphaTab highlight the selection. */
+function applyLoopBars(range: BarRange): void {
+  const score = api.score;
+  const cache = api.tickCache;
+  if (!score || !cache) return;
+  const firstBar = score.masterBars[range.firstBar];
+  const lastBar = score.masterBars[range.lastBar];
+  if (!firstBar || !lastBar) return;
+  const ticks = loopTickRange(
+    cache.getMasterBarStart(firstBar),
+    cache.getMasterBarStart(lastBar),
+    lastBar.calculateDuration(),
+  );
+  if (!ticks) {
+    showToast("error", "Cannot loop these bars",
+      `${formatBarRange(range)} do not form a forward range in playback order`);
+    return;
+  }
+  api.playbackRange = ticks;
+  setLooping(true);
+}
+
+api.beatMouseUp.on((beat) => {
+  if (loopSelection.phase === "idle" || !beat) return;
+  const step = selectLoopBar(loopSelection, beat.voice.bar.masterBar.index);
+  setLoopSelection(step.selection);
+  if (step.range) applyLoopBars(step.range);
+});
+
+function showLoopRange(range: { startTick: number; endTick: number } | null): void {
+  loopRange.hidden = range === null;
+  if (!range) return;
+  const startBeat = beatAtTick(range.startTick);
+  const endBeat = beatAtTick(range.endTick);
+  const bars = startBeat && endBeat
+    ? orderedBarRange(startBeat.voice.bar.masterBar.index, endBeat.voice.bar.masterBar.index)
+    : null;
+  // A drag selection from alphaTab itself lands here too.
+  loopRangeLabel.textContent = bars ? formatBarRange(bars) : "Selection";
+}
+
+api.playbackRangeChanged.on((e) => showLoopRange(e.playbackRange));
+
+loopClearBtn.addEventListener("click", () => {
+  cancelLoopSelection();
+  api.playbackRange = null;
+  showLoopRange(null);
+});
+
+function setCountIn(enabled: boolean): void {
+  api.countInVolume = countInVolume(enabled);
+  countInBtn.classList.toggle("active", enabled);
+  countInBtn.setAttribute("aria-pressed", String(enabled));
+  localStorage.setItem(PREF_COUNT_IN, storedFlag(enabled));
+}
+
+countInBtn.addEventListener("click", () => setCountIn(!countInBtn.classList.contains("active")));
+
+setSpeedPct(DEFAULT_SPEED_PCT);
+setLooping(false);
+setCountIn(parseStoredFlag(localStorage.getItem(PREF_COUNT_IN), false));
+
 // ── SoundFont loading (Part 4.1) ─────────────────────────────────────────────
 // Priority: user override (Settings) > server SoundFont (`--soundfont`,
 // config, or ~/.local/share/guitar-io/soundfonts/) > alphaTab's bundled one.
@@ -1805,6 +1966,7 @@ void resolveSoundFont().then(applySoundFont);
 /** Truthy iff any dismissable overlay is currently visible. `Escape` should
  * dismiss the topmost overlay before falling through to `api.stop()`. */
 function dismissTopOverlay(): boolean {
+  if (cancelLoopSelection()) return true;
   if (jumpDialog.classList.contains("visible")) { closeJumpDialog(); return true; }
   if (extractDialog.classList.contains("visible")) { closeExtractDialog(); return true; }
   if (settingsModal.classList.contains("visible")) { closeSettings(); return true; }
@@ -1867,6 +2029,22 @@ document.addEventListener("keydown", (e) => {
     case "?":
       e.preventDefault();
       openShortcuts();
+      return;
+    case "l":
+      e.preventDefault();
+      setLooping(!api.isLooping);
+      return;
+    case "L":
+      e.preventDefault();
+      toggleLoopSelection();
+      return;
+    case ",":
+      e.preventDefault();
+      setSpeedPct(speedPct - SPEED_STEP_PCT);
+      return;
+    case ".":
+      e.preventDefault();
+      setSpeedPct(speedPct + SPEED_STEP_PCT);
       return;
   }
 });

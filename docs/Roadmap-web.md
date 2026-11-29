@@ -195,12 +195,25 @@ from disk and the frontend falls back to alphaTab's bundled `sonivox.sf3`
 - [x] Pure logic in `frontend/src/transport.ts`, unit-tested with vitest
   (`just frontend-test`)
 
-### 4.3 Tempo and loop
+### 4.3 Tempo and loop ✅
 
-- [ ] Tempo multiplier slider (20 % – 200 %) → `api.playbackSpeed`
-- [ ] Loop selection: click two measures to set `api.tickPosition` range,
-  enable `api.isLooping`
-- [ ] Count-in toggle → `api.countInVolume`
+- [x] Tempo multiplier slider (20 % – 200 %, 5 % steps) → `api.playbackSpeed`;
+  shows the effective tempo (`♩ = 90` from `score.tempo` × speed);
+  `,` / `.` step it, double-click resets to 100 %. Kept across score loads,
+  not persisted.
+- [x] Loop selection: **Set loop** (or `Shift+L`) then click the first and
+  last bar (either order; Esc cancels). The whole-bar range is computed with
+  `tickCache.getMasterBarStart` + `MasterBar.calculateDuration()` (minus
+  alphaTab's 50-tick margin) and set via `api.playbackRange`, which also
+  highlights it; `api.isLooping` is enabled. Applied on `beatMouseUp`
+  because alphaTab's own click handling clears the range on mouse-up.
+  alphaTab's native drag selection works too. The toolbar shows the range
+  (`Bars 5–8`, from `playbackRangeChanged`) with a ✕ to clear it.
+  **Loop** (`l`) toggles `api.isLooping` (whole song when no range).
+  The range is cleared when another score is opened.
+- [x] Count-in toggle → `api.countInVolume` (0 / 1), persisted in
+  `localStorage`
+- [x] Pure logic in `frontend/src/practice.ts`, unit-tested with vitest
 
 ### 4.4 Metronome
 

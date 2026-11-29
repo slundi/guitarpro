@@ -78,6 +78,23 @@
       }
 
       #zoom-slider { width: 72px; accent-color: #888; cursor: pointer; }
+
+      /* ── Tempo / loop / count-in (Part 4.3) ─────────────────── */
+      #tempo-slider { width: 72px; accent-color: #7bc; cursor: pointer; }
+      #tempo-value  { min-width: 4.2ch; color: #ccc; font-variant-numeric: tabular-nums; }
+      #tempo-bpm    { color: #777; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      #loop-range {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        font-size: 0.74rem;
+        color: #7bc;
+        white-space: nowrap;
+      }
+      #loop-range[hidden] { display: none; }
+      #loop-clear-btn { padding: 0 4px; font-size: 0.7rem; line-height: 1.4; }
+      #score-container.selecting-loop,
+      #score-container.selecting-loop * { cursor: crosshair; }
       #zoom-value  { min-width: 3.2ch; color: #ccc; }
 
       /* ── Status bar ─────────────────────────────────────────── */
@@ -1060,6 +1077,24 @@
         <span id="transport-pos" title="Bar : beat">– : –</span>
         <span id="transport-time" title="Elapsed / total"></span>
       </span>
+
+      <label class="zoom-wrap" title="Playback speed (, / .) — double-click to reset to 100%">
+        Tempo
+        <input type="range" id="tempo-slider" min="20" max="200" step="5" value="100">
+        <output id="tempo-value">100%</output>
+        <span id="tempo-bpm"></span>
+      </label>
+
+      <div class="btn-group">
+        <button id="loop-btn" title="Toggle looping (l)" aria-pressed="false">⟲ Loop</button>
+        <button id="loop-set-btn" title="Set loop range: click the first and last bar (Shift+L)" aria-pressed="false" disabled>Set loop</button>
+      </div>
+      <span id="loop-range" hidden>
+        <span id="loop-range-label"></span>
+        <button id="loop-clear-btn" title="Clear loop range" aria-label="Clear loop range">✕</button>
+      </span>
+
+      <button id="count-in-btn" title="One-bar metronome count-in before playback" aria-pressed="false">Count-in</button>
       <span id="soundfont-status" role="status" aria-live="polite" hidden>
         <progress id="soundfont-progress" max="100"></progress>
         <span id="soundfont-label"></span>
@@ -1252,6 +1287,9 @@
               <tr><td><kbd>t</kbd></td><td>Cycle rendering mode (N+T / Notation / Tab)</td></tr>
               <tr><td><kbd>f</kbd></td><td>Toggle fingering overlay</td></tr>
               <tr><td><kbd>r</kbd></td><td>Toggle repeats overlay</td></tr>
+              <tr><td><kbd>,</kbd> / <kbd>.</kbd></td><td>Tempo −5 % / +5 %</td></tr>
+              <tr><td><kbd>l</kbd></td><td>Toggle looping</td></tr>
+              <tr><td><kbd>Shift</kbd>+<kbd>L</kbd></td><td>Set loop range (click first and last bar; Esc cancels)</td></tr>
               <tr><td><kbd>?</kbd></td><td>Show this help</td></tr>
             </tbody>
           </table>
