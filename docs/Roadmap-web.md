@@ -400,7 +400,7 @@ import was missing what the indicators need:
   export). Both GPIF and GP3–5 lyrics map to the optimized model's
   `LyricLine`s ([`convert/gp_lyrics.rs`](../guitarpro/src/convert/gp_lyrics.rs)):
   `Beat.lyrics: Vec<LyricAnchor>` and `LyricLine.{number, raw_text, start}`,
-  score format version 3 (format 2 JSON saves still load)
+  score format version 4 (format 3 and older JSON saves still load)
 
 **Backend** — `TrackInfo` in `GET /api/score/:id/info`
 ([`api/score.rs`](../web_server/src/api/score.rs),
@@ -435,32 +435,45 @@ session's `LoadedScore`; no new endpoint.
 - [x] "Hide empty tracks" toggle (`filled_measures == 0`), remembered in
   `localStorage`
 
-### 10.2 Lyrics from another track
+### 10.2 Lyrics from another track ✅
 
-Goal: when lyrics live on a vocal track, display them on the guitar track too.
+Goal: when lyrics live on a vocal track, display them on the guitar track too
+(e.g. to practise the guitar part with the words in sync).
 
 The optimized model already has the concept:
 `LyricProjection { lyric_line_id, anchor_track, display_track }`
 ([`model/optimized/global.rs`](../guitarpro/src/model/optimized/global.rs)).
 alphaTab, however, renders from its own parse of the raw bytes, so this works on
 the **client-side alphaTab model** rather than round-tripping through the
-server.
+server ([`src/lyrics.ts`](../web_server/frontend/src/lyrics.ts), pure and
+vitest-tested; wired in `main.ts`).
 
-- [ ] Per displayed track, a "Lyrics from: [none ▾ / track …]" control,
-  listing only tracks with `has_lyrics` (10.1)
-- [ ] On selection, after `scoreLoaded`: for each source beat with
-  `beat.lyrics`, find the target beat in the same master bar with the largest
-  `absolutePlaybackStart` ≤ the source beat's; copy the lyrics there, then
-  `api.render()`
-- [ ] Rhythm mismatch rules: syllables that land on the same target beat are
-  joined (keep the hyphen of split words, else separate with a space); source
-  syllables in a bar where the target has no beat are dropped and counted
-- [ ] Show a small notice when syllables were merged or dropped
-  ("3 syllables merged, 1 dropped")
-- [ ] Keep the target's original lyrics so "none" restores them exactly
-- [ ] Remember the choice per file name in `localStorage`
-- [ ] Check that lyrics render in **Tab**-only mode; if not, document the
-  limitation or force notation for that track
+- [x] Under each non-drum track in the sidebar, a "🎤 from [none ▾ / track …]"
+  select, listing the other tracks with `has_lyrics` (10.1); shown only when
+  there is one
+- [x] On selection: syllables are read from the source's first staff, voice 1
+  (where Guitar Pro keeps lyrics); each goes to the target beat (first staff,
+  voice 1) in the same bar with the largest `playbackStart` ≤ the source
+  beat's — **rests included**, so the words follow the vocal line even where
+  the target doesn't play (one before every target beat goes to the first);
+  then `api.render()`
+- [x] Rhythm mismatch rules: syllables that land on the same target beat are
+  joined (after a split word's hyphen they stay joined, `ex-` + `am` →
+  `ex-am`, else separated with a space); source syllables in a bar where the
+  target has no beat are dropped and counted. Every verse line is copied and
+  merged on its own
+- [x] An info toast when syllables were merged or dropped (or none found),
+  "Lyrics from Vocals: 3 syllables merged, 1 dropped"; the same summary is the
+  select's tooltip
+- [x] The target's own lyrics are replaced while projected and kept, so
+  "none" restores them exactly; a track used as a source gives its own
+  lyrics even while it shows another's
+- [x] Remembered per file name in `localStorage` (`lyricsFrom`); `/info` now
+  returns the session's `file_name` so the choice survives a reload by `?id=`
+- [x] Tab-only mode: alphaTab (1.8.4) registers the lyrics band on the tab
+  staff as a *shared* band; when a staff isn't drawn, its shared bands move to
+  the next (or previous) drawn staff of the track. Lyrics therefore show in
+  Tab, Notation and Notation + Tab modes, nothing to force
 - [ ] Future: apply the projection in exports by writing a `LyricProjection`
   into the `LoadedScore` before `download` / `extract` (8.1, 8.2)
 

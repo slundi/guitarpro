@@ -212,6 +212,8 @@ async fn info_endpoint_returns_metadata_for_mscz_session() {
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["title"], "Web Fixture");
+    // The uploaded name, for per-file preferences in the browser.
+    assert_eq!(json["file_name"], "fixture.mscz");
     let tracks = json["tracks"].as_array().unwrap();
     assert!(!tracks.is_empty());
     assert_eq!(tracks[0]["name"], "Fixture Guitar");

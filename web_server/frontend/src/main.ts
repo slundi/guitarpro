@@ -38,6 +38,21 @@ import {
   stripTitle,
   trackIcons,
 } from "./tracks";
+import {
+  type BarLyrics,
+  type LyricBar,
+  loadLyricChoices,
+  lyricSourcesFor,
+  needsNotice,
+  projectLyrics,
+  projectionSummary,
+  type ProjectionStats,
+  saveLyricChoice,
+  showsLyricsControl,
+  snapshotLyrics,
+  withLyrics,
+  writeLyrics,
+} from "./lyrics";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -1105,6 +1120,7 @@ async function uploadFile(file: File): Promise<void> {
 
 function loadScore(id: string): void {
   currentScoreId = id;
+  currentFileName = null;
   updateSaveasLinks();
   // Reset repeats state
   repeatsData = null;
@@ -1229,6 +1245,9 @@ const PREF_HIDE_EMPTY_TRACKS = "hideEmptyTracks";
 function buildTrackList(tracks: Array<{ name: string }>): void {
   trackList.innerHTML = "";
   trackInfos = [];
+  // A new score model: the previous one's projections are gone with it.
+  lyricSources.clear();
+  lyricOriginals.clear();
   tracks.forEach((track, i) => {
     const label = document.createElement("label");
     label.className = "track-item";
@@ -1302,8 +1321,118 @@ function decorateTrackList(): void {
       jumpToMeasure(measureAtFraction((event.clientX - bounds.left) / bounds.width, measureCount));
     });
     body.append(strip);
+
+    item.querySelector(".track-lyrics")?.remove();
+    if (showsLyricsControl(info, trackInfos)) body.append(buildLyricsControl(info));
   });
   applyHideEmptyTracks();
+  restoreLyricChoices();
+}
+
+// ── Lyrics from another track (10.2) ──────────────────────────────────────────
+/** The current score's file name (from `/info`): the key of its remembered
+ * lyrics choices; `null` until it arrives. */
+let currentFileName: string | null = null;
+/** Target track index → the track whose lyrics it shows. */
+const lyricSources = new Map<number, number>();
+/** Target track index → its own lyrics, kept while another's are shown. */
+const lyricOriginals = new Map<number, BarLyrics>();
+const LYRICS_CONTROL_TITLE = "Show another track's lyrics on this one";
+
+/** A track's lyric beats as drawn now: voice 1 of its first staff, bar by
+ * bar (where Guitar Pro keeps lyrics). */
+function lyricBars(trackIndex: number): LyricBar[] {
+  const staff = api.score?.tracks[trackIndex]?.staves[0];
+  return staff ? staff.bars.map((bar) => bar.voices[0]?.beats ?? []) : [];
+}
+
+/** A source track's own lyrics, even while it shows another track's. */
+function sourceLyricBars(trackIndex: number): LyricBar[] {
+  const bars = lyricBars(trackIndex);
+  const own = lyricOriginals.get(trackIndex);
+  return own ? withLyrics(bars, own) : bars;
+}
+
+/** Show `source`'s lyrics on `target`, or with `null` its own again (the
+ * kept copy, exactly). Returns what was copied; doesn't render. */
+function setLyricsSource(target: number, source: number | null): ProjectionStats | null {
+  const bars = lyricBars(target);
+  const own = lyricOriginals.get(target);
+  if (source === null) {
+    if (own) writeLyrics(bars, own);
+    lyricOriginals.delete(target);
+    lyricSources.delete(target);
+    return null;
+  }
+  if (!own) lyricOriginals.set(target, snapshotLyrics(bars));
+  const projection = projectLyrics(sourceLyricBars(source), bars);
+  writeLyrics(bars, projection.lyrics);
+  lyricSources.set(target, source);
+  return projection.stats;
+}
+
+/** Apply a choice and reflect it on its select: the summary as tooltip, and
+ * a notice when syllables were merged or dropped (or none found). */
+function applyLyricsChoice(target: number, source: number | null, select: HTMLSelectElement): void {
+  const stats = setLyricsSource(target, source);
+  if (source === null || !stats) {
+    select.title = LYRICS_CONTROL_TITLE;
+    return;
+  }
+  const name = infoForTrack(trackInfos, source)?.name ?? `Track ${source + 1}`;
+  const summary = projectionSummary(name, stats);
+  select.title = summary;
+  if (needsNotice(stats)) showToast("info", summary);
+}
+
+/** The "🎤 from [none ▾]" row under a track. */
+function buildLyricsControl(info: TrackInfo): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "track-lyrics";
+  const caption = document.createElement("span");
+  caption.className = "track-lyrics-caption";
+  caption.textContent = "🎤 from";
+  const select = document.createElement("select");
+  select.className = "track-lyrics-select";
+  select.dataset.index = String(info.index);
+  select.setAttribute("aria-label", `${info.name}: show lyrics from another track`);
+  select.append(new Option("none", ""));
+  for (const source of lyricSourcesFor(trackInfos, info.index)) {
+    select.append(new Option(source.name, String(source.index)));
+  }
+  select.value = String(lyricSources.get(info.index) ?? "");
+  select.title = LYRICS_CONTROL_TITLE;
+  select.addEventListener("change", () => {
+    const source = select.value === "" ? null : parseInt(select.value, 10);
+    applyLyricsChoice(info.index, source, select);
+    if (currentFileName) saveLyricChoice(browserStorage(), currentFileName, info.index, source);
+    api.render();
+  });
+  // Inside the <label>: a click beside the select mustn't toggle the
+  // track's checkbox (one on the select doesn't).
+  row.addEventListener("click", (event) => {
+    if (event.target !== select) event.preventDefault();
+  });
+  row.append(caption, select);
+  return row;
+}
+
+/** Re-apply this file's remembered choices that still make sense. */
+function restoreLyricChoices(): void {
+  if (!currentFileName) return;
+  let applied = false;
+  for (const [target, source] of loadLyricChoices(browserStorage(), currentFileName)) {
+    if (lyricSources.has(target)) continue;
+    if (!lyricSourcesFor(trackInfos, target).some((info) => info.index === source)) continue;
+    const select = trackList.querySelector<HTMLSelectElement>(
+      `.track-lyrics-select[data-index="${target}"]`,
+    );
+    if (!select) continue;
+    select.value = String(source);
+    applyLyricsChoice(target, source, select);
+    applied = true;
+  }
+  if (applied) api.render();
 }
 
 /** "Hide empty tracks": list only the tracks that play something. */
@@ -1526,11 +1655,16 @@ async function fetchScoreInfo(id: string): Promise<void> {
       showToast("error", `Score info failed: ${err.error}`, err.detail);
       return;
     }
-    const info = await res.json() as { markers?: MarkerInfo[]; tracks?: TrackInfo[] };
+    const info = await res.json() as {
+      file_name?: string;
+      markers?: MarkerInfo[];
+      tracks?: TrackInfo[];
+    };
     // A score loaded meanwhile has its own info coming.
     if (id !== currentScoreId) return;
     markersData = info.markers ?? [];
     renderMarkersList("");
+    currentFileName = info.file_name ?? null;
     trackInfos = info.tracks ?? [];
     decorateTrackList();
   } catch (e) {

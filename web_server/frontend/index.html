@@ -209,6 +209,28 @@
         background: #5c8f6c;
       }
       .track-strip:hover .track-strip-fill { background: #72ad84; }
+      /* Lyrics from another track (10.2) */
+      .track-lyrics {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+        font-size: 0.72rem;
+        color: #888;
+        cursor: default;
+      }
+      .track-lyrics-caption { flex-shrink: 0; }
+      .track-lyrics-select {
+        flex: 1;
+        min-width: 0;
+        background: #242424;
+        color: #ccc;
+        border: 1px solid #444;
+        border-radius: 3px;
+        padding: 1px 3px;
+        font-size: 0.72rem;
+        cursor: pointer;
+      }
       .track-mode-group input[type="checkbox"] { accent-color: #888; cursor: pointer; flex-shrink: 0; }
 
       .sidebar-divider { height: 1px; background: #2a2a2a; margin: 6px 0; flex-shrink: 0; }

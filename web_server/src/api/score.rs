@@ -17,6 +17,9 @@ use crate::state::AppState;
 
 #[derive(Serialize)]
 struct ScoreInfo {
+    /// The session's file name (as uploaded or opened), e.g. for keeping
+    /// per-file preferences in the browser.
+    file_name: String,
     title: String,
     artist: Option<String>,
     album: Option<String>,
@@ -293,6 +296,7 @@ pub async fn info(
         .collect();
 
     Ok(Json(ScoreInfo {
+        file_name: loaded.file_name.clone(),
         title: meta.title.clone(),
         artist: meta.artist.clone(),
         album: meta.album.clone(),
