@@ -52,6 +52,8 @@ pub struct ServerConfig {
     /// Library index database: `index = "path"`, or `index = false` to
     /// disable it (`true` is the default location, so no setting).
     pub index: Option<IndexSetting>,
+    /// Favorites / recent files database (user data, not a cache).
+    pub favorites: Option<PathBuf>,
 }
 
 impl ServerConfig {
@@ -81,6 +83,7 @@ impl ServerConfig {
             root: get_str(root_table, "root")?.map(PathBuf::from),
             open: get_bool(root_table, "open")?,
             soundfont: get_str(root_table, "soundfont")?.map(PathBuf::from),
+            favorites: get_str(root_table, "favorites")?.map(PathBuf::from),
             index: get_index(root_table, "index")?,
         })
     }
@@ -116,10 +119,15 @@ impl ServerConfig {
                 Some(IndexSetting::Path(index)) => Some(index),
                 _ => None,
             };
-            for relative in [cfg.root.as_mut(), cfg.soundfont.as_mut(), index]
-                .into_iter()
-                .flatten()
-                .filter(|candidate| candidate.is_relative())
+            for relative in [
+                cfg.root.as_mut(),
+                cfg.soundfont.as_mut(),
+                index,
+                cfg.favorites.as_mut(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|candidate| candidate.is_relative())
             {
                 *relative = parent.join(&*relative);
             }
@@ -345,6 +353,19 @@ mod tests {
         assert!(matches!(err, ConfigError::InvalidType { ref key, .. } if key == "index"));
         let err = ServerConfig::parse(r#"index = " ""#).unwrap_err();
         assert!(matches!(err, ConfigError::InvalidValue { ref key, .. } if key == "index"));
+    }
+
+    #[test]
+    fn favorites_path_parses_and_resolves_relative_to_the_config() {
+        let cfg = ServerConfig::parse(r#"favorites = "/data/library.db""#).unwrap();
+        assert_eq!(cfg.favorites, Some(PathBuf::from("/data/library.db")));
+        assert!(ServerConfig::parse("favorites = 1").is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("score_server.toml");
+        std::fs::write(&cfg_path, r#"favorites = "data/library.db""#).unwrap();
+        let cfg = ServerConfig::load_from(&cfg_path).unwrap();
+        assert_eq!(cfg.favorites, Some(dir.path().join("data/library.db")));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Searching the index: free text through FTS5, exact filters on the rest.
 //! Only readable files under the current root are found.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use rusqlite::types::Value;
@@ -31,6 +32,8 @@ pub struct SearchParams {
     pub family: Option<String>,
     /// `true`: a track has lyrics; `false`: none has.
     pub has_lyrics: Option<bool>,
+    /// Only the user's favorites.
+    pub only_favorites: bool,
     pub limit: u32,
     pub offset: u32,
 }
@@ -47,6 +50,8 @@ pub struct SearchHit {
     /// The matched text, words between [`MATCH_START`] and [`MATCH_END`];
     /// `None` without free text.
     pub snippet: Option<String>,
+    /// One of the user's favorites.
+    pub favorite: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -92,10 +97,13 @@ pub fn clean(value: Option<String>) -> Option<String> {
 
 const TRACK_EXISTS: &str = "EXISTS (SELECT 1 FROM tracks t WHERE t.file_id = f.id AND";
 
+/// Search the index; `favorites` (the user's favorite paths) marks the hits
+/// and, with `only_favorites`, limits them.
 pub fn search(
     conn: &Connection,
     root: &Path,
     params: &SearchParams,
+    favorites: &HashSet<String>,
 ) -> Result<SearchResults, IndexError> {
     let mut values: Vec<Value> = Vec::new();
     let text = params.q.as_deref().and_then(fts_query);
@@ -126,6 +134,14 @@ pub fn search(
         Some(true) => clauses.push(format!("{TRACK_EXISTS} t.has_lyrics = 1)")),
         Some(false) => clauses.push(format!("NOT {TRACK_EXISTS} t.has_lyrics = 1)")),
         None => {}
+    }
+    if params.only_favorites {
+        // One parameter whatever the number of favorites: a JSON array.
+        let list: Vec<&String> = favorites.iter().collect();
+        clauses.push("f.path IN (SELECT value FROM json_each(?))".to_owned());
+        values.push(Value::Text(
+            serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_owned()),
+        ));
     }
     let condition = clauses.join(" AND ");
 
@@ -165,6 +181,7 @@ pub fn search(
                 measure_count: row.get(6)?,
                 tracks: Vec::new(),
                 snippet: row.get(7)?,
+                favorite: false,
             },
         ))
     })?;
@@ -172,6 +189,7 @@ pub fn search(
     for row in rows {
         let (id, mut hit) = row?;
         hit.tracks = tracks_of(conn, id)?;
+        hit.favorite = favorites.contains(&hit.path);
         results.push(hit);
     }
     Ok(SearchResults {
@@ -298,7 +316,7 @@ mod tests {
             limit: DEFAULT_LIMIT,
             ..params
         };
-        search(conn, Path::new("/music"), &params)
+        search(conn, Path::new("/music"), &params, &HashSet::new())
             .expect("search")
             .results
             .into_iter()
@@ -372,7 +390,7 @@ mod tests {
             limit: 10,
             ..text("puppets")
         };
-        let results = search(&conn, Path::new("/music"), &params)?;
+        let results = search(&conn, Path::new("/music"), &params, &HashSet::new())?;
         let snippet = results.results[0].snippet.clone().unwrap_or_default();
         assert!(
             snippet.contains(&format!("{MATCH_START}Puppets{MATCH_END}")),
@@ -433,15 +451,20 @@ mod tests {
             offset,
             ..SearchParams::default()
         };
-        let first = search(&conn, Path::new("/music"), &page(0))?;
+        let first = search(&conn, Path::new("/music"), &page(0), &HashSet::new())?;
         assert_eq!(first.total, 3);
         assert_eq!(first.results.len(), 2);
-        let second = search(&conn, Path::new("/music"), &page(2))?;
+        let second = search(&conn, Path::new("/music"), &page(2), &HashSet::new())?;
         assert_eq!(second.results.len(), 1);
         assert_eq!(second.results[0].title, "One");
         // A zero limit is raised to one.
         let zero = SearchParams::default();
-        assert_eq!(search(&conn, Path::new("/music"), &zero)?.results.len(), 1);
+        assert_eq!(
+            search(&conn, Path::new("/music"), &zero, &HashSet::new())?
+                .results
+                .len(),
+            1
+        );
         Ok(())
     }
 
@@ -452,12 +475,63 @@ mod tests {
             limit: 10,
             ..text("master")
         };
-        let hit = &search(&conn, Path::new("/music"), &params)?.results[0];
+        let hit = &search(&conn, Path::new("/music"), &params, &HashSet::new())?.results[0];
         let names: Vec<&str> = hit.tracks.iter().map(|track| track.name.as_str()).collect();
         assert_eq!(names, ["Lead", "Vocals"]);
         assert_eq!(hit.tracks[1].has_lyrics, Some(true));
         assert_eq!(hit.path, "/music/metallica/master.gp5");
         assert_eq!(hit.format, "gp5");
+        Ok(())
+    }
+
+    #[test]
+    fn favorites_are_marked_and_can_be_the_only_results() -> Result<(), IndexError> {
+        let conn = library();
+        let favorites = HashSet::from([
+            "/music/metallica/one.gp5".to_owned(),
+            // A favorite outside the root never shows.
+            "/elsewhere/other.gp5".to_owned(),
+        ]);
+        let all = search(
+            &conn,
+            Path::new("/music"),
+            &SearchParams {
+                limit: 10,
+                ..SearchParams::default()
+            },
+            &favorites,
+        )?;
+        let marked: Vec<(&str, bool)> = all
+            .results
+            .iter()
+            .map(|hit| (hit.title.as_str(), hit.favorite))
+            .collect();
+        assert_eq!(
+            marked,
+            [("Halo", false), ("Master of Puppets", false), ("One", true)]
+        );
+
+        let only = SearchParams {
+            only_favorites: true,
+            limit: 10,
+            ..SearchParams::default()
+        };
+        let found = search(&conn, Path::new("/music"), &only, &favorites)?;
+        assert_eq!(found.total, 1);
+        assert_eq!(found.results[0].title, "One");
+        // With text too, and with no favorites at all.
+        let with_text = SearchParams {
+            q: Some("one".to_owned()),
+            ..only.clone()
+        };
+        assert_eq!(
+            search(&conn, Path::new("/music"), &with_text, &favorites)?.total,
+            1
+        );
+        assert_eq!(
+            search(&conn, Path::new("/music"), &only, &HashSet::new())?.total,
+            0
+        );
         Ok(())
     }
 

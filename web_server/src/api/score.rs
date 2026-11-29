@@ -14,12 +14,17 @@ use uuid::Uuid;
 use crate::api::{attachment, track_info};
 use crate::error::ApiError;
 use crate::state::AppState;
+use crate::userdata::favorites;
 
 #[derive(Serialize)]
 struct ScoreInfo {
     /// The session's file name (as uploaded or opened), e.g. for keeping
     /// per-file preferences in the browser.
     file_name: String,
+    /// Where the file was opened from on disk; `null` for an upload.
+    path: Option<String>,
+    /// The file is one of the user's favorites.
+    favorite: bool,
     title: String,
     artist: Option<String>,
     album: Option<String>,
@@ -295,8 +300,14 @@ pub async fn info(
         })
         .collect();
 
-    Ok(Json(ScoreInfo {
+    let mut info = ScoreInfo {
         file_name: loaded.file_name.clone(),
+        path: loaded
+            .source_path
+            .as_deref()
+            .and_then(|path| path.to_str())
+            .map(str::to_owned),
+        favorite: false,
         title: meta.title.clone(),
         artist: meta.artist.clone(),
         album: meta.album.clone(),
@@ -319,7 +330,21 @@ pub async fn info(
                 modified_tempo: sp.modified_tempo,
             })
             .collect(),
-    }))
+    };
+    drop(sessions);
+
+    if let (Some(path), Some(userdata)) = (info.path.clone(), state.userdata.clone()) {
+        info.favorite = tokio::task::spawn_blocking(move || {
+            userdata
+                .connect()
+                .and_then(|conn| favorites::get(&conn, &path))
+                .map(|favorite| favorite.is_some())
+                .unwrap_or(false)
+        })
+        .await
+        .unwrap_or(false);
+    }
+    Ok(Json(info))
 }
 
 /// Serve the embedded backing-track audio (MP3) for a GP7/GP8 session.

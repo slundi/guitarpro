@@ -7,10 +7,12 @@ use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 
 use web_server::api;
+use web_server::api::userdata::record_recent;
 use web_server::config::ServerConfig;
 use web_server::library::{IndexLocation, LibraryIndex, choose_location, default_db_path};
 use web_server::soundfont;
 use web_server::state::{AppState, LoadedFile, load_file_from_disk};
+use web_server::userdata::{self, UserLibrary};
 
 const DEFAULT_PORT: u16 = 3000;
 const DEFAULT_HOST: &str = "127.0.0.1";
@@ -50,6 +52,11 @@ struct Args {
     /// disable the library index (search, and the duplicate scan's cache)
     #[argh(switch)]
     no_index: bool,
+
+    /// favorites / recent files database (default:
+    /// $XDG_DATA_HOME/guitar-io/library.db)
+    #[argh(option)]
+    favorites: Option<std::path::PathBuf>,
 
     /// optional GP file to load and display on launch
     #[argh(positional)]
@@ -112,9 +119,12 @@ async fn main() -> Result<()> {
     let index_location = choose_location(args.no_index, args.index, file_config.index);
     let index = open_index(index_location)?;
 
+    let userdata = open_userdata(args.favorites.or(file_config.favorites))?;
+
     let state = AppState::new(root)
         .with_soundfont(soundfont)
-        .with_index(index);
+        .with_index(index)
+        .with_userdata(userdata);
     state.spawn_sweep();
 
     let preloaded_id = match args.file.as_deref() {
@@ -147,8 +157,15 @@ async fn main() -> Result<()> {
 /// frontend can pick it up via `?id=<uuid>`. Errors bubble up as a startup
 /// failure — a bad path or unparsable file is a hard error at launch.
 async fn preload_file(state: &AppState, path: &std::path::Path) -> Result<uuid::Uuid> {
-    let loaded: LoadedFile = load_file_from_disk(path)
+    let mut loaded: LoadedFile = load_file_from_disk(path)
         .with_context(|| format!("Failed to preload '{}'", path.display()))?;
+    // Opened from disk: it can be starred, and it counts as recent.
+    if let Ok(canonical) = path.canonicalize() {
+        if let Some(userdata) = &state.userdata {
+            record_recent(userdata, &canonical, &loaded.song.name, &loaded.song.artist);
+        }
+        loaded = loaded.with_source_path(canonical);
+    }
     let id = uuid::Uuid::new_v4();
     state.insert_session(id, loaded).await;
     tracing::info!(?id, path = %path.display(), "preloaded score");
@@ -182,6 +199,28 @@ fn open_index(location: IndexLocation) -> Result<Option<LibraryIndex>> {
             .with_context(|| format!("Cannot open the library index '{}'", path.display())),
         Err(err) => {
             tracing::warn!(path = %path.display(), "library index unavailable, search is off: {err}");
+            Ok(None)
+        }
+    }
+}
+
+/// Open the favorites / recents database. One asked for by path must open;
+/// the default one only warns (favorites and recents are then off).
+fn open_userdata(explicit: Option<std::path::PathBuf>) -> Result<Option<UserLibrary>> {
+    let is_explicit = explicit.is_some();
+    let Some(path) = explicit.or_else(userdata::default_db_path) else {
+        tracing::warn!("no data directory for favorites — favorites and recent files are off");
+        return Ok(None);
+    };
+    match UserLibrary::open(&path) {
+        Ok(library) => {
+            tracing::info!(path = %path.display(), "favorites and recent files");
+            Ok(Some(library))
+        }
+        Err(err) if is_explicit => Err(anyhow::Error::new(err))
+            .with_context(|| format!("Cannot open the favorites database '{}'", path.display())),
+        Err(err) => {
+            tracing::warn!(path = %path.display(), "favorites and recent files are off: {err}");
             Ok(None)
         }
     }

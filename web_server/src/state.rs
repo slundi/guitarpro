@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::library::LibraryIndex;
 use crate::soundfont::SoundFont;
+use crate::userdata::UserLibrary;
 
 /// Legacy per-file cap for GP3/GP4/GP5/GP/GPX inputs.
 pub const MAX_FILE_SIZE: usize = 16 * 1024 * 1024; // 16 MB
@@ -55,6 +56,9 @@ pub struct LoadedFile {
     /// and the archive contained one. Enables `GET /api/score/:id/thumbnail`
     /// without re-reading the archive.
     pub thumbnail: Option<Vec<u8>>,
+    /// Where the file was opened from on disk (canonical); `None` for an
+    /// upload. Lets the open score be starred.
+    pub source_path: Option<std::path::PathBuf>,
     /// Interior-mutable so read-only handlers can refresh it under a shared
     /// read lock instead of taking the global write lock for the whole request.
     last_accessed: Mutex<Instant>,
@@ -77,8 +81,16 @@ impl LoadedFile {
             ext,
             gp_version,
             thumbnail: None,
+            source_path: None,
             last_accessed: Mutex::new(Instant::now()),
         }
+    }
+
+    /// Record where on disk the session's file was opened from.
+    #[must_use]
+    pub fn with_source_path(mut self, path: std::path::PathBuf) -> Self {
+        self.source_path = Some(path);
+        self
     }
 
     /// The Guitar Pro version of a song read from a GP file; `None` for
@@ -119,6 +131,9 @@ pub struct AppState {
     pub soundfont: Option<Arc<SoundFont>>,
     /// The library index (10.3); `None` when disabled (`--no-index`).
     pub index: Option<Arc<LibraryIndex>>,
+    /// Favorites and recent files; `None` when their database couldn't be
+    /// opened.
+    pub userdata: Option<Arc<UserLibrary>>,
 }
 
 impl AppState {
@@ -128,7 +143,15 @@ impl AppState {
             root,
             soundfont: None,
             index: None,
+            userdata: None,
         }
+    }
+
+    /// Attach the favorites / recents database opened at startup.
+    #[must_use]
+    pub fn with_userdata(mut self, userdata: Option<UserLibrary>) -> Self {
+        self.userdata = userdata.map(Arc::new);
+        self
     }
 
     /// Attach the library index opened at startup.

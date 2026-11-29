@@ -20,6 +20,7 @@ mod soundfont;
 mod sse;
 pub mod track_info;
 mod upload;
+pub mod userdata;
 
 pub use soundfont::SOUNDFONT_URL;
 
@@ -101,6 +102,14 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/index/status", get(library::status))
         .route("/api/search", get(library::search))
         .route("/api/search/facets", get(library::facets))
+        .route("/api/favorites", get(userdata::list_favorites))
+        .route("/api/favorites/add", post(userdata::add_favorite))
+        .route("/api/favorites/remove", post(userdata::remove_favorite))
+        .route("/api/favorites/find", get(userdata::find_favorite))
+        .route("/api/favorites/move", post(userdata::move_favorite))
+        .route("/api/recents", get(userdata::list_recents))
+        .route("/api/recents/remove", post(userdata::remove_recent))
+        .route("/api/recents/clear", post(userdata::clear_recents))
 }
 
 #[cfg(test)]

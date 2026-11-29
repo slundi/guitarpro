@@ -1,6 +1,7 @@
 //! Library index endpoints (Roadmap-web 10.3): index runs, their status,
 //! search and facets.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Json;
@@ -14,6 +15,7 @@ use crate::library::search::{self, DEFAULT_LIMIT, Facets, SearchParams, SearchRe
 use crate::library::store::{counts_under, last_run};
 use crate::library::{IndexError, LibraryIndex, RunProgress};
 use crate::state::AppState;
+use crate::userdata::favorites;
 
 const DISABLED: &str = "The library index is disabled on this server (--no-index)";
 
@@ -167,37 +169,57 @@ pub struct SearchQuery {
     family: Option<String>,
     /// `true` / `false`; empty means either.
     has_lyrics: Option<String>,
+    /// `true`: only favorites; empty or `false`: all.
+    favorite: Option<String>,
     limit: Option<u32>,
     offset: Option<u32>,
 }
 
+/// An optional `true` / `false` parameter.
+fn parse_flag(name: &str, value: Option<String>) -> Result<Option<bool>, ApiError> {
+    match clean(value).as_deref() {
+        None => Ok(None),
+        Some("true") => Ok(Some(true)),
+        Some("false") => Ok(Some(false)),
+        Some(other) => Err(ApiError::bad_request(
+            format!("Invalid {name}"),
+            format!("expected true or false, got '{other}'"),
+        )),
+    }
+}
+
 impl SearchQuery {
     fn into_params(self) -> Result<SearchParams, ApiError> {
-        let has_lyrics = match clean(self.has_lyrics).as_deref() {
-            None => None,
-            Some("true") => Some(true),
-            Some("false") => Some(false),
-            Some(other) => {
-                return Err(ApiError::bad_request(
-                    "Invalid has_lyrics",
-                    format!("expected true or false, got '{other}'"),
-                ));
-            }
-        };
         Ok(SearchParams {
             q: clean(self.q),
             artist: clean(self.artist),
             album: clean(self.album),
             tuning: clean(self.tuning),
             family: clean(self.family),
-            has_lyrics,
+            has_lyrics: parse_flag("has_lyrics", self.has_lyrics)?,
+            only_favorites: parse_flag("favorite", self.favorite)?.unwrap_or(false),
             limit: self.limit.unwrap_or(DEFAULT_LIMIT),
             offset: self.offset.unwrap_or(0),
         })
     }
 }
 
-/// `GET /api/search?q=&artist=&album=&tuning=&family=&has_lyrics=&limit=&offset=`.
+/// The favorite paths, empty without the user library; a failure to read
+/// them only loses the stars, not the search.
+fn favorite_paths(state: &AppState) -> HashSet<String> {
+    let Some(userdata) = &state.userdata else {
+        return HashSet::new();
+    };
+    userdata
+        .connect()
+        .and_then(|conn| favorites::paths(&conn))
+        .unwrap_or_else(|err| {
+            tracing::warn!("reading favorites for search failed: {err}");
+            HashSet::new()
+        })
+}
+
+/// `GET /api/search?q=&artist=&album=&tuning=&family=&has_lyrics=&favorite=&limit=&offset=`.
 pub async fn search(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
@@ -205,7 +227,11 @@ pub async fn search(
     let index = index_of(&state)?;
     let params = query.into_params()?;
     let root = state.root.clone();
-    let results = blocking(move || search::search(&index.connect()?, &root, &params)).await?;
+    let results = blocking(move || {
+        let favorites = favorite_paths(&state);
+        search::search(&index.connect()?, &root, &params, &favorites)
+    })
+    .await?;
     Ok(Json(results))
 }
 

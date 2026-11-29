@@ -8,3 +8,4 @@ pub mod fingerprint;
 pub mod library;
 pub mod soundfont;
 pub mod state;
+pub mod userdata;

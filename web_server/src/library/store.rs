@@ -193,6 +193,61 @@ pub fn stored_fingerprint(
     )
 }
 
+/// An indexed file with its fingerprint, to find a moved favorite.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexedFingerprint {
+    pub title: String,
+    pub artist: Option<String>,
+    pub fingerprint: Fingerprint,
+}
+
+/// Every readable indexed file under `root`, with its fingerprint.
+pub fn fingerprints_under(
+    conn: &Connection,
+    root: &Path,
+) -> Result<Vec<IndexedFingerprint>, IndexError> {
+    let prefix = root_prefix(root);
+    let mut statement = conn.prepare(
+        "SELECT f.path, f.title, f.artist, p.content_hash, p.note_hist, p.measure_count,
+                p.title_norm, p.artist_norm
+         FROM files f JOIN fingerprints p ON p.file_id = f.id
+         WHERE f.error IS NULL AND substr(f.path, 1, length(?1)) = ?1
+         ORDER BY f.path",
+    )?;
+    let rows = statement.query_map([&prefix], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, Vec<u8>>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, String>(7)?,
+        ))
+    })?;
+    let mut found = Vec::new();
+    for row in rows {
+        let (path, title, artist, hash, blob, measure_count, title_norm, artist_norm) = row?;
+        let Some(note_hist) = note_hist_from_blob(&blob) else {
+            continue;
+        };
+        found.push(IndexedFingerprint {
+            title,
+            artist,
+            fingerprint: Fingerprint {
+                path: PathBuf::from(path),
+                content_hash: u64::from_ne_bytes(hash.to_ne_bytes()),
+                note_hist,
+                measure_count: usize::try_from(measure_count).unwrap_or(0),
+                title_norm,
+                artist_norm,
+            },
+        });
+    }
+    Ok(found)
+}
+
 /// Readable and failed files under `root`.
 pub fn counts_under(conn: &Connection, root: &Path) -> Result<(u64, u64), IndexError> {
     let prefix = root_prefix(root);
@@ -427,6 +482,21 @@ pub(crate) mod tests {
             stored_fingerprint(&conn, Path::new("/m/other.gp5"), 100, 5)?,
             None
         );
+        Ok(())
+    }
+
+    #[test]
+    fn fingerprints_under_the_root_only_and_readable() -> Result<(), IndexError> {
+        let conn = memory_db();
+        write_entry(&conn, &entry("/music/a.gp5", "A", "X", vec![]), 1)?;
+        write_entry(&conn, &failed("/music/b.gp5"), 1)?;
+        write_entry(&conn, &entry("/other/c.gp5", "C", "Y", vec![]), 1)?;
+        let found = fingerprints_under(&conn, Path::new("/music"))?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "A");
+        assert_eq!(found[0].artist.as_deref(), Some("X"));
+        assert_eq!(found[0].fingerprint.path, PathBuf::from("/music/a.gp5"));
+        assert_eq!(found[0].fingerprint.content_hash, u64::MAX - 1);
         Ok(())
     }
 
