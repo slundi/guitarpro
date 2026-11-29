@@ -293,22 +293,37 @@ fn extract_tuning(properties: &[Property]) -> Vec<(i8, i8)> {
 /// GP7 in the first staff's `<Properties>` (with no track-level ones).
 /// Empty when neither has a `Tuning` property.
 fn track_tuning(g_track: &crate::io::gpif::Track) -> Vec<(i8, i8)> {
+    track_property_lists(g_track)
+        .map(extract_tuning)
+        .find(|tuning| !tuning.is_empty())
+        .unwrap_or_default()
+}
+
+/// A GPIF track's property lists, track-level (GP6) first, then each
+/// staff's (GP7).
+fn track_property_lists(g_track: &crate::io::gpif::Track) -> impl Iterator<Item = &[Property]> {
     let track_level = g_track
         .properties
-        .as_ref()
-        .map(|props| extract_tuning(&props.properties))
-        .unwrap_or_default();
-    if !track_level.is_empty() {
-        return track_level;
-    }
-    g_track
+        .iter()
+        .map(|props| props.properties.as_slice());
+    let staff_level = g_track
         .staves
         .iter()
         .flat_map(|staves| &staves.staves)
         .filter_map(|staff| staff.properties.as_ref())
-        .map(|props| extract_tuning(&props.properties))
-        .find(|tuning| !tuning.is_empty())
-        .unwrap_or_default()
+        .map(|props| props.properties.as_slice());
+    track_level.chain(staff_level)
+}
+
+/// The track's capo fret (`<Property name="CapoFret"><Fret>N</Fret>`),
+/// from the track-level (GP6) or staff (GP7) properties. 0 when absent.
+fn track_capo(g_track: &crate::io::gpif::Track) -> i32 {
+    track_property_lists(g_track)
+        .flatten()
+        .find(|prop| prop.name == "CapoFret")
+        .and_then(|prop| prop.fret)
+        .unwrap_or(0)
+        .max(0)
 }
 
 // ---------------------------------------------------------------------------
@@ -524,6 +539,8 @@ impl SongGpifOps for Song {
             if !tuning.is_empty() {
                 track.strings = tuning;
             }
+            // Capo: legacy `Track.offset` is GP3–5's capo fret.
+            track.offset = track_capo(g_track);
 
             track.fret_count = 24;
 

@@ -8,6 +8,7 @@ mod gp345_slides;
 mod gp345_structure;
 mod gp7;
 mod gp8_audio_sync;
+mod gpif_capo;
 mod gpx;
 mod io_primitive;
 mod key_signatures;

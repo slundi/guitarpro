@@ -497,6 +497,13 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
                 "<Property name=\"Tuning\"><Pitches>{}</Pitches></Property>",
                 pitches.join(" ")
             ));
+            // Capo (legacy `Track.offset`); absent reads back as 0.
+            if track.offset > 0 {
+                xml.push_str(&format!(
+                    "<Property name=\"CapoFret\"><Fret>{}</Fret></Property>",
+                    track.offset
+                ));
+            }
             xml.push_str("</Properties>");
             xml.push_str("<GeneralMidi>");
             // `channel_index` is the track's slot among the 64 legacy

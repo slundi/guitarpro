@@ -538,7 +538,9 @@ fn build_instruments(song: &Song) -> Vec<Instrument> {
                 InstrumentKind::Stringed {
                     tuning,
                     string_count,
-                    capo: 0,
+                    // GP's track offset is the capo fret (also kept as the
+                    // `gp.track.{i}.offset` misc key for the roundtrip).
+                    capo: u8::try_from(track.offset.max(0)).unwrap_or(u8::MAX),
                 }
             } else {
                 InstrumentKind::Pitched
