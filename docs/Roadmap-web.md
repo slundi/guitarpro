@@ -145,63 +145,63 @@ fingering suggestions, etc.
 
 ---
 
-## Part 4 — Playback
+## Part 4 — Playback ✅
 
-### 4.1 SoundFont loading ✅
+### 4.1 SoundFont loading
 
 Good GM SoundFonts are too large to commit or embed (MuseScore's
 `FluidR3Mono_GM.sf3` ≈ 24 MB, `MS Basic.sf3` ≈ 51 MB), so the server serves one
 from disk and the frontend falls back to alphaTab's bundled `sonivox.sf3`
 (~1 MB, copied to `dist/assets/soundfont/` by the alphaTab vite plugin).
 
-- [x] SoundFont resolution (`web_server/src/soundfont.rs`):
+- SoundFont resolution (`web_server/src/soundfont.rs`):
   `--soundfont <path>` > `soundfont = "<path>"` in `score_server.toml`
   (relative to the config file) > first `.sf2`/`.sf3` in
   `$XDG_DATA_HOME/guitar-io/soundfonts/` (default
   `~/.local/share/guitar-io/soundfonts/`, `MS Basic.sf3` preferred over
   `FluidR3Mono_GM.sf3`). An explicit path that is missing or has the wrong
   extension is a startup error.
-- [x] `just soundfont` downloads `FluidR3Mono_GM.sf3` (or
+- `just soundfont` downloads `FluidR3Mono_GM.sf3` (or
   `just soundfont "MS Basic.sf3"`) from MuseScore (MIT) into that directory
-- [x] `GET /api/soundfont/info` → `{ available, name, size_bytes, url }`
-- [x] `GET /api/soundfont` → file via `ServeFile` (Range, `Last-Modified`,
+- `GET /api/soundfont/info` → `{ available, name, size_bytes, url }`
+- `GET /api/soundfont` → file via `ServeFile` (Range, `Last-Modified`,
   `Cache-Control: public, max-age=86400`); sent with
   `Content-Encoding: identity` so `CompressionLayer` keeps `Content-Length`
   (needed for progress) and skips gzipping an already-compressed `.sf3`
-- [x] `settings.player.playerMode = EnabledAutomatic` (replaces deprecated
+- `settings.player.playerMode = EnabledAutomatic` (replaces deprecated
   `enablePlayer`); SoundFont priority in the browser: Settings URL override >
   server SoundFont > bundled Sonivox. A failed override/server font falls
   back to the bundled one with an error toast.
-- [x] Loading progress via `api.soundFontLoad` → toolbar pill (progress bar +
+- Loading progress via `api.soundFontLoad` → toolbar pill (progress bar +
   percentage, then `♪ <name>`); Play stays disabled until
   `api.soundFontLoaded` (unless the score has its own backing track)
-- [x] Settings → *SoundFont URL override* is now applied live (was stored but
+- Settings → *SoundFont URL override* is now applied live (was stored but
   ignored); empty = automatic
 
-### 4.2 Transport controls ✅
+### 4.2 Transport controls
 
-- [x] Play / Pause toggle → `api.playPause()` (button + `Space`); label follows
+- Play / Pause toggle → `api.playPause()` (button + `Space`); label follows
   `api.playerStateChanged`
-- [x] Stop → `api.stop()` (■ button + `Escape`), rewinds to the start
-- [x] Current position display (bar : beat) from `api.playedBeatChanged`
+- Stop → `api.stop()` (■ button + `Escape`), rewinds to the start
+- Current position display (bar : beat) from `api.playedBeatChanged`
   while playing; on stop / click-to-seek (no `playedBeatChanged`) the beat is
   looked up from `playerPositionChanged.currentTick` via
   `api.tickCache.findBeat`. Beats are metric (quarters in 4/4, eighths in
   6/8); bar numbers are written bars, so repeats replay them. The section
   navigator follows playback.
-- [x] Elapsed / total time (`0:12 / 3:45`) from `api.playerPositionChanged`
-- [x] Play / Stop disabled until the score is loaded and the SoundFont is
+- Elapsed / total time (`0:12 / 3:45`) from `api.playerPositionChanged`
+- Play / Stop disabled until the score is loaded and the SoundFont is
   ready (or the score has a backing track)
-- [x] Pure logic in `frontend/src/transport.ts`, unit-tested with vitest
+- Pure logic in `frontend/src/transport.ts`, unit-tested with vitest
   (`just frontend-test`)
 
-### 4.3 Tempo and loop ✅
+### 4.3 Tempo and loop
 
-- [x] Tempo multiplier slider (20 % – 200 %, 5 % steps) → `api.playbackSpeed`;
+- Tempo multiplier slider (20 % – 200 %, 5 % steps) → `api.playbackSpeed`;
   shows the effective tempo (`♩ = 90` from `score.tempo` × speed);
   `,` / `.` step it, double-click resets to 100 %. Kept across score loads,
   not persisted.
-- [x] Loop selection: **Set loop** (or `Shift+L`) then click the first and
+- Loop selection: **Set loop** (or `Shift+L`) then click the first and
   last bar (either order; Esc cancels). The whole-bar range is computed with
   `tickCache.getMasterBarStart` + `MasterBar.calculateDuration()` (minus
   alphaTab's 50-tick margin) and set via `api.playbackRange`, which also
@@ -211,13 +211,19 @@ from disk and the frontend falls back to alphaTab's bundled `sonivox.sf3`
   (`Bars 5–8`, from `playbackRangeChanged`) with a ✕ to clear it.
   **Loop** (`l`) toggles `api.isLooping` (whole song when no range).
   The range is cleared when another score is opened.
-- [x] Count-in toggle → `api.countInVolume` (0 / 1), persisted in
+- Count-in toggle → `api.countInVolume` (0 / 1), persisted in
   `localStorage`
-- [x] Pure logic in `frontend/src/practice.ts`, unit-tested with vitest
+- Pure logic in `frontend/src/practice.ts`, unit-tested with vitest
 
 ### 4.4 Metronome
 
-- [ ] Metronome toggle → `api.metronomeVolume`
+- Metronome toggle → `api.metronomeVolume` (0 / 1), toolbar button next
+  to Count-in + `m` shortcut; persisted in `localStorage`. Works in
+  synthesizer and backing-track modes (both players share the synth's
+  metronome channel).
+- Count-in and metronome preferences go through `loadFlag` / `saveFlag`
+  (`frontend/src/practice.ts`), which tolerate missing or throwing storage;
+  unit-tested with vitest
 
 ---
 

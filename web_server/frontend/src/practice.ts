@@ -129,10 +129,11 @@ export function loopTickRange(
   return { startTick: Math.max(0, firstBarStart), endTick };
 }
 
-// ── Count-in ─────────────────────────────────────────────────────────────────
+// ── Count-in / metronome (Parts 4.3, 4.4) ────────────────────────────────────
 
-/** alphaTab's `countInVolume` (0 = off, 1 = full). */
-export function countInVolume(enabled: boolean): number {
+/** alphaTab's `countInVolume` / `metronomeVolume` for an on/off toggle
+ * (0 = off, 1 = full). */
+export function clickVolume(enabled: boolean): number {
   return enabled ? 1 : 0;
 }
 
@@ -145,4 +146,29 @@ export function parseStoredFlag(value: string | null, fallback: boolean): boolea
 
 export function storedFlag(enabled: boolean): string {
   return enabled ? "1" : "0";
+}
+
+/** The part of `Storage` the toggles need (so tests can pass a fake). */
+export interface FlagStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+/** Read a persisted toggle. Storage can be missing or throw (blocked site
+ * data, some private modes) — the toggle then simply starts at `fallback`. */
+export function loadFlag(storage: FlagStorage | null, key: string, fallback: boolean): boolean {
+  try {
+    return parseStoredFlag(storage?.getItem(key) ?? null, fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+/** Persist a toggle; a failing storage only loses the preference. */
+export function saveFlag(storage: FlagStorage | null, key: string, enabled: boolean): void {
+  try {
+    storage?.setItem(key, storedFlag(enabled));
+  } catch {
+    // Storage unavailable: keep the in-memory state only.
+  }
 }

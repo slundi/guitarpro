@@ -16,18 +16,18 @@ import {
   SPEED_STEP_PCT,
   beginLoopSelection,
   clampSpeedPct,
-  countInVolume,
+  clickVolume,
   effectiveBpm,
   formatBarRange,
   formatBpm,
   formatSpeed,
+  loadFlag,
   loopSelectionPrompt,
   loopTickRange,
   orderedBarRange,
-  parseStoredFlag,
+  saveFlag,
   selectLoopBar,
   speedFactor,
-  storedFlag,
 } from "./practice";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
@@ -53,6 +53,7 @@ const loopRange         = document.getElementById("loop-range")!;
 const loopRangeLabel    = document.getElementById("loop-range-label")!;
 const loopClearBtn      = document.getElementById("loop-clear-btn") as HTMLButtonElement;
 const countInBtn        = document.getElementById("count-in-btn") as HTMLButtonElement;
+const metronomeBtn      = document.getElementById("metronome-btn") as HTMLButtonElement;
 const statusBar         = document.getElementById("status-bar")!;
 const scoreContainer    = document.getElementById("score-container")!;
 const repeatsDivider    = document.getElementById("repeats-divider")!;
@@ -1705,10 +1706,12 @@ api.playerPositionChanged.on((e) => {
 });
 
 // ── Tempo, loop, count-in (Part 4.3) ─────────────────────────────────────────
-// alphaTab's player wrapper stores speed / looping / count-in and re-applies
-// them to every synth it creates, so these can be set before a score loads.
+// alphaTab's player wrapper stores speed / looping / count-in / metronome and
+// re-applies them to every synth it creates, so these can be set before a
+// score loads.
 
-const PREF_COUNT_IN = "countIn";
+const PREF_COUNT_IN  = "countIn";
+const PREF_METRONOME = "metronome";
 
 let speedPct = DEFAULT_SPEED_PCT;
 
@@ -1728,10 +1731,24 @@ function updateTempoBpm(): void {
 tempoSlider.addEventListener("input", () => setSpeedPct(parseInt(tempoSlider.value, 10)));
 tempoSlider.addEventListener("dblclick", () => setSpeedPct(DEFAULT_SPEED_PCT));
 
+/** `window.localStorage`, or `null` where even accessing it throws. */
+function browserStorage(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
+}
+
+/** Reflect an on/off toolbar toggle (visual + accessibility state). */
+function reflectToggle(button: HTMLButtonElement, enabled: boolean): void {
+  button.classList.toggle("active", enabled);
+  button.setAttribute("aria-pressed", String(enabled));
+}
+
+function isToggleOn(button: HTMLButtonElement): boolean {
+  return button.getAttribute("aria-pressed") === "true";
+}
+
 function setLooping(enabled: boolean): void {
   api.isLooping = enabled;
-  loopBtn.classList.toggle("active", enabled);
-  loopBtn.setAttribute("aria-pressed", String(enabled));
+  reflectToggle(loopBtn, enabled);
 }
 
 loopBtn.addEventListener("click", () => setLooping(!api.isLooping));
@@ -1816,17 +1833,32 @@ loopClearBtn.addEventListener("click", () => {
 });
 
 function setCountIn(enabled: boolean): void {
-  api.countInVolume = countInVolume(enabled);
-  countInBtn.classList.toggle("active", enabled);
-  countInBtn.setAttribute("aria-pressed", String(enabled));
-  localStorage.setItem(PREF_COUNT_IN, storedFlag(enabled));
+  api.countInVolume = clickVolume(enabled);
+  reflectToggle(countInBtn, enabled);
+  saveFlag(browserStorage(), PREF_COUNT_IN, enabled);
 }
 
-countInBtn.addEventListener("click", () => setCountIn(!countInBtn.classList.contains("active")));
+countInBtn.addEventListener("click", () => setCountIn(!isToggleOn(countInBtn)));
+
+// ── Metronome (Part 4.4) ─────────────────────────────────────────────────────
+// Clicks on every beat during playback (synthesizer and backing-track modes).
+
+function setMetronome(enabled: boolean): void {
+  api.metronomeVolume = clickVolume(enabled);
+  reflectToggle(metronomeBtn, enabled);
+  saveFlag(browserStorage(), PREF_METRONOME, enabled);
+}
+
+function toggleMetronome(): void {
+  setMetronome(!isToggleOn(metronomeBtn));
+}
+
+metronomeBtn.addEventListener("click", toggleMetronome);
 
 setSpeedPct(DEFAULT_SPEED_PCT);
 setLooping(false);
-setCountIn(parseStoredFlag(localStorage.getItem(PREF_COUNT_IN), false));
+setCountIn(loadFlag(browserStorage(), PREF_COUNT_IN, false));
+setMetronome(loadFlag(browserStorage(), PREF_METRONOME, false));
 
 // ── SoundFont loading (Part 4.1) ─────────────────────────────────────────────
 // Priority: user override (Settings) > server SoundFont (`--soundfont`,
@@ -2033,6 +2065,10 @@ document.addEventListener("keydown", (e) => {
     case "l":
       e.preventDefault();
       setLooping(!api.isLooping);
+      return;
+    case "m":
+      e.preventDefault();
+      toggleMetronome();
       return;
     case "L":
       e.preventDefault();

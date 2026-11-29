@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  type FlagStorage,
   DEFAULT_SPEED_PCT,
   IDLE_SELECTION,
   LOOP_END_MARGIN_TICKS,
@@ -8,15 +9,17 @@ import {
   SPEED_MIN_PCT,
   beginLoopSelection,
   clampSpeedPct,
-  countInVolume,
+  clickVolume,
   effectiveBpm,
   formatBarRange,
   formatBpm,
   formatSpeed,
+  loadFlag,
   loopSelectionPrompt,
   loopTickRange,
   orderedBarRange,
   parseStoredFlag,
+  saveFlag,
   selectLoopBar,
   speedFactor,
   storedFlag,
@@ -131,10 +134,10 @@ describe("loopTickRange", () => {
   });
 });
 
-describe("count-in", () => {
+describe("count-in / metronome", () => {
   it("maps the toggle to a volume", () => {
-    expect(countInVolume(true)).toBe(1);
-    expect(countInVolume(false)).toBe(0);
+    expect(clickVolume(true)).toBe(1);
+    expect(clickVolume(false)).toBe(0);
   });
 
   it("round-trips the stored flag", () => {
@@ -146,5 +149,48 @@ describe("count-in", () => {
     expect(parseStoredFlag(null, false)).toBe(false);
     expect(parseStoredFlag(null, true)).toBe(true);
     expect(parseStoredFlag("yes", false)).toBe(false);
+  });
+});
+
+describe("persisted toggles", () => {
+  function memoryStorage(): FlagStorage & { data: Map<string, string> } {
+    const data = new Map<string, string>();
+    return {
+      data,
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => { data.set(key, value); },
+    };
+  }
+
+  const throwingStorage: FlagStorage = {
+    getItem: () => { throw new Error("SecurityError"); },
+    setItem: () => { throw new Error("QuotaExceededError"); },
+  };
+
+  it("round-trips through storage", () => {
+    const storage = memoryStorage();
+    saveFlag(storage, "metronome", true);
+    expect(storage.data.get("metronome")).toBe("1");
+    expect(loadFlag(storage, "metronome", false)).toBe(true);
+    saveFlag(storage, "metronome", false);
+    expect(loadFlag(storage, "metronome", true)).toBe(false);
+  });
+
+  it("keeps toggles independent", () => {
+    const storage = memoryStorage();
+    saveFlag(storage, "metronome", true);
+    expect(loadFlag(storage, "countIn", false)).toBe(false);
+  });
+
+  it("uses the fallback for unset keys", () => {
+    expect(loadFlag(memoryStorage(), "metronome", false)).toBe(false);
+    expect(loadFlag(memoryStorage(), "metronome", true)).toBe(true);
+  });
+
+  it("survives missing or throwing storage", () => {
+    expect(loadFlag(null, "metronome", true)).toBe(true);
+    expect(loadFlag(throwingStorage, "metronome", false)).toBe(false);
+    expect(() => saveFlag(throwingStorage, "metronome", true)).not.toThrow();
+    expect(() => saveFlag(null, "metronome", true)).not.toThrow();
   });
 });

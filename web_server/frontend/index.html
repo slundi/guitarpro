@@ -1094,7 +1094,10 @@
         <button id="loop-clear-btn" title="Clear loop range" aria-label="Clear loop range">✕</button>
       </span>
 
-      <button id="count-in-btn" title="One-bar metronome count-in before playback" aria-pressed="false">Count-in</button>
+      <div class="btn-group">
+        <button id="count-in-btn" title="One-bar metronome count-in before playback" aria-pressed="false">Count-in</button>
+        <button id="metronome-btn" title="Metronome click on every beat during playback (m)" aria-pressed="false">Metronome</button>
+      </div>
       <span id="soundfont-status" role="status" aria-live="polite" hidden>
         <progress id="soundfont-progress" max="100"></progress>
         <span id="soundfont-label"></span>
@@ -1289,6 +1292,7 @@
               <tr><td><kbd>r</kbd></td><td>Toggle repeats overlay</td></tr>
               <tr><td><kbd>,</kbd> / <kbd>.</kbd></td><td>Tempo −5 % / +5 %</td></tr>
               <tr><td><kbd>l</kbd></td><td>Toggle looping</td></tr>
+              <tr><td><kbd>m</kbd></td><td>Toggle metronome</td></tr>
               <tr><td><kbd>Shift</kbd>+<kbd>L</kbd></td><td>Set loop range (click first and last bar; Esc cancels)</td></tr>
               <tr><td><kbd>?</kbd></td><td>Show this help</td></tr>
             </tbody>
