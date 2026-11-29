@@ -782,6 +782,75 @@
       .file-entry-icon { flex-shrink: 0; }
       .file-entry-name { overflow: hidden; text-overflow: ellipsis; }
 
+      /* ── Library search (10.3) ──────────────────────────────── */
+      #library-search {
+        position: sticky;
+        top: -4px;
+        z-index: 1;
+        background: #1e1e1e;
+        padding: 6px 12px 6px;
+        border-bottom: 1px solid #2a2a2a;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      #library-search[hidden] { display: none; }
+      #search-input {
+        background: #1a1a1a;
+        color: #ddd;
+        border: 1px solid #444;
+        border-radius: 3px;
+        padding: 5px 8px;
+        font-size: 0.82rem;
+      }
+      #search-input:focus { outline: 1px solid #666; border-color: #666; }
+      .search-filters { display: flex; flex-wrap: wrap; gap: 4px; }
+      .search-filters select {
+        flex: 1 1 90px;
+        min-width: 0;
+        max-width: 100%;
+        background: #242424;
+        color: #ccc;
+        border: 1px solid #444;
+        border-radius: 3px;
+        padding: 2px 4px;
+        font-size: 0.74rem;
+      }
+      .search-filters select.active { border-color: #5c8f6c; color: #e0e0e0; }
+      .search-info { font-size: 0.72rem; color: #777; min-height: 1em; }
+      .search-hit {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 1px;
+        width: 100%;
+        padding: 5px 12px;
+        border: none;
+        border-radius: 0;
+        background: transparent;
+        color: #bbb;
+        font-size: 0.82rem;
+        cursor: pointer;
+        text-align: left;
+      }
+      .search-hit:hover, .search-hit:focus-visible { background: #252525; color: #e0e0e0; }
+      .search-hit-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+      .search-hit-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+      .search-hit-icons { margin-left: auto; flex-shrink: 0; font-size: 0.7rem; display: flex; gap: 1px; }
+      .search-hit-sub, .search-hit-snippet {
+        font-size: 0.72rem;
+        color: #888;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .search-hit-snippet mark { background: #3a4a2a; color: #dfe8c8; border-radius: 2px; padding: 0 1px; }
+      .search-more {
+        display: block;
+        margin: 6px auto 10px;
+        font-size: 0.76rem;
+      }
+
       /* ── Analysis JSON download button ─────────────────────── */
       .json-dl-btn {
         display: block;
@@ -972,6 +1041,9 @@
         gap: 8px;
         margin-top: 4px;
       }
+
+      .settings-index-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .settings-index-actions .secondary { font-size: 0.76rem; color: #999; }
 
       /* ── Toast notifications ────────────────────────────────── */
       #toast-container {
@@ -1267,6 +1339,23 @@
         </div>
         <div class="files-modal-body">
           <div class="files-pane">
+            <!-- Library search (10.3); hidden when the server has no index -->
+            <div id="library-search" hidden>
+              <input type="search" id="search-input" placeholder="Search title, artist, album, track, instrument…" autocomplete="off" aria-label="Search the library">
+              <div class="search-filters">
+                <select id="search-artist" aria-label="Artist"><option value="">Artist</option></select>
+                <select id="search-album" aria-label="Album"><option value="">Album</option></select>
+                <select id="search-tuning" aria-label="Tuning"><option value="">Tuning</option></select>
+                <select id="search-family" aria-label="Instrument"><option value="">Instrument</option></select>
+                <select id="search-lyrics" aria-label="Lyrics">
+                  <option value="">Lyrics</option>
+                  <option value="true">With lyrics</option>
+                  <option value="false">Without lyrics</option>
+                </select>
+              </div>
+              <div id="search-info" class="search-info"></div>
+            </div>
+            <div id="search-results" hidden></div>
             <div id="file-list"></div>
           </div>
           <div class="dup-pane">
@@ -1397,6 +1486,15 @@
             <input type="text" id="settings-soundfont" placeholder="Automatic: server SoundFont, else bundled Sonivox">
             <span id="settings-soundfont-current" class="settings-hint"></span>
           </label>
+
+          <div class="settings-field">
+            <span>Library index (search)</span>
+            <span id="index-status" class="settings-hint" aria-live="polite">…</span>
+            <div class="settings-index-actions">
+              <button id="index-reindex" title="Index new and changed files under the root">Re-index</button>
+              <button id="index-rebuild" class="secondary" title="Parse every file again">Rebuild from scratch</button>
+            </div>
+          </div>
 
           <div class="settings-actions">
             <button id="settings-reset" title="Restore defaults">Reset</button>

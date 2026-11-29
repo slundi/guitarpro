@@ -477,57 +477,92 @@ vitest-tested; wired in `main.ts`).
 - [ ] Future: apply the projection in exports by writing a `LyricProjection`
   into the `LoadedScore` before `download` / `extract` (8.1, 8.2)
 
-### 10.3 Library index and search
+### 10.3 Library index and search ✅
 
 Goal: search a score collection by title, artist, album, track name, tuning or
 instrument without re-parsing every file each time.
 
+Backend in [`src/library/`](../web_server/src/library/) (index, walk, records,
+storage, runs, search) and [`api/library.rs`](../web_server/src/api/library.rs);
+duplicate-scan fingerprints moved to
+[`src/fingerprint.rs`](../web_server/src/fingerprint.rs).
+
 **Storage**
 
-- [ ] `rusqlite` (bundled, FTS5) database at
-  `$XDG_CACHE_HOME/score_server/index.db` (`xdg` crate); `--index <path>` to
-  override, `--no-index` to disable
-- [ ] Tables:
+- [x] `rusqlite` (bundled, FTS5) database at
+  `$XDG_CACHE_HOME/guitar-io/index.db` (`xdg` crate, the app's existing
+  `guitar-io` folder); `--index <path>` to override, `--no-index` to disable;
+  `index = "path"` / `index = false` in `score_server.toml`. An explicit path
+  that can't be opened is a startup error; the default one only turns search
+  off with a warning. WAL mode, one connection per use, so searches run during
+  an index run
+- [x] Tables:
   - `files(id, path UNIQUE, size, mtime, title, artist, album, author, tempo,
-    measure_count, format, indexed_at, error)`
-  - `tracks(file_id, idx, name, instrument, tuning_name, string_count,
-    has_lyrics, has_chords, fill_ratio)` — the 10.1 indicators
-  - `fingerprints(file_id, content_hash, note_hist BLOB)` — the data
-    `Fingerprint::build` computes in [`api/files.rs`](../web_server/src/api/files.rs)
-  - `files_fts` — FTS5 over title, artist, album, author and track names
-- [ ] Schema version in `PRAGMA user_version`; on mismatch, rebuild
+    measure_count, format, indexed_at, error)` — `mtime` in nanoseconds
+  - `tracks(file_id, idx, name, instrument, family, tuning_name, string_count,
+    capo, is_percussion, has_tab, has_lyrics, has_chords, fill_ratio)` — the
+    10.1 indicators (capo, is_percussion and has_tab added for the result
+    icons). `instrument` is the General MIDI program name ("Distortion
+    Guitar"; "Drums" for percussion); `family` a coarse group from the GM
+    ranges (Guitar, Bass, Drums, Keys, Strings, Brass, Reed/Pipe, Synth,
+    Vocals, Other)
+  - `fingerprints(file_id, content_hash, note_hist BLOB, measure_count,
+    title_norm, artist_norm)` — everything the duplicate scan compares
+  - `files_fts` — FTS5 (`unicode61 remove_diacritics 2`) over title, artist,
+    album, author and track names + instruments
+  - `meta` — the last run's time
+- [x] Schema version in `PRAGMA user_version`; on mismatch, rebuild
 
 **Indexing**
 
-- [ ] Walk `--root` with the same filter and symlink-cycle guard as 7.1 / 7.2
-- [ ] Incremental: skip files whose `(path, size, mtime)` is unchanged; remove
-  rows for files that no longer exist
-- [ ] Parse failures are stored in `files.error`, never abort the run
-- [ ] Parse on a blocking thread pool (`spawn_blocking` / `rayon`); batch writes
-  in one transaction per N files
-- [ ] Start a background incremental index of `--root` at startup
-- [ ] `POST /api/index/rebuild` (body `{ full: bool }`) — progress streamed via
-  SSE, reusing the 7.2 event machinery
-- [ ] `GET /api/index/status` — `{ files, failed, last_run, running }`
+- [x] Walk `--root` skipping hidden entries (like the 7.1 browser) and
+  symlinked folders (the 7.2 cycle guard)
+- [x] Incremental: skip files whose `(path, size, mtime)` is unchanged; remove
+  rows for files under the root that no longer exist. Rows outside the current
+  root are kept but never shown (switching `--root` keeps both indexes)
+- [x] Parse failures are stored in `files.error`, never abort the run
+- [x] Parse in parallel (`rayon`, inside `spawn_blocking`); write in one
+  transaction per 32 files
+- [x] **No automatic indexing**, whatever the root (it defaults to all of
+  `$HOME`): only "Re-index" / `POST /api/index/rebuild` and the duplicate scan
+  fill the index
+- [x] `POST /api/index/rebuild` (body `{ full: bool }`) — progress streamed via
+  SSE (`progress`, then `done { files, failed, indexed, removed }` or
+  `error`), sharing the 7.2 SSE helper; **409** while a run is going
+- [x] `GET /api/index/status` — `{ enabled, files, failed, last_run, running,
+  progress }`
 
 **Search**
 
-- [ ] `GET /api/search?q=&artist=&album=&tuning=&instrument=&has_lyrics=&limit=&offset=`
-  — `q` goes to FTS5, the other parameters are exact filters; returns
-  `{ total, results: [{ path, title, artist, album, tracks: [...], snippet }] }`
-- [ ] `GET /api/search/facets` — distinct artists, albums, tunings and
-  instruments with counts, for filter dropdowns
-- [ ] Duplicate scan (7.2) reads fingerprints from the index for unchanged files
-  instead of re-parsing them
+- [x] `GET /api/search?q=&artist=&album=&tuning=&family=&has_lyrics=&limit=&offset=`
+  — `q` goes to FTS5 (every word a quoted prefix term, all required, so
+  operators and stray quotes are plain text), the other parameters are exact
+  filters (`family` is the instrument filter); readable files under the root
+  only; ranked by `bm25` with text, else by artist / album / title; returns
+  `{ total, results: [{ path, title, artist, album, format, measure_count,
+  tracks: [...], snippet }] }`, matches in `snippet` between STX and ETX
+- [x] `GET /api/search/facets` — distinct artists, albums, tunings and
+  instrument families with file counts
+- [x] Duplicate scan (7.2) reads fingerprints from the index for unchanged files
+  instead of re-parsing them; new and changed files are parsed **and stored**
+  (fully indexed); without an index it parses as before. 503 for search,
+  facets and rebuild with `--no-index`
 
-**Frontend**
+**Frontend** ([`src/search.ts`](../web_server/frontend/src/search.ts), vitest)
 
-- [ ] Search bar at the top of the file browser sidebar (7.1), with
-  debounced queries
-- [ ] Facet filters (artist, album, tuning, instrument, has lyrics)
-- [ ] Result rows show title / artist / album and the 10.1 track icons;
-  click opens via `POST /api/score/open`
-- [ ] Index status and a "Re-index" button in the settings panel (9.2)
+- [x] Search box at the top of the Files dialog's list (7.1), debounced
+  (250 ms; Enter or a filter searches at once); results replace the directory
+  listing, clearing everything brings it back; hidden when the server has no
+  index, with a hint when nothing is indexed yet
+- [x] Facet filters (artist, album, tuning, instrument family, with / without
+  lyrics), with counts
+- [x] Result rows show title / artist · album, the matched snippet and the
+  10.1 track icons (one of each, the tooltip naming the tracks; the row's
+  tooltip lists every track); click opens via `POST /api/score/open`; "Show
+  more" pages by 50
+- [x] Index status ("1 234 files · 3 failed · last run …", live progress) with
+  "Re-index" and "Rebuild from scratch" in Settings (9.2); after a 409 the
+  status is polled until the other run ends
 
 **Later**
 

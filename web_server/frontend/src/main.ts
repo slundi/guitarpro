@@ -53,6 +53,30 @@ import {
   withLyrics,
   writeLyrics,
 } from "./lyrics";
+import {
+  type FacetCount,
+  type Facets,
+  type IndexEvent,
+  type IndexStatus,
+  type SearchHit,
+  type SearchResults,
+  type SearchState,
+  SEARCH_DEBOUNCE_MS,
+  debounce,
+  facetLabel,
+  formatCount,
+  formatIndexStatus,
+  formatResultCount,
+  hitIcons,
+  hitSubtitle,
+  hitTitle,
+  hitTooltip,
+  isSearchActive,
+  parseSseChunk,
+  runSummary,
+  searchQueryString,
+  snippetSegments,
+} from "./search";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -2340,6 +2364,7 @@ let dupAbortController: AbortController | null = null;
 function openFilesModal(): void {
   filesModal.classList.add("visible");
   void browseDir("");
+  void refreshLibrarySearch();
 }
 
 function closeFilesModal(): void {
@@ -2598,6 +2623,223 @@ dupThresholdInput.addEventListener("input", () => {
 });
 
 dupScanBtn.addEventListener("click", () => void runDupScan());
+
+// ── Library search (Part 10.3) ────────────────────────────────────────────────
+const librarySearch = document.getElementById("library-search")!;
+const searchInput   = document.getElementById("search-input") as HTMLInputElement;
+const searchArtist  = document.getElementById("search-artist") as HTMLSelectElement;
+const searchAlbum   = document.getElementById("search-album") as HTMLSelectElement;
+const searchTuning  = document.getElementById("search-tuning") as HTMLSelectElement;
+const searchFamily  = document.getElementById("search-family") as HTMLSelectElement;
+const searchLyrics  = document.getElementById("search-lyrics") as HTMLSelectElement;
+const searchInfo    = document.getElementById("search-info")!;
+const searchResults = document.getElementById("search-results")!;
+
+/** Each facet dropdown, the facet list filling it, and its placeholder. */
+const FACET_SELECTS: Array<[HTMLSelectElement, keyof Facets, string]> = [
+  [searchArtist, "artists", "Artist"],
+  [searchAlbum, "albums", "Album"],
+  [searchTuning, "tunings", "Tuning"],
+  [searchFamily, "families", "Instrument"],
+];
+const SEARCH_SELECTS = [searchArtist, searchAlbum, searchTuning, searchFamily, searchLyrics];
+
+/** The last index status fetched (`null` until then, or when it failed). */
+let indexStatus: IndexStatus | null = null;
+/** Bumped by every search, so a slow answer to an older one is ignored. */
+let searchSeq = 0;
+
+function readSearchState(): SearchState {
+  const lyrics = searchLyrics.value;
+  return {
+    q: searchInput.value,
+    artist: searchArtist.value,
+    album: searchAlbum.value,
+    tuning: searchTuning.value,
+    family: searchFamily.value,
+    has_lyrics: lyrics === "true" || lyrics === "false" ? lyrics : "",
+  };
+}
+
+async function fetchIndexStatus(): Promise<IndexStatus | null> {
+  try {
+    const res = await fetch("/api/index/status");
+    return res.ok ? await res.json() as IndexStatus : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the info line says while no search is active. */
+function searchIdleHint(): string {
+  if (!indexStatus?.enabled) return "";
+  if (indexStatus.last_run === null && indexStatus.files === 0) {
+    return "Library not indexed yet — Settings ⚙ › Re-index";
+  }
+  return `${formatCount(indexStatus.files)} files indexed`;
+}
+
+/** Show the search box if the server has an index; re-run an active search. */
+async function refreshLibrarySearch(): Promise<void> {
+  indexStatus = await fetchIndexStatus();
+  librarySearch.hidden = !indexStatus?.enabled;
+  if (!indexStatus?.enabled) {
+    showDirectoryListing();
+    return;
+  }
+  await loadFacets();
+  if (isSearchActive(readSearchState())) void runSearch(0);
+  else showDirectoryListing();
+}
+
+function fillFacet(select: HTMLSelectElement, values: FacetCount[], placeholder: string): void {
+  const current = select.value;
+  select.innerHTML = "";
+  select.append(new Option(placeholder, ""));
+  for (const facet of values) select.append(new Option(facetLabel(facet), facet.value));
+  // A choice that no longer exists is dropped rather than kept invisibly.
+  select.value = values.some((facet) => facet.value === current) ? current : "";
+}
+
+async function loadFacets(): Promise<void> {
+  try {
+    const res = await fetch("/api/search/facets");
+    if (!res.ok) return;
+    const facets = await res.json() as Facets;
+    for (const [select, key, placeholder] of FACET_SELECTS) fillFacet(select, facets[key] ?? [], placeholder);
+    markActiveFilters();
+  } catch {
+    // Facets are a convenience: the text search still works without them.
+  }
+}
+
+function markActiveFilters(): void {
+  for (const select of SEARCH_SELECTS) select.classList.toggle("active", select.value !== "");
+}
+
+function showDirectoryListing(): void {
+  searchResults.hidden = true;
+  searchResults.innerHTML = "";
+  fileList.hidden = false;
+  searchInfo.textContent = searchIdleHint();
+}
+
+const debouncedSearch = debounce(() => void runSearch(0), SEARCH_DEBOUNCE_MS);
+
+/** Typing waits for a pause; a picked filter searches at once. */
+function onSearchChange(immediate: boolean): void {
+  markActiveFilters();
+  if (!isSearchActive(readSearchState())) {
+    debouncedSearch.cancel();
+    searchSeq += 1;
+    showDirectoryListing();
+    return;
+  }
+  if (immediate) {
+    debouncedSearch.cancel();
+    void runSearch(0);
+  } else {
+    debouncedSearch.call();
+  }
+}
+
+async function runSearch(offset: number): Promise<void> {
+  const state = readSearchState();
+  if (!isSearchActive(state)) {
+    showDirectoryListing();
+    return;
+  }
+  searchSeq += 1;
+  const seq = searchSeq;
+  if (offset === 0) searchInfo.textContent = "Searching…";
+  try {
+    const res = await fetch(`/api/search?${searchQueryString(state, offset)}`);
+    if (seq !== searchSeq) return;
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      searchInfo.textContent = `Search failed: ${err.error}`;
+      showToast("error", `Search failed: ${err.error}`, err.detail);
+      return;
+    }
+    const data = await res.json() as SearchResults;
+    if (seq !== searchSeq) return;
+    renderSearchResults(data, offset);
+  } catch (e) {
+    if (seq !== searchSeq) return;
+    searchInfo.textContent = "Search failed";
+    showToast("error", "Search failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+function renderSearchResults(data: SearchResults, offset: number): void {
+  fileList.hidden = true;
+  searchResults.hidden = false;
+  if (offset === 0) searchResults.innerHTML = "";
+  searchResults.querySelector(".search-more")?.remove();
+  searchInfo.textContent = formatResultCount(data.total);
+  for (const hit of data.results) searchResults.append(buildSearchHit(hit));
+  const shown = offset + data.results.length;
+  if (shown < data.total && data.results.length > 0) {
+    const more = document.createElement("button");
+    more.className = "search-more";
+    more.textContent = `Show more (${formatCount(shown)} of ${formatCount(data.total)})`;
+    more.addEventListener("click", () => void runSearch(shown));
+    searchResults.append(more);
+  }
+}
+
+function buildSearchHit(hit: SearchHit): HTMLButtonElement {
+  const row = document.createElement("button");
+  row.className = "search-hit";
+  row.title = hitTooltip(hit);
+
+  const head = document.createElement("div");
+  head.className = "search-hit-head";
+  const title = document.createElement("span");
+  title.className = "search-hit-title";
+  title.textContent = hitTitle(hit);
+  const icons = document.createElement("span");
+  icons.className = "search-hit-icons";
+  for (const icon of hitIcons(hit.tracks)) {
+    const glyph = document.createElement("span");
+    glyph.className = `track-icon track-icon-${icon.kind}`;
+    glyph.textContent = icon.glyph;
+    glyph.title = icon.title;
+    glyph.setAttribute("aria-label", icon.title);
+    icons.append(glyph);
+  }
+  head.append(title, icons);
+  row.append(head);
+
+  const sub = document.createElement("div");
+  sub.className = "search-hit-sub";
+  sub.textContent = hitSubtitle(hit) || (hit.path.split("/").slice(0, -1).join("/") || "/");
+  row.append(sub);
+
+  if (hit.snippet) {
+    const snippet = document.createElement("div");
+    snippet.className = "search-hit-snippet";
+    for (const segment of snippetSegments(hit.snippet)) {
+      if (segment.match) {
+        const mark = document.createElement("mark");
+        mark.textContent = segment.text;
+        snippet.append(mark);
+      } else {
+        snippet.append(document.createTextNode(segment.text));
+      }
+    }
+    row.append(snippet);
+  }
+
+  row.addEventListener("click", () => void openFilePath(hit.path));
+  return row;
+}
+
+searchInput.addEventListener("input", () => onSearchChange(false));
+searchInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") onSearchChange(true);
+});
+for (const select of SEARCH_SELECTS) select.addEventListener("change", () => onSearchChange(true));
 
 // ── Analysis JSON export (Part 8.3) ──────────────────────────────────────────
 const repeatsJsonBtn = document.getElementById("repeats-json-btn") as HTMLButtonElement;
@@ -2917,11 +3159,109 @@ function reloadSoundFontIfChanged(previousOverride: string | null): void {
 function openSettings(): void {
   loadSettingsFromStorage();
   settingsModal.classList.add("visible");
+  void refreshIndexStatus();
 }
 
 function closeSettings(): void {
   settingsModal.classList.remove("visible");
 }
+
+// ── Library index controls (Part 10.3) ───────────────────────────────────────
+const indexStatusText = document.getElementById("index-status")!;
+const indexReindexBtn = document.getElementById("index-reindex") as HTMLButtonElement;
+const indexRebuildBtn = document.getElementById("index-rebuild") as HTMLButtonElement;
+const INDEX_POLL_MS = 1000;
+/** A run this page started and is following over SSE. */
+let indexStreaming = false;
+let indexPoll: ReturnType<typeof setTimeout> | null = null;
+
+function setIndexButtonsEnabled(enabled: boolean): void {
+  indexReindexBtn.disabled = !enabled;
+  indexRebuildBtn.disabled = !enabled;
+}
+
+function showIndexStatus(status: IndexStatus | null): void {
+  if (!status) {
+    indexStatusText.textContent = "Index status unavailable";
+    setIndexButtonsEnabled(false);
+    return;
+  }
+  indexStatusText.textContent = formatIndexStatus(status);
+  setIndexButtonsEnabled(status.enabled && !status.running && !indexStreaming);
+}
+
+/** Fetch and show the status; while another run goes on (e.g. from another
+ * tab), keep polling as long as Settings is open. */
+async function refreshIndexStatus(): Promise<void> {
+  const status = await fetchIndexStatus();
+  if (status) indexStatus = status;
+  if (indexStreaming) return;
+  showIndexStatus(status);
+  if (status?.running && settingsModal.classList.contains("visible") && indexPoll === null) {
+    indexPoll = setTimeout(() => {
+      indexPoll = null;
+      void refreshIndexStatus();
+    }, INDEX_POLL_MS);
+  }
+}
+
+function handleIndexEvent(event: IndexEvent): void {
+  if (event.type === "progress") {
+    const name = event.file.split("/").pop() ?? event.file;
+    indexStatusText.textContent = `Indexing ${formatCount(event.current)}/${formatCount(event.total)}: ${name}`;
+  } else if (event.type === "done") {
+    showToast("success", "Library indexed", runSummary(event));
+  } else if (event.type === "error") {
+    showToast("error", "Indexing failed", event.message);
+  }
+}
+
+/** Start an index run (`full`: parse every file again) and follow it. */
+async function startIndexRun(full: boolean): Promise<void> {
+  indexStreaming = true;
+  setIndexButtonsEnabled(false);
+  indexStatusText.textContent = "Starting…";
+  try {
+    const res = await fetch("/api/index/rebuild", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ full }),
+    });
+    if (res.status === 409) {
+      showToast("info", "An index run is already in progress");
+      return;
+    }
+    if (!res.ok || !res.body) {
+      const err = await parseApiError(res);
+      showToast("error", `Indexing failed: ${err.error}`, err.detail);
+      return;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = parseSseChunk(buffer);
+      buffer = parsed.rest;
+      for (const message of parsed.messages) handleIndexEvent(message as IndexEvent);
+    }
+  } catch (e) {
+    showToast("error", "Indexing failed", e instanceof Error ? e.message : String(e));
+  } finally {
+    indexStreaming = false;
+    await refreshIndexStatus();
+    // New facets and counts for the Files dialog.
+    if (!librarySearch.hidden) {
+      await loadFacets();
+      if (!isSearchActive(readSearchState())) searchInfo.textContent = searchIdleHint();
+    }
+  }
+}
+
+indexReindexBtn.addEventListener("click", () => void startIndexRun(false));
+indexRebuildBtn.addEventListener("click", () => void startIndexRun(true));
 
 /** Apply a saved rendering mode: toggle toolbar button + push into alphaTab. */
 function applyRenderingMode(mode: string): void {
