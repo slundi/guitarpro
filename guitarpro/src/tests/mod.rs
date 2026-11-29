@@ -10,6 +10,7 @@ mod gp7;
 mod gp8_audio_sync;
 mod gpif_capo;
 mod gpif_chords;
+mod gpif_lyrics;
 mod gpx;
 mod io_primitive;
 mod key_signatures;

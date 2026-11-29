@@ -42,7 +42,11 @@ pub struct MeasureIndex(pub u16); // max 65535 measures; Ord needed for BTreeMap
 /// 3: [`Instrument::midi_channel`] is the channel on its port (0–15),
 /// the port in [`Instrument::midi_port`]; before, it was the GP channel
 /// slot (0–63) and there was no port.
-pub const SCORE_FORMAT_VERSION: u32 = 3;
+///
+/// 4: a beat's lyrics are a list of anchors (`Beat::lyrics`, was the single
+/// `lyric`), and lyric lines have a `number`, `raw_text` and `start`; a
+/// self-describing save of 3 or older still loads (see `Beat::lyrics`).
+pub const SCORE_FORMAT_VERSION: u32 = 4;
 
 #[derive(Serialize, Debug)]
 pub struct Score {
@@ -406,14 +410,26 @@ pub enum InstrumentKind {
 
 // --- Lyrics -------------------------------------------------------------------
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct LyricLine {
     pub label: Option<String>,    // "Verse 1", "Chorus", …
     pub language: Option<String>, // BCP47: "en", "fr", …
     pub syllables: Vec<LyricSyllable>,
+    /// Which line (verse) of its track it is, 0-based: MusicXML's lyric
+    /// `number`, Guitar Pro's lyric line. `None` = unnumbered.
+    #[serde(default)]
+    pub number: Option<u8>,
+    /// The text as typed in one piece, before it's split into syllables
+    /// (Guitar Pro keeps both). `None` = only the syllables are known.
+    #[serde(default)]
+    pub raw_text: Option<String>,
+    /// The measure the text starts at (Guitar Pro's start bar). `None` =
+    /// not given.
+    #[serde(default)]
+    pub start: Option<MeasureIndex>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct LyricSyllable {
     pub text: String,
     pub hyphen: bool,     // true if more syllables follow in the same word
@@ -433,7 +449,7 @@ pub struct LyricSyllable {
 /// Declares where to visually render a lyric line.
 /// `anchor_track` = where LyricAnchors live (usually the vocal track).
 /// `display_track` = where to draw the lyrics (can be a guitar tab track).
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct LyricProjection {
     pub lyric_line_id: LyricLineId,
     pub anchor_track: TrackId,

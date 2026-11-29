@@ -139,6 +139,10 @@ pub struct Beat {
     pub octave: Octave,
     pub display: BeatDisplay,
     pub status: BeatStatus,
+    /// GP6/GP7: the syllable sung on this beat per lyric line (`<Lyrics>`
+    /// `<Line>`s, index = line). Empty when the beat has none (GP3–5 keep
+    /// lyrics only as the song's text).
+    pub lyrics: Vec<String>,
 }
 impl Default for Beat {
     fn default() -> Self {
@@ -151,6 +155,7 @@ impl Default for Beat {
             octave: Octave::None,
             display: BeatDisplay::default(),
             status: BeatStatus::Normal,
+            lyrics: Vec::new(),
         }
     }
 }

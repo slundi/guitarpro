@@ -5,9 +5,7 @@ use std::collections::HashMap;
 use crate::model::{
     musicxml::{measure::MusicData, note as mx_note},
     optimized::{
-        beat::{
-            Beam, BeamKind, Beat, Duration, GraceNote, LyricAnchor, Slur, SlurKind, Tuplet, Voice,
-        },
+        beat::{Beam, BeamKind, Beat, Duration, GraceNote, Slur, SlurKind, Tuplet, Voice},
         global::{LyricLineId, MeasureIndex, TrackId},
         note::{
             AccidentalDisplay, ArpeggiateDirection, ArpeggiateKind, Articulation, Finger, Note,
@@ -179,7 +177,9 @@ pub fn build_measure_data(
                 events: acc.events,
                 dynamic: acc.dynamic,
                 slur: acc.slur,
-                lyric: None, // lyric is per-note; first note's lyric is used below
+                // MusicXML lyrics are collected into the score's lyric lines
+                // (`collect_lyrics`) but not anchored to beats yet.
+                lyrics: Vec::new(),
                 beam_group: None,
                 tuplet: acc.duration.tuplet,
                 beams: acc.beams,
@@ -204,17 +204,6 @@ pub fn build_measure_data(
             })
             .collect();
         voices.insert(voice_id, Voice { voice_id, beats });
-    }
-
-    // Propagate first note's lyric anchor to the beat
-    for voice in voices.values_mut() {
-        for beat in &mut voice.beats {
-            beat.lyric = beat.notes.iter().find_map(|_| None::<LyricAnchor>);
-            // lyric anchors are stored on notes in the Note struct? No — they're on Beat.
-            // We stored lyric info in the notes during convert_note; lift it to the beat here.
-            // Since Note doesn't have a lyric field, we stored anchors in a side channel.
-            // See convert_note_lyric_anchor below — we handle this via LyricState.
-        }
     }
 
     MeasureData {

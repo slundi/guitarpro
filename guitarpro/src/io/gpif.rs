@@ -166,6 +166,25 @@ pub struct Track {
     pub automations: Option<AutomationsWrapper>,
     #[serde(rename = "Transpose", default)]
     pub transpose: Option<Transpose>,
+    /// `<Lyrics dispatched="true">`: the track's lines of text.
+    #[serde(rename = "Lyrics", default)]
+    pub lyrics: Option<TrackLyrics>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct TrackLyrics {
+    #[serde(rename = "Line", default)]
+    pub lines: Vec<TrackLyricLine>,
+}
+
+/// `<Line><Text>…</Text><Offset>0</Offset></Line>`: `offset` is the
+/// 0-based bar the text starts at.
+#[derive(Debug, Deserialize)]
+pub struct TrackLyricLine {
+    #[serde(rename = "Text", default)]
+    pub text: String,
+    #[serde(rename = "Offset", default)]
+    pub offset: i32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -428,8 +447,17 @@ pub struct Beat {
     /// Id of the track's `DiagramCollection` item shown on this beat.
     #[serde(rename = "Chord", default)]
     pub chord: Option<String>,
+    /// `<Lyrics><Line>syllable</Line>…</Lyrics>`: one syllable per line.
+    #[serde(rename = "Lyrics", default)]
+    pub lyrics: Option<BeatLyrics>,
     #[serde(rename = "Properties", default)]
     pub properties: Option<BeatPropertiesWrapper>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct BeatLyrics {
+    #[serde(rename = "Line", default)]
+    pub lines: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

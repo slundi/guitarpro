@@ -521,7 +521,7 @@ mod tests {
             events: vec![],
             dynamic: None,
             slur: None,
-            lyric: None,
+            lyrics: Vec::new(),
             beam_group: None,
             tuplet: None,
             beams: vec![],

@@ -48,10 +48,11 @@ use super::timeline::key_sig_from_fifths;
 /// Convert a legacy [`Song`] into an optimized [`LoadedScore`].
 pub fn legacy_song_to_loaded_score(song: &Song) -> LoadedScore {
     let timeline = build_timeline(song);
-    let metadata = build_metadata(song, &timeline);
     let instruments = build_instruments(song);
     let (staves, staves_for_track) = build_staves(song);
-    let tracks = build_tracks(song, &staves_for_track, &timeline);
+    let mut tracks = build_tracks(song, &staves_for_track, &timeline);
+    let lyrics = crate::convert::gp_lyrics::lyrics_to_optimized(song, &mut tracks);
+    let metadata = build_metadata(song, &timeline, lyrics.misc);
 
     LoadedScore {
         score: Score {
@@ -61,8 +62,8 @@ pub fn legacy_song_to_loaded_score(song: &Song) -> LoadedScore {
             tracks,
             groups: Vec::new(),
             timeline,
-            lyric_lines: Vec::new(),
-            lyric_projections: Vec::new(),
+            lyric_lines: lyrics.lines,
+            lyric_projections: lyrics.projections,
             defaults: None,
             format_version: SCORE_FORMAT_VERSION,
         },
@@ -74,7 +75,13 @@ pub fn legacy_song_to_loaded_score(song: &Song) -> LoadedScore {
 // Metadata
 // ---------------------------------------------------------------------------
 
-fn build_metadata(song: &Song, timeline: &[MeasureDef]) -> Metadata {
+/// `lyrics_misc`: the lyrics' misc keys
+/// ([`OptimizedLyrics::misc`](crate::convert::gp_lyrics::OptimizedLyrics::misc)).
+fn build_metadata(
+    song: &Song,
+    timeline: &[MeasureDef],
+    lyrics_misc: Vec<(String, String)>,
+) -> Metadata {
     let initial_tempo = timeline
         .first()
         .and_then(|m| m.tempo)
@@ -232,17 +239,9 @@ fn build_metadata(song: &Song, timeline: &[MeasureDef]) -> Metadata {
         .join(";");
     misc.push(("gp.channels".into(), channels_str));
 
-    // Lyrics: GP4/5 have track_choice + 5 lines (starting_measure + text)
-    misc.push((
-        "gp.lyrics.track_choice".into(),
-        song.lyrics.track_choice.to_string(),
-    ));
-    for line in &song.lyrics.lines {
-        misc.push((format!("gp.lyrics.{}.start", line.0), line.1.to_string()));
-        if !line.2.is_empty() {
-            misc.push((format!("gp.lyrics.{}.text", line.0), line.2.clone()));
-        }
-    }
+    // Lyrics: what the lyric lines can't hold of GP3–5's song-level
+    // lyrics (see `convert::gp_lyrics`).
+    misc.extend(lyrics_misc);
 
     // Direction signs the model has no jump for (double coda, segno
     // segno…), kept for the export: the others are the measures' navigation.
@@ -817,7 +816,7 @@ fn build_beat(legacy_beat: &LBeat, measure_start: i64, strings: &[(i8, i8)]) -> 
         events: Vec::new(),
         dynamic,
         slur: None,
-        lyric: None,
+        lyrics: Vec::new(),
         gp_empty,
         gp_rest,
         gp_vibrato,

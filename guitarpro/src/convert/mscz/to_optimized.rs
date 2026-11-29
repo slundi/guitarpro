@@ -1524,7 +1524,7 @@ fn convert_beat(
         events: Vec::new(),
         dynamic: None,
         slur,
-        lyric: None,
+        lyrics: Vec::new(),
         beam_group: None,
         tuplet: None,
         beams: Vec::new(),

@@ -94,6 +94,55 @@ impl TrackDiagrams {
 }
 
 // ---------------------------------------------------------------------------
+// Lyrics
+// ---------------------------------------------------------------------------
+
+/// The lyric lines track `track_index` is written with, as
+/// `(line, start bar (1-based), text)`: its own when the song's lyrics are
+/// per track; else the song-level lines (GP3–5) on the `track_choice` track.
+fn track_lyric_lines(song: &Song, track_index: usize) -> Vec<(u8, u16, String)> {
+    if crate::convert::gp_lyrics::has_track_lyrics(song) {
+        return song
+            .tracks
+            .get(track_index)
+            .map(|track| track.lyrics.clone())
+            .unwrap_or_default();
+    }
+    if usize::from(song.lyrics.track_choice) != track_index + 1 {
+        return Vec::new();
+    }
+    song.lyrics
+        .lines
+        .iter()
+        .filter(|(.., text)| !text.is_empty())
+        .cloned()
+        .collect()
+}
+
+/// `<Lyrics dispatched="true">` with at least 5 `<Line>`s (empty ones
+/// starting at bar 0); empty when there are no lines.
+fn track_lyrics_xml(lines: &[(u8, u16, String)]) -> String {
+    let Some(last) = lines.iter().map(|(number, ..)| usize::from(*number)).max() else {
+        return String::new();
+    };
+    let count = (last + 1).max(crate::convert::gp_lyrics::LINE_COUNT);
+    let mut xml = String::from("<Lyrics dispatched=\"true\">");
+    for index in 0..count {
+        let (offset, text) = lines
+            .iter()
+            .find(|(number, ..)| usize::from(*number) == index)
+            .map(|(_, start, text)| (start.saturating_sub(1), text.as_str()))
+            .unwrap_or((0, ""));
+        xml.push_str(&format!(
+            "<Line><Text>{}</Text><Offset>{offset}</Offset></Line>",
+            escape_xml(text)
+        ));
+    }
+    xml.push_str("</Lyrics>");
+    xml
+}
+
+// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
@@ -413,6 +462,15 @@ fn build_beat_xml(
         bxml.push_str("</Properties>");
     }
 
+    // Lyrics: the syllable of each line sung on this beat
+    if !beat.lyrics.is_empty() {
+        bxml.push_str("<Lyrics>");
+        for syllable in &beat.lyrics {
+            bxml.push_str(&format!("<Line>{}</Line>", escape_xml(syllable)));
+        }
+        bxml.push_str("</Lyrics>");
+    }
+
     // Rhythm reference
     bxml.push_str(&format!("<Rhythm ref=\"{rhythm_id}\"/>"));
 
@@ -596,6 +654,7 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
             }
             xml.push_str(&track_diagrams[t_idx].property_xml());
             xml.push_str("</Properties>");
+            xml.push_str(&track_lyrics_xml(&track_lyric_lines(song, t_idx)));
             xml.push_str("<GeneralMidi>");
             // `channel_index` is the track's slot among the 64 legacy
             // channels (4 ports × 16); GPIF numbers the port and the

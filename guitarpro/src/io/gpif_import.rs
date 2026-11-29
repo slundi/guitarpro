@@ -560,6 +560,7 @@ impl SongGpifOps for Song {
             // Capo: legacy `Track.offset` is GP3–5's capo fret.
             track.offset = track_capo(g_track);
             track.gpif_diagrams = track_diagrams(g_track);
+            track.lyrics = track_lyrics(g_track);
 
             track.fret_count = 24;
 
@@ -641,6 +642,7 @@ impl SongGpifOps for Song {
                                         &mut current_velocity,
                                     );
                                     s_beat.effect.chord = beat_chord(g_beat, &track.gpif_diagrams);
+                                    s_beat.lyrics = beat_lyrics(g_beat);
                                     s_voice.beats.push(s_beat);
                                 }
                             }
@@ -652,7 +654,47 @@ impl SongGpifOps for Song {
             }
             self.tracks.push(track);
         }
+
+        // 6. Song-level lyrics: a copy of the first lyric track's, for the
+        // GP3–5 writers (per-track lyrics win on a GPIF export).
+        if let Some(lyrics) = crate::convert::gp_lyrics::song_lyrics_from_tracks(&self.tracks) {
+            self.lyrics = lyrics;
+        }
     }
+}
+
+/// The track's non-empty lyric lines (`<Lyrics><Line>`), as
+/// `(line, start bar (1-based), text)`.
+fn track_lyrics(g_track: &crate::io::gpif::Track) -> Vec<(u8, u16, String)> {
+    g_track
+        .lyrics
+        .iter()
+        .flat_map(|lyrics| lyrics.lines.iter().enumerate())
+        .filter(|(_, line)| !line.text.is_empty())
+        .filter_map(|(number, line)| {
+            let number = u8::try_from(number).ok()?;
+            let start = u16::try_from(line.offset.max(0))
+                .unwrap_or(u16::MAX)
+                .saturating_add(1);
+            Some((number, start, line.text.clone()))
+        })
+        .collect()
+}
+
+/// A beat's syllables, one per lyric line: at least 5 entries when any is
+/// sung, none when all are blank.
+fn beat_lyrics(g_beat: &Beat) -> Vec<String> {
+    let Some(lyrics) = &g_beat.lyrics else {
+        return Vec::new();
+    };
+    if lyrics.lines.iter().all(String::is_empty) {
+        return Vec::new();
+    }
+    let mut lines = lyrics.lines.clone();
+    if lines.len() < crate::convert::gp_lyrics::LINE_COUNT {
+        lines.resize(crate::convert::gp_lyrics::LINE_COUNT, String::new());
+    }
+    lines
 }
 
 /// The chord a beat shows (`<Chord>id</Chord>`), from the track's diagram
