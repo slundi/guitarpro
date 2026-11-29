@@ -37,15 +37,18 @@ struct Args {
     root: Option<std::path::PathBuf>,
 
     /// path to the playback SoundFont, .sf2/.sf3 (default: first one in
-    /// ~/.local/share/guitar-io/soundfonts/, else alphaTab's bundled font)
+    /// guitar-io/soundfonts/ in the user data folder, e.g.
+    /// ~/.local/share or %APPDATA%; else alphaTab's bundled font)
     #[argh(option)]
     soundfont: Option<std::path::PathBuf>,
 
-    /// path to a score_server.toml config file (default: search cwd + XDG paths)
+    /// path to a score_server.toml config file (default: the current folder,
+    /// then guitar-io/ in the user config folder, e.g. ~/.config or %APPDATA%)
     #[argh(option, short = 'c')]
     config: Option<std::path::PathBuf>,
 
-    /// library index database (default: $XDG_CACHE_HOME/guitar-io/index.db)
+    /// library index database (default: guitar-io/index.db in the user cache
+    /// folder, e.g. ~/.cache or %LOCALAPPDATA%)
     #[argh(option)]
     index: Option<std::path::PathBuf>,
 
@@ -53,8 +56,8 @@ struct Args {
     #[argh(switch)]
     no_index: bool,
 
-    /// favorites / recent files database (default:
-    /// $XDG_DATA_HOME/guitar-io/library.db)
+    /// favorites / recent files database (default: guitar-io/library.db in
+    /// the user data folder, e.g. ~/.local/share or %APPDATA%)
     #[argh(option)]
     favorites: Option<std::path::PathBuf>,
 

@@ -1,6 +1,7 @@
 //! The user's own library data — favorites and recently opened files — in
-//! a small SQLite database under the XDG *data* folder
-//! (`$XDG_DATA_HOME/guitar-io/library.db`).
+//! a small SQLite database in the user *data* folder
+//! (`guitar-io/library.db` under `$XDG_DATA_HOME` or `~/.local/share`;
+//! `%APPDATA%` on Windows, see [`crate::app_dirs`]).
 //!
 //! Unlike the library index (a cache, rebuilt at will), this is user data:
 //! a schema change migrates it, it's never emptied, and it works without
@@ -12,10 +13,11 @@ use std::time::Duration;
 use rusqlite::Connection;
 use thiserror::Error;
 
+use crate::app_dirs::{Kind, app_dir};
+
 pub mod favorites;
 pub mod recents;
 
-const APP_DIR: &str = "guitar-io";
 const DB_FILE: &str = "library.db";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -55,12 +57,10 @@ pub enum UserDataError {
     TooNew { found: i32, known: i32 },
 }
 
-/// `$XDG_DATA_HOME/guitar-io/library.db` (else `~/.local/share/…`);
-/// `None` when there's no home to put it in.
+/// `guitar-io/library.db` in the user data folder; `None` when there's no
+/// home to put it in.
 pub fn default_db_path() -> Option<PathBuf> {
-    xdg::BaseDirectories::with_prefix(APP_DIR)
-        .get_data_home()
-        .map(|dir| dir.join(DB_FILE))
+    app_dir(Kind::Data).map(|dir| dir.join(DB_FILE))
 }
 
 /// Now, in milliseconds since the Unix epoch.

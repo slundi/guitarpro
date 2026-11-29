@@ -16,6 +16,8 @@ use rusqlite::Connection;
 use serde::Serialize;
 use thiserror::Error;
 
+use crate::app_dirs::{Kind, app_dir};
+
 pub mod family;
 pub mod record;
 pub mod run;
@@ -24,9 +26,6 @@ pub mod search;
 pub mod store;
 pub mod walk;
 
-/// The folder under the XDG directories, shared with the config file and
-/// SoundFonts.
-const APP_DIR: &str = "guitar-io";
 const DB_FILE: &str = "index.db";
 /// How long a connection waits for another's write before giving up.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -53,7 +52,7 @@ pub enum IndexLocation {
     Disabled,
     /// Asked for by path: failing to open it is a startup error.
     Explicit(PathBuf),
-    /// The XDG cache location: failing to open it only disables the index.
+    /// The user cache folder: failing to open it only disables the index.
     Default,
 }
 
@@ -77,12 +76,11 @@ pub fn choose_location(
     }
 }
 
-/// `$XDG_CACHE_HOME/guitar-io/index.db` (else `~/.cache/…`); `None` when
-/// there's no home to put it in.
+/// `guitar-io/index.db` in the user cache folder (`$XDG_CACHE_HOME` or
+/// `~/.cache`; `%LOCALAPPDATA%` on Windows, see [`crate::app_dirs`]);
+/// `None` when there's no home to put it in.
 pub fn default_db_path() -> Option<PathBuf> {
-    xdg::BaseDirectories::with_prefix(APP_DIR)
-        .get_cache_home()
-        .map(|dir| dir.join(DB_FILE))
+    app_dir(Kind::Cache).map(|dir| dir.join(DB_FILE))
 }
 
 /// Where a run is at, for `GET /api/index/status`.

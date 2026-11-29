@@ -9,8 +9,9 @@
 //! 2. `soundfont = "<path>"` in `score_server.toml`
 //! 3. the first `.sf2` / `.sf3` found in the data directories
 //!    (`$XDG_DATA_HOME/guitar-io/soundfonts/`, then
-//!    `~/.local/share/guitar-io/soundfonts/`) — `just soundfont` downloads
-//!    one there
+//!    `~/.local/share/guitar-io/soundfonts/`; on Windows
+//!    `%APPDATA%\guitar-io\soundfonts\`) — `just soundfont` downloads one
+//!    there
 //!
 //! When nothing is found the frontend falls back to the small `sonivox.sf3`
 //! that alphaTab ships with its assets.
@@ -18,6 +19,8 @@
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
+
+use crate::app_dirs::{Kind, app_dirs};
 
 /// File extensions alphaTab's synthesizer can load.
 pub const SOUNDFONT_EXTENSIONS: &[&str] = &["sf2", "sf3"];
@@ -126,27 +129,14 @@ pub fn discover_in(dir: &Path) -> Option<SoundFont> {
     candidates.into_iter().next()
 }
 
-/// Data directories searched when no SoundFont is configured explicitly.
+/// Data directories searched when no SoundFont is configured explicitly:
+/// `guitar-io/soundfonts` in each user data folder (see
+/// [`crate::app_dirs`]).
 pub fn default_soundfont_dirs() -> Vec<PathBuf> {
-    soundfont_dirs_from(
-        std::env::var("XDG_DATA_HOME").ok().as_deref(),
-        std::env::var("HOME").ok().as_deref(),
-    )
-}
-
-fn soundfont_dirs_from(xdg_data_home: Option<&str>, home: Option<&str>) -> Vec<PathBuf> {
-    let sub = Path::new("guitar-io").join("soundfonts");
-    let mut dirs = Vec::new();
-    if let Some(xdg) = xdg_data_home.filter(|xdg| !xdg.is_empty()) {
-        dirs.push(PathBuf::from(xdg).join(&sub));
-    }
-    if let Some(home) = home.filter(|home| !home.is_empty()) {
-        let fallback = PathBuf::from(home).join(".local").join("share").join(&sub);
-        if !dirs.contains(&fallback) {
-            dirs.push(fallback);
-        }
-    }
-    dirs
+    app_dirs(Kind::Data)
+        .into_iter()
+        .map(|dir| dir.join("soundfonts"))
+        .collect()
 }
 
 /// Resolve the SoundFont to serve.
@@ -292,26 +282,14 @@ mod tests {
     }
 
     #[test]
-    fn soundfont_dirs_use_xdg_then_home() {
-        assert_eq!(
-            soundfont_dirs_from(Some("/xdg"), Some("/home/u")),
-            vec![
-                PathBuf::from("/xdg/guitar-io/soundfonts"),
-                PathBuf::from("/home/u/.local/share/guitar-io/soundfonts"),
-            ]
-        );
-    }
-
-    #[test]
-    fn soundfont_dirs_skip_empty_and_duplicate_entries() {
-        assert_eq!(
-            soundfont_dirs_from(Some(""), Some("/home/u")),
-            vec![PathBuf::from("/home/u/.local/share/guitar-io/soundfonts")]
-        );
-        assert_eq!(
-            soundfont_dirs_from(Some("/home/u/.local/share"), Some("/home/u")),
-            vec![PathBuf::from("/home/u/.local/share/guitar-io/soundfonts")]
-        );
-        assert!(soundfont_dirs_from(None, None).is_empty());
+    fn soundfont_dirs_are_the_soundfonts_folders_of_the_data_dirs() {
+        // The order and fallbacks are `app_dirs`' (tested there).
+        let expected: Vec<PathBuf> = app_dirs(Kind::Data)
+            .into_iter()
+            .map(|dir| dir.join("soundfonts"))
+            .collect();
+        let dirs = default_soundfont_dirs();
+        assert_eq!(dirs, expected);
+        assert!(dirs.iter().all(|dir| dir.ends_with("guitar-io/soundfonts")));
     }
 }

@@ -370,6 +370,15 @@ and rendered as visual overlays on top of alphaTab output.
   the binary; otherwise reads from disk (dev mode)
 - [x] Single binary: `score_server song.gp5` opens the file directly on launch
 - [ ] Optional: `cargo-bundle` or `cargo-deb` packaging
+- [x] Windows build: default folders through
+  [`src/app_dirs.rs`](../web_server/src/app_dirs.rs) (`etcetera`): XDG on
+  Linux / macOS (unchanged), `%APPDATA%\guitar-io` (config, SoundFonts,
+  favorites) and `%LOCALAPPDATA%\guitar-io` (index) on Windows; checked with
+  `cargo check --target x86_64-pc-windows-gnu`
+- [ ] Windows paths in the frontend: it splits paths on `/` (breadcrumbs,
+  file names in the duplicate scan, search, favorites and recent rows), so
+  `C:\…` paths show whole; canonical paths also start with `\\?\`, which
+  should be hidden
 
 ---
 

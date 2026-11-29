@@ -5,6 +5,9 @@
 //! 2. `$XDG_CONFIG_HOME/guitar-io/score_server.toml`
 //! 3. `~/.config/guitar-io/score_server.toml`
 //!
+//! On Windows, 2–3 are `%APPDATA%\guitar-io\score_server.toml` (see
+//! [`crate::app_dirs`]).
+//!
 //! CLI flags override values read from the file.
 
 use std::path::{Path, PathBuf};
@@ -12,7 +15,10 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 use toml_span::Span;
 
+use crate::app_dirs::{Kind, app_dirs};
 pub use crate::library::IndexSetting;
+
+const CONFIG_FILE: &str = "score_server.toml";
 use toml_span::value::{Table, ValueInner};
 
 #[derive(Error, Debug)]
@@ -137,18 +143,12 @@ impl ServerConfig {
 }
 
 fn default_search_paths() -> Vec<PathBuf> {
-    let mut paths = vec![PathBuf::from("score_server.toml")];
-
-    let sub = Path::new("guitar-io").join("score_server.toml");
-
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
-        && !xdg.is_empty()
-    {
-        paths.push(PathBuf::from(xdg).join(&sub));
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        paths.push(PathBuf::from(home).join(".config").join(&sub));
-    }
+    let mut paths = vec![PathBuf::from(CONFIG_FILE)];
+    paths.extend(
+        app_dirs(Kind::Config)
+            .into_iter()
+            .map(|dir| dir.join(CONFIG_FILE)),
+    );
     paths
 }
 
@@ -353,6 +353,19 @@ mod tests {
         assert!(matches!(err, ConfigError::InvalidType { ref key, .. } if key == "index"));
         let err = ServerConfig::parse(r#"index = " ""#).unwrap_err();
         assert!(matches!(err, ConfigError::InvalidValue { ref key, .. } if key == "index"));
+    }
+
+    #[test]
+    fn the_config_is_looked_for_here_then_in_the_config_folders() {
+        let paths = default_search_paths();
+        assert_eq!(paths.first(), Some(&PathBuf::from("score_server.toml")));
+        assert!(paths.len() > 1, "{paths:?}");
+        assert!(
+            paths[1..]
+                .iter()
+                .all(|path| path.ends_with("guitar-io/score_server.toml")),
+            "{paths:?}"
+        );
     }
 
     #[test]
