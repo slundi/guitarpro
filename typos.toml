@@ -2,3 +2,7 @@
 ratatui = "ratatui"
 tuplet = "tuplet"
 tuplets = "tuplets"
+
+[default.extend-identifiers]
+# MusicXML's 32nd-note type (`NoteTypeValue::N32nd`), not a typo of "and".
+N32nd = "N32nd"
