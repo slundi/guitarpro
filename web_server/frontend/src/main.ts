@@ -29,6 +29,15 @@ import {
   selectLoopBar,
   speedFactor,
 } from "./practice";
+import {
+  type TrackInfo,
+  infoForTrack,
+  isEmptyTrack,
+  measureAtFraction,
+  occupancySegments,
+  stripTitle,
+  trackIcons,
+} from "./tracks";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -36,6 +45,7 @@ const placeholder       = document.getElementById("placeholder")!;
 const sidebar           = document.getElementById("sidebar")!;
 const sidebarToggle     = document.getElementById("sidebar-toggle") as HTMLButtonElement;
 const trackList         = document.getElementById("track-list")!;
+const hideEmptyTracks   = document.getElementById("hide-empty-tracks") as HTMLInputElement;
 const scoreTitle        = document.getElementById("score-title")!;
 const fileInput         = document.getElementById("file-input") as HTMLInputElement;
 const zoomSlider        = document.getElementById("zoom-slider") as HTMLInputElement;
@@ -1196,7 +1206,7 @@ api.scoreLoaded.on((score) => {
     void fetchRepeats(currentScoreId);
     void fetchForm(currentScoreId);
     void fetchFingering(currentScoreId);
-    void fetchMarkers(currentScoreId);
+    void fetchScoreInfo(currentScoreId);
   }
 });
 
@@ -1211,12 +1221,18 @@ api.postRenderFinished.on(() => {
 
 // ── Track selector ────────────────────────────────────────────────────────────
 let singleSelect = false;
+/** The current score's track indicators from `/info` (10.1); empty until
+ * they arrive. */
+let trackInfos: TrackInfo[] = [];
+const PREF_HIDE_EMPTY_TRACKS = "hideEmptyTracks";
 
 function buildTrackList(tracks: Array<{ name: string }>): void {
   trackList.innerHTML = "";
+  trackInfos = [];
   tracks.forEach((track, i) => {
     const label = document.createElement("label");
     label.className = "track-item";
+    label.dataset.index = String(i);
 
     const cb = document.createElement("input");
     cb.type = "checkbox";
@@ -1224,13 +1240,85 @@ function buildTrackList(tracks: Array<{ name: string }>): void {
     cb.dataset.index = String(i);
     cb.addEventListener("change", () => applyTrackSelection(cb));
 
+    const body = document.createElement("div");
+    body.className = "track-body";
+    const head = document.createElement("div");
+    head.className = "track-head";
     const name = document.createElement("span");
+    name.className = "track-name";
     name.textContent = track.name;
+    name.title = track.name;
+    head.append(name);
+    body.append(head);
 
-    label.append(cb, name);
+    label.append(cb, body);
     trackList.appendChild(label);
   });
 }
+
+/** Add the 10.1 indicators (icons, occupancy strip) to the track list once
+ * the score's info is in. */
+function decorateTrackList(): void {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const measureCount: number = ((api.score as any)?.masterBars ?? []).length;
+  trackList.querySelectorAll<HTMLLabelElement>(".track-item").forEach((item) => {
+    const info = infoForTrack(trackInfos, parseInt(item.dataset.index ?? "-1", 10));
+    const head = item.querySelector<HTMLDivElement>(".track-head");
+    const body = item.querySelector<HTMLDivElement>(".track-body");
+    if (!info || !head || !body) return;
+    item.querySelector(".track-icons")?.remove();
+    item.querySelector(".track-strip")?.remove();
+
+    const icons = document.createElement("span");
+    icons.className = "track-icons";
+    for (const icon of trackIcons(info)) {
+      const glyph = document.createElement("span");
+      glyph.className = `track-icon track-icon-${icon.kind}`;
+      glyph.textContent = icon.glyph;
+      glyph.title = icon.title;
+      glyph.setAttribute("aria-label", icon.title);
+      icons.append(glyph);
+    }
+    head.append(icons);
+
+    const strip = document.createElement("div");
+    strip.className = "track-strip";
+    strip.title = stripTitle(info, measureCount);
+    strip.setAttribute("role", "button");
+    strip.setAttribute("aria-label", `${info.name}: ${strip.title}. Click to jump to a bar.`);
+    for (const segment of occupancySegments(info.occupancy, measureCount)) {
+      const fill = document.createElement("span");
+      fill.className = "track-strip-fill";
+      fill.style.left = `${segment.left}%`;
+      fill.style.width = `${segment.width}%`;
+      strip.append(fill);
+    }
+    strip.addEventListener("click", (event) => {
+      // Inside the <label>: don't toggle the track's checkbox.
+      event.preventDefault();
+      event.stopPropagation();
+      const bounds = strip.getBoundingClientRect();
+      if (bounds.width <= 0) return;
+      jumpToMeasure(measureAtFraction((event.clientX - bounds.left) / bounds.width, measureCount));
+    });
+    body.append(strip);
+  });
+  applyHideEmptyTracks();
+}
+
+/** "Hide empty tracks": list only the tracks that play something. */
+function applyHideEmptyTracks(): void {
+  trackList.querySelectorAll<HTMLLabelElement>(".track-item").forEach((item) => {
+    const info = infoForTrack(trackInfos, parseInt(item.dataset.index ?? "-1", 10));
+    item.hidden = hideEmptyTracks.checked && info !== undefined && isEmptyTrack(info);
+  });
+}
+
+hideEmptyTracks.checked = loadFlag(browserStorage(), PREF_HIDE_EMPTY_TRACKS, false);
+hideEmptyTracks.addEventListener("change", () => {
+  saveFlag(browserStorage(), PREF_HIDE_EMPTY_TRACKS, hideEmptyTracks.checked);
+  applyHideEmptyTracks();
+});
 
 function applyTrackSelection(changed: HTMLInputElement): void {
   const score = api.score;
@@ -1429,7 +1517,8 @@ interface MarkerInfo {
 
 let markersData: MarkerInfo[] = [];
 
-async function fetchMarkers(id: string): Promise<void> {
+/** Score info: the markers (6.3) and the tracks' content indicators (10.1). */
+async function fetchScoreInfo(id: string): Promise<void> {
   try {
     const res = await fetch(`/api/score/${id}/info`);
     if (!res.ok) {
@@ -1437,9 +1526,13 @@ async function fetchMarkers(id: string): Promise<void> {
       showToast("error", `Score info failed: ${err.error}`, err.detail);
       return;
     }
-    const info = await res.json() as { markers?: MarkerInfo[] };
+    const info = await res.json() as { markers?: MarkerInfo[]; tracks?: TrackInfo[] };
+    // A score loaded meanwhile has its own info coming.
+    if (id !== currentScoreId) return;
     markersData = info.markers ?? [];
     renderMarkersList("");
+    trackInfos = info.tracks ?? [];
+    decorateTrackList();
   } catch (e) {
     showToast("error", "Score info failed", e instanceof Error ? e.message : String(e));
   }

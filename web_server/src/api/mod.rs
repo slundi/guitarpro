@@ -16,6 +16,7 @@ mod files;
 mod open;
 mod score;
 mod soundfont;
+pub mod track_info;
 mod upload;
 
 pub use soundfont::SOUNDFONT_URL;

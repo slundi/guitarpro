@@ -379,38 +379,61 @@ Make it obvious what each track contains before you read it, carry lyrics over t
 the track you actually play, and search a whole score collection by metadata.
 10.1 is computed per score; 10.3 reuses it per file, so build them in order.
 
-### 10.1 Track content indicators
+### 10.1 Track content indicators ✅
 
 Goal: see at a glance which tracks have lyrics or chords, and how much of the
 song a track actually plays (a lead track may hold just a few bars of solo).
 
-**Backend** — extend `TrackInfo` in `GET /api/score/:id/info`
-([`api/score.rs`](../web_server/src/api/score.rs)), computed from the session's
-`LoadedScore`; no new endpoint.
+**Core prerequisites** (`guitarpro` crate) — the GPIF (GP6 `.gpx` / GP7 `.gp`)
+import was missing what the indicators need:
 
-- [ ] `has_lyrics: bool` — the track is the `anchor_track` of at least one
-  `LyricLine`.  GP3–5 lyrics are song-level and bound to one track through
-  `Lyrics.track_choice`: flag only that track
-- [ ] `has_chords: bool` — at least one beat has `chord: Some(ChordSymbol)`
-- [ ] `filled_measures: u16` and `fill_ratio: f32` — a measure is *filled*
-  when any voice has a beat that is not a rest (whole-rest and empty measures
-  count as unfilled)
-- [ ] `occupancy: Vec<[u16; 2]>` — filled measure ranges (inclusive, 1-based),
-  e.g. `[[1, 32], [57, 64]]`; much smaller than a per-measure bitmap
-- [ ] Cheap extras while iterating: `is_percussion`, `has_tab` (string
-  instrument with fret data), `tuning_name` (`"Standard"`, `"Drop D"`, … else
-  `null`), `capo: u8`
-- [ ] Unit tests: empty track, all-rest track, solo-only track, GP5 file with
-  `track_choice` lyrics, GP7 file with per-track lyrics
+- [x] GP7 tuning: read from the staff `<Properties>` (tracks kept the default
+  6-string tuning, so GP7 note pitches were wrong too)
+- [x] Capo: `<Property name="CapoFret">` read into `Track.offset` and written
+  back; carried to the optimized `InstrumentKind::Stringed.capo`
+- [x] Chord diagrams: each track's `DiagramCollection` kept verbatim
+  ([`model/gpif_chord.rs`](../guitarpro/src/model/gpif_chord.rs), unused items
+  too) and beats' `<Chord>id</Chord>` read as legacy chords; GP3–5 chords get
+  synthesized items on a GPIF export
+- [x] Lyrics: GPIF per-track `<Lyrics>` and beat syllables read and written;
+  the song-level `Lyrics` is a copy of the first lyric track (for GP3–5
+  export). Both GPIF and GP3–5 lyrics map to the optimized model's
+  `LyricLine`s ([`convert/gp_lyrics.rs`](../guitarpro/src/convert/gp_lyrics.rs)):
+  `Beat.lyrics: Vec<LyricAnchor>` and `LyricLine.{number, raw_text, start}`,
+  score format version 3 (format 2 JSON saves still load)
 
-**Frontend**
+**Backend** — `TrackInfo` in `GET /api/score/:id/info`
+([`api/score.rs`](../web_server/src/api/score.rs),
+[`api/track_info.rs`](../web_server/src/api/track_info.rs)), computed from the
+session's `LoadedScore`; no new endpoint.
 
-- [ ] Icons beside each track name in the sidebar (3.2): lyrics 🎤 / chords
-  / tab, with a tooltip
-- [ ] Thin occupancy strip under each track name, drawn from `occupancy`
-  (filled = solid, empty = background), with the percentage in the tooltip
-- [ ] Clicking the strip jumps to that measure (reuses 6.1)
-- [ ] Optional: "Hide empty tracks" toggle (`fill_ratio == 0`)
+- [x] `has_lyrics: Option<bool>` — a lyric line anchored to the track has text
+  or a syllable; `null` for `.mscz` (MuseScore lyrics aren't imported yet)
+- [x] `has_chords: Option<bool>` — a beat has a chord symbol or a GP chord
+  diagram
+- [x] `filled_measures: u16` and `fill_ratio: f32` — a measure is *filled*
+  when the track sounds in it: a note that isn't a rest (a tied-over note
+  counts) or a `%` measure repeat; rests and GP empty filler beats don't
+- [x] `occupancy: Vec<[u16; 2]>` — filled measure ranges (inclusive, 1-based),
+  e.g. `[[1, 32], [57, 64]]`
+- [x] `is_percussion`, `has_tab` (stringed), `capo: u8`, `tuning_name`
+  (Standard 6/7-string and 4/5-string bass, Drop D, Eb Standard, D Standard,
+  Drop C, DADGAD, Open G/D/E; else `null`)
+- [x] `tuning` now always lowest string first, as documented (GP3–5/GP7
+  imports list it highest first)
+- [x] Unit tests: rest / filler / tie-only / `%` measures, occupancy ranges,
+  solo-only track, GP5 `track_choice` lyrics, GP7 per-track lyrics, chords,
+  tunings, capo, MSCZ `null`
+
+**Frontend** ([`src/tracks.ts`](../web_server/frontend/src/tracks.ts), vitest)
+
+- [x] Icons beside each track name in the sidebar (3.2): 🎤 lyrics, 🎸 chords,
+  🎼 tab, ⚙ capo / non-standard tuning, 🥁 drums, each with a tooltip
+- [x] Thin occupancy strip under each track name, drawn from `occupancy`, with
+  the percentage and bar ranges in the tooltip
+- [x] Clicking the strip jumps to the measure under the pointer (reuses 6.1)
+- [x] "Hide empty tracks" toggle (`filled_measures == 0`), remembered in
+  `localStorage`
 
 ### 10.2 Lyrics from another track
 

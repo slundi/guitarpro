@@ -180,6 +180,37 @@
       .track-item:hover { background: #252525; color: #e0e0e0; }
       .track-item input[type="checkbox"] { accent-color: #888; cursor: pointer; flex-shrink: 0; }
 
+      /* Track content indicators (10.1): icons + occupancy strip */
+      .track-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+      .track-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+      .track-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+      .track-icons {
+        display: flex;
+        gap: 1px;
+        margin-left: auto;
+        flex-shrink: 0;
+        font-size: 0.7rem;
+        line-height: 1;
+      }
+      .track-icon { cursor: help; }
+      .track-strip {
+        position: relative;
+        height: 5px;
+        border-radius: 2px;
+        background: #2c2c2c;
+        cursor: pointer;
+        overflow: hidden;
+      }
+      .track-strip:hover { background: #363636; }
+      .track-strip-fill {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        background: #5c8f6c;
+      }
+      .track-strip:hover .track-strip-fill { background: #72ad84; }
+      .track-mode-group input[type="checkbox"] { accent-color: #888; cursor: pointer; flex-shrink: 0; }
+
       .sidebar-divider { height: 1px; background: #2a2a2a; margin: 6px 0; flex-shrink: 0; }
 
       .track-mode-group {
@@ -1159,6 +1190,10 @@
           <label>
             <input type="radio" name="track-mode" value="current">
             Current track only
+          </label>
+          <label title="List only the tracks that play at least one measure">
+            <input type="checkbox" id="hide-empty-tracks">
+            Hide empty tracks
           </label>
         </div>
 
