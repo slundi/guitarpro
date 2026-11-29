@@ -461,6 +461,9 @@ pub fn collect_lyrics(src: &ScorePartwise) -> LyricCollection {
                             label: lyric.name.clone(),
                             language: None,
                             syllables: Vec::new(),
+                            number: None,
+                            raw_text: None,
+                            start: None,
                         });
                         projections.push(LyricProjection {
                             lyric_line_id: id,

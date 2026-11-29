@@ -41,6 +41,11 @@ older are migrated on load; a binary save of version 2 is refused and
 has to be loaded with the version that wrote it and re-saved (as JSON,
 or as binary by this one).
 
+Version 4 turned a beat's single `lyric` anchor into a `lyrics` list and
+gave lyric lines a `number`, `raw_text` and `start`. JSON saves of
+version 3 or older still load (`lyric` is read as a one-anchor list, the
+new line fields default); a binary save of version 3 is refused.
+
 Before a binary format is added: many fields use `skip_serializing_if`
 (keeping JSON saves small), which a positional format can't read back —
 a skipped field shifts every one after it. A binary writer needs those

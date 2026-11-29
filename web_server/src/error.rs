@@ -51,6 +51,28 @@ impl ApiError {
             },
         )
     }
+
+    /// The request clashes with work in progress (e.g. a second index run).
+    pub fn conflict(detail: impl Into<String>) -> Self {
+        Self(
+            StatusCode::CONFLICT,
+            ErrorBody {
+                error: "Conflict".into(),
+                detail: detail.into(),
+            },
+        )
+    }
+
+    /// A feature turned off on this server (e.g. `--no-index`).
+    pub fn unavailable(detail: impl Into<String>) -> Self {
+        Self(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorBody {
+                error: "Unavailable".into(),
+                detail: detail.into(),
+            },
+        )
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -102,5 +124,18 @@ mod tests {
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(json["error"], "Internal error");
         assert_eq!(json["detail"], "kaboom");
+    }
+
+    #[tokio::test]
+    async fn conflict_and_unavailable_carry_the_right_status() {
+        let (status, json) = body_json(ApiError::conflict("already running")).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(json["error"], "Conflict");
+        assert_eq!(json["detail"], "already running");
+
+        let (status, json) = body_json(ApiError::unavailable("index disabled")).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(json["error"], "Unavailable");
+        assert_eq!(json["detail"], "index disabled");
     }
 }

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use crate::audio::midi::{ChannelSlots, DEFAULT_PERCUSSION_CHANNEL, default_channel_table};
 use crate::io::gpif::*;
+use crate::model::gpif_chord::GpifChordItem;
 use crate::model::legacy::{
     beat::{Beat as SongBeat, Voice as SongVoice},
     effects::*,
@@ -289,6 +290,60 @@ fn extract_tuning(properties: &[Property]) -> Vec<(i8, i8)> {
     Vec::new()
 }
 
+/// A GPIF track's tuning: GP6 keeps it in the track-level `<Properties>`,
+/// GP7 in the first staff's `<Properties>` (with no track-level ones).
+/// Empty when neither has a `Tuning` property.
+fn track_tuning(g_track: &crate::io::gpif::Track) -> Vec<(i8, i8)> {
+    track_property_lists(g_track)
+        .map(extract_tuning)
+        .find(|tuning| !tuning.is_empty())
+        .unwrap_or_default()
+}
+
+/// A GPIF track's property lists, track-level (GP6) first, then each
+/// staff's (GP7).
+fn track_property_lists(g_track: &crate::io::gpif::Track) -> impl Iterator<Item = &[Property]> {
+    let track_level = g_track
+        .properties
+        .iter()
+        .map(|props| props.properties.as_slice());
+    let staff_level = g_track
+        .staves
+        .iter()
+        .flat_map(|staves| &staves.staves)
+        .filter_map(|staff| staff.properties.as_ref())
+        .map(|props| props.properties.as_slice());
+    track_level.chain(staff_level)
+}
+
+/// The track's chord diagrams (`DiagramCollection`), from the track-level
+/// (GP6) or staff (GP7) properties, in document order.
+fn track_diagrams(g_track: &crate::io::gpif::Track) -> Vec<GpifChordItem> {
+    track_property_lists(g_track)
+        .flatten()
+        .find(|prop| prop.name == "DiagramCollection")
+        .and_then(|prop| prop.items.as_ref())
+        .map(|items| {
+            items
+                .items
+                .iter()
+                .map(crate::io::gpif_chords::item_from_xml)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The track's capo fret (`<Property name="CapoFret"><Fret>N</Fret>`),
+/// from the track-level (GP6) or staff (GP7) properties. 0 when absent.
+fn track_capo(g_track: &crate::io::gpif::Track) -> i32 {
+    track_property_lists(g_track)
+        .flatten()
+        .find(|prop| prop.name == "CapoFret")
+        .and_then(|prop| prop.fret)
+        .unwrap_or(0)
+        .max(0)
+}
+
 // ---------------------------------------------------------------------------
 // Main conversion
 // ---------------------------------------------------------------------------
@@ -496,25 +551,16 @@ impl SongGpifOps for Song {
                 }
             }
 
-            // Tuning: GP6 track-level properties, GP7 staves
-            if let Some(props) = &g_track.properties {
-                track.strings = extract_tuning(&props.properties);
+            // Tuning: GP6 track-level properties, else GP7 staff properties,
+            // else the default (standard 6-string) `track.strings` stays.
+            let tuning = track_tuning(g_track);
+            if !tuning.is_empty() {
+                track.strings = tuning;
             }
-            if track.strings.is_empty()
-                && let Some(staves) = &g_track.staves
-            {
-                for staff in &staves.staves {
-                    if let Some(props) = &staff.properties {
-                        track.strings = extract_tuning(&props.properties);
-                        if !track.strings.is_empty() {
-                            break;
-                        }
-                    }
-                }
-            }
-            if track.strings.is_empty() {
-                track.strings = vec![(1, 64), (2, 59), (3, 55), (4, 50), (5, 45), (6, 40)];
-            }
+            // Capo: legacy `Track.offset` is GP3–5's capo fret.
+            track.offset = track_capo(g_track);
+            track.gpif_diagrams = track_diagrams(g_track);
+            track.lyrics = track_lyrics(g_track);
 
             track.fret_count = 24;
 
@@ -589,12 +635,14 @@ impl SongGpifOps for Song {
 
                             for &bid in &beat_ids {
                                 if let Some(g_beat) = beats_map.get(&bid) {
-                                    let s_beat = convert_beat(
+                                    let mut s_beat = convert_beat(
                                         g_beat,
                                         &rhythms_map,
                                         &notes_map,
                                         &mut current_velocity,
                                     );
+                                    s_beat.effect.chord = beat_chord(g_beat, &track.gpif_diagrams);
+                                    s_beat.lyrics = beat_lyrics(g_beat);
                                     s_voice.beats.push(s_beat);
                                 }
                             }
@@ -606,7 +654,60 @@ impl SongGpifOps for Song {
             }
             self.tracks.push(track);
         }
+
+        // 6. Song-level lyrics: a copy of the first lyric track's, for the
+        // GP3–5 writers (per-track lyrics win on a GPIF export).
+        if let Some(lyrics) = crate::convert::gp_lyrics::song_lyrics_from_tracks(&self.tracks) {
+            self.lyrics = lyrics;
+        }
     }
+}
+
+/// The track's non-empty lyric lines (`<Lyrics><Line>`), as
+/// `(line, start bar (1-based), text)`.
+fn track_lyrics(g_track: &crate::io::gpif::Track) -> Vec<(u8, u16, String)> {
+    g_track
+        .lyrics
+        .iter()
+        .flat_map(|lyrics| lyrics.lines.iter().enumerate())
+        .filter(|(_, line)| !line.text.is_empty())
+        .filter_map(|(number, line)| {
+            let number = u8::try_from(number).ok()?;
+            let start = u16::try_from(line.offset.max(0))
+                .unwrap_or(u16::MAX)
+                .saturating_add(1);
+            Some((number, start, line.text.clone()))
+        })
+        .collect()
+}
+
+/// A beat's syllables, one per lyric line: at least 5 entries when any is
+/// sung, none when all are blank.
+fn beat_lyrics(g_beat: &Beat) -> Vec<String> {
+    let Some(lyrics) = &g_beat.lyrics else {
+        return Vec::new();
+    };
+    if lyrics.lines.iter().all(String::is_empty) {
+        return Vec::new();
+    }
+    let mut lines = lyrics.lines.clone();
+    if lines.len() < crate::convert::gp_lyrics::LINE_COUNT {
+        lines.resize(crate::convert::gp_lyrics::LINE_COUNT, String::new());
+    }
+    lines
+}
+
+/// The chord a beat shows (`<Chord>id</Chord>`), from the track's diagram
+/// items. `None` when it shows none or its id names no item.
+fn beat_chord(
+    g_beat: &Beat,
+    diagrams: &[GpifChordItem],
+) -> Option<crate::model::legacy::chord::Chord> {
+    let id: i32 = g_beat.chord.as_deref()?.trim().parse().ok()?;
+    diagrams
+        .iter()
+        .find(|item| item.id == id)
+        .map(crate::io::gpif_chords::chord_from_item)
 }
 
 fn convert_beat(

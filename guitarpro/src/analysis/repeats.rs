@@ -926,7 +926,7 @@ mod tests {
             events: vec![],
             dynamic: None,
             slur: None,
-            lyric: None,
+            lyrics: Vec::new(),
             beam_group: None,
             tuplet: None,
             beams: vec![],
@@ -978,6 +978,7 @@ mod tests {
             instrument: InstrumentId(0),
             staves: vec![],
             measures: btree,
+            gp_diagrams: Vec::new(),
         }
     }
 

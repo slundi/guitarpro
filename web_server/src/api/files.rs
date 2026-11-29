@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use std::{fs, io};
@@ -9,15 +7,18 @@ use axum::body::Body;
 use axum::extract::{Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::Response;
-use axum::response::sse::{Event, Sse};
-use guitarpro::NoteType;
 use guitarpro::io::mscz::read_container;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
-use tokio_stream::wrappers::ReceiverStream;
 
+use super::sse::{self, EventStream, send_event};
 use crate::error::ApiError;
-use crate::state::{AppState, SUPPORTED_EXTENSIONS, parse_song};
+use crate::fingerprint::{Fingerprint, find_groups, similarity};
+use crate::library::record::build_entry;
+use crate::library::store::{stored_fingerprint, write_entry};
+use crate::library::walk::Candidate;
+use crate::library::{IndexError, LibraryIndex, unix_now};
+use crate::state::{AppState, SUPPORTED_EXTENSIONS};
 
 // ── File browser ─────────────────────────────────────────────────────────────
 
@@ -211,19 +212,19 @@ fn default_threshold() -> f64 {
     0.85
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct DupFile {
     path: String,
     name: String,
     similarity: f64,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct DupGroup {
     files: Vec<DupFile>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum SseMsg {
     Progress {
@@ -242,7 +243,7 @@ enum SseMsg {
 pub async fn duplicates(
     State(state): State<AppState>,
     Json(req): Json<DupRequest>,
-) -> Result<Sse<ReceiverStream<Result<Event, Infallible>>>, ApiError> {
+) -> Result<EventStream, ApiError> {
     let dir_path = Path::new(&req.dir)
         .canonicalize()
         .map_err(|_| ApiError::bad_request("Invalid directory", "Directory not found"))?;
@@ -262,61 +263,85 @@ pub async fn duplicates(
 
     let threshold = req.threshold.clamp(0.0, 1.0);
     let recursive = req.recursive;
+    let index = state.index.clone();
 
-    let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
+    let (tx, stream) = sse::channel();
 
     tokio::task::spawn_blocking(move || {
-        run_dup_scan(dir_path, threshold, recursive, &tx);
+        run_dup_scan(dir_path, threshold, recursive, index.as_deref(), |msg| {
+            send_event(&tx, &msg);
+        });
     });
 
-    Ok(Sse::new(ReceiverStream::new(rx)))
+    Ok(stream)
 }
 
-fn send_event(tx: &mpsc::Sender<Result<Event, Infallible>>, msg: &SseMsg) {
-    if let Ok(json) = serde_json::to_string(msg) {
-        let event = Event::default().data(json);
-        let _ = tx.blocking_send(Ok(event));
+/// A file's fingerprint through the index: the stored one when the file
+/// hasn't changed since it was indexed, else the file is parsed and
+/// indexed (stored even when unreadable, with its error).
+fn fingerprint_with_index(conn: &Connection, path: &Path) -> Option<Fingerprint> {
+    let candidate = Candidate::stat(path).ok()?;
+    match stored_fingerprint(conn, path, candidate.size, candidate.mtime) {
+        Ok(Some(stored)) => return Some(stored),
+        Ok(None) => {}
+        Err(err) => tracing::warn!(path = %path.display(), "reading the index failed: {err}"),
     }
+    let entry = build_entry(candidate);
+    let stored = conn
+        .unchecked_transaction()
+        .map_err(IndexError::from)
+        .and_then(|tx| {
+            write_entry(&tx, &entry, unix_now())?;
+            tx.commit().map_err(IndexError::from)
+        });
+    if let Err(err) = stored {
+        tracing::warn!(path = %path.display(), "indexing failed: {err}");
+    }
+    entry.outcome.ok().map(|record| record.fingerprint)
 }
 
+/// Scan `dir`, reporting progress and the result through `emit`.
 fn run_dup_scan(
     dir: PathBuf,
     threshold: f64,
     recursive: bool,
-    tx: &mpsc::Sender<Result<Event, Infallible>>,
+    index: Option<&LibraryIndex>,
+    mut emit: impl FnMut(SseMsg),
 ) {
     let files = match collect_files(&dir, recursive) {
         Ok(f) => f,
         Err(e) => {
-            send_event(
-                tx,
-                &SseMsg::Error {
-                    message: e.to_string(),
-                },
-            );
+            emit(SseMsg::Error {
+                message: e.to_string(),
+            });
             return;
         }
     };
+
+    // Without a usable index, every file is parsed as before.
+    let conn = index.and_then(|index| {
+        index
+            .connect()
+            .map_err(|err| tracing::warn!("duplicate scan without the index: {err}"))
+            .ok()
+    });
 
     let total = files.len();
     let mut fps: Vec<Fingerprint> = Vec::with_capacity(total);
 
     for (i, path) in files.iter().enumerate() {
-        send_event(
-            tx,
-            &SseMsg::Progress {
-                file: path.to_string_lossy().into_owned(),
-                current: i + 1,
-                total,
-            },
-        );
+        emit(SseMsg::Progress {
+            file: path.to_string_lossy().into_owned(),
+            current: i + 1,
+            total,
+        });
 
-        match Fingerprint::build(path) {
-            Ok(fp) => fps.push(fp),
-            Err(_) => {
-                // skip unparsable files silently
-            }
-        }
+        let fingerprint = match &conn {
+            Some(conn) => fingerprint_with_index(conn, path),
+            // Unparsable files are skipped silently.
+            None => Fingerprint::build(path).ok(),
+        };
+        fps.extend(fingerprint);
     }
 
     let groups = find_groups(&fps, threshold);
@@ -349,188 +374,7 @@ fn run_dup_scan(
         })
         .collect();
 
-    send_event(tx, &SseMsg::Result { groups: dup_groups });
-}
-
-// ── Fingerprint ───────────────────────────────────────────────────────────────
-
-struct Fingerprint {
-    path: PathBuf,
-    content_hash: u64,
-    note_hist: [u32; 128],
-    measure_count: usize,
-    title_norm: String,
-    artist_norm: String,
-}
-
-impl Fingerprint {
-    fn build(path: &Path) -> anyhow::Result<Self> {
-        let bytes = fs::read(path)?;
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-
-        let song = parse_song(&ext, &bytes)?;
-
-        let measure_count = song.measure_headers.len();
-        let title_norm = song.name.trim().to_lowercase();
-        let artist_norm = song.artist.trim().to_lowercase();
-
-        let mut note_hist = [0u32; 128];
-        let mut hash_bytes: Vec<u8> = Vec::new();
-
-        for track in &song.tracks {
-            for measure in &track.measures {
-                for voice in &measure.voices {
-                    for beat in &voice.beats {
-                        let mut midi_notes: Vec<u8> = beat
-                            .notes
-                            .iter()
-                            .filter(|n| n.kind != NoteType::Rest && n.kind != NoteType::Tie)
-                            .filter_map(|n| {
-                                let midi = if track.percussion_track {
-                                    n.value
-                                } else {
-                                    let s = n.string as usize;
-                                    if s > 0 && s <= track.strings.len() {
-                                        n.value + track.strings[s - 1].1 as i16
-                                    } else {
-                                        n.value
-                                    }
-                                };
-                                if (0..128).contains(&midi) {
-                                    Some(midi as u8)
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect();
-                        midi_notes.sort_unstable();
-
-                        hash_bytes.extend_from_slice(&midi_notes);
-                        hash_bytes.push(0xFE);
-
-                        for &p in &midi_notes {
-                            note_hist[p as usize] += 1;
-                        }
-                    }
-                }
-                hash_bytes.push(0xFD);
-            }
-            hash_bytes.push(0xFC);
-        }
-
-        let content_hash = fnv1a(&hash_bytes);
-
-        Ok(Fingerprint {
-            path: path.to_path_buf(),
-            content_hash,
-            note_hist,
-            measure_count,
-            title_norm,
-            artist_norm,
-        })
-    }
-}
-
-fn fnv1a(data: &[u8]) -> u64 {
-    const OFFSET: u64 = 14695981039346656037;
-    const PRIME: u64 = 1099511628211;
-    data.iter()
-        .fold(OFFSET, |h, &b| (h ^ b as u64).wrapping_mul(PRIME))
-}
-
-// ── Similarity ────────────────────────────────────────────────────────────────
-
-fn histogram_similarity(a: &[u32; 128], b: &[u32; 128]) -> f64 {
-    let dot: u64 = a
-        .iter()
-        .zip(b.iter())
-        .map(|(&x, &y)| x as u64 * y as u64)
-        .sum();
-    let mag_a: f64 = a.iter().map(|&x| (x as f64).powi(2)).sum::<f64>().sqrt();
-    let mag_b: f64 = b.iter().map(|&x| (x as f64).powi(2)).sum::<f64>().sqrt();
-    if mag_a == 0.0 || mag_b == 0.0 {
-        return 0.0;
-    }
-    dot as f64 / (mag_a * mag_b)
-}
-
-fn similarity(a: &Fingerprint, b: &Fingerprint) -> f64 {
-    if a.content_hash == b.content_hash {
-        return 1.0;
-    }
-
-    let hist_sim = histogram_similarity(&a.note_hist, &b.note_hist);
-
-    let meta_sim = if !a.title_norm.is_empty()
-        && a.title_norm == b.title_norm
-        && a.artist_norm == b.artist_norm
-    {
-        1.0_f64
-    } else {
-        0.0
-    };
-
-    let length_sim = match (a.measure_count, b.measure_count) {
-        (0, 0) => 1.0,
-        (0, _) | (_, 0) => 0.0,
-        (ma, mb) => {
-            let diff = (ma as f64 - mb as f64).abs();
-            (1.0 - diff / ma.max(mb) as f64).max(0.0)
-        }
-    };
-
-    0.60 * hist_sim + 0.25 * meta_sim + 0.15 * length_sim
-}
-
-// ── Grouping — union-find single-linkage clustering ───────────────────────────
-
-fn find_root(parent: &mut [usize], mut i: usize) -> usize {
-    let mut root = i;
-    while parent[root] != root {
-        root = parent[root];
-    }
-    while parent[i] != root {
-        let next = parent[i];
-        parent[i] = root;
-        i = next;
-    }
-    root
-}
-
-fn find_groups(fps: &[Fingerprint], threshold: f64) -> Vec<Vec<usize>> {
-    let n = fps.len();
-    let mut parent: Vec<usize> = (0..n).collect();
-
-    for i in 0..n {
-        for j in (i + 1)..n {
-            if similarity(&fps[i], &fps[j]) >= threshold {
-                let ri = find_root(&mut parent, i);
-                let rj = find_root(&mut parent, j);
-                if ri != rj {
-                    parent[rj] = ri;
-                }
-            }
-        }
-    }
-
-    let mut clusters: HashMap<usize, Vec<usize>> = HashMap::new();
-    for i in 0..n {
-        clusters
-            .entry(find_root(&mut parent, i))
-            .or_default()
-            .push(i);
-    }
-
-    let mut groups: Vec<Vec<usize>> = clusters.into_values().filter(|g| g.len() > 1).collect();
-    for g in &mut groups {
-        g.sort_by_key(|&i| &fps[i].path);
-    }
-    groups.sort_by_key(|g| fps[g[0]].path.clone());
-    groups
+    emit(SseMsg::Result { groups: dup_groups });
 }
 
 // ── File collection ───────────────────────────────────────────────────────────
@@ -557,6 +401,81 @@ fn collect_files(dir: &Path, recursive: bool) -> io::Result<Vec<PathBuf>> {
 
     result.sort();
     Ok(result)
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn scan(dir: &Path, index: Option<Arc<LibraryIndex>>) -> Vec<SseMsg> {
+        let mut events = Vec::new();
+        run_dup_scan(dir.to_path_buf(), 0.85, false, index.as_deref(), |msg| {
+            events.push(msg);
+        });
+        events
+    }
+
+    fn group_count(events: &[SseMsg]) -> Option<usize> {
+        events.iter().find_map(|event| match event {
+            SseMsg::Result { groups } => Some(groups.len()),
+            _ => None,
+        })
+    }
+
+    fn copy_demo(to: &Path) -> io::Result<()> {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/Demo v5.gp5");
+        fs::copy(from, to).map(|_| ())
+    }
+
+    #[test]
+    fn without_an_index_copies_are_found() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        copy_demo(&dir.path().join("a.gp5"))?;
+        copy_demo(&dir.path().join("b.gp5"))?;
+        fs::write(dir.path().join("broken.gp5"), b"not a score")?;
+        let events = scan(dir.path(), None);
+        assert_eq!(group_count(&events), Some(1));
+        let progress = events
+            .iter()
+            .filter(|event| matches!(event, SseMsg::Progress { .. }))
+            .count();
+        assert_eq!(progress, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn with_the_index_new_files_are_stored_then_read_back() -> Result<(), IndexError> {
+        let dir = tempfile::tempdir()?;
+        let scores = dir.path().join("scores");
+        fs::create_dir_all(&scores)?;
+        copy_demo(&scores.join("a.gp5"))?;
+        copy_demo(&scores.join("b.gp5"))?;
+        fs::write(scores.join("broken.gp5"), b"not a score")?;
+        let index = Arc::new(LibraryIndex::open(&dir.path().join("index.db"))?);
+
+        // First scan: every file is parsed and stored, the broken one too.
+        assert_eq!(
+            group_count(&scan(&scores, Some(Arc::clone(&index)))),
+            Some(1)
+        );
+        let conn = index.connect()?;
+        let (files, failed): (i64, i64) =
+            conn.query_row("SELECT count(*), count(error) FROM files", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+        assert_eq!((files, failed), (3, 1));
+
+        // Second scan: unchanged files come from the index — so a stored
+        // fingerprint changed behind its back is what the scan sees.
+        conn.execute(
+            "UPDATE fingerprints SET content_hash = 1, note_hist = zeroblob(512), title_norm = 'other'
+             WHERE file_id = (SELECT id FROM files WHERE path LIKE '%/b.gp5')",
+            [],
+        )?;
+        assert_eq!(group_count(&scan(&scores, Some(index))), Some(0));
+        Ok(())
+    }
 }
 
 #[cfg(all(test, unix))]

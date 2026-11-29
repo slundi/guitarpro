@@ -1,0 +1,311 @@
+// Library search (Roadmap-web Part 10.3): the search box and filters of the
+// Files dialog, and the index controls in Settings.
+//
+// Pure functions only — no DOM, no fetch — so they can be unit tested with
+// vitest. `main.ts` renders them.
+
+import { type TrackIcon, type TrackIconKind, type TrackInfo, trackIcons } from "./tracks";
+
+/** A track as the index keeps it (`GET /api/search`). */
+export interface IndexedTrack {
+  index: number;
+  name: string;
+  /** General MIDI program name ("Distortion Guitar"; "Drums"). */
+  instrument: string;
+  /** Guitar, Bass, Drums, Keys, Strings, Brass, Reed/Pipe, Synth, Vocals, Other. */
+  family: string;
+  tuning_name: string | null;
+  string_count: number;
+  capo: number;
+  is_percussion: boolean;
+  has_tab: boolean;
+  has_lyrics: boolean | null;
+  has_chords: boolean | null;
+  fill_ratio: number;
+}
+
+export interface SearchHit {
+  path: string;
+  title: string;
+  artist: string | null;
+  album: string | null;
+  format: string;
+  measure_count: number | null;
+  tracks: IndexedTrack[];
+  /** Matched text, matches between MATCH_START and MATCH_END; null without text. */
+  snippet: string | null;
+  /** One of the user's favorites. */
+  favorite: boolean;
+}
+
+export interface SearchResults {
+  total: number;
+  results: SearchHit[];
+}
+
+export interface FacetCount {
+  value: string;
+  count: number;
+}
+
+export interface Facets {
+  artists: FacetCount[];
+  albums: FacetCount[];
+  tunings: FacetCount[];
+  families: FacetCount[];
+}
+
+export interface IndexStatus {
+  enabled: boolean;
+  files: number;
+  failed: number;
+  /** Seconds since the Unix epoch. */
+  last_run: number | null;
+  running: boolean;
+  progress: { current: number; total: number } | null;
+}
+
+/** The search box and filters; "" means unset. */
+export interface SearchState {
+  q: string;
+  artist: string;
+  album: string;
+  tuning: string;
+  family: string;
+  has_lyrics: "" | "true" | "false";
+  /** Only favorites ("★ only"). */
+  favorite: boolean;
+}
+
+export const EMPTY_SEARCH: SearchState = {
+  q: "",
+  artist: "",
+  album: "",
+  tuning: "",
+  family: "",
+  has_lyrics: "",
+  favorite: false,
+};
+
+export const PAGE_SIZE = 50;
+export const SEARCH_DEBOUNCE_MS = 250;
+export const MATCH_START = "\u0002";
+export const MATCH_END = "\u0003";
+
+const FILTER_KEYS = ["artist", "album", "tuning", "family", "has_lyrics"] as const;
+
+/** Whether anything is typed or picked (else the directory listing shows). */
+export function isSearchActive(state: SearchState): boolean {
+  return state.q.trim() !== "" || state.favorite || FILTER_KEYS.some((key) => state[key] !== "");
+}
+
+/** `/api/search`'s query string for a page of results. */
+export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_SIZE): string {
+  const params = new URLSearchParams();
+  const q = state.q.trim();
+  if (q) params.set("q", q);
+  for (const key of FILTER_KEYS) {
+    if (state[key] !== "") params.set(key, state[key]);
+  }
+  if (state.favorite) params.set("favorite", "true");
+  params.set("limit", String(limit));
+  if (offset > 0) params.set("offset", String(offset));
+  return params.toString();
+}
+
+/** A result's heading: its title, else its file name. */
+export function hitTitle(hit: SearchHit): string {
+  return hit.title.trim() || (hit.path.split("/").pop() ?? hit.path);
+}
+
+/** "Artist · Album", leaving out what's missing. */
+export function hitSubtitle(hit: SearchHit): string {
+  return [hit.artist, hit.album].filter((part): part is string => !!part && part.trim() !== "").join(" · ");
+}
+
+/** The 10.1 indicator inputs of an indexed track. */
+function asTrackInfo(track: IndexedTrack): TrackInfo {
+  return {
+    index: track.index,
+    name: track.name,
+    string_count: track.string_count,
+    tuning: [],
+    tuning_name: track.tuning_name,
+    capo: track.capo,
+    is_percussion: track.is_percussion,
+    has_tab: track.has_tab,
+    has_lyrics: track.has_lyrics,
+    has_chords: track.has_chords,
+    filled_measures: 0,
+    fill_ratio: track.fill_ratio,
+    occupancy: [],
+  };
+}
+
+const ICON_LABELS: Record<TrackIconKind, string> = {
+  lyrics: "Lyrics",
+  chords: "Chords",
+  tab: "Tab",
+  setup: "Capo / tuning",
+  drums: "Drums",
+};
+
+/** A file's icons: each 10.1 icon some track has, once, its tooltip naming
+ * the tracks ("Lyrics: Vocals, Choir"). */
+export function hitIcons(tracks: IndexedTrack[]): TrackIcon[] {
+  const byKind = new Map<TrackIconKind, { glyph: string; names: string[] }>();
+  for (const track of tracks) {
+    for (const icon of trackIcons(asTrackInfo(track))) {
+      const entry = byKind.get(icon.kind) ?? { glyph: icon.glyph, names: [] };
+      entry.names.push(track.name || `Track ${track.index + 1}`);
+      byKind.set(icon.kind, entry);
+    }
+  }
+  const order: TrackIconKind[] = ["lyrics", "chords", "tab", "setup", "drums"];
+  return order.flatMap((kind) => {
+    const entry = byKind.get(kind);
+    return entry ? [{ kind, glyph: entry.glyph, title: `${ICON_LABELS[kind]}: ${entry.names.join(", ")}` }] : [];
+  });
+}
+
+/** One line per track: "Lead – Distortion Guitar – Drop D · Capo 2". */
+export function hitTooltip(hit: SearchHit): string {
+  const lines = hit.tracks.map((track) => {
+    const parts = [track.name || `Track ${track.index + 1}`, track.instrument];
+    const setup: string[] = [];
+    if (track.has_tab && track.tuning_name) setup.push(track.tuning_name);
+    if (track.has_tab && !track.tuning_name) setup.push("Custom tuning");
+    if (track.capo > 0) setup.push(`Capo ${track.capo}`);
+    if (setup.length > 0) parts.push(setup.join(" · "));
+    return parts.join(" – ");
+  });
+  return [hit.path, ...lines].join("\n");
+}
+
+export interface SnippetSegment {
+  text: string;
+  match: boolean;
+}
+
+/** A snippet split into plain and matched runs, for safe highlighting. */
+export function snippetSegments(snippet: string): SnippetSegment[] {
+  const segments: SnippetSegment[] = [];
+  let match = false;
+  let current = "";
+  const flush = () => {
+    if (current) segments.push({ text: current, match });
+    current = "";
+  };
+  for (const char of snippet) {
+    if (char === MATCH_START || char === MATCH_END) {
+      flush();
+      match = char === MATCH_START;
+    } else {
+      current += char;
+    }
+  }
+  flush();
+  return segments;
+}
+
+/** "1 234" (narrow no-break space between thousands). */
+export function formatCount(count: number): string {
+  return Math.round(count)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+}
+
+function plural(count: number, word: string): string {
+  return `${formatCount(count)} ${word}${count === 1 ? "" : "s"}`;
+}
+
+/** "2026-11-29 14:02" in local time. */
+export function formatTimestamp(seconds: number): string {
+  const date = new Date(seconds * 1000);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
+    date.getMinutes(),
+  )}`;
+}
+
+/** The status line in Settings. */
+export function formatIndexStatus(status: IndexStatus): string {
+  if (!status.enabled) return "Disabled on this server (--no-index)";
+  if (status.running) {
+    return status.progress
+      ? `Indexing ${formatCount(status.progress.current)}/${formatCount(status.progress.total)}…`
+      : "Indexing…";
+  }
+  if (status.last_run === null) return "Not indexed yet";
+  const parts = [plural(status.files, "file")];
+  if (status.failed > 0) parts.push(`${formatCount(status.failed)} failed`);
+  parts.push(`last run ${formatTimestamp(status.last_run)}`);
+  return parts.join(" · ");
+}
+
+/** "123 results" / "No match". */
+export function formatResultCount(total: number): string {
+  return total === 0 ? "No match" : plural(total, "result");
+}
+
+/** Facet options: "Metallica (12)". */
+export function facetLabel(facet: FacetCount): string {
+  return `${facet.value} (${formatCount(facet.count)})`;
+}
+
+/** What an index run's SSE stream reports. */
+export type IndexEvent =
+  | { type: "progress"; file: string; current: number; total: number }
+  | { type: "done"; files: number; failed: number; indexed: number; removed: number }
+  | { type: "error"; message: string };
+
+/** The JSON `data:` payloads of complete SSE messages in `buffer`, and the
+ * incomplete rest to keep for the next chunk. */
+export function parseSseChunk(buffer: string): { messages: unknown[]; rest: string } {
+  const blocks = buffer.split("\n\n");
+  const rest = blocks.pop() ?? "";
+  const messages: unknown[] = [];
+  for (const block of blocks) {
+    for (const line of block.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      const raw = line.slice(5).trim();
+      if (!raw) continue;
+      try {
+        messages.push(JSON.parse(raw));
+      } catch {
+        // Not JSON (e.g. a keep-alive): skip it.
+      }
+    }
+  }
+  return { messages, rest };
+}
+
+/** The summary toast of a finished run. */
+export function runSummary(event: Extract<IndexEvent, { type: "done" }>): string {
+  const parts = [`${plural(event.files, "file")} indexed`];
+  if (event.failed > 0) parts.push(`${formatCount(event.failed)} failed`);
+  if (event.removed > 0) parts.push(`${formatCount(event.removed)} removed`);
+  return parts.join(" · ");
+}
+
+/** A function that runs `action` once calls stop for `delayMs`. */
+export function debounce<Args extends unknown[]>(
+  action: (...args: Args) => void,
+  delayMs: number,
+): { call: (...args: Args) => void; cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const cancel = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+  return {
+    call: (...args: Args) => {
+      cancel();
+      timer = setTimeout(() => {
+        timer = null;
+        action(...args);
+      }, delayMs);
+    },
+    cancel,
+  };
+}

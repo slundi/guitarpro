@@ -317,35 +317,9 @@ fn convert(score: &LoadedScore, spans: &[EndingSpan<'_>], branches: &[Option<usi
 
     song.tracks = build_tracks(score, &channel_for_instrument, misc);
 
-    // --- Lyrics: GP4/5 require exactly 5 lyric lines ---
-    song.lyrics.lines = (0u8..5).map(|i| (i, 0u16, String::new())).collect();
-    let misc_all: &[(String, String)] = s
-        .metadata
-        .identification
-        .as_ref()
-        .map(|id| id.miscellaneous.as_slice())
-        .unwrap_or(&[]);
-    let get_misc = |k: &str| {
-        misc_all
-            .iter()
-            .find(|(key, _)| key == k)
-            .map(|(_, v)| v.clone())
-    };
-    if let Some(v) = get_misc("gp.lyrics.track_choice")
-        && let Ok(n) = v.parse::<u8>()
-    {
-        song.lyrics.track_choice = n;
-    }
-    for line in &mut song.lyrics.lines {
-        if let Some(v) = get_misc(&format!("gp.lyrics.{}.start", line.0))
-            && let Ok(n) = v.parse::<u16>()
-        {
-            line.1 = n;
-        }
-        if let Some(v) = get_misc(&format!("gp.lyrics.{}.text", line.0)) {
-            line.2 = v;
-        }
-    }
+    // --- Lyrics: song-level (GP3–5 need exactly 5 lines) and per track;
+    // the beats' syllables were placed with the tracks ---
+    crate::convert::gp_lyrics::lyrics_to_legacy(s, misc, &mut song);
 
     // --- Direction signs (Coda, Fine, Segno, Da Capo, etc.) ---
     // The model's navigation gives the signs (see `build_measure_headers`);
@@ -353,7 +327,7 @@ fn convert(score: &LoadedScore, spans: &[EndingSpan<'_>], branches: &[Option<usi
     // segno…). Those with a jump come from the navigation alone, so a
     // removed jump stays so (older saves' are moved there on load, see
     // `model::directions::migrate_direction_signs`).
-    for (key, value) in misc_all.iter() {
+    for (key, value) in misc.iter() {
         if let Some((idx, names)) = crate::model::directions::parse_direction_entry(key, value)
             && let Some(header) = song.measure_headers.get_mut(idx)
         {
@@ -807,8 +781,14 @@ fn build_tracks(
                 .filter(|strings: &Vec<(i8, i8)>| !strings.is_empty())
                 .unwrap_or_else(|| DEFAULT_GUITAR_STRINGS.to_vec());
 
-            let measures =
-                build_legacy_measures(opt_track, &s.timeline, &starts, &strings, percussion);
+            let measures = build_legacy_measures(
+                opt_track,
+                &s.timeline,
+                &starts,
+                &strings,
+                percussion,
+                &s.lyric_lines,
+            );
 
             let get_track = |suffix: &str| -> Option<String> {
                 let key = format!("gp.track.{track_idx}.{suffix}");
@@ -906,6 +886,9 @@ fn build_tracks(
                 measures,
                 transpose_chromatic,
                 transpose_octave,
+                gpif_diagrams: opt_track.gp_diagrams.clone(),
+                // Filled from the lyric lines (`gp_lyrics::lyrics_to_legacy`).
+                lyrics: Vec::new(),
             }
         })
         .collect()
@@ -936,12 +919,14 @@ fn pitch_to_string_fret(pitch: &Pitch, strings: &[(i8, i8)], taken: &[i8]) -> Op
     crate::convert::free_string_fret(pitch.midi(), strings, taken)
 }
 
+/// `lyric_lines`: the score's, for the syllables the beats are anchored to.
 fn build_legacy_measures(
     opt_track: &Track,
     timeline: &[MeasureDef],
     starts: &[i64],
     strings: &[(i8, i8)],
     _percussion: bool,
+    lyric_lines: &[crate::model::optimized::global::LyricLine],
 ) -> Vec<LMeasure> {
     // The dynamic levels in effect, carried across measures.
     let mut levels = DynamicLevels::new();
@@ -1028,6 +1013,11 @@ fn build_legacy_measures(
                     let opt_voice = &md_data.voices[&vi];
                     let held = held_strings.entry(slot).or_default();
                     let mut voice = build_legacy_voice(opt_voice, vi, strings, &velocities, held);
+                    crate::convert::gp_lyrics::apply_beat_lyrics(
+                        opt_voice,
+                        &mut voice,
+                        lyric_lines,
+                    );
                     // By its slot: as the reader numbers it.
                     unlink_unpaired_ties(opt_voice, &mut voice, slot, strings, &mut tie_starts);
                     measure.voices.push(voice);
@@ -1247,6 +1237,7 @@ fn build_legacy_beat(
             show: Some(gc.show),
             new_format: Some(gc.new_format),
             length: gc.length,
+            gpif_id: gc.gpif_id,
         }
     });
     effect.tremolo_bar = beat.gp_tremolo_bar.as_ref().map(|tb| {
@@ -1347,6 +1338,8 @@ fn build_legacy_beat(
         display,
         octave,
         text: beat.gp_text.clone(),
+        // Placed by the voice from the beat's anchors (`apply_beat_lyrics`).
+        lyrics: Vec::new(),
     }
 }
 

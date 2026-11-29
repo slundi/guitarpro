@@ -370,6 +370,15 @@ and rendered as visual overlays on top of alphaTab output.
   the binary; otherwise reads from disk (dev mode)
 - [x] Single binary: `score_server song.gp5` opens the file directly on launch
 - [ ] Optional: `cargo-bundle` or `cargo-deb` packaging
+- [x] Windows build: default folders through
+  [`src/app_dirs.rs`](../web_server/src/app_dirs.rs) (`etcetera`): XDG on
+  Linux / macOS (unchanged), `%APPDATA%\guitar-io` (config, SoundFonts,
+  favorites) and `%LOCALAPPDATA%\guitar-io` (index) on Windows; checked with
+  `cargo check --target x86_64-pc-windows-gnu`
+- [ ] Windows paths in the frontend: it splits paths on `/` (breadcrumbs,
+  file names in the duplicate scan, search, favorites and recent rows), so
+  `C:\…` paths show whole; canonical paths also start with `\\?\`, which
+  should be hidden
 
 ---
 
@@ -379,121 +388,212 @@ Make it obvious what each track contains before you read it, carry lyrics over t
 the track you actually play, and search a whole score collection by metadata.
 10.1 is computed per score; 10.3 reuses it per file, so build them in order.
 
-### 10.1 Track content indicators
+### 10.1 Track content indicators ✅
 
 Goal: see at a glance which tracks have lyrics or chords, and how much of the
 song a track actually plays (a lead track may hold just a few bars of solo).
 
-**Backend** — extend `TrackInfo` in `GET /api/score/:id/info`
-([`api/score.rs`](../web_server/src/api/score.rs)), computed from the session's
-`LoadedScore`; no new endpoint.
+**Core prerequisites** (`guitarpro` crate) — the GPIF (GP6 `.gpx` / GP7 `.gp`)
+import was missing what the indicators need:
 
-- [ ] `has_lyrics: bool` — the track is the `anchor_track` of at least one
-  `LyricLine`.  GP3–5 lyrics are song-level and bound to one track through
-  `Lyrics.track_choice`: flag only that track
-- [ ] `has_chords: bool` — at least one beat has `chord: Some(ChordSymbol)`
-- [ ] `filled_measures: u16` and `fill_ratio: f32` — a measure is *filled*
-  when any voice has a beat that is not a rest (whole-rest and empty measures
-  count as unfilled)
-- [ ] `occupancy: Vec<[u16; 2]>` — filled measure ranges (inclusive, 1-based),
-  e.g. `[[1, 32], [57, 64]]`; much smaller than a per-measure bitmap
-- [ ] Cheap extras while iterating: `is_percussion`, `has_tab` (string
-  instrument with fret data), `tuning_name` (`"Standard"`, `"Drop D"`, … else
-  `null`), `capo: u8`
-- [ ] Unit tests: empty track, all-rest track, solo-only track, GP5 file with
-  `track_choice` lyrics, GP7 file with per-track lyrics
+- [x] GP7 tuning: read from the staff `<Properties>` (tracks kept the default
+  6-string tuning, so GP7 note pitches were wrong too)
+- [x] Capo: `<Property name="CapoFret">` read into `Track.offset` and written
+  back; carried to the optimized `InstrumentKind::Stringed.capo`
+- [x] Chord diagrams: each track's `DiagramCollection` kept verbatim
+  ([`model/gpif_chord.rs`](../guitarpro/src/model/gpif_chord.rs), unused items
+  too) and beats' `<Chord>id</Chord>` read as legacy chords; GP3–5 chords get
+  synthesized items on a GPIF export
+- [x] Lyrics: GPIF per-track `<Lyrics>` and beat syllables read and written;
+  the song-level `Lyrics` is a copy of the first lyric track (for GP3–5
+  export). Both GPIF and GP3–5 lyrics map to the optimized model's
+  `LyricLine`s ([`convert/gp_lyrics.rs`](../guitarpro/src/convert/gp_lyrics.rs)):
+  `Beat.lyrics: Vec<LyricAnchor>` and `LyricLine.{number, raw_text, start}`,
+  score format version 4 (format 3 and older JSON saves still load)
 
-**Frontend**
+**Backend** — `TrackInfo` in `GET /api/score/:id/info`
+([`api/score.rs`](../web_server/src/api/score.rs),
+[`api/track_info.rs`](../web_server/src/api/track_info.rs)), computed from the
+session's `LoadedScore`; no new endpoint.
 
-- [ ] Icons beside each track name in the sidebar (3.2): lyrics 🎤 / chords
-  / tab, with a tooltip
-- [ ] Thin occupancy strip under each track name, drawn from `occupancy`
-  (filled = solid, empty = background), with the percentage in the tooltip
-- [ ] Clicking the strip jumps to that measure (reuses 6.1)
-- [ ] Optional: "Hide empty tracks" toggle (`fill_ratio == 0`)
+- [x] `has_lyrics: Option<bool>` — a lyric line anchored to the track has text
+  or a syllable; `null` for `.mscz` (MuseScore lyrics aren't imported yet)
+- [x] `has_chords: Option<bool>` — a beat has a chord symbol or a GP chord
+  diagram
+- [x] `filled_measures: u16` and `fill_ratio: f32` — a measure is *filled*
+  when the track sounds in it: a note that isn't a rest (a tied-over note
+  counts) or a `%` measure repeat; rests and GP empty filler beats don't
+- [x] `occupancy: Vec<[u16; 2]>` — filled measure ranges (inclusive, 1-based),
+  e.g. `[[1, 32], [57, 64]]`
+- [x] `is_percussion`, `has_tab` (stringed), `capo: u8`, `tuning_name`
+  (Standard 6/7-string and 4/5-string bass, Drop D, Eb Standard, D Standard,
+  Drop C, DADGAD, Open G/D/E; else `null`)
+- [x] `tuning` now always lowest string first, as documented (GP3–5/GP7
+  imports list it highest first)
+- [x] Unit tests: rest / filler / tie-only / `%` measures, occupancy ranges,
+  solo-only track, GP5 `track_choice` lyrics, GP7 per-track lyrics, chords,
+  tunings, capo, MSCZ `null`
 
-### 10.2 Lyrics from another track
+**Frontend** ([`src/tracks.ts`](../web_server/frontend/src/tracks.ts), vitest)
 
-Goal: when lyrics live on a vocal track, display them on the guitar track too.
+- [x] Icons beside each track name in the sidebar (3.2): 🎤 lyrics, 🎸 chords,
+  🎼 tab, ⚙ capo / non-standard tuning, 🥁 drums, each with a tooltip
+- [x] Thin occupancy strip under each track name, drawn from `occupancy`, with
+  the percentage and bar ranges in the tooltip
+- [x] Clicking the strip jumps to the measure under the pointer (reuses 6.1)
+- [x] "Hide empty tracks" toggle (`filled_measures == 0`), remembered in
+  `localStorage`
+
+### 10.2 Lyrics from another track ✅
+
+Goal: when lyrics live on a vocal track, display them on the guitar track too
+(e.g. to practise the guitar part with the words in sync).
 
 The optimized model already has the concept:
 `LyricProjection { lyric_line_id, anchor_track, display_track }`
 ([`model/optimized/global.rs`](../guitarpro/src/model/optimized/global.rs)).
 alphaTab, however, renders from its own parse of the raw bytes, so this works on
 the **client-side alphaTab model** rather than round-tripping through the
-server.
+server ([`src/lyrics.ts`](../web_server/frontend/src/lyrics.ts), pure and
+vitest-tested; wired in `main.ts`).
 
-- [ ] Per displayed track, a "Lyrics from: [none ▾ / track …]" control,
-  listing only tracks with `has_lyrics` (10.1)
-- [ ] On selection, after `scoreLoaded`: for each source beat with
-  `beat.lyrics`, find the target beat in the same master bar with the largest
-  `absolutePlaybackStart` ≤ the source beat's; copy the lyrics there, then
-  `api.render()`
-- [ ] Rhythm mismatch rules: syllables that land on the same target beat are
-  joined (keep the hyphen of split words, else separate with a space); source
-  syllables in a bar where the target has no beat are dropped and counted
-- [ ] Show a small notice when syllables were merged or dropped
-  ("3 syllables merged, 1 dropped")
-- [ ] Keep the target's original lyrics so "none" restores them exactly
-- [ ] Remember the choice per file name in `localStorage`
-- [ ] Check that lyrics render in **Tab**-only mode; if not, document the
-  limitation or force notation for that track
+- [x] Under each non-drum track in the sidebar, a "🎤 from [none ▾ / track …]"
+  select, listing the other tracks with `has_lyrics` (10.1); shown only when
+  there is one
+- [x] On selection: syllables are read from the source's first staff, voice 1
+  (where Guitar Pro keeps lyrics); each goes to the target beat (first staff,
+  voice 1) in the same bar with the largest `playbackStart` ≤ the source
+  beat's — **rests included**, so the words follow the vocal line even where
+  the target doesn't play (one before every target beat goes to the first);
+  then `api.render()`
+- [x] Rhythm mismatch rules: syllables that land on the same target beat are
+  joined (after a split word's hyphen they stay joined, `ex-` + `am` →
+  `ex-am`, else separated with a space); source syllables in a bar where the
+  target has no beat are dropped and counted. Every verse line is copied and
+  merged on its own
+- [x] An info toast when syllables were merged or dropped (or none found),
+  "Lyrics from Vocals: 3 syllables merged, 1 dropped"; the same summary is the
+  select's tooltip
+- [x] The target's own lyrics are replaced while projected and kept, so
+  "none" restores them exactly; a track used as a source gives its own
+  lyrics even while it shows another's
+- [x] Remembered per file name in `localStorage` (`lyricsFrom`); `/info` now
+  returns the session's `file_name` so the choice survives a reload by `?id=`
+- [x] Tab-only mode: alphaTab (1.8.4) registers the lyrics band on the tab
+  staff as a *shared* band; when a staff isn't drawn, its shared bands move to
+  the next (or previous) drawn staff of the track. Lyrics therefore show in
+  Tab, Notation and Notation + Tab modes, nothing to force
 - [ ] Future: apply the projection in exports by writing a `LyricProjection`
   into the `LoadedScore` before `download` / `extract` (8.1, 8.2)
 
-### 10.3 Library index and search
+### 10.3 Library index and search ✅
 
 Goal: search a score collection by title, artist, album, track name, tuning or
 instrument without re-parsing every file each time.
 
+Backend in [`src/library/`](../web_server/src/library/) (index, walk, records,
+storage, runs, search) and [`api/library.rs`](../web_server/src/api/library.rs);
+duplicate-scan fingerprints moved to
+[`src/fingerprint.rs`](../web_server/src/fingerprint.rs).
+
 **Storage**
 
-- [ ] `rusqlite` (bundled, FTS5) database at
-  `$XDG_CACHE_HOME/score_server/index.db` (`xdg` crate); `--index <path>` to
-  override, `--no-index` to disable
-- [ ] Tables:
+- [x] `rusqlite` (bundled, FTS5) database at
+  `$XDG_CACHE_HOME/guitar-io/index.db` (`xdg` crate, the app's existing
+  `guitar-io` folder); `--index <path>` to override, `--no-index` to disable;
+  `index = "path"` / `index = false` in `score_server.toml`. An explicit path
+  that can't be opened is a startup error; the default one only turns search
+  off with a warning. WAL mode, one connection per use, so searches run during
+  an index run
+- [x] Tables:
   - `files(id, path UNIQUE, size, mtime, title, artist, album, author, tempo,
-    measure_count, format, indexed_at, error)`
-  - `tracks(file_id, idx, name, instrument, tuning_name, string_count,
-    has_lyrics, has_chords, fill_ratio)` — the 10.1 indicators
-  - `fingerprints(file_id, content_hash, note_hist BLOB)` — the data
-    `Fingerprint::build` computes in [`api/files.rs`](../web_server/src/api/files.rs)
-  - `files_fts` — FTS5 over title, artist, album, author and track names
-- [ ] Schema version in `PRAGMA user_version`; on mismatch, rebuild
+    measure_count, format, indexed_at, error)` — `mtime` in nanoseconds
+  - `tracks(file_id, idx, name, instrument, family, tuning_name, string_count,
+    capo, is_percussion, has_tab, has_lyrics, has_chords, fill_ratio)` — the
+    10.1 indicators (capo, is_percussion and has_tab added for the result
+    icons). `instrument` is the General MIDI program name ("Distortion
+    Guitar"; "Drums" for percussion); `family` a coarse group from the GM
+    ranges (Guitar, Bass, Drums, Keys, Strings, Brass, Reed/Pipe, Synth,
+    Vocals, Other)
+  - `fingerprints(file_id, content_hash, note_hist BLOB, measure_count,
+    title_norm, artist_norm)` — everything the duplicate scan compares
+  - `files_fts` — FTS5 (`unicode61 remove_diacritics 2`) over title, artist,
+    album, author and track names + instruments
+  - `meta` — the last run's time
+- [x] Schema version in `PRAGMA user_version`; on mismatch, rebuild
 
 **Indexing**
 
-- [ ] Walk `--root` with the same filter and symlink-cycle guard as 7.1 / 7.2
-- [ ] Incremental: skip files whose `(path, size, mtime)` is unchanged; remove
-  rows for files that no longer exist
-- [ ] Parse failures are stored in `files.error`, never abort the run
-- [ ] Parse on a blocking thread pool (`spawn_blocking` / `rayon`); batch writes
-  in one transaction per N files
-- [ ] Start a background incremental index of `--root` at startup
-- [ ] `POST /api/index/rebuild` (body `{ full: bool }`) — progress streamed via
-  SSE, reusing the 7.2 event machinery
-- [ ] `GET /api/index/status` — `{ files, failed, last_run, running }`
+- [x] Walk `--root` skipping hidden entries (like the 7.1 browser) and
+  symlinked folders (the 7.2 cycle guard)
+- [x] Incremental: skip files whose `(path, size, mtime)` is unchanged; remove
+  rows for files under the root that no longer exist. Rows outside the current
+  root are kept but never shown (switching `--root` keeps both indexes)
+- [x] Parse failures are stored in `files.error`, never abort the run
+- [x] Parse in parallel (`rayon`, inside `spawn_blocking`); write in one
+  transaction per 32 files
+- [x] **No automatic indexing**, whatever the root (it defaults to all of
+  `$HOME`): only "Re-index" / `POST /api/index/rebuild` and the duplicate scan
+  fill the index
+- [x] `POST /api/index/rebuild` (body `{ full: bool }`) — progress streamed via
+  SSE (`progress`, then `done { files, failed, indexed, removed }` or
+  `error`), sharing the 7.2 SSE helper; **409** while a run is going
+- [x] `GET /api/index/status` — `{ enabled, files, failed, last_run, running,
+  progress }`
 
 **Search**
 
-- [ ] `GET /api/search?q=&artist=&album=&tuning=&instrument=&has_lyrics=&limit=&offset=`
-  — `q` goes to FTS5, the other parameters are exact filters; returns
-  `{ total, results: [{ path, title, artist, album, tracks: [...], snippet }] }`
-- [ ] `GET /api/search/facets` — distinct artists, albums, tunings and
-  instruments with counts, for filter dropdowns
-- [ ] Duplicate scan (7.2) reads fingerprints from the index for unchanged files
-  instead of re-parsing them
+- [x] `GET /api/search?q=&artist=&album=&tuning=&family=&has_lyrics=&limit=&offset=`
+  — `q` goes to FTS5 (every word a quoted prefix term, all required, so
+  operators and stray quotes are plain text), the other parameters are exact
+  filters (`family` is the instrument filter); readable files under the root
+  only; ranked by `bm25` with text, else by artist / album / title; returns
+  `{ total, results: [{ path, title, artist, album, format, measure_count,
+  tracks: [...], snippet }] }`, matches in `snippet` between STX and ETX
+- [x] `GET /api/search/facets` — distinct artists, albums, tunings and
+  instrument families with file counts
+- [x] Duplicate scan (7.2) reads fingerprints from the index for unchanged files
+  instead of re-parsing them; new and changed files are parsed **and stored**
+  (fully indexed); without an index it parses as before. 503 for search,
+  facets and rebuild with `--no-index`
 
-**Frontend**
+**Frontend** ([`src/search.ts`](../web_server/frontend/src/search.ts), vitest)
 
-- [ ] Search bar at the top of the file browser sidebar (7.1), with
-  debounced queries
-- [ ] Facet filters (artist, album, tuning, instrument, has lyrics)
-- [ ] Result rows show title / artist / album and the 10.1 track icons;
-  click opens via `POST /api/score/open`
-- [ ] Index status and a "Re-index" button in the settings panel (9.2)
+- [x] Search box at the top of the Files dialog's list (7.1), debounced
+  (250 ms; Enter or a filter searches at once); results replace the directory
+  listing, clearing everything brings it back; hidden when the server has no
+  index, with a hint when nothing is indexed yet
+- [x] Facet filters (artist, album, tuning, instrument family, with / without
+  lyrics), with counts
+- [x] Result rows show title / artist · album, the matched snippet and the
+  10.1 track icons (one of each, the tooltip naming the tracks; the row's
+  tooltip lists every track); click opens via `POST /api/score/open`; "Show
+  more" pages by 50
+- [x] Index status ("1 234 files · 3 failed · last run …", live progress) with
+  "Re-index" and "Rebuild from scratch" in Settings (9.2); after a 409 the
+  status is polled until the other run ends
 
 **Later**
 
 - [ ] Live updates with the `notify` crate instead of rescanning on demand
-- [ ] Recent files and favourites stored in the same database
+- [x] Recent files and favourites — in their **own** database, not the index:
+  `$XDG_DATA_HOME/guitar-io/library.db` (user data; the index is a cache that
+  cleaners may delete and a schema change empties), migrated rather than
+  rebuilt, available with `--no-index`; `--favorites <path>` /
+  `favorites = "path"` ([`src/userdata/`](../web_server/src/userdata/),
+  [`api/userdata.rs`](../web_server/src/api/userdata.rs))
+  - Favorites by absolute path, with the content fingerprint taken when
+    starred. ☆/★ on search results, file browser rows and the open score
+    (sessions now remember the path a file was opened from; `/info` returns
+    `path` and `favorite`; uploads can't be starred). A missing favorite is
+    greyed with **Find** (indexed files with the same notes, then ≥ 85 %
+    similar; pick one and the favorite follows) and **Remove**
+  - Recent: files opened from disk (Files, search, CLI argument), newest
+    first, 50 kept; a missing one is greyed with Remove; "Clear"
+  - Files dialog: collapsible "★ Favorites" and "🕘 Recent" sections above
+    the listing (open state remembered); search marks favorites and has a
+    "★ only" filter (`favorite=true`)
+  - `GET /api/favorites`, `POST /api/favorites/{add,remove,move}`,
+    `GET /api/favorites/find?path=`, `GET /api/recents`,
+    `POST /api/recents/{remove,clear}` — only entries under the current root
+    are listed

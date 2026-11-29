@@ -273,6 +273,7 @@ fn build_tracks(
                         instrument: instrument_id,
                         staves,
                         measures: std::collections::BTreeMap::new(),
+                        gp_diagrams: Vec::new(),
                     };
                 }
             };
@@ -325,6 +326,7 @@ fn build_tracks(
                 instrument: instrument_id,
                 staves,
                 measures,
+                gp_diagrams: Vec::new(),
             }
         })
         .collect()

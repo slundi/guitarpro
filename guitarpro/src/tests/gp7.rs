@@ -431,6 +431,47 @@ fn test_gp7_slur_notes_effect_mask() {
     let song = read_gp7("test/slur-notes-effect-mask.gp");
     assert!(!song.tracks.is_empty());
 }
+
+/// GP7 keeps the tuning in the staff's `<Properties>`, not the track's: a
+/// 4-string bass must not fall back to the default 6-string guitar tuning.
+#[test]
+fn test_gp7_staff_tuning_bass() {
+    let song = read_gp7("test/slur-notes-effect-mask.gp");
+    assert_eq!(
+        song.tracks[0].strings,
+        vec![(1, 28), (2, 33), (3, 38), (4, 43)]
+    );
+}
+
+/// Same file in GP7 and GPX: both containers must give the same tuning.
+#[test]
+fn test_gp7_staff_tuning_matches_gpx() {
+    for name in [
+        "slur-notes-effect-mask",
+        "beams-stems-ledger-lines",
+        "high-pitch",
+        "let-ring",
+    ] {
+        let gp7 = read_gp7(&format!("test/{name}.gp"));
+        let gpx = super::common::read_gpx(&format!("test/{name}.gpx"));
+        assert_eq!(
+            gp7.tracks[0].strings, gpx.tracks[0].strings,
+            "{name}: GP7 and GPX tunings differ"
+        );
+    }
+}
+
+/// DADGAD from the staff `Tuning` property, low string first like GPX.
+#[test]
+fn test_gp7_staff_tuning_dadgad() {
+    let song = read_gp7("test/beams-stems-ledger-lines.gp");
+    let midi: Vec<i8> = song.tracks[0]
+        .strings
+        .iter()
+        .map(|(_, pitch)| *pitch)
+        .collect();
+    assert_eq!(midi, vec![38, 45, 50, 55, 57, 62]);
+}
 #[test]
 fn test_gp7_dotted_gliss() {
     let song = read_gp7("test/dotted-gliss.gp");

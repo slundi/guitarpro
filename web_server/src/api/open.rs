@@ -6,6 +6,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::api::ScoreSummary;
+use crate::api::userdata::record_recent;
 use crate::error::ApiError;
 use crate::state::{AppState, SUPPORTED_EXTENSIONS, max_size_for, session_from_bytes};
 
@@ -59,7 +60,14 @@ pub async fn handler(
         .to_string();
 
     let loaded = session_from_bytes(bytes, file_name.clone())
-        .map_err(|e| ApiError::bad_request("Parse error", e.to_string()))?;
+        .map_err(|e| ApiError::bad_request("Parse error", e.to_string()))?
+        .with_source_path(canonical.clone());
+
+    if let Some(userdata) = state.userdata.clone() {
+        let (title, artist) = (loaded.song.name.clone(), loaded.song.artist.clone());
+        let path = canonical.clone();
+        tokio::task::spawn_blocking(move || record_recent(&userdata, &path, &title, &artist));
+    }
 
     let track_count = u8::try_from(loaded.song.tracks.len())
         .map_err(|_| ApiError::bad_request("Score too large", "Track count exceeds 255"))?;

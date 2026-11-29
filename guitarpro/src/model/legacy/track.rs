@@ -71,6 +71,15 @@ pub struct Track {
     pub transpose_chromatic: i32,
     /// Octave transposition (GP6/GP7)
     pub transpose_octave: i32,
+    /// GP6/GP7 chord diagrams (`DiagramCollection`), as read, including
+    /// items no beat uses. Beats' chords point at them by
+    /// [`Chord::gpif_id`](crate::model::legacy::chord::Chord::gpif_id).
+    pub gpif_diagrams: Vec<crate::model::gpif_chord::GpifChordItem>,
+    /// GP6/GP7 lyrics of this track (`<Track><Lyrics>`): its non-empty lines
+    /// as `(line index, start measure (1-based), text)`, like
+    /// [`Lyrics::lines`](crate::model::legacy::lyric::Lyrics::lines). GP3–5
+    /// keep lyrics on the song only.
+    pub lyrics: Vec<(u8, u16, String)>,
 }
 impl Default for Track {
     fn default() -> Self {
@@ -98,6 +107,8 @@ impl Default for Track {
             midi_program_gpif: None,
             transpose_chromatic: 0,
             transpose_octave: 0,
+            gpif_diagrams: Vec::new(),
+            lyrics: Vec::new(),
         }
     }
 }

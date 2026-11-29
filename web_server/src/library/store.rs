@@ -1,0 +1,512 @@
+//! Reading and writing index rows.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use super::record::IndexEntry;
+use super::{IndexError, root_prefix};
+use crate::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
+
+const LAST_RUN: &str = "last_run";
+
+/// What the index knows of a file on disk, to tell whether it changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Known {
+    pub size: u64,
+    pub mtime: i64,
+}
+
+fn size_to_sql(size: u64) -> i64 {
+    i64::try_from(size).unwrap_or(i64::MAX)
+}
+
+/// The indexed files under `root`, by path.
+pub fn known_under(conn: &Connection, root: &Path) -> Result<HashMap<String, Known>, IndexError> {
+    let prefix = root_prefix(root);
+    let mut statement =
+        conn.prepare("SELECT path, size, mtime FROM files WHERE substr(path, 1, length(?1)) = ?1")?;
+    let rows = statement.query_map([&prefix], |row| {
+        let size: i64 = row.get(1)?;
+        Ok((
+            row.get::<_, String>(0)?,
+            Known {
+                size: u64::try_from(size).unwrap_or(0),
+                mtime: row.get(2)?,
+            },
+        ))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Add or replace a file's rows (in the caller's transaction). A file that
+/// couldn't be read keeps only its `files` row, with the error.
+pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<(), IndexError> {
+    let Some(path) = entry.candidate.path_text() else {
+        return Ok(());
+    };
+    let record = entry.outcome.as_ref().ok();
+    let error = entry.outcome.as_ref().err();
+    let file_id: i64 = conn.query_row(
+        "INSERT INTO files (path, size, mtime, title, artist, album, author, tempo,
+                            measure_count, format, indexed_at, error)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT(path) DO UPDATE SET
+            size = excluded.size, mtime = excluded.mtime, title = excluded.title,
+            artist = excluded.artist, album = excluded.album, author = excluded.author,
+            tempo = excluded.tempo, measure_count = excluded.measure_count,
+            format = excluded.format, indexed_at = excluded.indexed_at, error = excluded.error
+         RETURNING id",
+        params![
+            path,
+            size_to_sql(entry.candidate.size),
+            entry.candidate.mtime,
+            record.map_or("", |record| record.title.as_str()),
+            record.and_then(|record| record.artist.as_deref()),
+            record.and_then(|record| record.album.as_deref()),
+            record.and_then(|record| record.author.as_deref()),
+            record.map(|record| f64::from(record.tempo)),
+            record.map(|record| record.measure_count),
+            entry.format,
+            now,
+            error,
+        ],
+        |row| row.get(0),
+    )?;
+    conn.execute("DELETE FROM tracks WHERE file_id = ?1", [file_id])?;
+    conn.execute("DELETE FROM fingerprints WHERE file_id = ?1", [file_id])?;
+    conn.execute("DELETE FROM files_fts WHERE rowid = ?1", [file_id])?;
+    let Some(record) = record else {
+        return Ok(());
+    };
+
+    let mut insert_track = conn.prepare_cached(
+        "INSERT INTO tracks (file_id, idx, name, instrument, family, tuning_name, string_count,
+                             capo, is_percussion, has_tab, has_lyrics, has_chords, fill_ratio)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+    )?;
+    for track in &record.tracks {
+        insert_track.execute(params![
+            file_id,
+            track.index,
+            track.name,
+            track.instrument,
+            track.family,
+            track.tuning_name,
+            track.string_count,
+            track.capo,
+            track.is_percussion,
+            track.has_tab,
+            track.has_lyrics,
+            track.has_chords,
+            f64::from(track.fill_ratio),
+        ])?;
+    }
+
+    let fingerprint = &record.fingerprint;
+    conn.execute(
+        "INSERT INTO fingerprints (file_id, content_hash, note_hist, measure_count, title_norm, artist_norm)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            file_id,
+            i64::from_ne_bytes(fingerprint.content_hash.to_ne_bytes()),
+            note_hist_to_blob(&fingerprint.note_hist),
+            i64::try_from(fingerprint.measure_count).unwrap_or(i64::MAX),
+            fingerprint.title_norm,
+            fingerprint.artist_norm,
+        ],
+    )?;
+
+    let track_text: Vec<String> = record
+        .tracks
+        .iter()
+        .map(|track| format!("{} {}", track.name, track.instrument))
+        .collect();
+    conn.execute(
+        "INSERT INTO files_fts (rowid, title, artist, album, author, tracks)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            file_id,
+            record.title,
+            record.artist.as_deref().unwrap_or(""),
+            record.album.as_deref().unwrap_or(""),
+            record.author.as_deref().unwrap_or(""),
+            track_text.join(" \n "),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Remove files (and, by cascade, their tracks and fingerprints).
+pub fn remove_paths(conn: &Connection, paths: &[String]) -> Result<(), IndexError> {
+    let mut find = conn.prepare_cached("SELECT id FROM files WHERE path = ?1")?;
+    for path in paths {
+        let id: Option<i64> = find.query_row([path], |row| row.get(0)).optional()?;
+        if let Some(id) = id {
+            conn.execute("DELETE FROM files_fts WHERE rowid = ?1", [id])?;
+            conn.execute("DELETE FROM files WHERE id = ?1", [id])?;
+        }
+    }
+    Ok(())
+}
+
+/// The stored fingerprint of `path`, if the index has it at this size and
+/// modification time (an older one would be stale).
+pub fn stored_fingerprint(
+    conn: &Connection,
+    path: &Path,
+    size: u64,
+    mtime: i64,
+) -> Result<Option<Fingerprint>, IndexError> {
+    let Some(text) = path.to_str() else {
+        return Ok(None);
+    };
+    let row = conn
+        .query_row(
+            "SELECT p.content_hash, p.note_hist, p.measure_count, p.title_norm, p.artist_norm
+             FROM files f JOIN fingerprints p ON p.file_id = f.id
+             WHERE f.path = ?1 AND f.size = ?2 AND f.mtime = ?3 AND f.error IS NULL",
+            params![text, size_to_sql(size), mtime],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, Vec<u8>>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(
+        row.and_then(|(hash, blob, measure_count, title_norm, artist_norm)| {
+            Some(Fingerprint {
+                path: PathBuf::from(text),
+                content_hash: u64::from_ne_bytes(hash.to_ne_bytes()),
+                note_hist: note_hist_from_blob(&blob)?,
+                measure_count: usize::try_from(measure_count).unwrap_or(0),
+                title_norm,
+                artist_norm,
+            })
+        }),
+    )
+}
+
+/// An indexed file with its fingerprint, to find a moved favorite.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexedFingerprint {
+    pub title: String,
+    pub artist: Option<String>,
+    pub fingerprint: Fingerprint,
+}
+
+/// Every readable indexed file under `root`, with its fingerprint.
+pub fn fingerprints_under(
+    conn: &Connection,
+    root: &Path,
+) -> Result<Vec<IndexedFingerprint>, IndexError> {
+    let prefix = root_prefix(root);
+    let mut statement = conn.prepare(
+        "SELECT f.path, f.title, f.artist, p.content_hash, p.note_hist, p.measure_count,
+                p.title_norm, p.artist_norm
+         FROM files f JOIN fingerprints p ON p.file_id = f.id
+         WHERE f.error IS NULL AND substr(f.path, 1, length(?1)) = ?1
+         ORDER BY f.path",
+    )?;
+    let rows = statement.query_map([&prefix], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, Vec<u8>>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, String>(7)?,
+        ))
+    })?;
+    let mut found = Vec::new();
+    for row in rows {
+        let (path, title, artist, hash, blob, measure_count, title_norm, artist_norm) = row?;
+        let Some(note_hist) = note_hist_from_blob(&blob) else {
+            continue;
+        };
+        found.push(IndexedFingerprint {
+            title,
+            artist,
+            fingerprint: Fingerprint {
+                path: PathBuf::from(path),
+                content_hash: u64::from_ne_bytes(hash.to_ne_bytes()),
+                note_hist,
+                measure_count: usize::try_from(measure_count).unwrap_or(0),
+                title_norm,
+                artist_norm,
+            },
+        });
+    }
+    Ok(found)
+}
+
+/// Readable and failed files under `root`.
+pub fn counts_under(conn: &Connection, root: &Path) -> Result<(u64, u64), IndexError> {
+    let prefix = root_prefix(root);
+    let (files, failed): (i64, i64) = conn.query_row(
+        "SELECT count(*), count(error) FROM files WHERE substr(path, 1, length(?1)) = ?1",
+        [&prefix],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let failed = u64::try_from(failed).unwrap_or(0);
+    Ok((
+        u64::try_from(files).unwrap_or(0).saturating_sub(failed),
+        failed,
+    ))
+}
+
+/// When the last run ended (seconds since the Unix epoch).
+pub fn last_run(conn: &Connection) -> Result<Option<i64>, IndexError> {
+    let value: Option<String> = conn
+        .query_row("SELECT value FROM meta WHERE key = ?1", [LAST_RUN], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    Ok(value.and_then(|value| value.parse().ok()))
+}
+
+pub fn set_last_run(conn: &Connection, when: i64) -> Result<(), IndexError> {
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![LAST_RUN, when.to_string()],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::library::record::{FileRecord, TrackRecord};
+    use crate::library::schema;
+    use crate::library::walk::Candidate;
+
+    pub(crate) fn memory_db() -> Connection {
+        let conn = Connection::open_in_memory().expect("in-memory database");
+        conn.pragma_update(None, "foreign_keys", true)
+            .expect("foreign keys");
+        schema::prepare(&conn).expect("schema");
+        conn
+    }
+
+    pub(crate) fn track(index: u8, name: &str, family: &str) -> TrackRecord {
+        TrackRecord {
+            index,
+            name: name.to_owned(),
+            instrument: format!("{family} instrument"),
+            family: family.to_owned(),
+            tuning_name: Some("Standard".to_owned()),
+            string_count: 6,
+            capo: 0,
+            is_percussion: false,
+            has_tab: true,
+            has_lyrics: Some(false),
+            has_chords: Some(false),
+            fill_ratio: 1.0,
+        }
+    }
+
+    /// A readable entry for `path`, by `artist`, with `tracks`.
+    pub(crate) fn entry(
+        path: &str,
+        title: &str,
+        artist: &str,
+        tracks: Vec<TrackRecord>,
+    ) -> IndexEntry {
+        let mut note_hist = [0u32; 128];
+        note_hist[60] = u32::try_from(title.len()).unwrap_or(1);
+        IndexEntry {
+            candidate: Candidate {
+                path: PathBuf::from(path),
+                size: 100,
+                mtime: 5,
+            },
+            format: "gp5".to_owned(),
+            outcome: Ok(FileRecord {
+                title: title.to_owned(),
+                artist: Some(artist.to_owned()),
+                album: Some(format!("{artist} album")),
+                author: None,
+                tempo: 120.0,
+                measure_count: 32,
+                tracks,
+                fingerprint: Fingerprint {
+                    path: PathBuf::from(path),
+                    content_hash: u64::MAX - 1,
+                    note_hist,
+                    measure_count: 32,
+                    title_norm: title.to_lowercase(),
+                    artist_norm: artist.to_lowercase(),
+                },
+            }),
+        }
+    }
+
+    pub(crate) fn failed(path: &str) -> IndexEntry {
+        IndexEntry {
+            candidate: Candidate {
+                path: PathBuf::from(path),
+                size: 1,
+                mtime: 1,
+            },
+            format: "gp5".to_owned(),
+            outcome: Err("bad header".to_owned()),
+        }
+    }
+
+    fn count(conn: &Connection, table: &str) -> i64 {
+        conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })
+        .expect("count")
+    }
+
+    #[test]
+    fn an_entry_writes_every_table() -> Result<(), IndexError> {
+        let conn = memory_db();
+        let tracks = vec![track(0, "Lead", "Guitar"), track(1, "Bass", "Bass")];
+        write_entry(&conn, &entry("/m/a.gp5", "Song", "Band", tracks), 10)?;
+        assert_eq!(count(&conn, "files"), 1);
+        assert_eq!(count(&conn, "tracks"), 2);
+        assert_eq!(count(&conn, "fingerprints"), 1);
+        assert_eq!(count(&conn, "files_fts"), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn rewriting_replaces_instead_of_adding() -> Result<(), IndexError> {
+        let conn = memory_db();
+        write_entry(
+            &conn,
+            &entry(
+                "/m/a.gp5",
+                "Song",
+                "Band",
+                vec![track(0, "A", "Guitar"), track(1, "B", "Bass")],
+            ),
+            10,
+        )?;
+        write_entry(
+            &conn,
+            &entry("/m/a.gp5", "Song 2", "Band", vec![track(0, "A", "Guitar")]),
+            11,
+        )?;
+        assert_eq!(count(&conn, "files"), 1);
+        assert_eq!(count(&conn, "tracks"), 1);
+        assert_eq!(count(&conn, "files_fts"), 1);
+        let title: String = conn.query_row("SELECT title FROM files", [], |row| row.get(0))?;
+        assert_eq!(title, "Song 2");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_file_keeps_only_its_error() -> Result<(), IndexError> {
+        let conn = memory_db();
+        write_entry(
+            &conn,
+            &entry("/m/a.gp5", "Song", "Band", vec![track(0, "A", "Guitar")]),
+            10,
+        )?;
+        write_entry(&conn, &failed("/m/a.gp5"), 11)?;
+        let error: Option<String> =
+            conn.query_row("SELECT error FROM files", [], |row| row.get(0))?;
+        assert_eq!(error.as_deref(), Some("bad header"));
+        assert_eq!(count(&conn, "tracks"), 0);
+        assert_eq!(count(&conn, "fingerprints"), 0);
+        assert_eq!(count(&conn, "files_fts"), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn known_and_counts_stay_under_the_root() -> Result<(), IndexError> {
+        let conn = memory_db();
+        write_entry(&conn, &entry("/music/a.gp5", "A", "X", vec![]), 1)?;
+        write_entry(&conn, &failed("/music/sub/b.gp5"), 1)?;
+        write_entry(&conn, &entry("/musicals/c.gp5", "C", "X", vec![]), 1)?;
+        let known = known_under(&conn, Path::new("/music"))?;
+        let mut paths: Vec<&String> = known.keys().collect();
+        paths.sort();
+        assert_eq!(paths, ["/music/a.gp5", "/music/sub/b.gp5"]);
+        assert_eq!(
+            known["/music/a.gp5"],
+            Known {
+                size: 100,
+                mtime: 5
+            }
+        );
+        assert_eq!(counts_under(&conn, Path::new("/music"))?, (1, 1));
+        assert_eq!(counts_under(&conn, Path::new("/"))?, (2, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn removing_cascades() -> Result<(), IndexError> {
+        let conn = memory_db();
+        write_entry(
+            &conn,
+            &entry("/m/a.gp5", "A", "X", vec![track(0, "T", "Guitar")]),
+            1,
+        )?;
+        write_entry(&conn, &entry("/m/b.gp5", "B", "X", vec![]), 1)?;
+        remove_paths(&conn, &["/m/a.gp5".to_owned(), "/m/missing.gp5".to_owned()])?;
+        assert_eq!(count(&conn, "files"), 1);
+        assert_eq!(count(&conn, "tracks"), 0);
+        assert_eq!(count(&conn, "fingerprints"), 1);
+        assert_eq!(count(&conn, "files_fts"), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn fingerprints_come_back_only_when_unchanged() -> Result<(), IndexError> {
+        let conn = memory_db();
+        let written = entry("/m/a.gp5", "Song", "Band", vec![]);
+        write_entry(&conn, &written, 1)?;
+        let expected = written
+            .outcome
+            .as_ref()
+            .map(|record| record.fingerprint.clone())
+            .ok();
+        let path = Path::new("/m/a.gp5");
+        assert_eq!(stored_fingerprint(&conn, path, 100, 5)?, expected);
+        assert_eq!(stored_fingerprint(&conn, path, 101, 5)?, None);
+        assert_eq!(stored_fingerprint(&conn, path, 100, 6)?, None);
+        assert_eq!(
+            stored_fingerprint(&conn, Path::new("/m/other.gp5"), 100, 5)?,
+            None
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fingerprints_under_the_root_only_and_readable() -> Result<(), IndexError> {
+        let conn = memory_db();
+        write_entry(&conn, &entry("/music/a.gp5", "A", "X", vec![]), 1)?;
+        write_entry(&conn, &failed("/music/b.gp5"), 1)?;
+        write_entry(&conn, &entry("/other/c.gp5", "C", "Y", vec![]), 1)?;
+        let found = fingerprints_under(&conn, Path::new("/music"))?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "A");
+        assert_eq!(found[0].artist.as_deref(), Some("X"));
+        assert_eq!(found[0].fingerprint.path, PathBuf::from("/music/a.gp5"));
+        assert_eq!(found[0].fingerprint.content_hash, u64::MAX - 1);
+        Ok(())
+    }
+
+    #[test]
+    fn last_run_round_trips() -> Result<(), IndexError> {
+        let conn = memory_db();
+        assert_eq!(last_run(&conn)?, None);
+        set_last_run(&conn, 1_700_000_000)?;
+        set_last_run(&conn, 1_800_000_000)?;
+        assert_eq!(last_run(&conn)?, Some(1_800_000_000));
+        Ok(())
+    }
+}

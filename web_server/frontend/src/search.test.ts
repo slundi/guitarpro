@@ -1,0 +1,264 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  EMPTY_SEARCH,
+  type IndexStatus,
+  type IndexedTrack,
+  MATCH_END,
+  MATCH_START,
+  type SearchHit,
+  debounce,
+  facetLabel,
+  formatCount,
+  formatIndexStatus,
+  formatResultCount,
+  formatTimestamp,
+  hitIcons,
+  hitSubtitle,
+  hitTitle,
+  hitTooltip,
+  isSearchActive,
+  parseSseChunk,
+  runSummary,
+  searchQueryString,
+  snippetSegments,
+} from "./search";
+
+function track(overrides: Partial<IndexedTrack> = {}): IndexedTrack {
+  return {
+    index: 0,
+    name: "Lead",
+    instrument: "Distortion Guitar",
+    family: "Guitar",
+    tuning_name: "Standard",
+    string_count: 6,
+    capo: 0,
+    is_percussion: false,
+    has_tab: true,
+    has_lyrics: false,
+    has_chords: false,
+    fill_ratio: 1,
+    ...overrides,
+  };
+}
+
+function hit(overrides: Partial<SearchHit> = {}): SearchHit {
+  return {
+    path: "/music/metallica/one.gp5",
+    title: "One",
+    artist: "Metallica",
+    album: "…And Justice for All",
+    format: "gp5",
+    measure_count: 120,
+    tracks: [track()],
+    snippet: null,
+    favorite: false,
+    ...overrides,
+  };
+}
+
+function status(overrides: Partial<IndexStatus> = {}): IndexStatus {
+  return {
+    enabled: true,
+    files: 1234,
+    failed: 0,
+    last_run: null,
+    running: false,
+    progress: null,
+    ...overrides,
+  };
+}
+
+describe("isSearchActive / searchQueryString", () => {
+  it("is inactive when empty or blank", () => {
+    expect(isSearchActive(EMPTY_SEARCH)).toBe(false);
+    expect(isSearchActive({ ...EMPTY_SEARCH, q: "   " })).toBe(false);
+  });
+
+  it("is active with text or any filter", () => {
+    expect(isSearchActive({ ...EMPTY_SEARCH, q: "metal" })).toBe(true);
+    expect(isSearchActive({ ...EMPTY_SEARCH, family: "Bass" })).toBe(true);
+    expect(isSearchActive({ ...EMPTY_SEARCH, has_lyrics: "false" })).toBe(true);
+    expect(isSearchActive({ ...EMPTY_SEARCH, favorite: true })).toBe(true);
+  });
+
+  it("asks for favorites only when ticked", () => {
+    expect(searchQueryString({ ...EMPTY_SEARCH, favorite: true })).toBe("favorite=true&limit=50");
+  });
+
+  it("sends only what's set, trimmed, with the page", () => {
+    const state = { ...EMPTY_SEARCH, q: "  master of ", artist: "Metallica", has_lyrics: "true" as const };
+    expect(searchQueryString(state)).toBe("q=master+of&artist=Metallica&has_lyrics=true&limit=50");
+    expect(searchQueryString(EMPTY_SEARCH, 100, 20)).toBe("limit=20&offset=100");
+  });
+
+  it("encodes special characters", () => {
+    expect(searchQueryString({ ...EMPTY_SEARCH, album: "Rock & Roll" })).toBe("album=Rock+%26+Roll&limit=50");
+  });
+});
+
+describe("hitTitle / hitSubtitle", () => {
+  it("falls back to the file name", () => {
+    expect(hitTitle(hit())).toBe("One");
+    expect(hitTitle(hit({ title: "  " }))).toBe("one.gp5");
+  });
+
+  it("joins what's known", () => {
+    expect(hitSubtitle(hit())).toBe("Metallica · …And Justice for All");
+    expect(hitSubtitle(hit({ album: null }))).toBe("Metallica");
+    expect(hitSubtitle(hit({ artist: " ", album: null }))).toBe("");
+  });
+});
+
+describe("hitIcons", () => {
+  it("shows each icon once, naming the tracks", () => {
+    const icons = hitIcons([
+      track({ name: "Lead", tuning_name: "Drop D" }),
+      track({ index: 1, name: "Vocals", has_tab: false, string_count: 0, tuning_name: null, has_lyrics: true }),
+      track({ index: 2, name: "Choir", has_tab: false, string_count: 0, tuning_name: null, has_lyrics: true }),
+      track({ index: 3, name: "Kit", is_percussion: true, has_tab: false, string_count: 0, tuning_name: null }),
+    ]);
+    expect(icons.map((icon) => icon.kind)).toEqual(["lyrics", "tab", "setup", "drums"]);
+    expect(icons[0].title).toBe("Lyrics: Vocals, Choir");
+    expect(icons[2].title).toBe("Capo / tuning: Lead");
+  });
+
+  it("names unnamed tracks by number and handles none", () => {
+    expect(hitIcons([track({ name: "", has_chords: true })])[0].title).toBe("Chords: Track 1");
+    expect(hitIcons([])).toEqual([]);
+  });
+});
+
+describe("hitTooltip", () => {
+  it("lists the path and each track", () => {
+    const tooltip = hitTooltip(
+      hit({
+        tracks: [
+          track({ tuning_name: "Drop D", capo: 2 }),
+          track({ index: 1, name: "Bass", instrument: "Fingered Bass", tuning_name: null }),
+          track({ index: 2, name: "Kit", instrument: "Drums", has_tab: false }),
+        ],
+      }),
+    );
+    expect(tooltip.split("\n")).toEqual([
+      "/music/metallica/one.gp5",
+      "Lead – Distortion Guitar – Drop D · Capo 2",
+      "Bass – Fingered Bass – Custom tuning",
+      "Kit – Drums",
+    ]);
+  });
+});
+
+describe("snippetSegments", () => {
+  it("splits matches from plain text", () => {
+    expect(snippetSegments(`Master of ${MATCH_START}Pup${MATCH_END}pets`)).toEqual([
+      { text: "Master of ", match: false },
+      { text: "Pup", match: true },
+      { text: "pets", match: false },
+    ]);
+  });
+
+  it("handles several matches and none", () => {
+    expect(snippetSegments(`${MATCH_START}a${MATCH_END} ${MATCH_START}b${MATCH_END}`)).toEqual([
+      { text: "a", match: true },
+      { text: " ", match: false },
+      { text: "b", match: true },
+    ]);
+    expect(snippetSegments("plain")).toEqual([{ text: "plain", match: false }]);
+    expect(snippetSegments("")).toEqual([]);
+  });
+});
+
+describe("formatting", () => {
+  it("groups thousands", () => {
+    expect(formatCount(0)).toBe("0");
+    expect(formatCount(999)).toBe("999");
+    expect(formatCount(1234)).toBe("1 234");
+    expect(formatCount(1234567)).toBe("1 234 567");
+  });
+
+  it("formats local timestamps", () => {
+    const seconds = new Date(2026, 10, 29, 14, 2).getTime() / 1000;
+    expect(formatTimestamp(seconds)).toBe("2026-11-29 14:02");
+  });
+
+  it("counts results and labels facets", () => {
+    expect(formatResultCount(0)).toBe("No match");
+    expect(formatResultCount(1)).toBe("1 result");
+    expect(formatResultCount(3)).toBe("3 results");
+    expect(facetLabel({ value: "Metallica", count: 12 })).toBe("Metallica (12)");
+  });
+});
+
+describe("formatIndexStatus", () => {
+  it("says when disabled or never run", () => {
+    expect(formatIndexStatus(status({ enabled: false }))).toBe("Disabled on this server (--no-index)");
+    expect(formatIndexStatus(status())).toBe("Not indexed yet");
+  });
+
+  it("shows progress while running", () => {
+    expect(formatIndexStatus(status({ running: true, progress: { current: 12, total: 1300 } }))).toBe(
+      "Indexing 12/1 300…",
+    );
+    expect(formatIndexStatus(status({ running: true }))).toBe("Indexing…");
+  });
+
+  it("summarises the last run", () => {
+    const lastRun = new Date(2026, 10, 29, 14, 2).getTime() / 1000;
+    expect(formatIndexStatus(status({ last_run: lastRun, failed: 3 }))).toBe(
+      "1 234 files · 3 failed · last run 2026-11-29 14:02",
+    );
+    expect(formatIndexStatus(status({ last_run: lastRun, files: 1 }))).toBe("1 file · last run 2026-11-29 14:02");
+  });
+
+  it("summarises a finished run", () => {
+    expect(runSummary({ type: "done", files: 10, failed: 0, indexed: 2, removed: 0 })).toBe("10 files indexed");
+    expect(runSummary({ type: "done", files: 1, failed: 2, indexed: 3, removed: 4 })).toBe(
+      "1 file indexed · 2 failed · 4 removed",
+    );
+  });
+});
+
+describe("parseSseChunk", () => {
+  it("returns complete messages and keeps the rest", () => {
+    const chunk = 'data: {"type":"progress","current":1}\n\ndata: {"type":"done"}\n\ndata: {"ty';
+    const { messages, rest } = parseSseChunk(chunk);
+    expect(messages).toEqual([{ type: "progress", current: 1 }, { type: "done" }]);
+    expect(rest).toBe('data: {"ty');
+    expect(parseSseChunk(`${rest}pe":"error"}\n\n`).messages).toEqual([{ type: "error" }]);
+  });
+
+  it("skips comments, blanks and non-JSON", () => {
+    expect(parseSseChunk(": keep-alive\n\ndata: ping\n\ndata:\n\n").messages).toEqual([]);
+  });
+});
+
+describe("debounce", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("runs once after the calls stop, with the last arguments", () => {
+    vi.useFakeTimers();
+    const seen: string[] = [];
+    const debounced = debounce((value: string) => seen.push(value), 250);
+    debounced.call("m");
+    vi.advanceTimersByTime(200);
+    debounced.call("me");
+    vi.advanceTimersByTime(200);
+    expect(seen).toEqual([]);
+    vi.advanceTimersByTime(50);
+    expect(seen).toEqual(["me"]);
+  });
+
+  it("can be cancelled", () => {
+    vi.useFakeTimers();
+    const seen: number[] = [];
+    const debounced = debounce(() => seen.push(1), 100);
+    debounced.call();
+    debounced.cancel();
+    vi.advanceTimersByTime(500);
+    expect(seen).toEqual([]);
+    debounced.cancel();
+  });
+});

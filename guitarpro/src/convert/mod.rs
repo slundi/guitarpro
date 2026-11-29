@@ -1,3 +1,4 @@
+pub(crate) mod gp_lyrics;
 pub mod guitarpro;
 pub mod legacy;
 pub mod loss;

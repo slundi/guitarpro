@@ -47,7 +47,10 @@ pub struct Beat {
     pub events: Vec<BeatEvent>,
     pub dynamic: Option<Dynamic>,
     pub slur: Option<Slur>,
-    pub lyric: Option<LyricAnchor>,
+    /// The syllables sung on this beat, one per lyric line (verse) at most.
+    /// Format 3 and older kept a single anchor as `lyric`, which still loads.
+    #[serde(default, alias = "lyric", deserialize_with = "one_or_many_anchors")]
+    pub lyrics: Vec<LyricAnchor>,
     pub beam_group: Option<u8>,
     pub tuplet: Option<Tuplet>,
     /// Explicit beam begin/continue/end markings per beam level.
@@ -160,6 +163,11 @@ pub struct GpChord {
     /// Raw fingering values for each string (up to 7).
     pub fingerings: Vec<i8>,
     pub show: bool,
+    /// GP6/GP7: id of the track's diagram item
+    /// ([`Track::gp_diagrams`](crate::model::optimized::track::Track::gp_diagrams))
+    /// this chord was read from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpif_id: Option<i32>,
 }
 
 /// A single mix table field with a value, a transition duration, and an "all tracks" flag.
@@ -413,10 +421,30 @@ pub enum SlurKind {
 }
 
 /// Binds a beat to a specific syllable in a LyricLine.
-#[derive(Serialize, Deserialize, Copy, Clone, Debug)]
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
 pub struct LyricAnchor {
     pub lyric_line_id: LyricLineId,
     pub syllable_index: u16, // index into LyricLine.syllables
+}
+
+/// [`Beat::lyrics`] from a save: a list, or (format 3 and older, as
+/// `lyric`) a single anchor or `null`. A binary save is always the list.
+fn one_or_many_anchors<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<LyricAnchor>, D::Error> {
+    if !deserializer.is_human_readable() {
+        return Vec::deserialize(deserializer);
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        Many(Vec<LyricAnchor>),
+        One(Option<LyricAnchor>),
+    }
+    Ok(match OneOrMany::deserialize(deserializer)? {
+        OneOrMany::Many(anchors) => anchors,
+        OneOrMany::One(anchor) => anchor.into_iter().collect(),
+    })
 }
 
 // ---------------------------------------------------------------------------

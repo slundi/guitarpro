@@ -1,0 +1,203 @@
+//! The user's own library data — favorites and recently opened files — in
+//! a small SQLite database in the user *data* folder
+//! (`guitar-io/library.db` under `$XDG_DATA_HOME` or `~/.local/share`;
+//! `%APPDATA%` on Windows, see [`crate::app_dirs`]).
+//!
+//! Unlike the library index (a cache, rebuilt at will), this is user data:
+//! a schema change migrates it, it's never emptied, and it works without
+//! the index.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rusqlite::Connection;
+use thiserror::Error;
+
+use crate::app_dirs::{Kind, app_dir};
+
+pub mod favorites;
+pub mod recents;
+
+const DB_FILE: &str = "library.db";
+const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Each step brings the schema from version `i` to `i + 1`; append only,
+/// never edit a released step.
+const MIGRATIONS: &[&str] = &["
+CREATE TABLE favorites (
+    path          TEXT    PRIMARY KEY,
+    title         TEXT    NOT NULL DEFAULT '',
+    artist        TEXT,
+    -- Milliseconds since the Unix epoch.
+    added_at      INTEGER NOT NULL,
+    -- The duplicate-scan fingerprint, to find the file again if it moves;
+    -- NULL when the file couldn't be read.
+    content_hash  INTEGER,
+    note_hist     BLOB,
+    measure_count INTEGER,
+    title_norm    TEXT,
+    artist_norm   TEXT
+);
+CREATE TABLE recents (
+    path      TEXT    PRIMARY KEY,
+    title     TEXT    NOT NULL DEFAULT '',
+    artist    TEXT,
+    -- Milliseconds since the Unix epoch.
+    opened_at INTEGER NOT NULL
+);
+"];
+
+#[derive(Error, Debug)]
+pub enum UserDataError {
+    #[error("library database: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("library database: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("library database is version {found}, newer than this server knows ({known})")]
+    TooNew { found: i32, known: i32 },
+}
+
+/// `guitar-io/library.db` in the user data folder; `None` when there's no
+/// home to put it in.
+pub fn default_db_path() -> Option<PathBuf> {
+    app_dir(Kind::Data).map(|dir| dir.join(DB_FILE))
+}
+
+/// Now, in milliseconds since the Unix epoch.
+pub fn unix_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// The user library database.
+#[derive(Debug)]
+pub struct UserLibrary {
+    db_path: PathBuf,
+}
+
+impl UserLibrary {
+    /// Open (creating it and its folder if needed) the database at
+    /// `db_path`, migrating it to this version. One from a newer server is
+    /// refused rather than touched.
+    pub fn open(db_path: &Path) -> Result<Self, UserDataError> {
+        if let Some(parent) = db_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let library = Self {
+            db_path: db_path.to_path_buf(),
+        };
+        migrate(&mut library.connect()?)?;
+        Ok(library)
+    }
+
+    pub fn db_path(&self) -> &Path {
+        &self.db_path
+    }
+
+    pub fn connect(&self) -> Result<Connection, UserDataError> {
+        let conn = Connection::open(&self.db_path)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        Ok(conn)
+    }
+}
+
+/// The schema version this server writes.
+pub fn schema_version() -> i32 {
+    i32::try_from(MIGRATIONS.len()).unwrap_or(i32::MAX)
+}
+
+/// Apply the migrations the database hasn't had yet, in one transaction.
+pub fn migrate(conn: &mut Connection) -> Result<(), UserDataError> {
+    let found: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let known = schema_version();
+    if found > known {
+        return Err(UserDataError::TooNew { found, known });
+    }
+    let start = usize::try_from(found).unwrap_or(0);
+    if start == MIGRATIONS.len() {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    for step in &MIGRATIONS[start..] {
+        tx.execute_batch(step)?;
+    }
+    tx.execute_batch(&format!("PRAGMA user_version = {known}"))?;
+    tx.commit()?;
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn memory_db() -> Connection {
+        let mut conn = Connection::open_in_memory().expect("in-memory database");
+        migrate(&mut conn).expect("migrate");
+        conn
+    }
+
+    #[test]
+    fn a_new_database_is_migrated_to_the_latest_version() -> Result<(), UserDataError> {
+        let conn = memory_db();
+        let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        assert_eq!(version, schema_version());
+        for table in ["favorites", "recents"] {
+            let count: i64 =
+                conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })?;
+            assert_eq!(count, 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn migrating_again_keeps_the_rows() -> Result<(), UserDataError> {
+        let mut conn = memory_db();
+        conn.execute(
+            "INSERT INTO recents (path, title, opened_at) VALUES ('/a.gp5', 'A', 1)",
+            [],
+        )?;
+        migrate(&mut conn)?;
+        let count: i64 = conn.query_row("SELECT count(*) FROM recents", [], |row| row.get(0))?;
+        assert_eq!(count, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_newer_database_is_refused_untouched() -> Result<(), UserDataError> {
+        let mut conn = Connection::open_in_memory()?;
+        conn.execute_batch("CREATE TABLE future (x); PRAGMA user_version = 99;")?;
+        let err = migrate(&mut conn);
+        assert!(matches!(err, Err(UserDataError::TooNew { found: 99, .. })));
+        let kept: i64 = conn.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'future'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(kept, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn open_creates_the_folder() -> Result<(), UserDataError> {
+        let dir = tempfile::tempdir()?;
+        let library = UserLibrary::open(&dir.path().join("data/guitar-io/library.db"))?;
+        assert!(library.db_path().is_file());
+        // Re-opening an existing database works.
+        UserLibrary::open(library.db_path())?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_default_path_is_in_the_guitar_io_data_folder() {
+        if let Some(path) = default_db_path() {
+            assert!(path.ends_with("guitar-io/library.db"), "{}", path.display());
+        }
+    }
+}

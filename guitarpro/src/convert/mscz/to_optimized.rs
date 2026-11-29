@@ -794,6 +794,7 @@ fn build_tracks(
                 instrument: InstrumentId(part_idx as u8),
                 staves: staff_ids,
                 measures,
+                gp_diagrams: Vec::new(),
             }
         })
         .collect()
@@ -1523,7 +1524,7 @@ fn convert_beat(
         events: Vec::new(),
         dynamic: None,
         slur,
-        lyric: None,
+        lyrics: Vec::new(),
         beam_group: None,
         tuplet: None,
         beams: Vec::new(),

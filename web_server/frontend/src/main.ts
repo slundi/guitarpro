@@ -29,6 +29,69 @@ import {
   selectLoopBar,
   speedFactor,
 } from "./practice";
+import {
+  type TrackInfo,
+  infoForTrack,
+  isEmptyTrack,
+  measureAtFraction,
+  occupancySegments,
+  stripTitle,
+  trackIcons,
+} from "./tracks";
+import {
+  type BarLyrics,
+  type LyricBar,
+  loadLyricChoices,
+  lyricSourcesFor,
+  needsNotice,
+  projectLyrics,
+  projectionSummary,
+  type ProjectionStats,
+  saveLyricChoice,
+  showsLyricsControl,
+  snapshotLyrics,
+  withLyrics,
+  writeLyrics,
+} from "./lyrics";
+import {
+  type FacetCount,
+  type Facets,
+  type IndexEvent,
+  type IndexStatus,
+  type SearchHit,
+  type SearchResults,
+  type SearchState,
+  SEARCH_DEBOUNCE_MS,
+  debounce,
+  facetLabel,
+  formatCount,
+  formatIndexStatus,
+  formatResultCount,
+  hitIcons,
+  hitSubtitle,
+  hitTitle,
+  hitTooltip,
+  isSearchActive,
+  parseSseChunk,
+  runSummary,
+  searchQueryString,
+  snippetSegments,
+} from "./search";
+import {
+  type FavoriteView,
+  type FindCandidate,
+  type RecentView,
+  PREF_FAVORITES_OPEN,
+  PREF_RECENTS_OPEN,
+  candidateLabel,
+  findBlocker,
+  savedSubtitle,
+  savedTitle,
+  scoreStar,
+  sectionCount,
+  starLook,
+  withFavorite,
+} from "./favorites";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -36,6 +99,7 @@ const placeholder       = document.getElementById("placeholder")!;
 const sidebar           = document.getElementById("sidebar")!;
 const sidebarToggle     = document.getElementById("sidebar-toggle") as HTMLButtonElement;
 const trackList         = document.getElementById("track-list")!;
+const hideEmptyTracks   = document.getElementById("hide-empty-tracks") as HTMLInputElement;
 const scoreTitle        = document.getElementById("score-title")!;
 const fileInput         = document.getElementById("file-input") as HTMLInputElement;
 const zoomSlider        = document.getElementById("zoom-slider") as HTMLInputElement;
@@ -1095,6 +1159,8 @@ async function uploadFile(file: File): Promise<void> {
 
 function loadScore(id: string): void {
   currentScoreId = id;
+  currentFileName = null;
+  currentScorePath = null;
   updateSaveasLinks();
   // Reset repeats state
   repeatsData = null;
@@ -1130,6 +1196,7 @@ function loadScore(id: string): void {
   // Reset transport until the new score is parsed
   scoreReady = false;
   updateTransportButtons();
+  updateScoreStar();
   setTransportPosition(EMPTY_POSITION_TEXT);
   setTransportTime("");
   // A loop range belongs to the previous score; looping/tempo are kept.
@@ -1196,7 +1263,7 @@ api.scoreLoaded.on((score) => {
     void fetchRepeats(currentScoreId);
     void fetchForm(currentScoreId);
     void fetchFingering(currentScoreId);
-    void fetchMarkers(currentScoreId);
+    void fetchScoreInfo(currentScoreId);
   }
 });
 
@@ -1211,12 +1278,21 @@ api.postRenderFinished.on(() => {
 
 // ── Track selector ────────────────────────────────────────────────────────────
 let singleSelect = false;
+/** The current score's track indicators from `/info` (10.1); empty until
+ * they arrive. */
+let trackInfos: TrackInfo[] = [];
+const PREF_HIDE_EMPTY_TRACKS = "hideEmptyTracks";
 
 function buildTrackList(tracks: Array<{ name: string }>): void {
   trackList.innerHTML = "";
+  trackInfos = [];
+  // A new score model: the previous one's projections are gone with it.
+  lyricSources.clear();
+  lyricOriginals.clear();
   tracks.forEach((track, i) => {
     const label = document.createElement("label");
     label.className = "track-item";
+    label.dataset.index = String(i);
 
     const cb = document.createElement("input");
     cb.type = "checkbox";
@@ -1224,13 +1300,195 @@ function buildTrackList(tracks: Array<{ name: string }>): void {
     cb.dataset.index = String(i);
     cb.addEventListener("change", () => applyTrackSelection(cb));
 
+    const body = document.createElement("div");
+    body.className = "track-body";
+    const head = document.createElement("div");
+    head.className = "track-head";
     const name = document.createElement("span");
+    name.className = "track-name";
     name.textContent = track.name;
+    name.title = track.name;
+    head.append(name);
+    body.append(head);
 
-    label.append(cb, name);
+    label.append(cb, body);
     trackList.appendChild(label);
   });
 }
+
+/** Add the 10.1 indicators (icons, occupancy strip) to the track list once
+ * the score's info is in. */
+function decorateTrackList(): void {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const measureCount: number = ((api.score as any)?.masterBars ?? []).length;
+  trackList.querySelectorAll<HTMLLabelElement>(".track-item").forEach((item) => {
+    const info = infoForTrack(trackInfos, parseInt(item.dataset.index ?? "-1", 10));
+    const head = item.querySelector<HTMLDivElement>(".track-head");
+    const body = item.querySelector<HTMLDivElement>(".track-body");
+    if (!info || !head || !body) return;
+    item.querySelector(".track-icons")?.remove();
+    item.querySelector(".track-strip")?.remove();
+
+    const icons = document.createElement("span");
+    icons.className = "track-icons";
+    for (const icon of trackIcons(info)) {
+      const glyph = document.createElement("span");
+      glyph.className = `track-icon track-icon-${icon.kind}`;
+      glyph.textContent = icon.glyph;
+      glyph.title = icon.title;
+      glyph.setAttribute("aria-label", icon.title);
+      icons.append(glyph);
+    }
+    head.append(icons);
+
+    const strip = document.createElement("div");
+    strip.className = "track-strip";
+    strip.title = stripTitle(info, measureCount);
+    strip.setAttribute("role", "button");
+    strip.setAttribute("aria-label", `${info.name}: ${strip.title}. Click to jump to a bar.`);
+    for (const segment of occupancySegments(info.occupancy, measureCount)) {
+      const fill = document.createElement("span");
+      fill.className = "track-strip-fill";
+      fill.style.left = `${segment.left}%`;
+      fill.style.width = `${segment.width}%`;
+      strip.append(fill);
+    }
+    strip.addEventListener("click", (event) => {
+      // Inside the <label>: don't toggle the track's checkbox.
+      event.preventDefault();
+      event.stopPropagation();
+      const bounds = strip.getBoundingClientRect();
+      if (bounds.width <= 0) return;
+      jumpToMeasure(measureAtFraction((event.clientX - bounds.left) / bounds.width, measureCount));
+    });
+    body.append(strip);
+
+    item.querySelector(".track-lyrics")?.remove();
+    if (showsLyricsControl(info, trackInfos)) body.append(buildLyricsControl(info));
+  });
+  applyHideEmptyTracks();
+  restoreLyricChoices();
+}
+
+// ── Lyrics from another track (10.2) ──────────────────────────────────────────
+/** The current score's file name (from `/info`): the key of its remembered
+ * lyrics choices; `null` until it arrives. */
+let currentFileName: string | null = null;
+/** Target track index → the track whose lyrics it shows. */
+const lyricSources = new Map<number, number>();
+/** Target track index → its own lyrics, kept while another's are shown. */
+const lyricOriginals = new Map<number, BarLyrics>();
+const LYRICS_CONTROL_TITLE = "Show another track's lyrics on this one";
+
+/** A track's lyric beats as drawn now: voice 1 of its first staff, bar by
+ * bar (where Guitar Pro keeps lyrics). */
+function lyricBars(trackIndex: number): LyricBar[] {
+  const staff = api.score?.tracks[trackIndex]?.staves[0];
+  return staff ? staff.bars.map((bar) => bar.voices[0]?.beats ?? []) : [];
+}
+
+/** A source track's own lyrics, even while it shows another track's. */
+function sourceLyricBars(trackIndex: number): LyricBar[] {
+  const bars = lyricBars(trackIndex);
+  const own = lyricOriginals.get(trackIndex);
+  return own ? withLyrics(bars, own) : bars;
+}
+
+/** Show `source`'s lyrics on `target`, or with `null` its own again (the
+ * kept copy, exactly). Returns what was copied; doesn't render. */
+function setLyricsSource(target: number, source: number | null): ProjectionStats | null {
+  const bars = lyricBars(target);
+  const own = lyricOriginals.get(target);
+  if (source === null) {
+    if (own) writeLyrics(bars, own);
+    lyricOriginals.delete(target);
+    lyricSources.delete(target);
+    return null;
+  }
+  if (!own) lyricOriginals.set(target, snapshotLyrics(bars));
+  const projection = projectLyrics(sourceLyricBars(source), bars);
+  writeLyrics(bars, projection.lyrics);
+  lyricSources.set(target, source);
+  return projection.stats;
+}
+
+/** Apply a choice and reflect it on its select: the summary as tooltip, and
+ * a notice when syllables were merged or dropped (or none found). */
+function applyLyricsChoice(target: number, source: number | null, select: HTMLSelectElement): void {
+  const stats = setLyricsSource(target, source);
+  if (source === null || !stats) {
+    select.title = LYRICS_CONTROL_TITLE;
+    return;
+  }
+  const name = infoForTrack(trackInfos, source)?.name ?? `Track ${source + 1}`;
+  const summary = projectionSummary(name, stats);
+  select.title = summary;
+  if (needsNotice(stats)) showToast("info", summary);
+}
+
+/** The "🎤 from [none ▾]" row under a track. */
+function buildLyricsControl(info: TrackInfo): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "track-lyrics";
+  const caption = document.createElement("span");
+  caption.className = "track-lyrics-caption";
+  caption.textContent = "🎤 from";
+  const select = document.createElement("select");
+  select.className = "track-lyrics-select";
+  select.dataset.index = String(info.index);
+  select.setAttribute("aria-label", `${info.name}: show lyrics from another track`);
+  select.append(new Option("none", ""));
+  for (const source of lyricSourcesFor(trackInfos, info.index)) {
+    select.append(new Option(source.name, String(source.index)));
+  }
+  select.value = String(lyricSources.get(info.index) ?? "");
+  select.title = LYRICS_CONTROL_TITLE;
+  select.addEventListener("change", () => {
+    const source = select.value === "" ? null : parseInt(select.value, 10);
+    applyLyricsChoice(info.index, source, select);
+    if (currentFileName) saveLyricChoice(browserStorage(), currentFileName, info.index, source);
+    api.render();
+  });
+  // Inside the <label>: a click beside the select mustn't toggle the
+  // track's checkbox (one on the select doesn't).
+  row.addEventListener("click", (event) => {
+    if (event.target !== select) event.preventDefault();
+  });
+  row.append(caption, select);
+  return row;
+}
+
+/** Re-apply this file's remembered choices that still make sense. */
+function restoreLyricChoices(): void {
+  if (!currentFileName) return;
+  let applied = false;
+  for (const [target, source] of loadLyricChoices(browserStorage(), currentFileName)) {
+    if (lyricSources.has(target)) continue;
+    if (!lyricSourcesFor(trackInfos, target).some((info) => info.index === source)) continue;
+    const select = trackList.querySelector<HTMLSelectElement>(
+      `.track-lyrics-select[data-index="${target}"]`,
+    );
+    if (!select) continue;
+    select.value = String(source);
+    applyLyricsChoice(target, source, select);
+    applied = true;
+  }
+  if (applied) api.render();
+}
+
+/** "Hide empty tracks": list only the tracks that play something. */
+function applyHideEmptyTracks(): void {
+  trackList.querySelectorAll<HTMLLabelElement>(".track-item").forEach((item) => {
+    const info = infoForTrack(trackInfos, parseInt(item.dataset.index ?? "-1", 10));
+    item.hidden = hideEmptyTracks.checked && info !== undefined && isEmptyTrack(info);
+  });
+}
+
+hideEmptyTracks.checked = loadFlag(browserStorage(), PREF_HIDE_EMPTY_TRACKS, false);
+hideEmptyTracks.addEventListener("change", () => {
+  saveFlag(browserStorage(), PREF_HIDE_EMPTY_TRACKS, hideEmptyTracks.checked);
+  applyHideEmptyTracks();
+});
 
 function applyTrackSelection(changed: HTMLInputElement): void {
   const score = api.score;
@@ -1429,7 +1687,8 @@ interface MarkerInfo {
 
 let markersData: MarkerInfo[] = [];
 
-async function fetchMarkers(id: string): Promise<void> {
+/** Score info: the markers (6.3) and the tracks' content indicators (10.1). */
+async function fetchScoreInfo(id: string): Promise<void> {
   try {
     const res = await fetch(`/api/score/${id}/info`);
     if (!res.ok) {
@@ -1437,9 +1696,23 @@ async function fetchMarkers(id: string): Promise<void> {
       showToast("error", `Score info failed: ${err.error}`, err.detail);
       return;
     }
-    const info = await res.json() as { markers?: MarkerInfo[] };
+    const info = await res.json() as {
+      file_name?: string;
+      path?: string | null;
+      favorite?: boolean;
+      markers?: MarkerInfo[];
+      tracks?: TrackInfo[];
+    };
+    // A score loaded meanwhile has its own info coming.
+    if (id !== currentScoreId) return;
     markersData = info.markers ?? [];
     renderMarkersList("");
+    currentFileName = info.file_name ?? null;
+    currentScorePath = info.path ?? null;
+    if (currentScorePath) favoritePaths = withFavorite(favoritePaths, currentScorePath, info.favorite === true);
+    updateScoreStar();
+    trackInfos = info.tracks ?? [];
+    decorateTrackList();
   } catch (e) {
     showToast("error", "Score info failed", e instanceof Error ? e.message : String(e));
   }
@@ -2113,6 +2386,8 @@ let dupAbortController: AbortController | null = null;
 function openFilesModal(): void {
   filesModal.classList.add("visible");
   void browseDir("");
+  void refreshLibrarySearch();
+  void refreshSavedLists();
 }
 
 function closeFilesModal(): void {
@@ -2205,11 +2480,16 @@ function renderFileList(entries: FileEntry[]): void {
 
     if (entry.is_dir) {
       btn.addEventListener("click", () => void browseDir(entry.path));
+      fileList.appendChild(btn);
     } else {
       btn.addEventListener("click", () => void openFilePath(entry.path));
+      // A button can't hold another: the row holds both.
+      const row = document.createElement("div");
+      row.className = "file-row";
+      row.append(btn);
+      if (userdataAvailable) row.append(buildStarButton(entry.path));
+      fileList.appendChild(row);
     }
-
-    fileList.appendChild(btn);
   }
 }
 
@@ -2371,6 +2651,555 @@ dupThresholdInput.addEventListener("input", () => {
 });
 
 dupScanBtn.addEventListener("click", () => void runDupScan());
+
+// ── Library search (Part 10.3) ────────────────────────────────────────────────
+const librarySearch = document.getElementById("library-search")!;
+const searchInput   = document.getElementById("search-input") as HTMLInputElement;
+const searchArtist  = document.getElementById("search-artist") as HTMLSelectElement;
+const searchAlbum   = document.getElementById("search-album") as HTMLSelectElement;
+const searchTuning  = document.getElementById("search-tuning") as HTMLSelectElement;
+const searchFamily  = document.getElementById("search-family") as HTMLSelectElement;
+const searchLyrics  = document.getElementById("search-lyrics") as HTMLSelectElement;
+const searchFavorites = document.getElementById("search-favorites") as HTMLInputElement;
+const searchFavoritesLabel = document.getElementById("search-favorites-label")!;
+const searchInfo    = document.getElementById("search-info")!;
+const searchResults = document.getElementById("search-results")!;
+
+/** Each facet dropdown, the facet list filling it, and its placeholder. */
+const FACET_SELECTS: Array<[HTMLSelectElement, keyof Facets, string]> = [
+  [searchArtist, "artists", "Artist"],
+  [searchAlbum, "albums", "Album"],
+  [searchTuning, "tunings", "Tuning"],
+  [searchFamily, "families", "Instrument"],
+];
+const SEARCH_SELECTS = [searchArtist, searchAlbum, searchTuning, searchFamily, searchLyrics];
+
+/** The last index status fetched (`null` until then, or when it failed). */
+let indexStatus: IndexStatus | null = null;
+/** Bumped by every search, so a slow answer to an older one is ignored. */
+let searchSeq = 0;
+
+function readSearchState(): SearchState {
+  const lyrics = searchLyrics.value;
+  return {
+    q: searchInput.value,
+    artist: searchArtist.value,
+    album: searchAlbum.value,
+    tuning: searchTuning.value,
+    family: searchFamily.value,
+    has_lyrics: lyrics === "true" || lyrics === "false" ? lyrics : "",
+    favorite: searchFavorites.checked,
+  };
+}
+
+async function fetchIndexStatus(): Promise<IndexStatus | null> {
+  try {
+    const res = await fetch("/api/index/status");
+    return res.ok ? await res.json() as IndexStatus : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the info line says while no search is active. */
+function searchIdleHint(): string {
+  if (!indexStatus?.enabled) return "";
+  if (indexStatus.last_run === null && indexStatus.files === 0) {
+    return "Library not indexed yet — Settings ⚙ › Re-index";
+  }
+  return `${formatCount(indexStatus.files)} files indexed`;
+}
+
+/** Show the search box if the server has an index; re-run an active search. */
+async function refreshLibrarySearch(): Promise<void> {
+  indexStatus = await fetchIndexStatus();
+  librarySearch.hidden = !indexStatus?.enabled;
+  if (!indexStatus?.enabled) {
+    showDirectoryListing();
+    return;
+  }
+  await loadFacets();
+  if (isSearchActive(readSearchState())) void runSearch(0);
+  else showDirectoryListing();
+}
+
+function fillFacet(select: HTMLSelectElement, values: FacetCount[], placeholder: string): void {
+  const current = select.value;
+  select.innerHTML = "";
+  select.append(new Option(placeholder, ""));
+  for (const facet of values) select.append(new Option(facetLabel(facet), facet.value));
+  // A choice that no longer exists is dropped rather than kept invisibly.
+  select.value = values.some((facet) => facet.value === current) ? current : "";
+}
+
+async function loadFacets(): Promise<void> {
+  try {
+    const res = await fetch("/api/search/facets");
+    if (!res.ok) return;
+    const facets = await res.json() as Facets;
+    for (const [select, key, placeholder] of FACET_SELECTS) fillFacet(select, facets[key] ?? [], placeholder);
+    markActiveFilters();
+  } catch {
+    // Facets are a convenience: the text search still works without them.
+  }
+}
+
+function markActiveFilters(): void {
+  for (const select of SEARCH_SELECTS) select.classList.toggle("active", select.value !== "");
+}
+
+function showDirectoryListing(): void {
+  searchResults.hidden = true;
+  searchResults.innerHTML = "";
+  fileList.hidden = false;
+  savedLists.hidden = !userdataAvailable;
+  searchInfo.textContent = searchIdleHint();
+}
+
+const debouncedSearch = debounce(() => void runSearch(0), SEARCH_DEBOUNCE_MS);
+
+/** Typing waits for a pause; a picked filter searches at once. */
+function onSearchChange(immediate: boolean): void {
+  markActiveFilters();
+  if (!isSearchActive(readSearchState())) {
+    debouncedSearch.cancel();
+    searchSeq += 1;
+    showDirectoryListing();
+    return;
+  }
+  if (immediate) {
+    debouncedSearch.cancel();
+    void runSearch(0);
+  } else {
+    debouncedSearch.call();
+  }
+}
+
+async function runSearch(offset: number): Promise<void> {
+  const state = readSearchState();
+  if (!isSearchActive(state)) {
+    showDirectoryListing();
+    return;
+  }
+  searchSeq += 1;
+  const seq = searchSeq;
+  if (offset === 0) searchInfo.textContent = "Searching…";
+  try {
+    const res = await fetch(`/api/search?${searchQueryString(state, offset)}`);
+    if (seq !== searchSeq) return;
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      searchInfo.textContent = `Search failed: ${err.error}`;
+      showToast("error", `Search failed: ${err.error}`, err.detail);
+      return;
+    }
+    const data = await res.json() as SearchResults;
+    if (seq !== searchSeq) return;
+    renderSearchResults(data, offset);
+  } catch (e) {
+    if (seq !== searchSeq) return;
+    searchInfo.textContent = "Search failed";
+    showToast("error", "Search failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+function renderSearchResults(data: SearchResults, offset: number): void {
+  fileList.hidden = true;
+  savedLists.hidden = true;
+  searchResults.hidden = false;
+  if (offset === 0) searchResults.innerHTML = "";
+  searchResults.querySelector(".search-more")?.remove();
+  searchInfo.textContent = formatResultCount(data.total);
+  for (const hit of data.results) searchResults.append(buildSearchHit(hit));
+  const shown = offset + data.results.length;
+  if (shown < data.total && data.results.length > 0) {
+    const more = document.createElement("button");
+    more.className = "search-more";
+    more.textContent = `Show more (${formatCount(shown)} of ${formatCount(data.total)})`;
+    more.addEventListener("click", () => void runSearch(shown));
+    searchResults.append(more);
+  }
+}
+
+/** A result row: the hit (opens it) and its star. */
+function buildSearchHit(hit: SearchHit): HTMLElement {
+  favoritePaths = withFavorite(favoritePaths, hit.path, hit.favorite);
+  const wrapper = document.createElement("div");
+  wrapper.className = "search-row";
+  wrapper.append(buildSearchHitButton(hit));
+  if (userdataAvailable) wrapper.append(buildStarButton(hit.path));
+  return wrapper;
+}
+
+function buildSearchHitButton(hit: SearchHit): HTMLButtonElement {
+  const row = document.createElement("button");
+  row.className = "search-hit";
+  row.title = hitTooltip(hit);
+
+  const head = document.createElement("div");
+  head.className = "search-hit-head";
+  const title = document.createElement("span");
+  title.className = "search-hit-title";
+  title.textContent = hitTitle(hit);
+  const icons = document.createElement("span");
+  icons.className = "search-hit-icons";
+  for (const icon of hitIcons(hit.tracks)) {
+    const glyph = document.createElement("span");
+    glyph.className = `track-icon track-icon-${icon.kind}`;
+    glyph.textContent = icon.glyph;
+    glyph.title = icon.title;
+    glyph.setAttribute("aria-label", icon.title);
+    icons.append(glyph);
+  }
+  head.append(title, icons);
+  row.append(head);
+
+  const sub = document.createElement("div");
+  sub.className = "search-hit-sub";
+  sub.textContent = hitSubtitle(hit) || (hit.path.split("/").slice(0, -1).join("/") || "/");
+  row.append(sub);
+
+  if (hit.snippet) {
+    const snippet = document.createElement("div");
+    snippet.className = "search-hit-snippet";
+    for (const segment of snippetSegments(hit.snippet)) {
+      if (segment.match) {
+        const mark = document.createElement("mark");
+        mark.textContent = segment.text;
+        snippet.append(mark);
+      } else {
+        snippet.append(document.createTextNode(segment.text));
+      }
+    }
+    row.append(snippet);
+  }
+
+  row.addEventListener("click", () => void openFilePath(hit.path));
+  return row;
+}
+
+searchInput.addEventListener("input", () => onSearchChange(false));
+searchInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") onSearchChange(true);
+});
+for (const select of SEARCH_SELECTS) select.addEventListener("change", () => onSearchChange(true));
+searchFavorites.addEventListener("change", () => onSearchChange(true));
+
+// ── Favorites and recent files ────────────────────────────────────────────────
+const savedLists       = document.getElementById("saved-lists")!;
+const favoritesSection = document.getElementById("favorites-section") as HTMLDetailsElement;
+const favoritesList    = document.getElementById("favorites-list")!;
+const favoritesCount   = document.getElementById("favorites-count")!;
+const recentsSection   = document.getElementById("recents-section") as HTMLDetailsElement;
+const recentsList      = document.getElementById("recents-list")!;
+const recentsCount     = document.getElementById("recents-count")!;
+const recentsClear     = document.getElementById("recents-clear") as HTMLButtonElement;
+const favoriteBtn      = document.getElementById("favorite-btn") as HTMLButtonElement;
+
+/** The favorite paths known to the page, for every ☆/★ toggle. */
+let favoritePaths = new Set<string>();
+/** The server has the favorites database (`false` until it answered). */
+let userdataAvailable = false;
+/** The open score's path (from `/info`); `null` for an upload. */
+let currentScorePath: string | null = null;
+
+function applyStarLook(button: HTMLButtonElement, favorite: boolean): void {
+  const look = starLook(favorite);
+  button.textContent = look.glyph;
+  button.title = look.label;
+  button.setAttribute("aria-label", look.label);
+  button.setAttribute("aria-pressed", String(look.pressed));
+}
+
+/** A ☆/★ toggle for `path`; every toggle of a path is kept in step. */
+function buildStarButton(path: string): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.className = "star-btn";
+  button.dataset.path = path;
+  applyStarLook(button, favoritePaths.has(path));
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    void toggleFavorite(path);
+  });
+  return button;
+}
+
+function updateScoreStar(): void {
+  if (!userdataAvailable || !scoreReady) {
+    favoriteBtn.hidden = true;
+    return;
+  }
+  const look = scoreStar(currentScorePath, currentScorePath !== null && favoritePaths.has(currentScorePath));
+  favoriteBtn.hidden = false;
+  favoriteBtn.disabled = look.disabled;
+  favoriteBtn.textContent = look.glyph;
+  favoriteBtn.title = look.label;
+  favoriteBtn.setAttribute("aria-label", look.label);
+  favoriteBtn.setAttribute("aria-pressed", String(look.pressed));
+}
+
+/** Bring every toggle (lists, rows, toolbar) in line with `favoritePaths`. */
+function refreshStars(): void {
+  document.querySelectorAll<HTMLButtonElement>(".star-btn[data-path]").forEach((button) => {
+    applyStarLook(button, favoritePaths.has(button.dataset.path ?? ""));
+  });
+  updateScoreStar();
+}
+
+async function postJson(url: string, body: unknown): Promise<Response> {
+  return fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function toggleFavorite(path: string): Promise<void> {
+  const starring = !favoritePaths.has(path);
+  try {
+    const res = await postJson(starring ? "/api/favorites/add" : "/api/favorites/remove", { path });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", `${starring ? "Starring" : "Unstarring"} failed: ${err.error}`, err.detail);
+      return;
+    }
+    favoritePaths = withFavorite(favoritePaths, path, starring);
+    refreshStars();
+    if (filesModal.classList.contains("visible")) void loadFavorites();
+  } catch (e) {
+    showToast("error", "Favorites failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** A row of the Favorites / Recent lists. */
+function buildSavedRow(item: { path: string; title: string; artist: string | null; exists: boolean }): HTMLDivElement {
+  const row = document.createElement("div");
+  row.className = "saved-row";
+  row.classList.toggle("missing", !item.exists);
+  const open = document.createElement("button");
+  open.className = "saved-open";
+  open.title = item.path;
+  const title = document.createElement("span");
+  title.textContent = savedTitle(item);
+  const sub = document.createElement("span");
+  sub.className = "saved-sub";
+  sub.textContent = savedSubtitle(item);
+  open.append(title, sub);
+  if (item.exists) {
+    open.addEventListener("click", () => void openFilePath(item.path));
+  } else {
+    open.disabled = true;
+    const missing = document.createElement("span");
+    missing.className = "saved-missing";
+    missing.textContent = "File not found";
+    open.append(missing);
+  }
+  row.append(open);
+  return row;
+}
+
+function savedAction(label: string, title: string, action: () => void): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.className = "saved-action";
+  button.textContent = label;
+  button.title = title;
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    action();
+  });
+  return button;
+}
+
+function renderSavedEmpty(list: HTMLElement, text: string): void {
+  const empty = document.createElement("div");
+  empty.className = "saved-empty";
+  empty.textContent = text;
+  list.append(empty);
+}
+
+/** Show the candidates for a missing favorite under its row. */
+async function findFavorite(favorite: FavoriteView, row: HTMLElement): Promise<void> {
+  const previous = row.nextElementSibling;
+  if (previous?.classList.contains("saved-candidates")) previous.remove();
+  const box = document.createElement("div");
+  box.className = "saved-candidates";
+  box.textContent = "Looking in the library…";
+  row.after(box);
+  try {
+    const res = await fetch(`/api/favorites/find?${new URLSearchParams({ path: favorite.path })}`);
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      box.textContent = `Find failed: ${err.error}`;
+      return;
+    }
+    const { candidates } = await res.json() as { candidates: FindCandidate[] };
+    box.textContent = "";
+    if (candidates.length === 0) {
+      const note = document.createElement("span");
+      note.className = "saved-note";
+      note.textContent = "No match in the library (Re-index after moving files)";
+      box.append(note);
+      return;
+    }
+    for (const candidate of candidates) {
+      const pick = document.createElement("button");
+      pick.className = "saved-candidate";
+      pick.textContent = `${candidateLabel(candidate)} · ${candidate.path}`;
+      pick.title = `Move the favorite to ${candidate.path}`;
+      pick.addEventListener("click", () => void moveFavorite(favorite.path, candidate.path));
+      box.append(pick);
+    }
+  } catch (e) {
+    box.textContent = `Find failed: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+
+async function moveFavorite(from: string, to: string): Promise<void> {
+  try {
+    const res = await postJson("/api/favorites/move", { from, to });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", `Moving the favorite failed: ${err.error}`, err.detail);
+      return;
+    }
+    favoritePaths = withFavorite(withFavorite(favoritePaths, from, false), to, true);
+    refreshStars();
+    showToast("success", "Favorite found", to);
+    await loadFavorites();
+  } catch (e) {
+    showToast("error", "Moving the favorite failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function removeSaved(url: string, path: string, reload: () => Promise<void>): Promise<void> {
+  try {
+    const res = await postJson(url, { path });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", `Removing failed: ${err.error}`, err.detail);
+      return;
+    }
+    await reload();
+  } catch (e) {
+    showToast("error", "Removing failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** Fetch the favorites: fills the list and the known paths; tells whether
+ * the server has the favorites database at all. */
+async function loadFavorites(): Promise<void> {
+  let favorites: FavoriteView[];
+  try {
+    const res = await fetch("/api/favorites");
+    userdataAvailable = res.ok;
+    if (!res.ok) {
+      savedLists.hidden = true;
+      searchFavoritesLabel.hidden = true;
+      updateScoreStar();
+      return;
+    }
+    favorites = await res.json() as FavoriteView[];
+  } catch {
+    return;
+  }
+  searchFavoritesLabel.hidden = false;
+  favoritePaths = new Set(favorites.map((favorite) => favorite.path));
+  refreshStars();
+  favoritesCount.textContent = sectionCount(favorites.length);
+  favoritesList.innerHTML = "";
+  if (favorites.length === 0) renderSavedEmpty(favoritesList, "Star a score with ☆ to keep it here");
+  for (const favorite of favorites) {
+    const row = buildSavedRow(favorite);
+    if (favorite.exists) {
+      row.append(buildStarButton(favorite.path));
+    } else {
+      const findButton = savedAction("Find", "Look for the moved file in the library", () => {
+        void findFavorite(favorite, row);
+      });
+      const blocker = findBlocker(favorite);
+      if (blocker) {
+        findButton.disabled = true;
+        findButton.title = blocker;
+      }
+      row.append(
+        findButton,
+        savedAction("Remove", "Remove from favorites", () => {
+          favoritePaths = withFavorite(favoritePaths, favorite.path, false);
+          void removeSaved("/api/favorites/remove", favorite.path, loadFavorites);
+        }),
+      );
+    }
+    favoritesList.append(row);
+  }
+}
+
+async function loadRecents(): Promise<void> {
+  let recents: RecentView[];
+  try {
+    const res = await fetch("/api/recents");
+    if (!res.ok) return;
+    recents = await res.json() as RecentView[];
+  } catch {
+    return;
+  }
+  recentsCount.textContent = sectionCount(recents.length);
+  recentsClear.disabled = recents.length === 0;
+  recentsList.innerHTML = "";
+  if (recents.length === 0) renderSavedEmpty(recentsList, "Scores you open from Files show up here");
+  for (const recent of recents) {
+    const row = buildSavedRow(recent);
+    row.append(
+      recent.exists
+        ? buildStarButton(recent.path)
+        : savedAction("Remove", "Forget this file", () => {
+            void removeSaved("/api/recents/remove", recent.path, loadRecents);
+          }),
+    );
+    recentsList.append(row);
+  }
+}
+
+/** Refresh both lists (when Files opens). */
+async function refreshSavedLists(): Promise<void> {
+  await loadFavorites();
+  if (!userdataAvailable) return;
+  await loadRecents();
+  if (!isSearchActive(readSearchState())) savedLists.hidden = false;
+}
+
+favoritesSection.open = loadFlag(browserStorage(), PREF_FAVORITES_OPEN, true);
+recentsSection.open = loadFlag(browserStorage(), PREF_RECENTS_OPEN, true);
+favoritesSection.addEventListener("toggle", () => {
+  saveFlag(browserStorage(), PREF_FAVORITES_OPEN, favoritesSection.open);
+});
+recentsSection.addEventListener("toggle", () => {
+  saveFlag(browserStorage(), PREF_RECENTS_OPEN, recentsSection.open);
+});
+recentsClear.addEventListener("click", (event) => {
+  // Inside the <summary>: don't fold the section.
+  event.preventDefault();
+  event.stopPropagation();
+  void (async () => {
+    try {
+      const res = await fetch("/api/recents/clear", { method: "POST" });
+      if (!res.ok) {
+        const err = await parseApiError(res);
+        showToast("error", `Clearing failed: ${err.error}`, err.detail);
+        return;
+      }
+      await loadRecents();
+    } catch (e) {
+      showToast("error", "Clearing failed", e instanceof Error ? e.message : String(e));
+    }
+  })();
+});
+favoriteBtn.addEventListener("click", () => {
+  if (currentScorePath) void toggleFavorite(currentScorePath);
+});
+// Know the favorites (and whether there are any) before Files is opened,
+// for the toolbar star.
+void loadFavorites();
 
 // ── Analysis JSON export (Part 8.3) ──────────────────────────────────────────
 const repeatsJsonBtn = document.getElementById("repeats-json-btn") as HTMLButtonElement;
@@ -2690,11 +3519,109 @@ function reloadSoundFontIfChanged(previousOverride: string | null): void {
 function openSettings(): void {
   loadSettingsFromStorage();
   settingsModal.classList.add("visible");
+  void refreshIndexStatus();
 }
 
 function closeSettings(): void {
   settingsModal.classList.remove("visible");
 }
+
+// ── Library index controls (Part 10.3) ───────────────────────────────────────
+const indexStatusText = document.getElementById("index-status")!;
+const indexReindexBtn = document.getElementById("index-reindex") as HTMLButtonElement;
+const indexRebuildBtn = document.getElementById("index-rebuild") as HTMLButtonElement;
+const INDEX_POLL_MS = 1000;
+/** A run this page started and is following over SSE. */
+let indexStreaming = false;
+let indexPoll: ReturnType<typeof setTimeout> | null = null;
+
+function setIndexButtonsEnabled(enabled: boolean): void {
+  indexReindexBtn.disabled = !enabled;
+  indexRebuildBtn.disabled = !enabled;
+}
+
+function showIndexStatus(status: IndexStatus | null): void {
+  if (!status) {
+    indexStatusText.textContent = "Index status unavailable";
+    setIndexButtonsEnabled(false);
+    return;
+  }
+  indexStatusText.textContent = formatIndexStatus(status);
+  setIndexButtonsEnabled(status.enabled && !status.running && !indexStreaming);
+}
+
+/** Fetch and show the status; while another run goes on (e.g. from another
+ * tab), keep polling as long as Settings is open. */
+async function refreshIndexStatus(): Promise<void> {
+  const status = await fetchIndexStatus();
+  if (status) indexStatus = status;
+  if (indexStreaming) return;
+  showIndexStatus(status);
+  if (status?.running && settingsModal.classList.contains("visible") && indexPoll === null) {
+    indexPoll = setTimeout(() => {
+      indexPoll = null;
+      void refreshIndexStatus();
+    }, INDEX_POLL_MS);
+  }
+}
+
+function handleIndexEvent(event: IndexEvent): void {
+  if (event.type === "progress") {
+    const name = event.file.split("/").pop() ?? event.file;
+    indexStatusText.textContent = `Indexing ${formatCount(event.current)}/${formatCount(event.total)}: ${name}`;
+  } else if (event.type === "done") {
+    showToast("success", "Library indexed", runSummary(event));
+  } else if (event.type === "error") {
+    showToast("error", "Indexing failed", event.message);
+  }
+}
+
+/** Start an index run (`full`: parse every file again) and follow it. */
+async function startIndexRun(full: boolean): Promise<void> {
+  indexStreaming = true;
+  setIndexButtonsEnabled(false);
+  indexStatusText.textContent = "Starting…";
+  try {
+    const res = await fetch("/api/index/rebuild", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ full }),
+    });
+    if (res.status === 409) {
+      showToast("info", "An index run is already in progress");
+      return;
+    }
+    if (!res.ok || !res.body) {
+      const err = await parseApiError(res);
+      showToast("error", `Indexing failed: ${err.error}`, err.detail);
+      return;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = parseSseChunk(buffer);
+      buffer = parsed.rest;
+      for (const message of parsed.messages) handleIndexEvent(message as IndexEvent);
+    }
+  } catch (e) {
+    showToast("error", "Indexing failed", e instanceof Error ? e.message : String(e));
+  } finally {
+    indexStreaming = false;
+    await refreshIndexStatus();
+    // New facets and counts for the Files dialog.
+    if (!librarySearch.hidden) {
+      await loadFacets();
+      if (!isSearchActive(readSearchState())) searchInfo.textContent = searchIdleHint();
+    }
+  }
+}
+
+indexReindexBtn.addEventListener("click", () => void startIndexRun(false));
+indexRebuildBtn.addEventListener("click", () => void startIndexRun(true));
 
 /** Apply a saved rendering mode: toggle toolbar button + push into alphaTab. */
 function applyRenderingMode(mode: string): void {
