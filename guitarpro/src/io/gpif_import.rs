@@ -289,6 +289,28 @@ fn extract_tuning(properties: &[Property]) -> Vec<(i8, i8)> {
     Vec::new()
 }
 
+/// A GPIF track's tuning: GP6 keeps it in the track-level `<Properties>`,
+/// GP7 in the first staff's `<Properties>` (with no track-level ones).
+/// Empty when neither has a `Tuning` property.
+fn track_tuning(g_track: &crate::io::gpif::Track) -> Vec<(i8, i8)> {
+    let track_level = g_track
+        .properties
+        .as_ref()
+        .map(|props| extract_tuning(&props.properties))
+        .unwrap_or_default();
+    if !track_level.is_empty() {
+        return track_level;
+    }
+    g_track
+        .staves
+        .iter()
+        .flat_map(|staves| &staves.staves)
+        .filter_map(|staff| staff.properties.as_ref())
+        .map(|props| extract_tuning(&props.properties))
+        .find(|tuning| !tuning.is_empty())
+        .unwrap_or_default()
+}
+
 // ---------------------------------------------------------------------------
 // Main conversion
 // ---------------------------------------------------------------------------
@@ -496,24 +518,11 @@ impl SongGpifOps for Song {
                 }
             }
 
-            // Tuning: GP6 track-level properties, GP7 staves
-            if let Some(props) = &g_track.properties {
-                track.strings = extract_tuning(&props.properties);
-            }
-            if track.strings.is_empty()
-                && let Some(staves) = &g_track.staves
-            {
-                for staff in &staves.staves {
-                    if let Some(props) = &staff.properties {
-                        track.strings = extract_tuning(&props.properties);
-                        if !track.strings.is_empty() {
-                            break;
-                        }
-                    }
-                }
-            }
-            if track.strings.is_empty() {
-                track.strings = vec![(1, 64), (2, 59), (3, 55), (4, 50), (5, 45), (6, 40)];
+            // Tuning: GP6 track-level properties, else GP7 staff properties,
+            // else the default (standard 6-string) `track.strings` stays.
+            let tuning = track_tuning(g_track);
+            if !tuning.is_empty() {
+                track.strings = tuning;
             }
 
             track.fret_count = 24;
