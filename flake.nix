@@ -29,7 +29,6 @@
           rust-lang.rust-analyzer
           tamasfe.even-better-toml
           jnoortheen.nix-ide
-          mkhl.direnv
           vadimcn.vscode-lldb
           redhat.vscode-yaml
           # ryanluker.vscode-coverage-gutters
@@ -109,7 +108,7 @@
             records=()
 
             collect() {
-              local base="$1" link_it="$2" entry manifest target line extension_id version
+              local base="$1" link_it="$2" entry manifest target line extension_id version entry_name
               [ -d "$base" ] || return 0
               for entry in "$base"/*/; do
                 manifest="$entry/package.json"
@@ -122,10 +121,16 @@
                 local lowered="''${extension_id,,}"
                 [ -n "''${seen_ids[$lowered]:-}" ] && continue
                 seen_ids[$lowered]=1
+                # `relativeLocation` must be the entry's real name inside
+                # $merged_dir: the id for our symlinks, but the versioned folder
+                # name (`pub.name-1.2.3-universal`) for in-editor installs.
                 if [ "$link_it" = yes ]; then
-                  ln -sfn "$target" "$merged_dir/$extension_id"
+                  entry_name="$extension_id"
+                  ln -sfn "$target" "$merged_dir/$entry_name"
+                else
+                  entry_name="$(basename "$entry")"
                 fi
-                records+=("$extension_id"$'\t'"$version"$'\t'"$target")
+                records+=("$extension_id"$'\t'"$version"$'\t'"$target"$'\t'"$entry_name")
               done
             }
 
@@ -148,7 +153,7 @@
                     identifier: {id: .[0], uuid: ""},
                     version: .[1],
                     location: {"$mid": 1, fsPath: .[2], path: .[2], scheme: "file"},
-                    relativeLocation: .[0],
+                    relativeLocation: .[3],
                     metadata: {
                       id: "",
                       installedTimestamp: 0,
