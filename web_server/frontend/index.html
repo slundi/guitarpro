@@ -83,6 +83,18 @@
       /* ── Status bar ─────────────────────────────────────────── */
       #status-bar { font-size: 0.74rem; color: #666; min-width: 7ch; }
 
+      /* ── Transport readout (Part 4.2) ───────────────────────── */
+      #transport-readout {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 6px;
+        font-size: 0.74rem;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      #transport-pos  { color: #ccc; min-width: 7ch; text-align: center; }
+      #transport-time { color: #777; }
+
       /* ── SoundFont load status (Part 4.1) ───────────────────── */
       #soundfont-status {
         display: inline-flex;
@@ -1043,6 +1055,11 @@
       <div class="sep"></div>
 
       <button id="play-btn" title="Play / pause (Space)" disabled>▶ Play</button>
+      <button id="stop-btn" title="Stop and rewind (Escape)" aria-label="Stop" disabled>■</button>
+      <span id="transport-readout" role="timer" aria-live="off">
+        <span id="transport-pos" title="Bar : beat">– : –</span>
+        <span id="transport-time" title="Elapsed / total"></span>
+      </span>
       <span id="soundfont-status" role="status" aria-live="polite" hidden>
         <progress id="soundfont-progress" max="100"></progress>
         <span id="soundfont-label"></span>

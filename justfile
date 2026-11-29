@@ -20,6 +20,11 @@ frontend-build:
 serve *args: frontend-build
     cargo run -p web_server -- {{args}}
 
+# Run the frontend unit tests (vitest)
+frontend-test:
+    pnpm --dir {{frontend_dir}} install
+    pnpm --dir {{frontend_dir}} test
+
 # Start the frontend dev server with hot-reload (proxies /api/* to axum on :3000)
 frontend-dev:
     pnpm --dir {{frontend_dir}} install

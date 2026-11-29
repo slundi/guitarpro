@@ -178,15 +178,26 @@ from disk and the frontend falls back to alphaTab's bundled `sonivox.sf3`
 - [x] Settings → *SoundFont URL override* is now applied live (was stored but
   ignored); empty = automatic
 
-### 4.2 Transport controls
+### 4.2 Transport controls ✅
 
-- [ ] Play / Pause toggle → `api.playPause()`
-- [ ] Stop → `api.stop()`
-- [ ] Current position display (bar : beat) from `api.playedBeatChanged`
+- [x] Play / Pause toggle → `api.playPause()` (button + `Space`); label follows
+  `api.playerStateChanged`
+- [x] Stop → `api.stop()` (■ button + `Escape`), rewinds to the start
+- [x] Current position display (bar : beat) from `api.playedBeatChanged`
+  while playing; on stop / click-to-seek (no `playedBeatChanged`) the beat is
+  looked up from `playerPositionChanged.currentTick` via
+  `api.tickCache.findBeat`. Beats are metric (quarters in 4/4, eighths in
+  6/8); bar numbers are written bars, so repeats replay them. The section
+  navigator follows playback.
+- [x] Elapsed / total time (`0:12 / 3:45`) from `api.playerPositionChanged`
+- [x] Play / Stop disabled until the score is loaded and the SoundFont is
+  ready (or the score has a backing track)
+- [x] Pure logic in `frontend/src/transport.ts`, unit-tested with vitest
+  (`just frontend-test`)
 
 ### 4.3 Tempo and loop
 
-- [ ] Tempo multiplier slider (50 % – 200 %) → `api.playbackSpeed`
+- [ ] Tempo multiplier slider (20 % – 200 %) → `api.playbackSpeed`
 - [ ] Loop selection: click two measures to set `api.tickPosition` range,
   enable `api.isLooping`
 - [ ] Count-in toggle → `api.countInVolume`

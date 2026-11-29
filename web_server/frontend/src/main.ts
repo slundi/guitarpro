@@ -1,5 +1,14 @@
 import * as alphaTab from "@coderline/alphatab";
 
+import {
+  EMPTY_POSITION_TEXT,
+  type BeatLike,
+  formatElapsed,
+  formatPosition,
+  positionOfBeat,
+  transportView,
+} from "./transport";
+
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
 const placeholder       = document.getElementById("placeholder")!;
@@ -11,6 +20,9 @@ const fileInput         = document.getElementById("file-input") as HTMLInputElem
 const zoomSlider        = document.getElementById("zoom-slider") as HTMLInputElement;
 const zoomValue         = document.getElementById("zoom-value")!;
 const playBtn           = document.getElementById("play-btn") as HTMLButtonElement;
+const stopBtn           = document.getElementById("stop-btn") as HTMLButtonElement;
+const transportPos      = document.getElementById("transport-pos")!;
+const transportTime     = document.getElementById("transport-time")!;
 const statusBar         = document.getElementById("status-bar")!;
 const scoreContainer    = document.getElementById("score-container")!;
 const repeatsDivider    = document.getElementById("repeats-divider")!;
@@ -1084,6 +1096,11 @@ function loadScore(id: string): void {
   // Reset section nav
   currentMeasure = 1;
   updateSectionNav();
+  // Reset transport until the new score is parsed
+  scoreReady = false;
+  updateTransportButtons();
+  setTransportPosition(EMPTY_POSITION_TEXT);
+  setTransportTime("");
   // Reset fingering state
   fingeringData = null;
   fingeringLookup.clear();
@@ -1131,19 +1148,11 @@ api.scoreLoaded.on((score) => {
   (window as unknown as Record<string, unknown>).__scoreDiag = diag;
   scoreReady = true;
   scoreHasBackingTrack = diag.backingTrack > 0;
-  updatePlayButton();
+  updateTransportButtons();
+  setTransportPosition(formatPosition({ bar: 1, beat: 1, beatsPerBar: 1 }));
   // alphaTab creates the player right after this event; hook it next tick
   // (the worker boots asynchronously, so no SoundFont failure can be missed).
   setTimeout(hookSoundFontFailure, 0);
-
-  // Reflect play/pause state on the button. `playerStateChanged` is late-init
-  // and only becomes available once a score is loaded. `state` is a numeric
-  // PlayerState (Paused = 0, Playing = 1).
-  (api as unknown as {
-    playerStateChanged?: { on: (fn: (e: { state: number }) => void) => void };
-  }).playerStateChanged?.on((e) => {
-    playBtn.textContent = e.state === 1 ? "⏸ Pause" : "▶ Play";
-  });
 
   if (currentScoreId) {
     void fetchRepeats(currentScoreId);
@@ -1310,6 +1319,8 @@ api.beatMouseDown.on((beat) => {
     statusBar.textContent = `Measure ${currentMeasure}`;
     updateSectionNav();
   }
+  // Clicking a beat also moves the playback cursor there.
+  if (beat) showBeatPosition(beat);
 });
 
 // ── Repeats toggle ────────────────────────────────────────────────────────────
@@ -1573,19 +1584,88 @@ function cycleRenderingMode(): void {
 function toggleRepeatsOverlay(): void { repeatsBtn.click(); }
 function toggleFingeringOverlay(): void { findBtn.click(); }
 
-/** Space/Escape are wired for Part 4 (playback). API calls are guarded so
- * they no-op cleanly when the player is unavailable. */
+/** Space / Escape and the toolbar buttons. alphaTab ignores these until the
+ * player is ready for playback; the guard covers a missing player. */
 function tryPlayPause(): void {
-  try { (api as unknown as { playPause: () => void }).playPause(); }
-  catch { /* player disabled */ }
+  try { api.playPause(); }
+  catch (err) { console.warn("[transport] playPause failed", err); }
 }
 function tryStop(): void {
-  try { (api as unknown as { stop: () => void }).stop(); }
-  catch { /* player disabled */ }
+  try { api.stop(); }
+  catch (err) { console.warn("[transport] stop failed", err); }
 }
 
-// ── Play button ──────────────────────────────────────────────────────────────
+// ── Transport controls (Part 4.2) ────────────────────────────────────────────
 playBtn.addEventListener("click", tryPlayPause);
+stopBtn.addEventListener("click", tryStop);
+
+// Player state shared with the SoundFont section below. Declared before any
+// alphaTab subscription: its emitters fire handlers synchronously on `.on()`.
+let scoreReady = false;
+let scoreHasBackingTrack = false;
+let soundFontReady = false;
+let currentSoundFont: SoundFontChoice | null = null;
+let playerPlaying = false;
+
+function updateTransportButtons(): void {
+  const view = transportView({
+    scoreReady,
+    hasBackingTrack: scoreHasBackingTrack,
+    soundFontReady,
+    soundFontLabel: currentSoundFont?.label ?? null,
+    playing: playerPlaying,
+  });
+  playBtn.disabled = view.playDisabled;
+  stopBtn.disabled = view.stopDisabled;
+  playBtn.textContent = view.playLabel;
+  playBtn.title = view.playTitle;
+}
+
+/** Only touch the DOM when the text actually changes: position events fire
+ * many times per second during playback. */
+function setTransportPosition(text: string): void {
+  if (transportPos.textContent !== text) transportPos.textContent = text;
+}
+function setTransportTime(text: string): void {
+  if (transportTime.textContent !== text) transportTime.textContent = text;
+}
+
+function showBeatPosition(beat: BeatLike): void {
+  const position = positionOfBeat(beat);
+  setTransportPosition(formatPosition(position));
+  if (playerPlaying && position.bar !== currentMeasure) {
+    // Keep the section navigator in step with playback.
+    currentMeasure = position.bar;
+    updateSectionNav();
+  }
+}
+
+/** Beat under a playback tick — for updates while not playing (stop, seek),
+ * when alphaTab does not fire `playedBeatChanged`. */
+function beatAtTick(tick: number): BeatLike | null {
+  const cache = api.tickCache;
+  const tracks = api.tracks;
+  if (!cache || tracks.length === 0) return null;
+  const trackLookup = new Set(tracks.map((track) => track.index));
+  return cache.findBeat(trackLookup, tick)?.beat ?? null;
+}
+
+api.playerStateChanged.on((e) => {
+  playerPlaying = e.state === alphaTab.synth.PlayerState.Playing;
+  updateTransportButtons();
+});
+
+// Fires only while playing; bar = written bar (repeats replay bar numbers).
+api.playedBeatChanged.on((beat) => showBeatPosition(beat));
+
+api.playerPositionChanged.on((e) => {
+  if (!scoreReady) return;
+  setTransportTime(formatElapsed(e.currentTime, e.endTime));
+  if (!playerPlaying) {
+    const beat = beatAtTick(e.currentTick);
+    if (beat) showBeatPosition(beat);
+  }
+});
 
 // ── SoundFont loading (Part 4.1) ─────────────────────────────────────────────
 // Priority: user override (Settings) > server SoundFont (`--soundfont`,
@@ -1615,28 +1695,6 @@ const soundFontStatus   = document.getElementById("soundfont-status")!;
 const soundFontProgress = document.getElementById("soundfont-progress") as HTMLProgressElement;
 const soundFontLabel    = document.getElementById("soundfont-label")!;
 
-let scoreReady = false;
-let scoreHasBackingTrack = false;
-let soundFontReady = false;
-let currentSoundFont: SoundFontChoice | null = null;
-
-/** Play is usable once a score is loaded and either it carries its own
- * audio (backing track) or the synthesizer has a SoundFont. */
-function updatePlayButton(): void {
-  if (!scoreReady) {
-    playBtn.disabled = true;
-    return;
-  }
-  if (scoreHasBackingTrack) {
-    playBtn.disabled = false;
-    playBtn.title = "Play original audio (embedded backing track)";
-    return;
-  }
-  playBtn.disabled = !soundFontReady;
-  playBtn.title = soundFontReady
-    ? `Play (SoundFont: ${currentSoundFont?.label ?? "?"})`
-    : "Loading SoundFont…";
-}
 
 type SoundFontState = "loading" | "ready" | "error";
 
@@ -1679,7 +1737,7 @@ async function resolveSoundFont(): Promise<SoundFontChoice> {
 function applySoundFont(choice: SoundFontChoice): void {
   currentSoundFont = choice;
   soundFontReady = false;
-  updatePlayButton();
+  updateTransportButtons();
   soundFontProgress.removeAttribute("value"); // indeterminate until first progress event
 
   api.settings.player.soundFont = choice.url;
@@ -1708,7 +1766,7 @@ api.soundFontLoad.on((e) => {
 
 api.soundFontLoaded.on(() => {
   soundFontReady = true;
-  updatePlayButton();
+  updateTransportButtons();
   const label = currentSoundFont?.label ?? "SoundFont";
   setSoundFontStatus("ready", `♪ ${label}`, `SoundFont loaded: ${label}`);
 });
@@ -1726,7 +1784,7 @@ function onSoundFontLoadFailed(err: unknown): void {
     return;
   }
   soundFontReady = false;
-  updatePlayButton();
+  updateTransportButtons();
   setSoundFontStatus("error", "SoundFont failed", "No SoundFont could be loaded — playback unavailable");
 }
 

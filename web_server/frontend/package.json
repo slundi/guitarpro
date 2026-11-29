@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "rm -rf dist && tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run"
   },
   "dependencies": {
     "@coderline/alphatab": "^1.3.0"
@@ -14,6 +15,7 @@
   "devDependencies": {
     "@coderline/alphatab-vite": "^1.8.4",
     "typescript": "^5.4.0",
-    "vite": "^7.0.0"
+    "vite": "^7.0.0",
+    "vitest": "5.1.0"
   }
 }
