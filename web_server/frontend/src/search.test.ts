@@ -52,6 +52,7 @@ function hit(overrides: Partial<SearchHit> = {}): SearchHit {
     measure_count: 120,
     tracks: [track()],
     snippet: null,
+    favorite: false,
     ...overrides,
   };
 }
@@ -78,6 +79,11 @@ describe("isSearchActive / searchQueryString", () => {
     expect(isSearchActive({ ...EMPTY_SEARCH, q: "metal" })).toBe(true);
     expect(isSearchActive({ ...EMPTY_SEARCH, family: "Bass" })).toBe(true);
     expect(isSearchActive({ ...EMPTY_SEARCH, has_lyrics: "false" })).toBe(true);
+    expect(isSearchActive({ ...EMPTY_SEARCH, favorite: true })).toBe(true);
+  });
+
+  it("asks for favorites only when ticked", () => {
+    expect(searchQueryString({ ...EMPTY_SEARCH, favorite: true })).toBe("favorite=true&limit=50");
   });
 
   it("sends only what's set, trimmed, with the page", () => {

@@ -34,6 +34,8 @@ export interface SearchHit {
   tracks: IndexedTrack[];
   /** Matched text, matches between MATCH_START and MATCH_END; null without text. */
   snippet: string | null;
+  /** One of the user's favorites. */
+  favorite: boolean;
 }
 
 export interface SearchResults {
@@ -71,6 +73,8 @@ export interface SearchState {
   tuning: string;
   family: string;
   has_lyrics: "" | "true" | "false";
+  /** Only favorites ("★ only"). */
+  favorite: boolean;
 }
 
 export const EMPTY_SEARCH: SearchState = {
@@ -80,6 +84,7 @@ export const EMPTY_SEARCH: SearchState = {
   tuning: "",
   family: "",
   has_lyrics: "",
+  favorite: false,
 };
 
 export const PAGE_SIZE = 50;
@@ -91,7 +96,7 @@ const FILTER_KEYS = ["artist", "album", "tuning", "family", "has_lyrics"] as con
 
 /** Whether anything is typed or picked (else the directory listing shows). */
 export function isSearchActive(state: SearchState): boolean {
-  return state.q.trim() !== "" || FILTER_KEYS.some((key) => state[key] !== "");
+  return state.q.trim() !== "" || state.favorite || FILTER_KEYS.some((key) => state[key] !== "");
 }
 
 /** `/api/search`'s query string for a page of results. */
@@ -102,6 +107,7 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   for (const key of FILTER_KEYS) {
     if (state[key] !== "") params.set(key, state[key]);
   }
+  if (state.favorite) params.set("favorite", "true");
   params.set("limit", String(limit));
   if (offset > 0) params.set("offset", String(offset));
   return params.toString();

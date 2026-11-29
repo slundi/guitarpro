@@ -851,6 +851,80 @@
         font-size: 0.76rem;
       }
 
+      /* ── Favorites and recent files ─────────────────────────── */
+      .star-btn {
+        flex-shrink: 0;
+        background: transparent;
+        border: none;
+        color: #777;
+        font-size: 0.95rem;
+        line-height: 1;
+        padding: 2px 6px;
+        cursor: pointer;
+      }
+      .star-btn:hover:not(:disabled) { color: #e8c547; background: transparent; }
+      .star-btn[aria-pressed="true"] { color: #e8c547; }
+      .star-btn:disabled { opacity: 0.35; cursor: default; }
+      #favorite-btn { margin-left: 2px; }
+      .file-row, .search-row { display: flex; align-items: center; min-width: 0; }
+      .file-row > .file-entry, .search-row > .search-hit { flex: 1; min-width: 0; }
+      .file-row > .star-btn, .search-row > .star-btn { margin-right: 6px; }
+      .search-favorites { display: flex; align-items: center; gap: 3px; font-size: 0.74rem; color: #aaa; cursor: pointer; }
+      .search-favorites[hidden] { display: none; }
+      .search-favorites input { accent-color: #e8c547; }
+      #saved-lists { border-bottom: 1px solid #2a2a2a; padding: 2px 0 4px; }
+      #saved-lists[hidden] { display: none; }
+      .saved-section > summary {
+        padding: 4px 12px;
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: #999;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        list-style: none;
+      }
+      .saved-section > summary::-webkit-details-marker { display: none; }
+      .saved-section > summary::before { content: "▸"; color: #666; }
+      .saved-section[open] > summary::before { content: "▾"; }
+      .saved-count { color: #666; font-weight: 400; }
+      .saved-clear { margin-left: auto; font-size: 0.7rem; padding: 1px 6px; }
+      .saved-empty { padding: 2px 12px 6px 26px; font-size: 0.74rem; color: #555; }
+      .saved-row { display: flex; align-items: center; gap: 4px; min-width: 0; padding-right: 6px; }
+      .saved-open {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        padding: 3px 12px 3px 26px;
+        border: none;
+        border-radius: 0;
+        background: transparent;
+        color: #bbb;
+        font-size: 0.8rem;
+        text-align: left;
+        cursor: pointer;
+      }
+      .saved-open:hover:not(:disabled) { background: #252525; color: #e0e0e0; }
+      .saved-open:disabled { cursor: default; }
+      .saved-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .saved-sub { font-size: 0.7rem; color: #777; }
+      .saved-row.missing .saved-open { color: #666; text-decoration: line-through; }
+      .saved-missing { font-size: 0.68rem; color: #b07a5a; text-decoration: none; }
+      .saved-action { font-size: 0.7rem; padding: 1px 6px; flex-shrink: 0; }
+      .saved-candidates { padding: 2px 12px 6px 34px; display: flex; flex-direction: column; gap: 2px; }
+      .saved-candidate {
+        text-align: left;
+        font-size: 0.74rem;
+        padding: 3px 6px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .saved-note { font-size: 0.72rem; color: #777; }
+
       /* ── Analysis JSON download button ─────────────────────── */
       .json-dl-btn {
         display: block;
@@ -1193,6 +1267,7 @@
       <button id="files-btn" title="Browse files and scan for duplicates">Files</button>
 
       <span id="score-title">Guitar Score Viewer</span>
+      <button id="favorite-btn" class="star-btn" hidden aria-pressed="false" title="Add to favorites">☆</button>
 
       <div class="sep"></div>
 
@@ -1352,8 +1427,24 @@
                   <option value="true">With lyrics</option>
                   <option value="false">Without lyrics</option>
                 </select>
+                <label class="search-favorites" id="search-favorites-label" hidden>
+                  <input type="checkbox" id="search-favorites"> ★ only
+                </label>
               </div>
               <div id="search-info" class="search-info"></div>
+            </div>
+            <!-- Favorites and recent files; shown while no search is active -->
+            <div id="saved-lists" hidden>
+              <details id="favorites-section" class="saved-section">
+                <summary>★ Favorites <span id="favorites-count" class="saved-count"></span></summary>
+                <div id="favorites-list" class="saved-list"></div>
+              </details>
+              <details id="recents-section" class="saved-section">
+                <summary>🕘 Recent <span id="recents-count" class="saved-count"></span>
+                  <button id="recents-clear" class="saved-clear" title="Forget the recent files">Clear</button>
+                </summary>
+                <div id="recents-list" class="saved-list"></div>
+              </details>
             </div>
             <div id="search-results" hidden></div>
             <div id="file-list"></div>

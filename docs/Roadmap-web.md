@@ -567,4 +567,24 @@ duplicate-scan fingerprints moved to
 **Later**
 
 - [ ] Live updates with the `notify` crate instead of rescanning on demand
-- [ ] Recent files and favourites stored in the same database
+- [x] Recent files and favourites — in their **own** database, not the index:
+  `$XDG_DATA_HOME/guitar-io/library.db` (user data; the index is a cache that
+  cleaners may delete and a schema change empties), migrated rather than
+  rebuilt, available with `--no-index`; `--favorites <path>` /
+  `favorites = "path"` ([`src/userdata/`](../web_server/src/userdata/),
+  [`api/userdata.rs`](../web_server/src/api/userdata.rs))
+  - Favorites by absolute path, with the content fingerprint taken when
+    starred. ☆/★ on search results, file browser rows and the open score
+    (sessions now remember the path a file was opened from; `/info` returns
+    `path` and `favorite`; uploads can't be starred). A missing favorite is
+    greyed with **Find** (indexed files with the same notes, then ≥ 85 %
+    similar; pick one and the favorite follows) and **Remove**
+  - Recent: files opened from disk (Files, search, CLI argument), newest
+    first, 50 kept; a missing one is greyed with Remove; "Clear"
+  - Files dialog: collapsible "★ Favorites" and "🕘 Recent" sections above
+    the listing (open state remembered); search marks favorites and has a
+    "★ only" filter (`favorite=true`)
+  - `GET /api/favorites`, `POST /api/favorites/{add,remove,move}`,
+    `GET /api/favorites/find?path=`, `GET /api/recents`,
+    `POST /api/recents/{remove,clear}` — only entries under the current root
+    are listed

@@ -77,6 +77,21 @@ import {
   searchQueryString,
   snippetSegments,
 } from "./search";
+import {
+  type FavoriteView,
+  type FindCandidate,
+  type RecentView,
+  PREF_FAVORITES_OPEN,
+  PREF_RECENTS_OPEN,
+  candidateLabel,
+  findBlocker,
+  savedSubtitle,
+  savedTitle,
+  scoreStar,
+  sectionCount,
+  starLook,
+  withFavorite,
+} from "./favorites";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -1145,6 +1160,7 @@ async function uploadFile(file: File): Promise<void> {
 function loadScore(id: string): void {
   currentScoreId = id;
   currentFileName = null;
+  currentScorePath = null;
   updateSaveasLinks();
   // Reset repeats state
   repeatsData = null;
@@ -1180,6 +1196,7 @@ function loadScore(id: string): void {
   // Reset transport until the new score is parsed
   scoreReady = false;
   updateTransportButtons();
+  updateScoreStar();
   setTransportPosition(EMPTY_POSITION_TEXT);
   setTransportTime("");
   // A loop range belongs to the previous score; looping/tempo are kept.
@@ -1681,6 +1698,8 @@ async function fetchScoreInfo(id: string): Promise<void> {
     }
     const info = await res.json() as {
       file_name?: string;
+      path?: string | null;
+      favorite?: boolean;
       markers?: MarkerInfo[];
       tracks?: TrackInfo[];
     };
@@ -1689,6 +1708,9 @@ async function fetchScoreInfo(id: string): Promise<void> {
     markersData = info.markers ?? [];
     renderMarkersList("");
     currentFileName = info.file_name ?? null;
+    currentScorePath = info.path ?? null;
+    if (currentScorePath) favoritePaths = withFavorite(favoritePaths, currentScorePath, info.favorite === true);
+    updateScoreStar();
     trackInfos = info.tracks ?? [];
     decorateTrackList();
   } catch (e) {
@@ -2365,6 +2387,7 @@ function openFilesModal(): void {
   filesModal.classList.add("visible");
   void browseDir("");
   void refreshLibrarySearch();
+  void refreshSavedLists();
 }
 
 function closeFilesModal(): void {
@@ -2457,11 +2480,16 @@ function renderFileList(entries: FileEntry[]): void {
 
     if (entry.is_dir) {
       btn.addEventListener("click", () => void browseDir(entry.path));
+      fileList.appendChild(btn);
     } else {
       btn.addEventListener("click", () => void openFilePath(entry.path));
+      // A button can't hold another: the row holds both.
+      const row = document.createElement("div");
+      row.className = "file-row";
+      row.append(btn);
+      if (userdataAvailable) row.append(buildStarButton(entry.path));
+      fileList.appendChild(row);
     }
-
-    fileList.appendChild(btn);
   }
 }
 
@@ -2632,6 +2660,8 @@ const searchAlbum   = document.getElementById("search-album") as HTMLSelectEleme
 const searchTuning  = document.getElementById("search-tuning") as HTMLSelectElement;
 const searchFamily  = document.getElementById("search-family") as HTMLSelectElement;
 const searchLyrics  = document.getElementById("search-lyrics") as HTMLSelectElement;
+const searchFavorites = document.getElementById("search-favorites") as HTMLInputElement;
+const searchFavoritesLabel = document.getElementById("search-favorites-label")!;
 const searchInfo    = document.getElementById("search-info")!;
 const searchResults = document.getElementById("search-results")!;
 
@@ -2658,6 +2688,7 @@ function readSearchState(): SearchState {
     tuning: searchTuning.value,
     family: searchFamily.value,
     has_lyrics: lyrics === "true" || lyrics === "false" ? lyrics : "",
+    favorite: searchFavorites.checked,
   };
 }
 
@@ -2721,6 +2752,7 @@ function showDirectoryListing(): void {
   searchResults.hidden = true;
   searchResults.innerHTML = "";
   fileList.hidden = false;
+  savedLists.hidden = !userdataAvailable;
   searchInfo.textContent = searchIdleHint();
 }
 
@@ -2773,6 +2805,7 @@ async function runSearch(offset: number): Promise<void> {
 
 function renderSearchResults(data: SearchResults, offset: number): void {
   fileList.hidden = true;
+  savedLists.hidden = true;
   searchResults.hidden = false;
   if (offset === 0) searchResults.innerHTML = "";
   searchResults.querySelector(".search-more")?.remove();
@@ -2788,7 +2821,17 @@ function renderSearchResults(data: SearchResults, offset: number): void {
   }
 }
 
-function buildSearchHit(hit: SearchHit): HTMLButtonElement {
+/** A result row: the hit (opens it) and its star. */
+function buildSearchHit(hit: SearchHit): HTMLElement {
+  favoritePaths = withFavorite(favoritePaths, hit.path, hit.favorite);
+  const wrapper = document.createElement("div");
+  wrapper.className = "search-row";
+  wrapper.append(buildSearchHitButton(hit));
+  if (userdataAvailable) wrapper.append(buildStarButton(hit.path));
+  return wrapper;
+}
+
+function buildSearchHitButton(hit: SearchHit): HTMLButtonElement {
   const row = document.createElement("button");
   row.className = "search-hit";
   row.title = hitTooltip(hit);
@@ -2840,6 +2883,323 @@ searchInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") onSearchChange(true);
 });
 for (const select of SEARCH_SELECTS) select.addEventListener("change", () => onSearchChange(true));
+searchFavorites.addEventListener("change", () => onSearchChange(true));
+
+// ── Favorites and recent files ────────────────────────────────────────────────
+const savedLists       = document.getElementById("saved-lists")!;
+const favoritesSection = document.getElementById("favorites-section") as HTMLDetailsElement;
+const favoritesList    = document.getElementById("favorites-list")!;
+const favoritesCount   = document.getElementById("favorites-count")!;
+const recentsSection   = document.getElementById("recents-section") as HTMLDetailsElement;
+const recentsList      = document.getElementById("recents-list")!;
+const recentsCount     = document.getElementById("recents-count")!;
+const recentsClear     = document.getElementById("recents-clear") as HTMLButtonElement;
+const favoriteBtn      = document.getElementById("favorite-btn") as HTMLButtonElement;
+
+/** The favorite paths known to the page, for every ☆/★ toggle. */
+let favoritePaths = new Set<string>();
+/** The server has the favorites database (`false` until it answered). */
+let userdataAvailable = false;
+/** The open score's path (from `/info`); `null` for an upload. */
+let currentScorePath: string | null = null;
+
+function applyStarLook(button: HTMLButtonElement, favorite: boolean): void {
+  const look = starLook(favorite);
+  button.textContent = look.glyph;
+  button.title = look.label;
+  button.setAttribute("aria-label", look.label);
+  button.setAttribute("aria-pressed", String(look.pressed));
+}
+
+/** A ☆/★ toggle for `path`; every toggle of a path is kept in step. */
+function buildStarButton(path: string): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.className = "star-btn";
+  button.dataset.path = path;
+  applyStarLook(button, favoritePaths.has(path));
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    void toggleFavorite(path);
+  });
+  return button;
+}
+
+function updateScoreStar(): void {
+  if (!userdataAvailable || !scoreReady) {
+    favoriteBtn.hidden = true;
+    return;
+  }
+  const look = scoreStar(currentScorePath, currentScorePath !== null && favoritePaths.has(currentScorePath));
+  favoriteBtn.hidden = false;
+  favoriteBtn.disabled = look.disabled;
+  favoriteBtn.textContent = look.glyph;
+  favoriteBtn.title = look.label;
+  favoriteBtn.setAttribute("aria-label", look.label);
+  favoriteBtn.setAttribute("aria-pressed", String(look.pressed));
+}
+
+/** Bring every toggle (lists, rows, toolbar) in line with `favoritePaths`. */
+function refreshStars(): void {
+  document.querySelectorAll<HTMLButtonElement>(".star-btn[data-path]").forEach((button) => {
+    applyStarLook(button, favoritePaths.has(button.dataset.path ?? ""));
+  });
+  updateScoreStar();
+}
+
+async function postJson(url: string, body: unknown): Promise<Response> {
+  return fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function toggleFavorite(path: string): Promise<void> {
+  const starring = !favoritePaths.has(path);
+  try {
+    const res = await postJson(starring ? "/api/favorites/add" : "/api/favorites/remove", { path });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", `${starring ? "Starring" : "Unstarring"} failed: ${err.error}`, err.detail);
+      return;
+    }
+    favoritePaths = withFavorite(favoritePaths, path, starring);
+    refreshStars();
+    if (filesModal.classList.contains("visible")) void loadFavorites();
+  } catch (e) {
+    showToast("error", "Favorites failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** A row of the Favorites / Recent lists. */
+function buildSavedRow(item: { path: string; title: string; artist: string | null; exists: boolean }): HTMLDivElement {
+  const row = document.createElement("div");
+  row.className = "saved-row";
+  row.classList.toggle("missing", !item.exists);
+  const open = document.createElement("button");
+  open.className = "saved-open";
+  open.title = item.path;
+  const title = document.createElement("span");
+  title.textContent = savedTitle(item);
+  const sub = document.createElement("span");
+  sub.className = "saved-sub";
+  sub.textContent = savedSubtitle(item);
+  open.append(title, sub);
+  if (item.exists) {
+    open.addEventListener("click", () => void openFilePath(item.path));
+  } else {
+    open.disabled = true;
+    const missing = document.createElement("span");
+    missing.className = "saved-missing";
+    missing.textContent = "File not found";
+    open.append(missing);
+  }
+  row.append(open);
+  return row;
+}
+
+function savedAction(label: string, title: string, action: () => void): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.className = "saved-action";
+  button.textContent = label;
+  button.title = title;
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    action();
+  });
+  return button;
+}
+
+function renderSavedEmpty(list: HTMLElement, text: string): void {
+  const empty = document.createElement("div");
+  empty.className = "saved-empty";
+  empty.textContent = text;
+  list.append(empty);
+}
+
+/** Show the candidates for a missing favorite under its row. */
+async function findFavorite(favorite: FavoriteView, row: HTMLElement): Promise<void> {
+  const previous = row.nextElementSibling;
+  if (previous?.classList.contains("saved-candidates")) previous.remove();
+  const box = document.createElement("div");
+  box.className = "saved-candidates";
+  box.textContent = "Looking in the library…";
+  row.after(box);
+  try {
+    const res = await fetch(`/api/favorites/find?${new URLSearchParams({ path: favorite.path })}`);
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      box.textContent = `Find failed: ${err.error}`;
+      return;
+    }
+    const { candidates } = await res.json() as { candidates: FindCandidate[] };
+    box.textContent = "";
+    if (candidates.length === 0) {
+      const note = document.createElement("span");
+      note.className = "saved-note";
+      note.textContent = "No match in the library (Re-index after moving files)";
+      box.append(note);
+      return;
+    }
+    for (const candidate of candidates) {
+      const pick = document.createElement("button");
+      pick.className = "saved-candidate";
+      pick.textContent = `${candidateLabel(candidate)} · ${candidate.path}`;
+      pick.title = `Move the favorite to ${candidate.path}`;
+      pick.addEventListener("click", () => void moveFavorite(favorite.path, candidate.path));
+      box.append(pick);
+    }
+  } catch (e) {
+    box.textContent = `Find failed: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+
+async function moveFavorite(from: string, to: string): Promise<void> {
+  try {
+    const res = await postJson("/api/favorites/move", { from, to });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", `Moving the favorite failed: ${err.error}`, err.detail);
+      return;
+    }
+    favoritePaths = withFavorite(withFavorite(favoritePaths, from, false), to, true);
+    refreshStars();
+    showToast("success", "Favorite found", to);
+    await loadFavorites();
+  } catch (e) {
+    showToast("error", "Moving the favorite failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function removeSaved(url: string, path: string, reload: () => Promise<void>): Promise<void> {
+  try {
+    const res = await postJson(url, { path });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", `Removing failed: ${err.error}`, err.detail);
+      return;
+    }
+    await reload();
+  } catch (e) {
+    showToast("error", "Removing failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** Fetch the favorites: fills the list and the known paths; tells whether
+ * the server has the favorites database at all. */
+async function loadFavorites(): Promise<void> {
+  let favorites: FavoriteView[];
+  try {
+    const res = await fetch("/api/favorites");
+    userdataAvailable = res.ok;
+    if (!res.ok) {
+      savedLists.hidden = true;
+      searchFavoritesLabel.hidden = true;
+      updateScoreStar();
+      return;
+    }
+    favorites = await res.json() as FavoriteView[];
+  } catch {
+    return;
+  }
+  searchFavoritesLabel.hidden = false;
+  favoritePaths = new Set(favorites.map((favorite) => favorite.path));
+  refreshStars();
+  favoritesCount.textContent = sectionCount(favorites.length);
+  favoritesList.innerHTML = "";
+  if (favorites.length === 0) renderSavedEmpty(favoritesList, "Star a score with ☆ to keep it here");
+  for (const favorite of favorites) {
+    const row = buildSavedRow(favorite);
+    if (favorite.exists) {
+      row.append(buildStarButton(favorite.path));
+    } else {
+      const findButton = savedAction("Find", "Look for the moved file in the library", () => {
+        void findFavorite(favorite, row);
+      });
+      const blocker = findBlocker(favorite);
+      if (blocker) {
+        findButton.disabled = true;
+        findButton.title = blocker;
+      }
+      row.append(
+        findButton,
+        savedAction("Remove", "Remove from favorites", () => {
+          favoritePaths = withFavorite(favoritePaths, favorite.path, false);
+          void removeSaved("/api/favorites/remove", favorite.path, loadFavorites);
+        }),
+      );
+    }
+    favoritesList.append(row);
+  }
+}
+
+async function loadRecents(): Promise<void> {
+  let recents: RecentView[];
+  try {
+    const res = await fetch("/api/recents");
+    if (!res.ok) return;
+    recents = await res.json() as RecentView[];
+  } catch {
+    return;
+  }
+  recentsCount.textContent = sectionCount(recents.length);
+  recentsClear.disabled = recents.length === 0;
+  recentsList.innerHTML = "";
+  if (recents.length === 0) renderSavedEmpty(recentsList, "Scores you open from Files show up here");
+  for (const recent of recents) {
+    const row = buildSavedRow(recent);
+    row.append(
+      recent.exists
+        ? buildStarButton(recent.path)
+        : savedAction("Remove", "Forget this file", () => {
+            void removeSaved("/api/recents/remove", recent.path, loadRecents);
+          }),
+    );
+    recentsList.append(row);
+  }
+}
+
+/** Refresh both lists (when Files opens). */
+async function refreshSavedLists(): Promise<void> {
+  await loadFavorites();
+  if (!userdataAvailable) return;
+  await loadRecents();
+  if (!isSearchActive(readSearchState())) savedLists.hidden = false;
+}
+
+favoritesSection.open = loadFlag(browserStorage(), PREF_FAVORITES_OPEN, true);
+recentsSection.open = loadFlag(browserStorage(), PREF_RECENTS_OPEN, true);
+favoritesSection.addEventListener("toggle", () => {
+  saveFlag(browserStorage(), PREF_FAVORITES_OPEN, favoritesSection.open);
+});
+recentsSection.addEventListener("toggle", () => {
+  saveFlag(browserStorage(), PREF_RECENTS_OPEN, recentsSection.open);
+});
+recentsClear.addEventListener("click", (event) => {
+  // Inside the <summary>: don't fold the section.
+  event.preventDefault();
+  event.stopPropagation();
+  void (async () => {
+    try {
+      const res = await fetch("/api/recents/clear", { method: "POST" });
+      if (!res.ok) {
+        const err = await parseApiError(res);
+        showToast("error", `Clearing failed: ${err.error}`, err.detail);
+        return;
+      }
+      await loadRecents();
+    } catch (e) {
+      showToast("error", "Clearing failed", e instanceof Error ? e.message : String(e));
+    }
+  })();
+});
+favoriteBtn.addEventListener("click", () => {
+  if (currentScorePath) void toggleFavorite(currentScorePath);
+});
+// Know the favorites (and whether there are any) before Files is opened,
+// for the toolbar star.
+void loadFavorites();
 
 // ── Analysis JSON export (Part 8.3) ──────────────────────────────────────────
 const repeatsJsonBtn = document.getElementById("repeats-json-btn") as HTMLButtonElement;
