@@ -13,9 +13,11 @@ use crate::state::{AppState, MAX_MSCZ_FILE_SIZE};
 mod analysis;
 mod extract;
 mod files;
+mod library;
 mod open;
 mod score;
 mod soundfont;
+mod sse;
 pub mod track_info;
 mod upload;
 
@@ -95,6 +97,10 @@ pub fn api_routes() -> Router<AppState> {
             "/api/score/{id}/analysis/fingering",
             get(analysis::fingering),
         )
+        .route("/api/index/rebuild", post(library::rebuild))
+        .route("/api/index/status", get(library::status))
+        .route("/api/search", get(library::search))
+        .route("/api/search/facets", get(library::facets))
 }
 
 #[cfg(test)]

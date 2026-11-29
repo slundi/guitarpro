@@ -36,6 +36,9 @@ thiserror = "2"
 guitarpro = { path = "../guitarpro" }
 rust-embed = { version = "8", optional = true }
 mime_guess = { version = "2", optional = true }
+rusqlite = { version = "0.43", features = ["bundled"] }
+xdg = "3.0.0"
+rayon = "1.12"
 
 [dev-dependencies]
 tempfile = "3"

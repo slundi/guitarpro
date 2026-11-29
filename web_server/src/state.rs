@@ -13,6 +13,7 @@ use guitarpro::model::optimized::LoadedScore;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+use crate::library::LibraryIndex;
 use crate::soundfont::SoundFont;
 
 /// Legacy per-file cap for GP3/GP4/GP5/GP/GPX inputs.
@@ -116,6 +117,8 @@ pub struct AppState {
     /// SoundFont served at `/api/soundfont`; `None` → frontend uses its
     /// bundled fallback.
     pub soundfont: Option<Arc<SoundFont>>,
+    /// The library index (10.3); `None` when disabled (`--no-index`).
+    pub index: Option<Arc<LibraryIndex>>,
 }
 
 impl AppState {
@@ -124,7 +127,15 @@ impl AppState {
             sessions: Arc::new(RwLock::new(HashMap::new())),
             root,
             soundfont: None,
+            index: None,
         }
+    }
+
+    /// Attach the library index opened at startup.
+    #[must_use]
+    pub fn with_index(mut self, index: Option<LibraryIndex>) -> Self {
+        self.index = index.map(Arc::new);
+        self
     }
 
     /// Attach the SoundFont resolved at startup.

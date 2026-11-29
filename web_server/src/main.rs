@@ -8,6 +8,7 @@ use tower_http::cors::CorsLayer;
 
 use web_server::api;
 use web_server::config::ServerConfig;
+use web_server::library::{IndexLocation, LibraryIndex, choose_location, default_db_path};
 use web_server::soundfont;
 use web_server::state::{AppState, LoadedFile, load_file_from_disk};
 
@@ -41,6 +42,14 @@ struct Args {
     /// path to a score_server.toml config file (default: search cwd + XDG paths)
     #[argh(option, short = 'c')]
     config: Option<std::path::PathBuf>,
+
+    /// library index database (default: $XDG_CACHE_HOME/guitar-io/index.db)
+    #[argh(option)]
+    index: Option<std::path::PathBuf>,
+
+    /// disable the library index (search, and the duplicate scan's cache)
+    #[argh(switch)]
+    no_index: bool,
 
     /// optional GP file to load and display on launch
     #[argh(positional)]
@@ -100,7 +109,12 @@ async fn main() -> Result<()> {
         ),
     }
 
-    let state = AppState::new(root).with_soundfont(soundfont);
+    let index_location = choose_location(args.no_index, args.index, file_config.index);
+    let index = open_index(index_location)?;
+
+    let state = AppState::new(root)
+        .with_soundfont(soundfont)
+        .with_index(index);
     state.spawn_sweep();
 
     let preloaded_id = match args.file.as_deref() {
@@ -139,6 +153,38 @@ async fn preload_file(state: &AppState, path: &std::path::Path) -> Result<uuid::
     state.insert_session(id, loaded).await;
     tracing::info!(?id, path = %path.display(), "preloaded score");
     Ok(id)
+}
+
+/// Open the library index. One asked for by path must open (a typo is a
+/// startup error); the default one only warns and stays off. It's never
+/// filled automatically: "Re-index" (`POST /api/index/rebuild`) does.
+fn open_index(location: IndexLocation) -> Result<Option<LibraryIndex>> {
+    let (path, explicit) = match location {
+        IndexLocation::Disabled => {
+            tracing::info!("library index disabled");
+            return Ok(None);
+        }
+        IndexLocation::Explicit(path) => (path, true),
+        IndexLocation::Default => match default_db_path() {
+            Some(path) => (path, false),
+            None => {
+                tracing::warn!("no cache directory for the library index — search is off");
+                return Ok(None);
+            }
+        },
+    };
+    match LibraryIndex::open(&path) {
+        Ok(index) => {
+            tracing::info!(path = %path.display(), "library index");
+            Ok(Some(index))
+        }
+        Err(err) if explicit => Err(anyhow::Error::new(err))
+            .with_context(|| format!("Cannot open the library index '{}'", path.display())),
+        Err(err) => {
+            tracing::warn!(path = %path.display(), "library index unavailable, search is off: {err}");
+            Ok(None)
+        }
+    }
 }
 
 fn default_root() -> std::path::PathBuf {

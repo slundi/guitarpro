@@ -4,5 +4,7 @@
 pub mod api;
 pub mod config;
 pub mod error;
+pub mod fingerprint;
+pub mod library;
 pub mod soundfont;
 pub mod state;

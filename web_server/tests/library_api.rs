@@ -1,0 +1,252 @@
+//! Library index endpoints (Roadmap-web 10.3) through the router.
+
+use std::path::{Path, PathBuf};
+
+use axum::body::{Body, to_bytes};
+use axum::http::{Method, Request, StatusCode};
+use tower::ServiceExt;
+use web_server::api::api_routes;
+use web_server::library::LibraryIndex;
+use web_server::state::AppState;
+
+struct Library {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    state: AppState,
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../test")
+        .join(name)
+}
+
+/// A root with two scores (one in a sub-folder), a broken file and a hidden
+/// one, and an index next to it.
+fn library() -> Library {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let base = dir.path().canonicalize().expect("canonical temp dir");
+    let root = base.join("scores");
+    std::fs::create_dir_all(root.join("sub")).expect("folders");
+    std::fs::copy(fixture("Demo v5.gp5"), root.join("demo.gp5")).expect("copy");
+    std::fs::copy(fixture("let-ring.gp"), root.join("sub/let-ring.gp")).expect("copy");
+    std::fs::write(root.join("broken.gp5"), b"not a score").expect("write");
+    std::fs::write(root.join(".hidden.gp5"), b"skipped").expect("write");
+    let index = LibraryIndex::open(&base.join("cache/index.db")).expect("index");
+    let state = AppState::new(root.clone()).with_index(Some(index));
+    Library {
+        _dir: dir,
+        root,
+        state,
+    }
+}
+
+async fn send(
+    state: &AppState,
+    method: Method,
+    uri: &str,
+    body: Option<&str>,
+) -> (StatusCode, String) {
+    let mut request = Request::builder().method(method).uri(uri);
+    if body.is_some() {
+        request = request.header("content-type", "application/json");
+    }
+    let request = request
+        .body(body.map_or_else(Body::empty, |body| Body::from(body.to_owned())))
+        .expect("request");
+    let response = api_routes()
+        .with_state(state.clone())
+        .oneshot(request)
+        .await
+        .expect("response");
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+async fn get_json(state: &AppState, uri: &str) -> (StatusCode, serde_json::Value) {
+    let (status, body) = send(state, Method::GET, uri, None).await;
+    (
+        status,
+        serde_json::from_str(&body).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+/// The `data:` payloads of an SSE body.
+fn events(body: &str) -> Vec<serde_json::Value> {
+    body.lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str(data).ok())
+        .collect()
+}
+
+async fn rebuild(state: &AppState, full: bool) -> (StatusCode, Vec<serde_json::Value>) {
+    let body = format!("{{\"full\": {full}}}");
+    let (status, text) = send(state, Method::POST, "/api/index/rebuild", Some(&body)).await;
+    (status, events(&text))
+}
+
+#[tokio::test]
+async fn a_disabled_index_says_so() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let state = AppState::new(dir.path().to_path_buf());
+    let (status, json) = get_json(&state, "/api/index/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["enabled"], false);
+    for uri in ["/api/search?q=x", "/api/search/facets"] {
+        assert_eq!(
+            get_json(&state, uri).await.0,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{uri}"
+        );
+    }
+    let (status, _) = rebuild(&state, false).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn a_rebuild_streams_progress_then_a_summary() {
+    let library = library();
+    let (status, events) = rebuild(&library.state, false).await;
+    assert_eq!(status, StatusCode::OK);
+    let progress: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "progress")
+        .collect();
+    assert_eq!(
+        progress.len(),
+        3,
+        "two scores and the broken file: {events:?}"
+    );
+    assert_eq!(progress[2]["current"], 3);
+    assert_eq!(progress[2]["total"], 3);
+    let done = events.last().expect("a last event");
+    assert_eq!(done["type"], "done");
+    assert_eq!(
+        (done["files"].as_u64(), done["failed"].as_u64()),
+        (Some(2), Some(1))
+    );
+
+    // Unchanged files aren't parsed again; a full run parses them all.
+    let (_, events) = rebuild(&library.state, false).await;
+    assert_eq!(
+        events.last().map(|event| event["indexed"].clone()),
+        Some(0.into())
+    );
+    let (_, events) = rebuild(&library.state, true).await;
+    assert_eq!(
+        events.last().map(|event| event["indexed"].clone()),
+        Some(3.into())
+    );
+}
+
+#[tokio::test]
+async fn status_reports_the_last_run() {
+    let library = library();
+    let (_, before) = get_json(&library.state, "/api/index/status").await;
+    assert_eq!(before["enabled"], true);
+    assert_eq!(before["files"], 0);
+    assert!(before["last_run"].is_null());
+    rebuild(&library.state, false).await;
+    let (status, after) = get_json(&library.state, "/api/index/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (after["files"].as_u64(), after["failed"].as_u64()),
+        (Some(2), Some(1))
+    );
+    assert!(after["last_run"].as_i64().is_some_and(|when| when > 0));
+    assert_eq!(after["running"], false);
+    assert!(after["progress"].is_null());
+}
+
+#[tokio::test]
+async fn a_second_run_is_refused_while_one_runs() {
+    let library = library();
+    let index = library.state.index.clone().expect("enabled");
+    let guard = index.try_start().expect("free");
+    let (status, _) = rebuild(&library.state, false).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, json) = get_json(&library.state, "/api/index/status").await;
+    assert_eq!(json["running"], true);
+    drop(guard);
+    assert_eq!(rebuild(&library.state, false).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn search_finds_by_text_and_filters() {
+    let library = library();
+    rebuild(&library.state, false).await;
+
+    let (status, all) = get_json(&library.state, "/api/search").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(all["total"], 2, "the broken file isn't a result: {all}");
+    let paths: Vec<&str> = all["results"]
+        .as_array()
+        .map(|results| {
+            results
+                .iter()
+                .filter_map(|hit| hit["path"].as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(
+        paths
+            .iter()
+            .all(|path| path.starts_with(library.root.to_str().unwrap_or("?")))
+    );
+
+    // The demo's Melody track carries lyrics; its tracks come along.
+    let (_, lyrics) = get_json(&library.state, "/api/search?has_lyrics=true").await;
+    assert_eq!(lyrics["total"], 1);
+    let hit = &lyrics["results"][0];
+    assert!(
+        hit["path"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("demo.gp5"))
+    );
+    assert_eq!(hit["tracks"].as_array().map(Vec::len), Some(5));
+    assert_eq!(hit["tracks"][4]["family"], "Drums");
+    assert!(hit["snippet"].is_null());
+
+    // Free text reaches track names; every word must match a prefix.
+    let (_, melody) = get_json(&library.state, "/api/search?q=melo").await;
+    assert_eq!(melody["total"], 1);
+    assert!(melody["results"][0]["snippet"].is_string());
+    let (_, none) = get_json(&library.state, "/api/search?q=melo%20zzzz").await;
+    assert_eq!(none["total"], 0);
+
+    let (_, drums) = get_json(&library.state, "/api/search?family=Drums&limit=1").await;
+    assert_eq!(drums["total"], 1);
+
+    let (status, _) = get_json(&library.state, "/api/search?has_lyrics=maybe").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn facets_list_values_with_counts() {
+    let library = library();
+    rebuild(&library.state, false).await;
+    let (status, facets) = get_json(&library.state, "/api/search/facets").await;
+    assert_eq!(status, StatusCode::OK);
+    for key in ["artists", "albums", "tunings", "families"] {
+        assert!(facets[key].is_array(), "{key}: {facets}");
+    }
+    let families = facets["families"].as_array().cloned().unwrap_or_default();
+    let drums = families.iter().find(|facet| facet["value"] == "Drums");
+    assert_eq!(drums.map(|facet| facet["count"].clone()), Some(1.into()));
+    assert!(families.iter().any(|facet| facet["value"] == "Guitar"));
+}
+
+#[tokio::test]
+async fn the_duplicate_scan_fills_the_index() {
+    let library = library();
+    let body = serde_json::json!({ "dir": library.root, "recursive": true }).to_string();
+    let (status, text) = send(&library.state, Method::POST, "/api/duplicates", Some(&body)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(events(&text).iter().any(|event| event["type"] == "result"));
+    // The scan parsed and stored files the index didn't have.
+    let (_, json) = get_json(&library.state, "/api/index/status").await;
+    assert_eq!(json["files"], 2, "{json}");
+}

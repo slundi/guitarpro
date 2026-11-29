@@ -1,0 +1,176 @@
+//! Tables of the library index. The schema version is kept in
+//! `PRAGMA user_version`; a database of another version is emptied and
+//! rebuilt (it's a cache: a re-index fills it again).
+
+use rusqlite::Connection;
+
+use super::IndexError;
+
+/// Bump when the tables change.
+pub const SCHEMA_VERSION: i32 = 1;
+
+const DROP: &str = "
+DROP TABLE IF EXISTS files_fts;
+DROP TABLE IF EXISTS fingerprints;
+DROP TABLE IF EXISTS tracks;
+DROP TABLE IF EXISTS files;
+DROP TABLE IF EXISTS meta;
+";
+
+const CREATE: &str = "
+CREATE TABLE files (
+    id            INTEGER PRIMARY KEY,
+    path          TEXT    NOT NULL UNIQUE,
+    size          INTEGER NOT NULL,
+    -- Modification time, nanoseconds since the Unix epoch.
+    mtime         INTEGER NOT NULL,
+    title         TEXT    NOT NULL DEFAULT '',
+    artist        TEXT,
+    album         TEXT,
+    author        TEXT,
+    tempo         REAL,
+    measure_count INTEGER,
+    -- Lowercase extension: gp3, gp4, gp5, gp, gpx, mscz.
+    format        TEXT    NOT NULL,
+    indexed_at    INTEGER NOT NULL,
+    -- Why the file couldn't be read; NULL when it was.
+    error         TEXT
+);
+
+CREATE TABLE tracks (
+    file_id       INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    idx           INTEGER NOT NULL,
+    name          TEXT    NOT NULL,
+    -- General MIDI program name, \"Drums\" for percussion.
+    instrument    TEXT    NOT NULL,
+    -- Guitar, Bass, Drums, Keys, Strings, Brass, Reed/Pipe, Synth, Vocals, Other.
+    family        TEXT    NOT NULL,
+    tuning_name   TEXT,
+    string_count  INTEGER NOT NULL,
+    capo          INTEGER NOT NULL,
+    is_percussion INTEGER NOT NULL,
+    has_tab       INTEGER NOT NULL,
+    -- NULL when the format's lyrics / chords aren't read.
+    has_lyrics    INTEGER,
+    has_chords    INTEGER,
+    fill_ratio    REAL    NOT NULL,
+    PRIMARY KEY (file_id, idx)
+);
+CREATE INDEX tracks_family ON tracks(family);
+CREATE INDEX tracks_tuning ON tracks(tuning_name);
+
+CREATE TABLE fingerprints (
+    file_id       INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+    -- The u64 hash, bit for bit.
+    content_hash  INTEGER NOT NULL,
+    -- 128 little-endian u32.
+    note_hist     BLOB    NOT NULL,
+    measure_count INTEGER NOT NULL,
+    title_norm    TEXT    NOT NULL,
+    artist_norm   TEXT    NOT NULL
+);
+
+-- Row id = files.id; `tracks` holds the track names and instruments.
+CREATE VIRTUAL TABLE files_fts USING fts5(
+    title, artist, album, author, tracks,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+
+CREATE TABLE meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+";
+
+/// Put the database in WAL mode and make sure its tables are this
+/// version's.
+pub fn prepare(conn: &Connection) -> Result<(), IndexError> {
+    // `journal_mode` answers with the mode it set.
+    let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+    let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version != SCHEMA_VERSION {
+        if version != 0 {
+            tracing::info!(
+                found = version,
+                expected = SCHEMA_VERSION,
+                "library index schema changed — rebuilding its tables"
+            );
+        }
+        conn.execute_batch(&format!(
+            "BEGIN; {DROP} {CREATE} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+        ))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table_names(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+        let mut statement = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'files_fts_%' ORDER BY name")?;
+        let names = statement.query_map([], |row| row.get(0))?;
+        names.collect()
+    }
+
+    #[test]
+    fn a_new_database_gets_every_table_and_the_version() -> Result<(), IndexError> {
+        let conn = Connection::open_in_memory()?;
+        prepare(&conn)?;
+        assert_eq!(
+            table_names(&conn)?,
+            ["files", "files_fts", "fingerprints", "meta", "tracks"]
+        );
+        let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        assert_eq!(version, SCHEMA_VERSION);
+        Ok(())
+    }
+
+    #[test]
+    fn preparing_twice_keeps_the_rows() -> Result<(), IndexError> {
+        let conn = Connection::open_in_memory()?;
+        prepare(&conn)?;
+        conn.execute("INSERT INTO meta (key, value) VALUES ('k', 'v')", [])?;
+        prepare(&conn)?;
+        let count: i64 = conn.query_row("SELECT count(*) FROM meta", [], |row| row.get(0))?;
+        assert_eq!(count, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn another_version_is_rebuilt() -> Result<(), IndexError> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(
+            "CREATE TABLE files (id INTEGER PRIMARY KEY, legacy TEXT); PRAGMA user_version = 99;",
+        )?;
+        prepare(&conn)?;
+        // The new `files` has a `path` column, the old one didn't.
+        conn.execute(
+            "INSERT INTO files (path, size, mtime, format, indexed_at) VALUES ('/a.gp5', 1, 2, 'gp5', 3)",
+            [],
+        )?;
+        let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        assert_eq!(version, SCHEMA_VERSION);
+        Ok(())
+    }
+
+    #[test]
+    fn fts5_folds_diacritics_and_matches_prefixes() -> Result<(), IndexError> {
+        let conn = Connection::open_in_memory()?;
+        prepare(&conn)?;
+        conn.execute(
+            "INSERT INTO files_fts (rowid, title, artist, album, author, tracks) VALUES (1, 'Déjà Vu', 'Beyoncé', '', '', 'Lead Guitar')",
+            [],
+        )?;
+        for query in ["\"beyonce\"", "\"deja\"*", "\"lea\"* \"gui\"*"] {
+            let found: i64 = conn.query_row(
+                "SELECT count(*) FROM files_fts WHERE files_fts MATCH ?1",
+                [query],
+                |row| row.get(0),
+            )?;
+            assert_eq!(found, 1, "{query}");
+        }
+        Ok(())
+    }
+}

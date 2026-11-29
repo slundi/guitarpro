@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 use toml_span::Span;
+
+pub use crate::library::IndexSetting;
 use toml_span::value::{Table, ValueInner};
 
 #[derive(Error, Debug)]
@@ -47,6 +49,9 @@ pub struct ServerConfig {
     pub open: Option<bool>,
     /// SoundFont (`.sf2` / `.sf3`) served to the alphaTab player.
     pub soundfont: Option<PathBuf>,
+    /// Library index database: `index = "path"`, or `index = false` to
+    /// disable it (`true` is the default location, so no setting).
+    pub index: Option<IndexSetting>,
 }
 
 impl ServerConfig {
@@ -76,6 +81,7 @@ impl ServerConfig {
             root: get_str(root_table, "root")?.map(PathBuf::from),
             open: get_bool(root_table, "open")?,
             soundfont: get_str(root_table, "soundfont")?.map(PathBuf::from),
+            index: get_index(root_table, "index")?,
         })
     }
 
@@ -102,11 +108,15 @@ impl ServerConfig {
             },
             other => other,
         })?;
-        // Resolve relative `root` / `soundfont` paths against the config
-        // file's directory so `root = "scores"` next to the config does what
-        // the operator meant.
+        // Resolve relative `root` / `soundfont` / `index` paths against the
+        // config file's directory so `root = "scores"` next to the config
+        // does what the operator meant.
         if let Some(parent) = path.parent() {
-            for relative in [cfg.root.as_mut(), cfg.soundfont.as_mut()]
+            let index = match cfg.index.as_mut() {
+                Some(IndexSetting::Path(index)) => Some(index),
+                _ => None,
+            };
+            for relative in [cfg.root.as_mut(), cfg.soundfont.as_mut(), index]
                 .into_iter()
                 .flatten()
                 .filter(|candidate| candidate.is_relative())
@@ -135,6 +145,28 @@ fn default_search_paths() -> Vec<PathBuf> {
 }
 
 // ── Typed extractors (toml-span manual style) ────────────────────────────────
+
+/// `index`: a path, or a boolean (`false` disables, `true` is the default).
+fn get_index(t: &Table<'_>, key: &str) -> Result<Option<IndexSetting>, ConfigError> {
+    match t.get(key) {
+        Some(v) => match v.as_ref() {
+            ValueInner::String(s) if s.trim().is_empty() => Err(ConfigError::InvalidValue {
+                key: key.to_string(),
+                message: "empty path".into(),
+                span: v.span,
+            }),
+            ValueInner::String(s) => Ok(Some(IndexSetting::Path(PathBuf::from(s.as_ref())))),
+            ValueInner::Boolean(false) => Ok(Some(IndexSetting::Disabled)),
+            ValueInner::Boolean(true) => Ok(None),
+            _ => Err(ConfigError::InvalidType {
+                key: key.to_string(),
+                expected: "string or boolean",
+                span: v.span,
+            }),
+        },
+        None => Ok(None),
+    }
+}
 
 fn get_str<'a>(t: &'a Table<'a>, key: &str) -> Result<Option<&'a str>, ConfigError> {
     match t.get(key) {
@@ -291,6 +323,40 @@ mod tests {
         assert_eq!(cfg.root, Some(dir.join("scores")));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn index_takes_a_path_or_a_boolean() {
+        let path = ServerConfig::parse(r#"index = "/var/cache/scores.db""#).unwrap();
+        assert_eq!(
+            path.index,
+            Some(IndexSetting::Path(PathBuf::from("/var/cache/scores.db")))
+        );
+        let off = ServerConfig::parse("index = false").unwrap();
+        assert_eq!(off.index, Some(IndexSetting::Disabled));
+        let on = ServerConfig::parse("index = true").unwrap();
+        assert_eq!(on.index, None);
+        assert_eq!(ServerConfig::parse("port = 1").unwrap().index, None);
+    }
+
+    #[test]
+    fn index_rejects_other_types_and_empty_paths() {
+        let err = ServerConfig::parse("index = 3").unwrap_err();
+        assert!(matches!(err, ConfigError::InvalidType { ref key, .. } if key == "index"));
+        let err = ServerConfig::parse(r#"index = " ""#).unwrap_err();
+        assert!(matches!(err, ConfigError::InvalidValue { ref key, .. } if key == "index"));
+    }
+
+    #[test]
+    fn load_from_resolves_a_relative_index_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("score_server.toml");
+        std::fs::write(&cfg_path, r#"index = "cache/index.db""#).unwrap();
+        let cfg = ServerConfig::load_from(&cfg_path).unwrap();
+        assert_eq!(
+            cfg.index,
+            Some(IndexSetting::Path(dir.path().join("cache/index.db")))
+        );
     }
 
     #[test]
