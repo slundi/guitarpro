@@ -317,3 +317,130 @@ and rendered as visual overlays on top of alphaTab output.
   the binary; otherwise reads from disk (dev mode)
 - [x] Single binary: `score_server song.gp5` opens the file directly on launch
 - [ ] Optional: `cargo-bundle` or `cargo-deb` packaging
+
+---
+
+## Part 10 — Track Overview and Library Index
+
+Make it obvious what each track contains before you read it, carry lyrics over to
+the track you actually play, and search a whole score collection by metadata.
+10.1 is computed per score; 10.3 reuses it per file, so build them in order.
+
+### 10.1 Track content indicators
+
+Goal: see at a glance which tracks have lyrics or chords, and how much of the
+song a track actually plays (a lead track may hold just a few bars of solo).
+
+**Backend** — extend `TrackInfo` in `GET /api/score/:id/info`
+([`api/score.rs`](../web_server/src/api/score.rs)), computed from the session's
+`LoadedScore`; no new endpoint.
+
+- [ ] `has_lyrics: bool` — the track is the `anchor_track` of at least one
+  `LyricLine`.  GP3–5 lyrics are song-level and bound to one track through
+  `Lyrics.track_choice`: flag only that track
+- [ ] `has_chords: bool` — at least one beat has `chord: Some(ChordSymbol)`
+- [ ] `filled_measures: u16` and `fill_ratio: f32` — a measure is *filled*
+  when any voice has a beat that is not a rest (whole-rest and empty measures
+  count as unfilled)
+- [ ] `occupancy: Vec<[u16; 2]>` — filled measure ranges (inclusive, 1-based),
+  e.g. `[[1, 32], [57, 64]]`; much smaller than a per-measure bitmap
+- [ ] Cheap extras while iterating: `is_percussion`, `has_tab` (string
+  instrument with fret data), `tuning_name` (`"Standard"`, `"Drop D"`, … else
+  `null`), `capo: u8`
+- [ ] Unit tests: empty track, all-rest track, solo-only track, GP5 file with
+  `track_choice` lyrics, GP7 file with per-track lyrics
+
+**Frontend**
+
+- [ ] Icons beside each track name in the sidebar (3.2): lyrics 🎤 / chords
+  / tab, with a tooltip
+- [ ] Thin occupancy strip under each track name, drawn from `occupancy`
+  (filled = solid, empty = background), with the percentage in the tooltip
+- [ ] Clicking the strip jumps to that measure (reuses 6.1)
+- [ ] Optional: "Hide empty tracks" toggle (`fill_ratio == 0`)
+
+### 10.2 Lyrics from another track
+
+Goal: when lyrics live on a vocal track, display them on the guitar track too.
+
+The optimized model already has the concept:
+`LyricProjection { lyric_line_id, anchor_track, display_track }`
+([`model/optimized/global.rs`](../guitarpro/src/model/optimized/global.rs)).
+alphaTab, however, renders from its own parse of the raw bytes, so this works on
+the **client-side alphaTab model** rather than round-tripping through the
+server.
+
+- [ ] Per displayed track, a "Lyrics from: [none ▾ / track …]" control,
+  listing only tracks with `has_lyrics` (10.1)
+- [ ] On selection, after `scoreLoaded`: for each source beat with
+  `beat.lyrics`, find the target beat in the same master bar with the largest
+  `absolutePlaybackStart` ≤ the source beat's; copy the lyrics there, then
+  `api.render()`
+- [ ] Rhythm mismatch rules: syllables that land on the same target beat are
+  joined (keep the hyphen of split words, else separate with a space); source
+  syllables in a bar where the target has no beat are dropped and counted
+- [ ] Show a small notice when syllables were merged or dropped
+  ("3 syllables merged, 1 dropped")
+- [ ] Keep the target's original lyrics so "none" restores them exactly
+- [ ] Remember the choice per file name in `localStorage`
+- [ ] Check that lyrics render in **Tab**-only mode; if not, document the
+  limitation or force notation for that track
+- [ ] Future: apply the projection in exports by writing a `LyricProjection`
+  into the `LoadedScore` before `download` / `extract` (8.1, 8.2)
+
+### 10.3 Library index and search
+
+Goal: search a score collection by title, artist, album, track name, tuning or
+instrument without re-parsing every file each time.
+
+**Storage**
+
+- [ ] `rusqlite` (bundled, FTS5) database at
+  `$XDG_CACHE_HOME/score_server/index.db` (`xdg` crate); `--index <path>` to
+  override, `--no-index` to disable
+- [ ] Tables:
+  - `files(id, path UNIQUE, size, mtime, title, artist, album, author, tempo,
+    measure_count, format, indexed_at, error)`
+  - `tracks(file_id, idx, name, instrument, tuning_name, string_count,
+    has_lyrics, has_chords, fill_ratio)` — the 10.1 indicators
+  - `fingerprints(file_id, content_hash, note_hist BLOB)` — the data
+    `Fingerprint::build` computes in [`api/files.rs`](../web_server/src/api/files.rs)
+  - `files_fts` — FTS5 over title, artist, album, author and track names
+- [ ] Schema version in `PRAGMA user_version`; on mismatch, rebuild
+
+**Indexing**
+
+- [ ] Walk `--root` with the same filter and symlink-cycle guard as 7.1 / 7.2
+- [ ] Incremental: skip files whose `(path, size, mtime)` is unchanged; remove
+  rows for files that no longer exist
+- [ ] Parse failures are stored in `files.error`, never abort the run
+- [ ] Parse on a blocking thread pool (`spawn_blocking` / `rayon`); batch writes
+  in one transaction per N files
+- [ ] Start a background incremental index of `--root` at startup
+- [ ] `POST /api/index/rebuild` (body `{ full: bool }`) — progress streamed via
+  SSE, reusing the 7.2 event machinery
+- [ ] `GET /api/index/status` — `{ files, failed, last_run, running }`
+
+**Search**
+
+- [ ] `GET /api/search?q=&artist=&album=&tuning=&instrument=&has_lyrics=&limit=&offset=`
+  — `q` goes to FTS5, the other parameters are exact filters; returns
+  `{ total, results: [{ path, title, artist, album, tracks: [...], snippet }] }`
+- [ ] `GET /api/search/facets` — distinct artists, albums, tunings and
+  instruments with counts, for filter dropdowns
+- [ ] Duplicate scan (7.2) reads fingerprints from the index for unchanged files
+  instead of re-parsing them
+
+**Frontend**
+
+- [ ] Search bar at the top of the file browser sidebar (7.1), with
+  debounced queries
+- [ ] Facet filters (artist, album, tuning, instrument, has lyrics)
+- [ ] Result rows show title / artist / album and the 10.1 track icons;
+  click opens via `POST /api/score/open`
+- [ ] Index status and a "Re-index" button in the settings panel (9.2)
+
+**Later**
+
+- [ ] Live updates with the `notify` crate instead of rescanning on demand
+- [ ] Recent files and favourites stored in the same database
