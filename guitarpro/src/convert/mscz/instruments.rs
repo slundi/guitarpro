@@ -76,7 +76,7 @@ pub(crate) fn mscx_instrument(instrument: &Instrument) -> (&'static str, String)
     };
     match instrument.instrument_sound.as_deref() {
         // A pitched sound would play the drum set's drum-map pitches.
-        Some(sound) if !sound.is_empty() && !(percussion && is_pitched_sound(sound)) => {
+        Some(sound) if !(sound.is_empty() || percussion && is_pitched_sound(sound)) => {
             let sound = SOUND_ALIASES
                 .iter()
                 .find(|(alias, _)| *alias == sound)
