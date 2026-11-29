@@ -978,6 +978,7 @@ mod tests {
             instrument: InstrumentId(0),
             staves: vec![],
             measures: btree,
+            gp_diagrams: Vec::new(),
         }
     }
 

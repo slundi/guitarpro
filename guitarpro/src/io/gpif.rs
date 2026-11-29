@@ -425,6 +425,9 @@ pub struct Beat {
     pub wah: Option<String>,
     #[serde(rename = "FreeText", default)]
     pub free_text: Option<String>,
+    /// Id of the track's `DiagramCollection` item shown on this beat.
+    #[serde(rename = "Chord", default)]
+    pub chord: Option<String>,
     #[serde(rename = "Properties", default)]
     pub properties: Option<BeatPropertiesWrapper>,
 }
@@ -532,6 +535,115 @@ pub struct Property {
     pub pitches: Option<String>,
     #[serde(rename = "Direction", default)]
     pub direction: Option<String>,
+    /// `DiagramCollection` (and the other chord collections): its items.
+    #[serde(rename = "Items", default)]
+    pub items: Option<DiagramItemsWrapper>,
+}
+
+// ---------------------------------------------------------------------------
+// Chord diagrams (track / staff `DiagramCollection` property)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, Default)]
+pub struct DiagramItemsWrapper {
+    #[serde(rename = "Item", default)]
+    pub items: Vec<DiagramItem>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DiagramItem {
+    #[serde(rename = "@id", default)]
+    pub id: i32,
+    #[serde(rename = "@name", default)]
+    pub name: String,
+    #[serde(rename = "Diagram", default)]
+    pub diagram: Option<Diagram>,
+    #[serde(rename = "Chord", default)]
+    pub chord: Option<ChordSpelling>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Diagram {
+    #[serde(rename = "@stringCount", default)]
+    pub string_count: u8,
+    #[serde(rename = "@fretCount", default)]
+    pub fret_count: u8,
+    #[serde(rename = "@baseFret", default)]
+    pub base_fret: u8,
+    /// alphaTab writes it as `barStates`.
+    #[serde(rename = "@barsStates", alias = "@barStates", default)]
+    pub bars_states: String,
+    #[serde(rename = "Fret", default)]
+    pub frets: Vec<DiagramFret>,
+    #[serde(rename = "Fingering", default)]
+    pub fingering: Option<DiagramFingering>,
+    #[serde(rename = "Property", default)]
+    pub properties: Vec<DiagramProperty>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DiagramFret {
+    #[serde(rename = "@string", default)]
+    pub string: u8,
+    #[serde(rename = "@fret", default)]
+    pub fret: u8,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct DiagramFingering {
+    #[serde(rename = "Position", default)]
+    pub positions: Vec<DiagramPosition>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DiagramPosition {
+    #[serde(rename = "@finger", default)]
+    pub finger: String,
+    /// `4294967295` (`u32::MAX`) for a muted string.
+    #[serde(rename = "@fret", default)]
+    pub fret: u32,
+    #[serde(rename = "@string", default)]
+    pub string: u8,
+}
+
+/// `<Property name type value/>` inside a `<Diagram>` (attributes only,
+/// unlike the track's properties).
+#[derive(Debug, Deserialize)]
+pub struct DiagramProperty {
+    #[serde(rename = "@name", default)]
+    pub name: String,
+    #[serde(rename = "@type", default)]
+    pub kind: String,
+    #[serde(rename = "@value", default)]
+    pub value: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChordSpelling {
+    #[serde(rename = "KeyNote", default)]
+    pub key_note: Option<ChordNote>,
+    #[serde(rename = "BassNote", default)]
+    pub bass_note: Option<ChordNote>,
+    #[serde(rename = "Degree", default)]
+    pub degrees: Vec<ChordDegree>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChordNote {
+    #[serde(rename = "@step", default)]
+    pub step: String,
+    #[serde(rename = "@accidental", default)]
+    pub accidental: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChordDegree {
+    #[serde(rename = "@interval", default)]
+    pub interval: String,
+    #[serde(rename = "@alteration", default)]
+    pub alteration: String,
+    #[serde(rename = "@omitted", default)]
+    pub omitted: String,
 }
 
 #[derive(Debug, Deserialize)]

@@ -906,6 +906,7 @@ fn build_tracks(
                 measures,
                 transpose_chromatic,
                 transpose_octave,
+                gpif_diagrams: opt_track.gp_diagrams.clone(),
             }
         })
         .collect()
@@ -1247,6 +1248,7 @@ fn build_legacy_beat(
             show: Some(gc.show),
             new_format: Some(gc.new_format),
             length: gc.length,
+            gpif_id: gc.gpif_id,
         }
     });
     effect.tremolo_bar = beat.gp_tremolo_bar.as_ref().map(|tb| {

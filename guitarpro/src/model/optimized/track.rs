@@ -16,6 +16,11 @@ pub struct Track {
     pub instrument: InstrumentId,
     pub staves: Vec<StaffId>, // ordered: treble before bass
     pub measures: std::collections::BTreeMap<MeasureIndex, MeasureData>,
+    /// GP6/GP7 chord diagrams (`DiagramCollection`), kept for a faithful
+    /// `.gpx`/`.gp` export; beats' [`GpChord::gpif_id`](crate::model::optimized::beat::GpChord::gpif_id)
+    /// point at them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gp_diagrams: Vec<crate::model::gpif_chord::GpifChordItem>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

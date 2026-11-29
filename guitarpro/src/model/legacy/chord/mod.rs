@@ -25,6 +25,11 @@ pub struct Chord {
     pub fingerings: Vec<Fingering>,
     pub show: Option<bool>,
     pub new_format: Option<bool>,
+    /// GP6/GP7: id of the track's diagram item
+    /// ([`Track::gpif_diagrams`](crate::model::legacy::track::Track::gpif_diagrams))
+    /// this chord was read from. `None` for a GP3–5 chord, which a GPIF
+    /// export turns into a new item.
+    pub gpif_id: Option<i32>,
 }
 
 /// A single barre

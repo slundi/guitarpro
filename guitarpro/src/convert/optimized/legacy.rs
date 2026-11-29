@@ -643,6 +643,7 @@ fn build_tracks(
                 instrument: instrument_id,
                 staves,
                 measures,
+                gp_diagrams: legacy_track.gpif_diagrams.clone(),
             }
         })
         .collect()
@@ -877,6 +878,7 @@ fn build_beat(legacy_beat: &LBeat, measure_start: i64, strings: &[(i8, i8)]) -> 
                 omissions: c.omissions.clone(),
                 fingerings: c.fingerings.iter().map(from_fingering).collect(),
                 show: c.show == Some(true),
+                gpif_id: c.gpif_id,
             }
         }),
         beam_group: None,

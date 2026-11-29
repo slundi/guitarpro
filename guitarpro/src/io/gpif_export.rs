@@ -1,8 +1,12 @@
+use crate::io::gpif_chords::item_from_chord;
+use crate::model::gpif_chord::GpifChordItem;
 use crate::model::legacy::beat::Beat;
+use crate::model::legacy::chord::Chord;
 use crate::model::legacy::effects::{FORTE, GP_BEND_SEMITONE, nearest_dynamic_name};
 use crate::model::legacy::enums::*;
 use crate::model::legacy::note::Note;
 use crate::model::legacy::song::Song;
+use crate::model::legacy::track::Track;
 
 pub trait SongGpifExportOps {
     /// Serialize this `Song` to a GPIF XML string (GP6 flavour).
@@ -11,6 +15,82 @@ pub trait SongGpifExportOps {
     /// the GP6 form plus each track's GP7 `<Sounds>` and `<MidiConnection>`,
     /// where GP7 reads its program, port and channels.
     fn write_gpif_xml_gp7(&self) -> String;
+}
+
+// ---------------------------------------------------------------------------
+// Chord diagrams
+// ---------------------------------------------------------------------------
+
+/// A track's `DiagramCollection` as exported: the items read from GPIF
+/// (all of them, in order, with their ids), then one item per distinct
+/// chord with no GPIF original (GP3–5 chords).
+struct TrackDiagrams {
+    items: Vec<GpifChordItem>,
+    /// The synthesized items, with their ids zeroed, to find a chord's.
+    synthesized: Vec<(GpifChordItem, i32)>,
+}
+
+impl TrackDiagrams {
+    fn new(track: &Track) -> TrackDiagrams {
+        let mut diagrams = TrackDiagrams {
+            items: track.gpif_diagrams.clone(),
+            synthesized: Vec::new(),
+        };
+        let chords = track
+            .measures
+            .iter()
+            .flat_map(|measure| &measure.voices)
+            .flat_map(|voice| &voice.beats)
+            .filter_map(|beat| beat.effect.chord.as_ref());
+        for chord in chords {
+            if diagrams.kept_id(chord).is_some() {
+                continue;
+            }
+            let template = item_from_chord(chord, 0);
+            if diagrams.synthesized_id(&template).is_none() {
+                let id = diagrams
+                    .items
+                    .iter()
+                    .map(|item| item.id + 1)
+                    .max()
+                    .unwrap_or(0);
+                diagrams.items.push(GpifChordItem {
+                    id,
+                    ..template.clone()
+                });
+                diagrams.synthesized.push((template, id));
+            }
+        }
+        diagrams
+    }
+
+    /// The id of the GPIF item `chord` was read from, if it's still there.
+    fn kept_id(&self, chord: &Chord) -> Option<i32> {
+        let id = chord.gpif_id?;
+        self.items.iter().any(|item| item.id == id).then_some(id)
+    }
+
+    fn synthesized_id(&self, template: &GpifChordItem) -> Option<i32> {
+        self.synthesized
+            .iter()
+            .find(|(item, _)| item == template)
+            .map(|&(_, id)| id)
+    }
+
+    /// The item id a beat showing `chord` references.
+    fn id_for(&self, chord: &Chord) -> Option<i32> {
+        self.kept_id(chord)
+            .or_else(|| self.synthesized_id(&item_from_chord(chord, 0)))
+    }
+
+    /// The `DiagramCollection` property; empty when the track has no chords.
+    fn property_xml(&self) -> String {
+        if self.items.is_empty() {
+            return String::new();
+        }
+        let items: String = self.items.iter().map(GpifChordItem::to_gpif_xml).collect();
+        format!("<Property name=\"DiagramCollection\"><Items>{items}</Items></Property>")
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -217,6 +297,7 @@ fn build_beat_xml(
     beat: &Beat,
     beat_id: i32,
     rhythm_id: i32,
+    chord_id: Option<i32>,
     next_note_id: &mut i32,
     prev_velocity: &mut i16,
     drum_kit: Option<&[i32]>,
@@ -259,6 +340,11 @@ fn build_beat_xml(
         } else {
             bxml.push_str("<GraceNotes>BeforeBeat</GraceNotes>");
         }
+    }
+
+    // Chord diagram shown on this beat (Guitar Pro writes it before Notes)
+    if let Some(id) = chord_id {
+        bxml.push_str(&format!("<Chord>{id}</Chord>"));
     }
 
     // Notes reference
@@ -473,6 +559,10 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
         xml.push_str("</Automations>");
         xml.push_str("</MasterTrack>");
 
+        // Chord diagrams per track (written in the track, referenced by beats)
+        let track_diagrams: Vec<TrackDiagrams> =
+            song.tracks.iter().map(TrackDiagrams::new).collect();
+
         // Tracks
         xml.push_str("<Tracks>");
         for (t_idx, track) in song.tracks.iter().enumerate() {
@@ -504,6 +594,7 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
                     track.offset
                 ));
             }
+            xml.push_str(&track_diagrams[t_idx].property_xml());
             xml.push_str("</Properties>");
             xml.push_str("<GeneralMidi>");
             // `channel_index` is the track's slot among the 64 legacy
@@ -587,8 +678,7 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
 
         // bar_id = t_idx * num_measures + m_idx
         let kit_notes = drum_kit_notes();
-        for t_idx in 0..song.tracks.len() {
-            let track = &song.tracks[t_idx];
+        for (t_idx, (track, diagrams)) in song.tracks.iter().zip(&track_diagrams).enumerate() {
             // A GP7 drum note names the kit articulation that plays it.
             let drum_kit = (gp7 && track.percussion_track).then_some(kit_notes.as_slice());
             // Velocity persists across all measures/voices for a given track
@@ -616,10 +706,16 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
                         next_rhythm_id += 1;
                         beat_ids.push(beat_id);
 
+                        let chord_id = beat
+                            .effect
+                            .chord
+                            .as_ref()
+                            .and_then(|chord| diagrams.id_for(chord));
                         let export = build_beat_xml(
                             beat,
                             beat_id,
                             rhythm_id,
+                            chord_id,
                             &mut next_note_id,
                             &mut prev_velocity,
                             drum_kit,

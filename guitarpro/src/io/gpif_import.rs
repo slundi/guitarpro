@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use crate::audio::midi::{ChannelSlots, DEFAULT_PERCUSSION_CHANNEL, default_channel_table};
 use crate::io::gpif::*;
+use crate::model::gpif_chord::GpifChordItem;
 use crate::model::legacy::{
     beat::{Beat as SongBeat, Voice as SongVoice},
     effects::*,
@@ -315,6 +316,23 @@ fn track_property_lists(g_track: &crate::io::gpif::Track) -> impl Iterator<Item 
     track_level.chain(staff_level)
 }
 
+/// The track's chord diagrams (`DiagramCollection`), from the track-level
+/// (GP6) or staff (GP7) properties, in document order.
+fn track_diagrams(g_track: &crate::io::gpif::Track) -> Vec<GpifChordItem> {
+    track_property_lists(g_track)
+        .flatten()
+        .find(|prop| prop.name == "DiagramCollection")
+        .and_then(|prop| prop.items.as_ref())
+        .map(|items| {
+            items
+                .items
+                .iter()
+                .map(crate::io::gpif_chords::item_from_xml)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The track's capo fret (`<Property name="CapoFret"><Fret>N</Fret>`),
 /// from the track-level (GP6) or staff (GP7) properties. 0 when absent.
 fn track_capo(g_track: &crate::io::gpif::Track) -> i32 {
@@ -541,6 +559,7 @@ impl SongGpifOps for Song {
             }
             // Capo: legacy `Track.offset` is GP3–5's capo fret.
             track.offset = track_capo(g_track);
+            track.gpif_diagrams = track_diagrams(g_track);
 
             track.fret_count = 24;
 
@@ -615,12 +634,13 @@ impl SongGpifOps for Song {
 
                             for &bid in &beat_ids {
                                 if let Some(g_beat) = beats_map.get(&bid) {
-                                    let s_beat = convert_beat(
+                                    let mut s_beat = convert_beat(
                                         g_beat,
                                         &rhythms_map,
                                         &notes_map,
                                         &mut current_velocity,
                                     );
+                                    s_beat.effect.chord = beat_chord(g_beat, &track.gpif_diagrams);
                                     s_voice.beats.push(s_beat);
                                 }
                             }
@@ -633,6 +653,19 @@ impl SongGpifOps for Song {
             self.tracks.push(track);
         }
     }
+}
+
+/// The chord a beat shows (`<Chord>id</Chord>`), from the track's diagram
+/// items. `None` when it shows none or its id names no item.
+fn beat_chord(
+    g_beat: &Beat,
+    diagrams: &[GpifChordItem],
+) -> Option<crate::model::legacy::chord::Chord> {
+    let id: i32 = g_beat.chord.as_deref()?.trim().parse().ok()?;
+    diagrams
+        .iter()
+        .find(|item| item.id == id)
+        .map(crate::io::gpif_chords::chord_from_item)
 }
 
 fn convert_beat(

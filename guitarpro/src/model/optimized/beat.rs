@@ -160,6 +160,11 @@ pub struct GpChord {
     /// Raw fingering values for each string (up to 7).
     pub fingerings: Vec<i8>,
     pub show: bool,
+    /// GP6/GP7: id of the track's diagram item
+    /// ([`Track::gp_diagrams`](crate::model::optimized::track::Track::gp_diagrams))
+    /// this chord was read from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpif_id: Option<i32>,
 }
 
 /// A single mix table field with a value, a transition duration, and an "all tracks" flag.
