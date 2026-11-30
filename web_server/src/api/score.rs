@@ -1,7 +1,7 @@
 use axum::Json;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use guitarpro::Song;
 use guitarpro::convert::mscz::loaded_score_to_mscx;
@@ -194,20 +194,20 @@ pub async fn download(
         (loaded.song.clone(), loaded.file_name.clone())
     };
 
+    // The session parsed fine, so failing to encode it is the server's fault.
+    let encode_failed = |err: String| ApiError::internal(format!("Encode failed: {err}"));
     let (encoded, ext) = match query.format {
         DownloadFormat::Gp5 => (
             song.write((5, 1, 0), None)
-                .map_err(|e| ApiError::bad_request("Encode failed", e.to_string()))?,
+                .map_err(|e| encode_failed(e.to_string()))?,
             "gp5",
         ),
         DownloadFormat::Gpx => (
-            song.write_gpx()
-                .map_err(|e| ApiError::bad_request("Encode failed", e.to_string()))?,
+            song.write_gpx().map_err(|e| encode_failed(e.to_string()))?,
             "gpx",
         ),
         DownloadFormat::Mscz => (
-            encode_song_as_mscz(&song)
-                .map_err(|e| ApiError::bad_request("Encode failed", e.to_string()))?,
+            encode_song_as_mscz(&song).map_err(|e| encode_failed(e.to_string()))?,
             "mscz",
         ),
     };
@@ -347,11 +347,80 @@ pub async fn info(
     Ok(Json(info))
 }
 
+/// What a `Range` request header asks of a body of a given length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ByteRange {
+    /// No range, or one we ignore (bad syntax, several ranges): the whole body.
+    Full,
+    /// Inclusive byte offsets, both within the body.
+    Partial { start: usize, end: usize },
+    /// A valid range that lies past the end of the body (416).
+    Unsatisfiable,
+}
+
+/// Read a `Range` header (RFC 9110 §14.2) against a body of `len` bytes.
+/// Only a single `bytes=` range is honoured; anything else is ignored, which
+/// the RFC allows, and the whole body is sent.
+fn byte_range(header: Option<&str>, len: usize) -> ByteRange {
+    let Some(spec) = header.and_then(|value| {
+        let (unit, spec) = value.trim().split_once('=')?;
+        unit.trim().eq_ignore_ascii_case("bytes").then_some(spec)
+    }) else {
+        return ByteRange::Full;
+    };
+    if spec.contains(',') {
+        return ByteRange::Full;
+    }
+    let Some((first, last)) = spec.split_once('-') else {
+        return ByteRange::Full;
+    };
+    let (first, last) = (first.trim(), last.trim());
+    let parse = |text: &str| text.parse::<usize>().ok();
+    match (first.is_empty(), last.is_empty()) {
+        // `bytes=-n`: the last n bytes.
+        (true, false) => match parse(last) {
+            Some(0) => ByteRange::Unsatisfiable,
+            Some(_) if len == 0 => ByteRange::Unsatisfiable,
+            Some(suffix) => ByteRange::Partial {
+                start: len.saturating_sub(suffix),
+                end: len - 1,
+            },
+            None => ByteRange::Full,
+        },
+        // `bytes=a-`: from a to the end.
+        (false, true) => match parse(first) {
+            Some(start) if start >= len => ByteRange::Unsatisfiable,
+            Some(start) => ByteRange::Partial {
+                start,
+                end: len - 1,
+            },
+            None => ByteRange::Full,
+        },
+        // `bytes=a-b`: an end past the body is clamped to it.
+        (false, false) => match (parse(first), parse(last)) {
+            (Some(start), Some(end)) if start <= end => {
+                if start >= len {
+                    ByteRange::Unsatisfiable
+                } else {
+                    ByteRange::Partial {
+                        start,
+                        end: end.min(len - 1),
+                    }
+                }
+            }
+            _ => ByteRange::Full,
+        },
+        (true, true) => ByteRange::Full,
+    }
+}
+
 /// Serve the embedded backing-track audio (MP3) for a GP7/GP8 session.
-/// Returns 404 when the score carries no audio.
+/// Returns 404 when the score carries no audio. Honours a single-range
+/// `Range` header (206 / 416), which Safari needs to play and seek.
 pub async fn audio(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let mp3 = {
         let sessions = state.sessions.read().await;
@@ -365,14 +434,34 @@ pub async fn audio(
             .clone()
             .ok_or_else(|| ApiError::not_found("No embedded audio for this session"))?
     };
+    let mp3 = Bytes::from(mp3);
+    let len = mp3.len();
+    let range = byte_range(
+        headers
+            .get(header::RANGE)
+            .and_then(|value| value.to_str().ok()),
+        len,
+    );
 
-    Response::builder()
-        .status(StatusCode::OK)
+    let builder = Response::builder()
         .header(header::CONTENT_TYPE, "audio/mpeg")
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CACHE_CONTROL, "private, max-age=3600")
-        .body(Body::from(mp3))
-        .map_err(|e| ApiError::internal(e.to_string()))
+        // Keep `CompressionLayer` off: a compressed body wouldn't match the
+        // byte offsets in `Content-Range` (and MP3 doesn't compress anyway).
+        .header(header::CONTENT_ENCODING, "identity");
+    let response = match range {
+        ByteRange::Full => builder.status(StatusCode::OK).body(Body::from(mp3)),
+        ByteRange::Partial { start, end } => builder
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"))
+            .body(Body::from(mp3.slice(start..=end))),
+        ByteRange::Unsatisfiable => builder
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+            .body(Body::empty()),
+    };
+    response.map_err(|e| ApiError::internal(e.to_string()))
 }
 
 #[cfg(test)]
