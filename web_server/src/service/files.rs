@@ -14,7 +14,7 @@ use tokio::sync::{Semaphore, mpsc};
 use super::blocking;
 use super::duplicates::{self, DupGroup, ScanOptions};
 use super::paths::RootedPath;
-use super::score_file::is_score_file;
+use super::score_file::{is_score_file, read_score_file};
 use crate::service::error::ServiceError;
 use crate::store::index::LibraryIndex;
 
@@ -206,10 +206,8 @@ fn mscz_thumbnail(root: &Path, path: &str) -> Result<Vec<u8>, ServiceError> {
         ));
     }
 
-    let bytes = fs::read(&file).map_err(|source| ServiceError::Read {
-        path: file.to_path_buf(),
-        source,
-    })?;
+    // Size-capped and checked before reading, like every score read.
+    let (_, bytes) = read_score_file(&file)?;
     let archive = read_container(&bytes)
         .map_err(|err| ServiceError::invalid("MSCZ error", err.to_string()))?;
 
@@ -320,6 +318,12 @@ mod tests {
         assert!(matches!(
             thumbnail("missing.mscz"),
             Err(ServiceError::InvalidPath(_))
+        ));
+        // Over the MSCZ cap: refused from its size, never read (sparse file).
+        fs::File::create(root.join("huge.mscz"))?.set_len(1 << 32)?;
+        assert!(matches!(
+            thumbnail("huge.mscz"),
+            Err(ServiceError::TooLarge { .. })
         ));
         Ok(())
     }

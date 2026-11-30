@@ -2,6 +2,7 @@
 //! a song back out. Shared by the API, the CLI preload, the library index
 //! and favorites. CPU-heavy: call from blocking code.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -71,12 +72,33 @@ pub fn check_size(ext: &str, size: usize) -> Result<(), ServiceError> {
 
 /// Read the score file at `path`: its extension and its bytes, within the
 /// format's size cap.
+///
+/// Checked before anything is read: it must be a regular file (opening a
+/// FIFO or a device could block forever) no larger than the cap (a 4 GB
+/// file named `film.mscz` isn't loaded into memory). The read itself stops
+/// one byte past the cap, so a file growing after the check can't get
+/// through either.
 pub fn read_score_file(path: &Path) -> Result<(String, Bytes), ServiceError> {
     let ext = score_extension(path)?;
-    let bytes = std::fs::read(path).map_err(|source| ServiceError::Read {
+    let read_error = |source| ServiceError::Read {
         path: path.to_path_buf(),
         source,
-    })?;
+    };
+
+    let metadata = std::fs::metadata(path).map_err(read_error)?;
+    if !metadata.is_file() {
+        return Err(ServiceError::NotAScore(path.display().to_string()));
+    }
+    let size = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
+    check_size(&ext, size)?;
+
+    let max = max_size_for(&ext);
+    let mut bytes = Vec::with_capacity(size);
+    std::fs::File::open(path)
+        .map_err(read_error)?
+        .take(u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(read_error)?;
     check_size(&ext, bytes.len())?;
     Ok((ext, Bytes::from(bytes)))
 }
@@ -435,6 +457,69 @@ mod tests {
         let err = expect_err(load_file_from_disk(&path));
         assert!(matches!(err, ServiceError::TooLarge { .. }), "{err}");
         assert!(err.to_string().contains("exceeds"), "{err}");
+        Ok(())
+    }
+
+    /// A huge (sparse: nothing written) file is refused from its metadata:
+    /// were it read first, this test would allocate 4 GB.
+    #[test]
+    fn a_huge_file_is_refused_before_reading() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("film.mscz");
+        std::fs::File::create(&path)?.set_len(4 * 1024 * 1024 * 1024)?;
+        let err = expect_err(read_score_file(&path));
+        assert!(
+            matches!(&err, ServiceError::TooLarge { size, max, .. } if *size > *max),
+            "{err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_at_the_cap_is_read_whole() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("full.gp5");
+        std::fs::write(&path, vec![7u8; MAX_FILE_SIZE])?;
+        let (ext, bytes) = read_score_file(&path).map_err(std::io::Error::other)?;
+        assert_eq!((ext.as_str(), bytes.len()), ("gp5", MAX_FILE_SIZE));
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_named_like_a_score_is_refused() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("album.gp5");
+        std::fs::create_dir(&path)?;
+        let err = expect_err(read_score_file(&path));
+        assert!(matches!(err, ServiceError::NotAScore(_)), "{err}");
+        Ok(())
+    }
+
+    /// Opening a FIFO blocks until a writer comes: it must be refused from
+    /// its metadata. Run on a thread with a timeout, so a regression fails
+    /// instead of hanging the test suite.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_named_like_a_score_is_refused_without_blocking() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("pipe.gp5");
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        if !made.is_ok_and(|status| status.success()) {
+            eprintln!("skipping: mkfifo unavailable");
+            return Ok(());
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let fifo = path.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_score_file(&fifo).map(|_| ()));
+        });
+        let outcome = rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| std::io::Error::other("reading a FIFO blocked"))?;
+        assert!(
+            matches!(outcome, Err(ServiceError::NotAScore(_))),
+            "{outcome:?}"
+        );
         Ok(())
     }
 
