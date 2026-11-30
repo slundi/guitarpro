@@ -199,20 +199,42 @@ impl AppState {
     }
 }
 
+/// Run `work` (a parser or converter), turning a panic into an error so one
+/// malformed file can't take down a request or an index run.
+pub fn catch_parser_panic<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|payload| {
+        anyhow::bail!("parser panic: {}", panic_message(payload.as_ref()))
+    })
+}
+
+/// The text a panic was raised with (`panic!("…")` payloads are a `&str`
+/// or a `String`).
+pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown cause".to_owned())
+}
+
 pub fn parse_song(ext: &str, data: &[u8]) -> Result<Song> {
-    let mut song = Song::default();
-    match ext.to_uppercase().as_str() {
-        "GP3" => song.read_gp3(data)?,
-        "GP4" => song.read_gp4(data)?,
-        "GP5" => song.read_gp5(data)?,
-        "GP" => song.read_gp(data)?,
-        "GPX" => song.read_gpx(data)?,
-        "MSCZ" => {
-            song = parse_mscz(data)?.song;
+    catch_parser_panic(|| {
+        let mut song = Song::default();
+        match ext.to_uppercase().as_str() {
+            "GP3" => song.read_gp3(data)?,
+            "GP4" => song.read_gp4(data)?,
+            "GP5" => song.read_gp5(data)?,
+            "GP" => song.read_gp(data)?,
+            "GPX" => song.read_gpx(data)?,
+            "MSCZ" => {
+                song = parse_mscz(data)?.song;
+            }
+            other => anyhow::bail!("unsupported extension: .{other}"),
         }
-        other => anyhow::bail!("unsupported extension: .{other}"),
-    }
-    Ok(song)
+        Ok(song)
+    })
+}
+
 }
 
 /// Bundle produced by [`parse_mscz`].
@@ -267,7 +289,8 @@ pub fn session_from_bytes(bytes: Vec<u8>, file_name: String) -> Result<LoadedFil
     }
 
     if ext == "mscz" {
-        let session = parse_mscz(&bytes)?;
+        let session = catch_parser_panic(|| parse_mscz(&bytes))?;
+        check_song_limits(&session.song)?;
         return Ok(
             LoadedFile::new(bytes, session.song, session.score, file_name, ext, None)
                 .with_thumbnail(session.thumbnail),
@@ -275,7 +298,8 @@ pub fn session_from_bytes(bytes: Vec<u8>, file_name: String) -> Result<LoadedFil
     }
 
     let song = parse_song(&ext, &bytes)?;
-    let score = legacy_song_to_loaded_score(&song);
+    check_song_limits(&song)?;
+    let score = catch_parser_panic(|| Ok(legacy_song_to_loaded_score(&song)))?;
     let gp_version = Some(song.version.number);
     Ok(LoadedFile::new(
         bytes, song, score, file_name, ext, gp_version,

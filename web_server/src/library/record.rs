@@ -8,7 +8,7 @@ use super::family::{instrument_family, instrument_name};
 use super::walk::Candidate;
 use crate::api::track_info;
 use crate::fingerprint::Fingerprint;
-use crate::state::{LoadedFile, load_file_from_disk};
+use crate::state::{LoadedFile, catch_parser_panic, load_file_from_disk};
 
 /// One track, as indexed and as search results return it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -62,9 +62,12 @@ pub fn build_entry(candidate: Candidate) -> IndexEntry {
         .and_then(|ext| ext.to_str())
         .map(str::to_lowercase)
         .unwrap_or_default();
-    let outcome = load_file_from_disk(&candidate.path)
-        .map(|loaded| record_from_loaded(&loaded, &candidate))
-        .map_err(|err| format!("{err:#}"));
+    // A parser or converter panic is kept as this file's error: never
+    // recorded otherwise, the file would break every later run.
+    let outcome = catch_parser_panic(|| {
+        load_file_from_disk(&candidate.path).map(|loaded| record_from_loaded(&loaded, &candidate))
+    })
+    .map_err(|err| format!("{err:#}"));
     IndexEntry {
         candidate,
         format,

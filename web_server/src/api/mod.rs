@@ -1,14 +1,17 @@
+use std::any::Any;
+
 use axum::Router;
 use axum::body::Body;
 use axum::extract::DefaultBodyLimit;
-use axum::http::{StatusCode, header};
-use axum::response::Response;
-use axum::routing::{get, post};
+use axum::http::{StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get, post};
 use serde::Serialize;
+use tower_http::catch_panic::CatchPanicLayer;
 use uuid::Uuid;
 
 use crate::error::ApiError;
-use crate::state::{AppState, MAX_MSCZ_FILE_SIZE};
+use crate::state::{AppState, MAX_MSCZ_FILE_SIZE, panic_message};
 
 mod analysis;
 mod extract;
@@ -110,6 +113,25 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/recents", get(userdata::list_recents))
         .route("/api/recents/remove", post(userdata::remove_recent))
         .route("/api/recents/clear", post(userdata::clear_recents))
+        // Without it, a mistyped API URL falls through to the SPA fallback
+        // and gets `index.html` with a 200, which `res.json()` can't parse.
+        .route("/api/{*rest}", any(unknown_api_route))
+        .layer(CatchPanicLayer::custom(panic_response))
+}
+
+/// The JSON 404 of an `/api/*` path no route matches.
+async fn unknown_api_route(uri: Uri) -> ApiError {
+    ApiError::not_found(format!("No API route for {}", uri.path()))
+}
+
+/// A handler panic, answered as the usual JSON 500 instead of a dropped
+/// connection. The panic message goes to the log, not to the client.
+fn panic_response(payload: Box<dyn Any + Send + 'static>) -> Response {
+    tracing::error!(
+        "request handler panicked: {}",
+        panic_message(payload.as_ref())
+    );
+    ApiError::internal("The server hit an unexpected error").into_response()
 }
 
 #[cfg(test)]
