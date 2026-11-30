@@ -6,9 +6,9 @@ use serde::Serialize;
 
 use super::family::{instrument_family, instrument_name};
 use super::walk::Candidate;
-use crate::fingerprint::Fingerprint;
-use crate::scores::{LoadedFile, catch_parser_panic, load_file_from_disk};
-use crate::track_info;
+use crate::service::fingerprint::Fingerprint;
+use crate::service::score_file::{LoadedFile, catch_parser_panic, load_file_from_disk};
+use crate::service::track_info;
 
 /// One track, as indexed and as search results return it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -180,7 +180,8 @@ mod tests {
     fn a_file_over_the_track_limit_keeps_its_error() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("wide.gp5");
-        let mut song = crate::scores::load_file_from_disk(&fixture("Demo v5.gp5").path)?.song;
+        let mut song =
+            crate::service::score_file::load_file_from_disk(&fixture("Demo v5.gp5").path)?.song;
         let track = song.tracks[0].clone();
         song.tracks = vec![track; 256];
         std::fs::write(&path, song.write((5, 1, 0), None)?)?;

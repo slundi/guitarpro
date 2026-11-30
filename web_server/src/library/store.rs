@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::record::IndexEntry;
 use super::{IndexError, root_range};
-use crate::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
+use crate::service::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
 
 const LAST_RUN: &str = "last_run";
 

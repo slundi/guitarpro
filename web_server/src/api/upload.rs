@@ -1,13 +1,13 @@
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Multipart, State};
-use uuid::Uuid;
 
-use crate::api::{ScoreSummary, blocking};
 use crate::error::ApiError;
-use crate::scores::session_from_bytes;
+use crate::service::scores::ScoreSummary;
 use crate::state::AppState;
 
+/// `POST /api/score/upload` (multipart, a `file` field with a file name):
+/// open the uploaded score as a new session.
 pub async fn handler(
     State(state): State<AppState>,
     mut multipart: Multipart,
@@ -32,26 +32,10 @@ pub async fn handler(
     let bytes = file_bytes.ok_or_else(|| {
         ApiError::bad_request("Missing file field", "Upload must include a `file` field")
     })?;
-
     let name = file_name.ok_or_else(|| {
         ApiError::bad_request("Missing filename", "The `file` field must have a filename")
     })?;
-
-    // The format and size are checked first thing, before any parsing.
-    let file_name = name.clone();
-    let loaded = blocking(move || Ok(session_from_bytes(bytes, file_name)?)).await?;
-
-    let (track_count, measure_count) = (loaded.track_count(), loaded.measure_count());
-
-    let id = Uuid::new_v4();
-    state.sessions.insert(id, loaded).await;
-
-    Ok(Json(ScoreSummary {
-        id,
-        name,
-        track_count,
-        measure_count,
-    }))
+    Ok(Json(state.scores.upload(name, bytes).await?))
 }
 
 #[cfg(test)]

@@ -11,10 +11,10 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use serde::Serialize;
 use tower_http::services::ServeFile;
 
 use crate::error::ApiError;
+use crate::service::soundfont::{self, SoundFontInfo};
 use crate::state::AppState;
 
 /// URL the frontend hands to `api.loadSoundFont()`.
@@ -24,42 +24,11 @@ pub const SOUNDFONT_URL: &str = "/api/soundfont";
 /// (revalidated through `Last-Modified`, which `ServeFile` sets).
 const CACHE_CONTROL: &str = "public, max-age=86400";
 
-#[derive(Serialize, Debug)]
-pub struct SoundFontInfo {
-    pub available: bool,
-    /// File name, e.g. `FluidR3Mono_GM.sf3`.
-    pub name: Option<String>,
-    pub size_bytes: Option<u64>,
-    /// Where to fetch it from; `None` when unavailable.
-    pub url: Option<&'static str>,
-}
-
-pub async fn info(State(state): State<AppState>) -> Result<Json<SoundFontInfo>, ApiError> {
-    let Some(font) = state.soundfont.as_deref() else {
-        return Ok(Json(SoundFontInfo {
-            available: false,
-            name: None,
-            size_bytes: None,
-            url: None,
-        }));
-    };
-    // A file deleted after startup is reported as unavailable so the
-    // frontend falls back instead of feeding a 404 to the synthesizer.
-    let Ok(size) = font.size() else {
-        tracing::warn!(path = %font.path.display(), "configured SoundFont is no longer readable");
-        return Ok(Json(SoundFontInfo {
-            available: false,
-            name: Some(font.name.clone()),
-            size_bytes: None,
-            url: None,
-        }));
-    };
-    Ok(Json(SoundFontInfo {
-        available: true,
-        name: Some(font.name.clone()),
-        size_bytes: Some(size),
-        url: Some(SOUNDFONT_URL),
-    }))
+pub async fn info(State(state): State<AppState>) -> Json<SoundFontInfo> {
+    Json(soundfont::describe(
+        state.soundfont.as_deref(),
+        SOUNDFONT_URL,
+    ))
 }
 
 pub async fn file(State(state): State<AppState>, request: Request) -> Response {

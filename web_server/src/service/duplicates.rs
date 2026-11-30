@@ -8,11 +8,11 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::error::ServiceError;
-use crate::fingerprint::{Fingerprint, find_groups, similarity};
 use crate::library::record::build_entry;
 use crate::library::store::{stored_fingerprint, write_entry};
 use crate::library::walk::{Candidate, walk_dir};
 use crate::library::{IndexError, LibraryIndex, unix_now};
+use crate::service::fingerprint::{Fingerprint, find_groups, similarity};
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct DupFile {

@@ -9,10 +9,8 @@ use tower_http::cors::CorsLayer;
 use web_server::api;
 use web_server::config::ServerConfig;
 use web_server::library::{IndexLocation, LibraryIndex, choose_location, default_db_path};
-use web_server::scores::{LoadedFile, load_file_from_disk};
-use web_server::soundfont;
+use web_server::service::soundfont;
 use web_server::state::AppState;
-use web_server::userdata::recents::record_recent;
 use web_server::userdata::{self, UserLibrary};
 
 const DEFAULT_PORT: u16 = 3000;
@@ -157,23 +155,17 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-/// Load a GP file passed on the CLI and register it as a session so the
-/// frontend can pick it up via `?id=<uuid>`. Errors bubble up as a startup
-/// failure — a bad path or unparsable file is a hard error at launch.
+/// Open a score passed on the CLI as a session so the frontend can pick it
+/// up via `?id=<uuid>`. A bad path or an unparsable file is a hard error at
+/// launch.
 async fn preload_file(state: &AppState, path: &std::path::Path) -> Result<uuid::Uuid> {
-    let mut loaded: LoadedFile = load_file_from_disk(path)
+    let summary = state
+        .scores
+        .preload(path)
+        .await
         .with_context(|| format!("Failed to preload '{}'", path.display()))?;
-    // Opened from disk: it can be starred, and it counts as recent.
-    if let Ok(canonical) = path.canonicalize() {
-        if let Some(userdata) = &state.userdata {
-            record_recent(userdata, &canonical, &loaded.song.name, &loaded.song.artist);
-        }
-        loaded = loaded.with_source_path(canonical);
-    }
-    let id = uuid::Uuid::new_v4();
-    state.sessions.insert(id, loaded).await;
-    tracing::info!(?id, path = %path.display(), "preloaded score");
-    Ok(id)
+    tracing::info!(id = ?summary.id, path = %path.display(), "preloaded score");
+    Ok(summary.id)
 }
 
 /// Open the library index. One asked for by path must open (a typo is a

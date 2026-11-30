@@ -49,6 +49,33 @@ pub enum ServiceError {
     Index(#[from] IndexError),
     #[error(transparent)]
     UserData(#[from] UserDataError),
+    /// What was asked for doesn't exist (a session, a favorite, a thumbnail).
+    #[error("{0}")]
+    NotFound(String),
+    /// Work of this kind is already going (an index run, a duplicate scan).
+    #[error("{0}")]
+    Conflict(String),
+    /// A feature turned off on this server (`--no-index`, no favorites
+    /// database).
+    #[error("{0}")]
+    Unavailable(String),
+    /// A request the service can't do as asked, with the title the client
+    /// shows (e.g. "No tracks selected").
+    #[error("{detail}")]
+    Invalid { title: String, detail: String },
+    /// The server's own fault (a blocking task that died, a write that
+    /// didn't stick).
+    #[error("{0}")]
+    Internal(String),
+}
+
+impl ServiceError {
+    pub fn invalid(title: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self::Invalid {
+            title: title.into(),
+            detail: detail.into(),
+        }
+    }
 }
 
 impl From<ServiceError> for ApiError {
@@ -71,9 +98,14 @@ impl From<ServiceError> for ApiError {
             }
             ServiceError::Parse(_) => Self::bad_request("Parse error", err.to_string()),
             ServiceError::ScoreTooLarge(_) => Self::bad_request("Score too large", err.to_string()),
-            ServiceError::Encode(_) | ServiceError::Index(_) | ServiceError::UserData(_) => {
-                Self::internal(err.to_string())
-            }
+            ServiceError::NotFound(detail) => Self::not_found(detail),
+            ServiceError::Conflict(detail) => Self::conflict(detail),
+            ServiceError::Unavailable(detail) => Self::unavailable(detail),
+            ServiceError::Invalid { title, detail } => Self::bad_request(title, detail),
+            ServiceError::Encode(_)
+            | ServiceError::Index(_)
+            | ServiceError::UserData(_)
+            | ServiceError::Internal(_) => Self::internal(err.to_string()),
         }
     }
 }

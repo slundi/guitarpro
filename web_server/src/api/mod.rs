@@ -1,5 +1,8 @@
+//! The HTTP layer: routes, extraction and response shapes. Each handler
+//! calls one service method (`crate::service`) and maps its errors once
+//! (`From<ServiceError> for ApiError`).
+
 use std::any::Any;
-use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -7,12 +10,10 @@ use axum::extract::DefaultBodyLimit;
 use axum::http::{StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
-use serde::Serialize;
 use tower_http::catch_panic::CatchPanicLayer;
-use uuid::Uuid;
 
 use crate::error::ApiError;
-use crate::scores::{LoadedFile, MAX_MSCZ_FILE_SIZE, panic_message};
+use crate::service::score_file::{MAX_MSCZ_FILE_SIZE, panic_message};
 use crate::state::AppState;
 
 mod analysis;
@@ -24,17 +25,9 @@ mod score;
 mod soundfont;
 mod sse;
 mod upload;
-pub mod userdata;
+mod userdata;
 
 pub use soundfont::SOUNDFONT_URL;
-
-#[derive(Serialize)]
-pub struct ScoreSummary {
-    pub id: Uuid,
-    pub name: String,
-    pub track_count: u8,
-    pub measure_count: u16,
-}
 
 /// Replace characters that would make an invalid or misleading
 /// `Content-Disposition` header value. Control bytes (`< 0x20`, `0x7f`) are
@@ -91,26 +84,6 @@ pub fn attachment(bytes: impl Into<Bytes>, filename: &str) -> Result<Response, A
         .map_err(|e| ApiError::internal(e.to_string()))
 }
 
-/// The session `id` (marked as accessed), or a 404. The returned `Arc` is
-/// the handler's own: no lock is held while it's used.
-pub async fn session(state: &AppState, id: Uuid) -> Result<Arc<LoadedFile>, ApiError> {
-    state
-        .sessions
-        .get(id)
-        .await
-        .ok_or_else(|| ApiError::not_found("Score session not found"))
-}
-
-/// Run parsing, encoding, analysis or file system work off the async
-/// workers, so it doesn't stall other requests.
-pub async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
-) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|err| ApiError::internal(err.to_string()))?
-}
-
 pub fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/api/files", get(files::list))
@@ -119,7 +92,7 @@ pub fn api_routes() -> Router<AppState> {
         // axum's `Multipart` extractor caps the request body at 2 MB by
         // default; GP files routinely exceed that (MAX_MSCZ_FILE_SIZE covers
         // the largest supported input, .mscz). Per-extension caps are still
-        // enforced by `scores::session_from_bytes`.
+        // enforced by `score_file::session_from_bytes`.
         .route(
             "/api/score/upload",
             post(upload::handler).layer(DefaultBodyLimit::max(MAX_MSCZ_FILE_SIZE)),
@@ -127,7 +100,7 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/score/open", post(open::handler))
         .route(SOUNDFONT_URL, get(soundfont::file))
         .route("/api/soundfont/info", get(soundfont::info))
-        .route("/api/score/{id}/extract", post(extract::handler))
+        .route("/api/score/{id}/extract", post(score::extract))
         .route("/api/score/{id}/raw", get(score::raw))
         .route("/api/score/{id}/download", get(score::download))
         .route("/api/score/{id}/info", get(score::info))

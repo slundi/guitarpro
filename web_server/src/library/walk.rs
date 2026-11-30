@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::scores::is_score_file;
+use crate::service::score_file::is_score_file;
 
 /// A score file found on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]

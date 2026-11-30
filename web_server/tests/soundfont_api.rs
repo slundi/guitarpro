@@ -12,7 +12,7 @@ use tower::ServiceExt;
 use tower_http::compression::CompressionLayer;
 
 use web_server::api::{SOUNDFONT_URL, api_routes};
-use web_server::soundfont::SoundFont;
+use web_server::service::soundfont::SoundFont;
 use web_server::state::AppState;
 
 /// Bytes large enough that `CompressionLayer` (32-byte threshold) would

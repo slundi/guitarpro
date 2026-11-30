@@ -1,0 +1,40 @@
+//! The service layer: what the server does, independent of HTTP.
+//!
+//! Each service is a plain struct built once at startup and held in
+//! `AppState`. Its methods are `async`, run their file system, parsing,
+//! encoding and database work off the async workers themselves, and
+//! return [`ServiceError`]; a handler only extracts the request, calls one
+//! method and shapes the response.
+
+use crate::error::ServiceError;
+
+pub mod analysis;
+pub mod duplicates;
+pub mod favorites;
+pub mod files;
+pub mod fingerprint;
+pub mod index;
+pub mod paths;
+pub mod score_file;
+pub mod score_info;
+pub mod scores;
+pub mod sessions;
+pub mod soundfont;
+pub mod track_info;
+
+pub use analysis::AnalysisService;
+pub use favorites::FavoritesService;
+pub use files::FileService;
+pub use index::LibraryService;
+pub use scores::ScoreService;
+pub use sessions::SessionStore;
+
+/// Run parsing, encoding, analysis, file system or database work off the
+/// async workers, so it doesn't stall other requests.
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ServiceError> + Send + 'static,
+) -> Result<T, ServiceError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|err| ServiceError::Internal(format!("background task failed: {err}")))?
+}

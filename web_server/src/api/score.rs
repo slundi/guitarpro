@@ -1,143 +1,23 @@
-use std::sync::Arc;
+//! Score session endpoints: opening (by path or upload) is in `open.rs` and
+//! `upload.rs`; these read from or write out an open session.
 
 use axum::Json;
-use axum::body::{Body, Bytes};
-use axum::extract::{Path, Query, State};
+use axum::body::Body;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
+use serde::Deserialize;
 
-use crate::api::{attachment, blocking, session};
+use super::attachment;
+use super::extract::Session;
 use crate::error::ApiError;
-use crate::scores::{ExportFormat, LoadedFile, encode};
+use crate::service::score_file::ExportFormat;
 use crate::state::AppState;
-use crate::track_info;
-use crate::userdata::favorites;
 
-#[derive(Serialize)]
-struct ScoreInfo {
-    /// The session's file name (as uploaded or opened), e.g. for keeping
-    /// per-file preferences in the browser.
-    file_name: String,
-    /// Where the file was opened from on disk; `null` for an upload.
-    path: Option<String>,
-    /// The file is one of the user's favorites.
-    favorite: bool,
-    title: String,
-    artist: Option<String>,
-    album: Option<String>,
-    tempo: f32,
-    time_signature: TimeSigInfo,
-    tracks: Vec<TrackInfo>,
-    markers: Vec<MarkerInfo>,
-    /// Whether the score bundles a backing-track audio file (GP8 feature).
-    has_audio: bool,
-    /// SyncPoint anchors (bar → audio frame offset), when present.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    sync_points: Vec<SyncPointInfo>,
-}
-
-#[derive(Serialize)]
-struct SyncPointInfo {
-    bar: i32,
-    bar_occurrence: i32,
-    frame_offset: Option<i64>,
-    modified_tempo: Option<f64>,
-}
-
-#[derive(Serialize)]
-struct MarkerInfo {
-    measure: u16,
-    title: String,
-}
-
-#[derive(Serialize)]
-struct TimeSigInfo {
-    numerator: u8,
-    denominator: u8,
-}
-
-#[derive(Serialize, Debug)]
-struct TrackInfo {
-    index: u8,
-    name: String,
-    string_count: u8,
-    /// MIDI note numbers, low string first (e.g. [40,45,50,55,59,64] for standard guitar)
-    tuning: Vec<i16>,
-    /// The tuning's name ("Standard", "Drop D", …); `null` when not a known one.
-    tuning_name: Option<&'static str>,
-    /// Capo fret, 0 for none.
-    capo: u8,
-    is_percussion: bool,
-    /// Stringed, so shown as tablature too.
-    has_tab: bool,
-    /// `null` when the format's lyrics aren't read (MuseScore).
-    has_lyrics: Option<bool>,
-    /// A chord symbol or diagram on some beat. `null` when the format's
-    /// chords aren't read (none today).
-    has_chords: Option<bool>,
-    /// Measures the track sounds in (a note that isn't a rest, a tied-over
-    /// note, or a `%` measure repeat).
-    filled_measures: u16,
-    /// `filled_measures` over the song's measures (0–1).
-    fill_ratio: f32,
-    /// The filled measures as inclusive 1-based ranges, e.g. `[[1, 32], [57, 64]]`.
-    occupancy: Vec<[u16; 2]>,
-}
-
-/// The `/info` track list of a session.
-fn track_infos(loaded: &LoadedFile) -> Vec<TrackInfo> {
-    let score = &loaded.score.score;
-    let measure_count = u16::try_from(score.timeline.len()).unwrap_or(u16::MAX);
-    let lyrics_detected = track_info::lyrics_detected(&loaded.ext);
-    score
-        .tracks
-        .iter()
-        .enumerate()
-        .map(|(index, track)| {
-            let facts = track_info::instrument_facts(score, track);
-            let occupancy = track_info::occupancy(track, measure_count);
-            TrackInfo {
-                index: u8::try_from(index).unwrap_or(u8::MAX),
-                name: track.name.clone(),
-                string_count: facts.string_count,
-                tuning: facts.tuning,
-                tuning_name: facts.tuning_name,
-                capo: facts.capo,
-                is_percussion: facts.is_percussion,
-                has_tab: facts.has_tab,
-                has_lyrics: lyrics_detected.then(|| track_info::track_has_lyrics(score, index)),
-                has_chords: Some(track_info::track_has_chords(track)),
-                filled_measures: occupancy.filled_measures,
-                fill_ratio: occupancy.fill_ratio,
-                occupancy: occupancy.ranges,
-            }
-        })
-        .collect()
-}
-
-/// The file for the viewer.
-///
-/// AlphaTab (frontend renderer) parses GP3–GP7 / GPX / MusicXML but does not
-/// understand MSCZ, so serving MSCZ bytes verbatim leaves the viewer blank.
-/// For MSCZ sessions we transcode the parsed `Song` to GPX under the same
-/// filename stem (off the async workers); other sessions get their original
-/// bytes back, without a copy.
-pub async fn raw(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-) -> Result<Response, ApiError> {
-    let loaded = session(&state, id).await?;
-    if loaded.ext != "mscz" {
-        return attachment(loaded.bytes.clone(), &loaded.file_name);
-    }
-    let gpx = blocking({
-        let loaded = Arc::clone(&loaded);
-        move || Ok(encode(&loaded.song, ExportFormat::Gpx)?)
-    })
-    .await?;
-    attachment(gpx, &format!("{}.gpx", loaded.stem()))
+/// `GET /api/score/:id/raw`: the file for the viewer.
+pub async fn raw(State(state): State<AppState>, session: Session) -> Result<Response, ApiError> {
+    let file = state.scores.viewer_file(session.into_inner()).await?;
+    attachment(file.bytes, &file.file_name)
 }
 
 #[derive(Deserialize)]
@@ -148,36 +28,45 @@ pub struct DownloadQuery {
 /// `GET /api/score/:id/download?format=gp5|gpx|mscz`: the score converted.
 pub async fn download(
     State(state): State<AppState>,
-    Path(id): Path<Uuid>,
+    session: Session,
     Query(query): Query<DownloadQuery>,
 ) -> Result<Response, ApiError> {
-    let loaded = session(&state, id).await?;
-    // Encoded straight from the shared session (no copy of the song), off
-    // the async workers.
-    let encoded = blocking({
-        let loaded = Arc::clone(&loaded);
-        move || Ok(encode(&loaded.song, query.format)?)
-    })
-    .await?;
-    attachment(
-        encoded,
-        &format!("{}.{}", loaded.stem(), query.format.extension()),
-    )
+    let file = state
+        .scores
+        .export(session.into_inner(), query.format)
+        .await?;
+    attachment(file.bytes, &file.file_name)
 }
 
-/// Serve the PNG thumbnail embedded in the source MSCZ archive.
-/// Returns 404 if the session was not created from an MSCZ (or the archive
-/// carried no thumbnail).
+#[derive(Deserialize)]
+pub struct ExtractRequest {
+    /// 0-based track indices to keep (or exclude when invert=true)
+    tracks: Vec<usize>,
+    #[serde(default)]
+    invert: bool,
+    format: ExportFormat,
+}
+
+/// `POST /api/score/:id/extract`: a copy of the score with only some tracks.
+pub async fn extract(
+    State(state): State<AppState>,
+    session: Session,
+    Json(req): Json<ExtractRequest>,
+) -> Result<Response, ApiError> {
+    let file = state
+        .scores
+        .extract(session.into_inner(), req.tracks, req.invert, req.format)
+        .await?;
+    attachment(file.bytes, &file.file_name)
+}
+
+/// `GET /api/score/:id/thumbnail`: the PNG embedded in the source MSCZ;
+/// 404 for another format or an archive without one.
 pub async fn thumbnail(
     State(state): State<AppState>,
-    Path(id): Path<Uuid>,
+    session: Session,
 ) -> Result<Response, ApiError> {
-    let png = session(&state, id)
-        .await?
-        .thumbnail
-        .clone()
-        .ok_or_else(|| ApiError::not_found("No thumbnail available for this session"))?;
-
+    let png = state.scores.thumbnail(&session)?;
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "image/png")
@@ -186,91 +75,12 @@ pub async fn thumbnail(
         .map_err(|e| ApiError::internal(e.to_string()))
 }
 
-/// `GET /api/score/:id/info`. The track occupancy walks every measure and
-/// the favorite lookup hits the database: both run off the async workers.
+/// `GET /api/score/:id/info`.
 pub async fn info(
     State(state): State<AppState>,
-    Path(id): Path<Uuid>,
+    session: Session,
 ) -> Result<impl IntoResponse, ApiError> {
-    let loaded = session(&state, id).await?;
-    let userdata = state.userdata.clone();
-    let info = blocking(move || {
-        let mut info = score_info(&loaded);
-        if let (Some(path), Some(userdata)) = (info.path.as_deref(), userdata) {
-            info.favorite = userdata
-                .connect()
-                .and_then(|conn| favorites::get(&conn, path))
-                .is_ok_and(|favorite| favorite.is_some());
-        }
-        Ok(info)
-    })
-    .await?;
-    Ok(Json(info))
-}
-
-/// The `/info` of a session (`favorite` left `false`).
-fn score_info(loaded: &LoadedFile) -> ScoreInfo {
-    let meta = &loaded.score.score.metadata;
-    let tracks = track_infos(loaded);
-
-    let markers: Vec<MarkerInfo> = loaded
-        .score
-        .score
-        .timeline
-        .iter()
-        .filter_map(|md| {
-            md.marker.as_ref().map(|m| MarkerInfo {
-                measure: md.index.0 + 1, // 1-based
-                title: m.label.clone(),
-            })
-        })
-        .collect();
-
-    ScoreInfo {
-        file_name: loaded.file_name.clone(),
-        path: loaded
-            .source_path
-            .as_deref()
-            .and_then(|path| path.to_str())
-            .map(str::to_owned),
-        favorite: false,
-        title: meta.title.clone(),
-        artist: meta.artist.clone(),
-        album: meta.album.clone(),
-        tempo: meta.master_tempo,
-        time_signature: TimeSigInfo {
-            numerator: meta.time_signature.numerator,
-            denominator: meta.time_signature.denominator,
-        },
-        tracks,
-        markers,
-        has_audio: loaded.song.backing_track_audio.is_some(),
-        sync_points: loaded
-            .song
-            .sync_points
-            .iter()
-            .map(|sp| SyncPointInfo {
-                bar: sp.bar_index,
-                bar_occurrence: sp.bar_occurrence,
-                frame_offset: sp.frame_offset,
-                modified_tempo: sp.modified_tempo,
-            })
-            .collect(),
-    }
-}
-
-/// A session's backing-track audio as a byte slice, so a response body can
-/// borrow it from the shared session (empty when there's none).
-struct BackingTrack(Arc<LoadedFile>);
-
-impl AsRef<[u8]> for BackingTrack {
-    fn as_ref(&self) -> &[u8] {
-        self.0
-            .song
-            .backing_track_audio
-            .as_deref()
-            .unwrap_or_default()
-    }
+    Ok(Json(state.scores.info(session.into_inner()).await?))
 }
 
 /// What a `Range` request header asks of a body of a given length.
@@ -340,20 +150,15 @@ fn byte_range(header: Option<&str>, len: usize) -> ByteRange {
     }
 }
 
-/// Serve the embedded backing-track audio (MP3) for a GP7/GP8 session.
-/// Returns 404 when the score carries no audio. Honours a single-range
-/// `Range` header (206 / 416), which Safari needs to play and seek.
+/// `GET /api/score/:id/audio`: the embedded backing track (MP3), 404 when
+/// the score carries none. Honours a single-range `Range` header (206 /
+/// 416), which Safari needs to play and seek.
 pub async fn audio(
     State(state): State<AppState>,
-    Path(id): Path<Uuid>,
+    session: Session,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let loaded = session(&state, id).await?;
-    if loaded.song.backing_track_audio.is_none() {
-        return Err(ApiError::not_found("No embedded audio for this session"));
-    }
-    // A view into the session's audio: no copy, even of a range.
-    let mp3 = Bytes::from_owner(BackingTrack(loaded));
+    let mp3 = state.scores.backing_track(session.into_inner())?;
     let len = mp3.len();
     let range = byte_range(
         headers
@@ -386,152 +191,12 @@ pub async fn audio(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scores::{LoadedFile, load_file_from_disk};
+    use crate::service::score_file::LoadedFile;
+    use axum::body::Bytes;
+    use axum::http::Request;
     use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
-
-    fn fixture(name: &str) -> LoadedFile {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../test")
-            .join(name);
-        load_file_from_disk(&path).unwrap_or_else(|err| panic!("{name}: {err:#}"))
-    }
-
-    fn infos(name: &str) -> Vec<TrackInfo> {
-        track_infos(&fixture(name))
-    }
-
-    #[test]
-    fn demo_tracks_report_their_content() {
-        let tracks = infos("Demo v5.gp5");
-        assert_eq!(tracks.len(), 5);
-        let (rhythm, melody, bass, drums) = (&tracks[0], &tracks[2], &tracks[3], &tracks[4]);
-
-        assert_eq!(rhythm.has_chords, Some(true));
-        assert_eq!(rhythm.has_lyrics, Some(false));
-        assert_eq!(
-            rhythm.tuning,
-            vec![40, 45, 50, 55, 59, 64],
-            "low string first"
-        );
-        assert_eq!(rhythm.tuning_name, Some("Standard"));
-        assert!(rhythm.has_tab && !rhythm.is_percussion);
-
-        // GP5 lyrics bound to track 3 (1-based).
-        assert_eq!(melody.has_lyrics, Some(true));
-        assert_eq!(melody.has_chords, Some(false));
-
-        assert_eq!(bass.tuning, vec![28, 33, 38, 43]);
-        assert_eq!(bass.tuning_name, Some("Standard"));
-        assert_eq!(bass.string_count, 4);
-
-        assert!(drums.is_percussion && !drums.has_tab);
-        assert_eq!(drums.string_count, 0);
-        assert!(drums.tuning.is_empty());
-        assert_eq!(drums.tuning_name, None);
-    }
-
-    #[test]
-    fn a_solo_part_fills_few_measures() {
-        let tracks = infos("Demo v5.gp5");
-        let melody = &tracks[2];
-        assert_eq!(melody.filled_measures, 4);
-        assert!((melody.fill_ratio - 4.0 / 49.0).abs() < 1e-6);
-        let covered: u16 = melody
-            .occupancy
-            .iter()
-            .map(|[first, last]| last - first + 1)
-            .sum();
-        assert_eq!(covered, melody.filled_measures);
-        assert!(
-            melody
-                .occupancy
-                .windows(2)
-                .all(|pair| pair[0][1] + 1 < pair[1][0]),
-            "ranges are ordered and apart: {:?}",
-            melody.occupancy
-        );
-        // The rhythm guitar plays much more of the song.
-        assert!(tracks[0].filled_measures > melody.filled_measures);
-    }
-
-    #[test]
-    fn gp7_tunings_are_named() {
-        let bass = &infos("slur-notes-effect-mask.gp")[0];
-        assert_eq!((bass.string_count, bass.tuning_name), (4, Some("Standard")));
-        assert_eq!(
-            infos("beams-stems-ledger-lines.gp")[0].tuning_name,
-            Some("DADGAD")
-        );
-        assert_eq!(infos("fret-diagram.gp")[0].tuning_name, Some("Standard"));
-        assert_eq!(infos("fret-diagram.gp")[0].string_count, 7);
-        assert_eq!(infos("high-pitch.gp")[0].tuning_name, None);
-    }
-
-    #[test]
-    fn gp7_chords_and_lyrics_are_detected() {
-        assert_eq!(infos("fret-diagram.gp")[0].has_chords, Some(true));
-        assert_eq!(infos("test.gp")[0].has_lyrics, Some(true));
-        let plain = &infos("let-ring.gp")[0];
-        assert_eq!(
-            (plain.has_lyrics, plain.has_chords),
-            (Some(false), Some(false))
-        );
-        assert_eq!(plain.fill_ratio, 1.0);
-        assert_eq!(plain.occupancy, vec![[1, 1]]);
-    }
-
-    #[test]
-    fn mscz_sessions_cannot_tell_lyrics() {
-        let mut loaded = fixture("test.gp");
-        loaded.ext = "mscz".to_string();
-        let tracks = track_infos(&loaded);
-        assert_eq!(tracks[0].has_lyrics, None);
-        assert_eq!(tracks[0].has_chords, Some(false));
-    }
-
-    #[test]
-    fn capo_comes_from_the_track() {
-        let source = fixture("let-ring.gp");
-        let mut song = source.song.clone();
-        song.tracks[0].offset = 3;
-        let score = legacy_song_to_loaded_score(&song);
-        let loaded = LoadedFile::new(
-            source.bytes.clone(),
-            song,
-            score,
-            source.file_name.clone(),
-            source.ext.clone(),
-            Some((7, 0, 0)),
-        );
-        assert_eq!(track_infos(&loaded)[0].capo, 3);
-        assert_eq!(infos("let-ring.gp")[0].capo, 0);
-    }
-
-    #[test]
-    fn track_info_json_shape() {
-        let json = serde_json::to_value(&infos("Demo v5.gp5")[4]).expect("serialize");
-        for key in [
-            "index",
-            "name",
-            "string_count",
-            "tuning",
-            "tuning_name",
-            "capo",
-            "is_percussion",
-            "has_tab",
-            "has_lyrics",
-            "has_chords",
-            "filled_measures",
-            "fill_ratio",
-            "occupancy",
-        ] {
-            assert!(json.get(key).is_some(), "missing {key}: {json}");
-        }
-        assert!(json["tuning_name"].is_null());
-        assert!(json["occupancy"].is_array());
-    }
-
-    // ── Range requests on /audio ─────────────────────────────────────────────
+    use tower::ServiceExt;
+    use uuid::Uuid;
 
     #[test]
     fn byte_ranges_follow_rfc_9110() {
@@ -595,15 +260,17 @@ mod tests {
         (state, id)
     }
 
+    /// `GET /api/score/{id}/audio` through the real router.
     async fn audio_response(state: &AppState, id: Uuid, range: Option<&str>) -> Response {
-        let mut headers = HeaderMap::new();
-        if let Some(range) = range.and_then(|range| range.parse().ok()) {
-            headers.insert(header::RANGE, range);
+        let mut request = Request::get(format!("/api/score/{id}/audio"));
+        if let Some(range) = range {
+            request = request.header(header::RANGE, range);
         }
-        match audio(State(state.clone()), Path(id), headers).await {
-            Ok(response) => response,
-            Err(err) => err.into_response(),
-        }
+        crate::api::api_routes()
+            .with_state(state.clone())
+            .oneshot(request.body(Body::empty()).unwrap_or_default())
+            .await
+            .unwrap_or_else(|never| match never {})
     }
 
     async fn body_of(response: Response) -> Vec<u8> {
@@ -647,25 +314,5 @@ mod tests {
             audio_response(&state, unknown, None).await.status(),
             StatusCode::NOT_FOUND
         );
-    }
-
-    #[test]
-    fn the_backing_track_view_is_the_session_audio() {
-        let song = guitarpro::Song {
-            backing_track_audio: Some(vec![7, 8, 9]),
-            ..guitarpro::Song::default()
-        };
-        let score = legacy_song_to_loaded_score(&song);
-        let file = std::sync::Arc::new(LoadedFile::new(
-            Bytes::new(),
-            song,
-            score,
-            "a.gp".to_owned(),
-            "gp".to_owned(),
-            None,
-        ));
-        let view = Bytes::from_owner(BackingTrack(file));
-        assert_eq!(&view[..], &[7, 8, 9]);
-        assert_eq!(&view.slice(1..)[..], &[8, 9]);
     }
 }

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use guitarpro::{NoteType, Song};
 
 use crate::error::ServiceError;
-use crate::scores::{parse_song, read_score_file};
+use crate::service::score_file::{parse_song, read_score_file};
 
 /// Bytes of a stored note histogram: 128 little-endian `u32`s.
 pub const NOTE_HIST_BYTES: usize = 128 * 4;

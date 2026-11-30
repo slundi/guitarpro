@@ -18,6 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use thiserror::Error;
 
 use crate::app_dirs::{Kind, app_dirs};
@@ -91,6 +92,48 @@ impl SoundFont {
                 path: self.path.clone(),
                 source,
             })
+    }
+}
+
+/// What the frontend is told about the server's SoundFont.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct SoundFontInfo {
+    pub available: bool,
+    /// File name, e.g. `FluidR3Mono_GM.sf3`.
+    pub name: Option<String>,
+    pub size_bytes: Option<u64>,
+    /// Where to fetch it from; `None` when unavailable.
+    pub url: Option<&'static str>,
+}
+
+/// Describe `font` (served at `url`). A file deleted after startup is
+/// reported as unavailable, so the frontend falls back to its bundled font
+/// instead of feeding a 404 to the synthesizer.
+pub fn describe(font: Option<&SoundFont>, url: &'static str) -> SoundFontInfo {
+    let Some(font) = font else {
+        return SoundFontInfo {
+            available: false,
+            name: None,
+            size_bytes: None,
+            url: None,
+        };
+    };
+    match font.size() {
+        Ok(size) => SoundFontInfo {
+            available: true,
+            name: Some(font.name.clone()),
+            size_bytes: Some(size),
+            url: Some(url),
+        },
+        Err(_) => {
+            tracing::warn!(path = %font.path.display(), "configured SoundFont is no longer readable");
+            SoundFontInfo {
+                available: false,
+                name: Some(font.name.clone()),
+                size_bytes: None,
+                url: None,
+            }
+        }
     }
 }
 
