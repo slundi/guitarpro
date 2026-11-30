@@ -16,10 +16,13 @@ pub fn channel() -> (EventSender, EventStream) {
     (tx, Sse::new(ReceiverStream::new(rx)))
 }
 
-/// Send `msg` as one JSON `data:` event; a closed stream (the client left)
-/// is ignored, so the work carries on.
-pub fn send_event<T: Serialize>(tx: &EventSender, msg: &T) {
-    if let Ok(json) = serde_json::to_string(msg) {
-        let _ = tx.blocking_send(Ok(Event::default().data(json)));
+/// Send `msg` as one JSON `data:` event. Returns `false` once the stream is
+/// closed (the client left): work that should go on regardless (an index
+/// run) ignores it, work done only for the client (a duplicate scan) stops.
+pub fn send_event<T: Serialize>(tx: &EventSender, msg: &T) -> bool {
+    match serde_json::to_string(msg) {
+        Ok(json) => tx.blocking_send(Ok(Event::default().data(json))).is_ok(),
+        // Nothing to send, but the client is still there.
+        Err(_) => !tx.is_closed(),
     }
 }

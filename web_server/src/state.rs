@@ -146,6 +146,8 @@ pub struct AppState {
     /// Favorites and recent files; `None` when their database couldn't be
     /// opened.
     pub userdata: Option<Arc<UserLibrary>>,
+    /// The duplicate scan's single slot (a second scan gets a 409).
+    pub dup_scan: Arc<Semaphore>,
 }
 
 impl AppState {
@@ -156,6 +158,7 @@ impl AppState {
             soundfont: None,
             index: None,
             userdata: None,
+            dup_scan: Arc::new(Semaphore::new(1)),
         }
     }
 

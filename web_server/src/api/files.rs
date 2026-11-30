@@ -274,6 +274,11 @@ pub async fn duplicates(
         ));
     }
 
+    // One scan at a time, like index runs: each parses a whole folder.
+    let permit = Arc::clone(&state.dup_scan)
+        .try_acquire_owned()
+        .map_err(|_| ApiError::conflict("A duplicate scan is already in progress"))?;
+
     let threshold = req.threshold.clamp(0.0, 1.0);
     let recursive = req.recursive;
     let index = state.index.clone();
@@ -281,9 +286,16 @@ pub async fn duplicates(
     let (tx, stream) = sse::channel();
 
     tokio::task::spawn_blocking(move || {
-        run_dup_scan(dir_path, threshold, recursive, index.as_deref(), |msg| {
-            send_event(&tx, &msg);
+        // A closed stream (the tab was closed, the scan cancelled) stops it.
+        let last = run_dup_scan(dir_path, threshold, recursive, index.as_deref(), |msg| {
+            send_event(&tx, &msg)
         });
+        // The slot is freed before the last event, so a client that reacts
+        // to it can start another scan.
+        drop(permit);
+        if let Some(msg) = last {
+            send_event(&tx, &msg);
+        }
     });
 
     Ok(stream)
@@ -313,23 +325,24 @@ fn fingerprint_with_index(conn: &Connection, candidate: &Candidate) -> Option<Fi
     entry.outcome.ok().map(|record| record.fingerprint)
 }
 
-/// Scan `dir`, reporting progress and the result through `emit`.
+/// Scan `dir`, reporting progress through `emit`, and return the last
+/// message (the result, or the error). When `emit` returns `false` (nobody
+/// is listening any more) the scan stops and returns `None`.
 fn run_dup_scan(
     dir: PathBuf,
     threshold: f64,
     recursive: bool,
     index: Option<&LibraryIndex>,
-    mut emit: impl FnMut(SseMsg),
-) {
+    mut emit: impl FnMut(SseMsg) -> bool,
+) -> Option<SseMsg> {
     // Same walk as the index: hidden entries skipped, symlinked folders not
     // entered, and only an unreadable `dir` itself is fatal.
     let files = match walk_dir(&dir, recursive) {
         Ok(f) => f,
         Err(e) => {
-            emit(SseMsg::Error {
+            return Some(SseMsg::Error {
                 message: e.to_string(),
             });
-            return;
         }
     };
 
@@ -345,11 +358,15 @@ fn run_dup_scan(
     let mut fps: Vec<Fingerprint> = Vec::with_capacity(total);
 
     for (position, candidate) in files.iter().enumerate() {
-        emit(SseMsg::Progress {
+        let listening = emit(SseMsg::Progress {
             file: candidate.path.to_string_lossy().into_owned(),
             current: position + 1,
             total,
         });
+        if !listening {
+            tracing::info!(dir = %dir.display(), "duplicate scan cancelled");
+            return None;
+        }
 
         let fingerprint = match &conn {
             Some(conn) => fingerprint_with_index(conn, candidate),
@@ -389,20 +406,21 @@ fn run_dup_scan(
         })
         .collect();
 
-    emit(SseMsg::Result { groups: dup_groups });
+    Some(SseMsg::Result { groups: dup_groups })
 }
 
 #[cfg(test)]
 mod scan_tests {
     use super::*;
     use std::io;
-    use std::sync::Arc;
 
     fn scan(dir: &Path, index: Option<Arc<LibraryIndex>>) -> Vec<SseMsg> {
         let mut events = Vec::new();
-        run_dup_scan(dir.to_path_buf(), 0.85, false, index.as_deref(), |msg| {
+        let last = run_dup_scan(dir.to_path_buf(), 0.85, false, index.as_deref(), |msg| {
             events.push(msg);
+            true
         });
+        events.extend(last);
         events
     }
 
