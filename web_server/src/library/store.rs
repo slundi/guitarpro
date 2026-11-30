@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::record::IndexEntry;
-use super::{IndexError, root_prefix};
+use super::{IndexError, root_range};
 use crate::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
 
 const LAST_RUN: &str = "last_run";
@@ -24,10 +24,10 @@ fn size_to_sql(size: u64) -> i64 {
 
 /// The indexed files under `root`, by path.
 pub fn known_under(conn: &Connection, root: &Path) -> Result<HashMap<String, Known>, IndexError> {
-    let prefix = root_prefix(root);
+    let (lower, upper) = root_range(root);
     let mut statement =
-        conn.prepare("SELECT path, size, mtime FROM files WHERE substr(path, 1, length(?1)) = ?1")?;
-    let rows = statement.query_map([&prefix], |row| {
+        conn.prepare("SELECT path, size, mtime FROM files WHERE path >= ?1 AND path < ?2")?;
+    let rows = statement.query_map([&lower, &upper], |row| {
         let size: i64 = row.get(1)?;
         Ok((
             row.get::<_, String>(0)?,
@@ -206,15 +206,15 @@ pub fn fingerprints_under(
     conn: &Connection,
     root: &Path,
 ) -> Result<Vec<IndexedFingerprint>, IndexError> {
-    let prefix = root_prefix(root);
+    let (lower, upper) = root_range(root);
     let mut statement = conn.prepare(
         "SELECT f.path, f.title, f.artist, p.content_hash, p.note_hist, p.measure_count,
                 p.title_norm, p.artist_norm
          FROM files f JOIN fingerprints p ON p.file_id = f.id
-         WHERE f.error IS NULL AND substr(f.path, 1, length(?1)) = ?1
+         WHERE f.error IS NULL AND f.path >= ?1 AND f.path < ?2
          ORDER BY f.path",
     )?;
-    let rows = statement.query_map([&prefix], |row| {
+    let rows = statement.query_map([&lower, &upper], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
@@ -250,10 +250,10 @@ pub fn fingerprints_under(
 
 /// Readable and failed files under `root`.
 pub fn counts_under(conn: &Connection, root: &Path) -> Result<(u64, u64), IndexError> {
-    let prefix = root_prefix(root);
+    let (lower, upper) = root_range(root);
     let (files, failed): (i64, i64) = conn.query_row(
-        "SELECT count(*), count(error) FROM files WHERE substr(path, 1, length(?1)) = ?1",
-        [&prefix],
+        "SELECT count(*), count(error) FROM files WHERE path >= ?1 AND path < ?2",
+        [&lower, &upper],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let failed = u64::try_from(failed).unwrap_or(0);

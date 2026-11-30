@@ -1,7 +1,7 @@
 //! Searching the index: free text through FTS5, exact filters on the rest.
 //! Only readable files under the current root are found.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::types::Value;
@@ -9,7 +9,7 @@ use rusqlite::{Connection, params_from_iter};
 use serde::Serialize;
 
 use super::record::TrackRecord;
-use super::{IndexError, root_prefix};
+use super::{IndexError, root_range};
 
 pub const DEFAULT_LIMIT: u32 = 50;
 pub const MAX_LIMIT: u32 = 200;
@@ -115,11 +115,11 @@ pub fn search(
     };
     let mut clauses = vec![
         "f.error IS NULL".to_owned(),
-        "substr(f.path, 1, length(?)) = ?".to_owned(),
+        "f.path >= ? AND f.path < ?".to_owned(),
     ];
-    let prefix = root_prefix(root);
-    values.push(Value::Text(prefix.clone()));
-    values.push(Value::Text(prefix));
+    let (lower, upper) = root_range(root);
+    values.push(Value::Text(lower));
+    values.push(Value::Text(upper));
     let mut filter = |clause: String, value: &Option<String>| {
         if let Some(value) = value {
             clauses.push(clause);
@@ -185,47 +185,73 @@ pub fn search(
             },
         ))
     })?;
-    let mut results = Vec::new();
-    for row in rows {
-        let (id, mut hit) = row?;
-        hit.tracks = tracks_of(conn, id)?;
-        hit.favorite = favorites.contains(&hit.path);
-        results.push(hit);
-    }
+    let hits: Vec<(i64, SearchHit)> = rows.collect::<Result<_, _>>()?;
+    let ids: Vec<i64> = hits.iter().map(|(id, _)| *id).collect();
+    let mut tracks = tracks_of(conn, &ids)?;
+    let results = hits
+        .into_iter()
+        .map(|(id, mut hit)| {
+            hit.tracks = tracks.remove(&id).unwrap_or_default();
+            hit.favorite = favorites.contains(&hit.path);
+            hit
+        })
+        .collect();
     Ok(SearchResults {
         total: u64::try_from(total).unwrap_or(0),
         results,
     })
 }
 
-fn tracks_of(conn: &Connection, file_id: i64) -> Result<Vec<TrackRecord>, IndexError> {
+/// The tracks of the files `file_ids`, by file id, in track order: one
+/// query for a whole result page (the ids go in as one JSON array).
+fn tracks_of(
+    conn: &Connection,
+    file_ids: &[i64],
+) -> Result<HashMap<i64, Vec<TrackRecord>>, IndexError> {
+    let mut by_file: HashMap<i64, Vec<TrackRecord>> = HashMap::new();
+    if file_ids.is_empty() {
+        return Ok(by_file);
+    }
+    let ids = serde_json::to_string(file_ids).unwrap_or_else(|_| "[]".to_owned());
     let mut statement = conn.prepare_cached(
-        "SELECT idx, name, instrument, family, tuning_name, string_count, capo, is_percussion,
-                has_tab, has_lyrics, has_chords, fill_ratio
-         FROM tracks WHERE file_id = ?1 ORDER BY idx",
+        "SELECT file_id, idx, name, instrument, family, tuning_name, string_count, capo,
+                is_percussion, has_tab, has_lyrics, has_chords, fill_ratio
+         FROM tracks WHERE file_id IN (SELECT value FROM json_each(?1))
+         ORDER BY file_id, idx",
     )?;
-    let rows = statement.query_map([file_id], |row| {
-        Ok(TrackRecord {
-            index: row.get(0)?,
-            name: row.get(1)?,
-            instrument: row.get(2)?,
-            family: row.get(3)?,
-            tuning_name: row.get(4)?,
-            string_count: row.get(5)?,
-            capo: row.get(6)?,
-            is_percussion: row.get(7)?,
-            has_tab: row.get(8)?,
-            has_lyrics: row.get(9)?,
-            has_chords: row.get(10)?,
-            fill_ratio: row.get::<_, f64>(11)? as f32,
-        })
+    let rows = statement.query_map([ids], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            TrackRecord {
+                index: row.get(1)?,
+                name: row.get(2)?,
+                instrument: row.get(3)?,
+                family: row.get(4)?,
+                tuning_name: row.get(5)?,
+                string_count: row.get(6)?,
+                capo: row.get(7)?,
+                is_percussion: row.get(8)?,
+                has_tab: row.get(9)?,
+                has_lyrics: row.get(10)?,
+                has_chords: row.get(11)?,
+                fill_ratio: row.get::<_, f64>(12)? as f32,
+            },
+        ))
     })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    for row in rows {
+        let (file_id, track) = row?;
+        by_file.entry(file_id).or_default().push(track);
+    }
+    Ok(by_file)
 }
 
-fn facet(conn: &Connection, sql: &str, prefix: &str) -> Result<Vec<FacetCount>, IndexError> {
+fn facet(
+    conn: &Connection,
+    sql: &str,
+    (lower, upper): (&str, &str),
+) -> Result<Vec<FacetCount>, IndexError> {
     let mut statement = conn.prepare(sql)?;
-    let rows = statement.query_map([prefix], |row| {
+    let rows = statement.query_map([lower, upper], |row| {
         Ok(FacetCount {
             value: row.get(0)?,
             count: u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
@@ -234,12 +260,13 @@ fn facet(conn: &Connection, sql: &str, prefix: &str) -> Result<Vec<FacetCount>, 
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-const UNDER_ROOT: &str = "f.error IS NULL AND substr(f.path, 1, length(?1)) = ?1";
+const UNDER_ROOT: &str = "f.error IS NULL AND f.path >= ?1 AND f.path < ?2";
 
 /// The distinct filter values under the root, with how many files have
 /// each, sorted by value.
 pub fn facets(conn: &Connection, root: &Path) -> Result<Facets, IndexError> {
-    let prefix = root_prefix(root);
+    let (lower, upper) = root_range(root);
+    let range = (lower.as_str(), upper.as_str());
     let file_facet = |column: &str| {
         facet(
             conn,
@@ -248,7 +275,7 @@ pub fn facets(conn: &Connection, root: &Path) -> Result<Facets, IndexError> {
                  WHERE {UNDER_ROOT} AND f.{column} IS NOT NULL AND f.{column} != ''
                  GROUP BY f.{column} ORDER BY f.{column} COLLATE NOCASE"
             ),
-            &prefix,
+            range,
         )
     };
     let track_facet = |column: &str| {
@@ -259,7 +286,7 @@ pub fn facets(conn: &Connection, root: &Path) -> Result<Facets, IndexError> {
                  WHERE {UNDER_ROOT} AND t.{column} IS NOT NULL
                  GROUP BY t.{column} ORDER BY t.{column} COLLATE NOCASE"
             ),
-            &prefix,
+            range,
         )
     };
     Ok(Facets {
