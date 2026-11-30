@@ -410,16 +410,18 @@ fn form_cluster(sims: &[Vec<f64>], threshold: f64) -> Vec<usize> {
     (0..n).map(|i| form_find_root(&mut parent, i)).collect()
 }
 
+/// Spreadsheet-column labels (bijective base 26): A…Z, AA…ZZ, AAA, … —
+/// any index gets a label, none overflows.
 fn cluster_label(idx: usize) -> String {
-    if idx < 26 {
-        char::from(b'A' + idx as u8).to_string()
-    } else {
-        format!(
-            "{}{}",
-            char::from(b'A' + (idx / 26 - 1) as u8),
-            char::from(b'A' + (idx % 26) as u8),
-        )
+    let mut letters = Vec::new();
+    let mut remaining = idx + 1;
+    while remaining > 0 {
+        remaining -= 1;
+        // `% 26` keeps the offset below 26, so the cast is lossless.
+        letters.push(char::from(b'A' + (remaining % 26) as u8));
+        remaining /= 26;
     }
+    letters.iter().rev().collect()
 }
 
 fn assign_labels(
