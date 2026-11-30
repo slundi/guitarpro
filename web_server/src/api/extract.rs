@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::Response;
+use guitarpro::Song;
 use guitarpro::convert::mscz::loaded_score_to_mscx;
 use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 use guitarpro::io::mscz::write_mscz;
@@ -87,33 +88,22 @@ pub async fn handler(
         ));
     }
 
-    // Filter tracks and renumber them 1-based
-    let mut new_tracks: Vec<_> = song
-        .tracks
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| keep[*i])
-        .map(|(_, t)| t)
-        .collect();
-    for (i, track) in new_tracks.iter_mut().enumerate() {
-        track.number = (i + 1) as i32;
-    }
-    song.tracks = new_tracks;
+    keep_tracks(&mut song, &keep);
 
+    // The session parsed fine, so failing to encode it is the server's fault.
+    let encode_failed = |err: String| ApiError::internal(format!("Encode failed: {err}"));
     let (encoded, ext) = match req.format {
         ExtractFormat::Gp5 => (
             song.write((5, 1, 0), None)
-                .map_err(|e| ApiError::bad_request("Encode failed", e.to_string()))?,
+                .map_err(|e| encode_failed(e.to_string()))?,
             "gp5",
         ),
         ExtractFormat::Gpx => (
-            song.write_gpx()
-                .map_err(|e| ApiError::bad_request("Encode failed", e.to_string()))?,
+            song.write_gpx().map_err(|e| encode_failed(e.to_string()))?,
             "gpx",
         ),
         ExtractFormat::Mscz => (
-            encode_song_as_mscz(&song)
-                .map_err(|e| ApiError::bad_request("Encode failed", e.to_string()))?,
+            encode_song_as_mscz(&song).map_err(|e| encode_failed(e.to_string()))?,
             "mscz",
         ),
     };
@@ -127,11 +117,33 @@ pub async fn handler(
     attachment(encoded, &download_name)
 }
 
+/// Keep the tracks whose `keep` flag is set, renumbered from 1. The lyrics'
+/// `track_choice` (1-based) follows its track to its new number, or becomes
+/// 0 (no track) when that track is dropped.
+fn keep_tracks(song: &mut Song, keep: &[bool]) {
+    let lyrics_track = usize::from(song.lyrics.track_choice);
+    let mut new_lyrics_track = 0u8;
+    let mut kept = Vec::new();
+    for (old_index, mut track) in std::mem::take(&mut song.tracks).into_iter().enumerate() {
+        if !keep.get(old_index).copied().unwrap_or(false) {
+            continue;
+        }
+        let number = kept.len() + 1;
+        if old_index + 1 == lyrics_track {
+            new_lyrics_track = u8::try_from(number).unwrap_or(0);
+        }
+        track.number = i32::try_from(number).unwrap_or(i32::MAX);
+        kept.push(track);
+    }
+    song.tracks = kept;
+    song.lyrics.track_choice = new_lyrics_track;
+}
+
 /// Repackage a legacy `Song` as an MSCZ archive with a minimal
 /// `META-INF/container.xml` + `score.mscx`. Mirrors the helper used by the
 /// `/download?format=mscz` endpoint so both paths produce identical output
 /// shape.
-fn encode_song_as_mscz(song: &guitarpro::Song) -> anyhow::Result<Vec<u8>> {
+fn encode_song_as_mscz(song: &Song) -> anyhow::Result<Vec<u8>> {
     let loaded = legacy_song_to_loaded_score(song);
     let mscx = loaded_score_to_mscx(&loaded);
     let manifest =
