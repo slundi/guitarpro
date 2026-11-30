@@ -249,15 +249,17 @@ mod tests {
     #[test]
     fn a_score_is_identical_to_itself_and_grouped_with_its_copy() -> anyhow::Result<()> {
         let original = Fingerprint::build(&fixture("Demo v5.gp5"))?;
+        // Next to the original, so the group order (by path) doesn't depend
+        // on where the repository is checked out: "Demo v5" < "copy".
         let copy = Fingerprint {
-            path: PathBuf::from("/elsewhere/copy.gp5"),
+            path: original.path.with_file_name("copy.gp5"),
             ..original.clone()
         };
         let other = Fingerprint::build(&fixture("let-ring.gp"))?;
         assert_eq!(similarity(&original, &copy), 1.0);
         assert!(similarity(&original, &other) < 0.85);
         let groups = find_groups(&[original, other, copy], 0.85);
-        assert_eq!(groups, vec![vec![2, 0]]);
+        assert_eq!(groups, vec![vec![0, 2]]);
         Ok(())
     }
 }

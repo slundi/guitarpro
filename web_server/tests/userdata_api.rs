@@ -92,6 +92,20 @@ fn paths(list: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Recording a recent file runs in the background: poll `/api/recents`
+/// until it lists `count` files (or give up after ~1 s).
+async fn wait_for_recents(state: &AppState, count: usize) -> Value {
+    let mut recents = Value::Null;
+    for _ in 0..50 {
+        recents = get(state, "/api/recents").await.1;
+        if paths(&recents).len() == count {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    recents
+}
+
 fn query(path: &Path) -> String {
     serde_urlencoded::to_string([("path", text(path))]).expect("query")
 }
@@ -192,6 +206,14 @@ async fn opening_records_recents_and_info_knows_the_star() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let id = opened["id"].as_str().expect("id").to_owned();
+    // Let the first one land (in an earlier millisecond) before the second
+    // open, or both background records could race / share a timestamp and
+    // tie-break by path instead of by time.
+    assert_eq!(
+        paths(&wait_for_recents(&setup.state, 1).await),
+        [text(&demo)]
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     post(
         &setup.state,
         "/api/score/open",
@@ -199,15 +221,7 @@ async fn opening_records_recents_and_info_knows_the_star() {
     )
     .await;
 
-    // Recording runs in the background: wait for both.
-    let mut recents = Value::Null;
-    for _ in 0..50 {
-        recents = get(&setup.state, "/api/recents").await.1;
-        if paths(&recents).len() == 2 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    let recents = wait_for_recents(&setup.state, 2).await;
     assert_eq!(paths(&recents), [text(&ring), text(&demo)], "newest first");
     assert_eq!(recents[0]["exists"], true);
 

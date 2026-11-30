@@ -179,17 +179,21 @@
         # Define the rust toolchain from your toml
         rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
 
-        # Read project metadata from Cargo.toml for reuse below
-        cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
+        scoreServer = pkgs.callPackage ./nix/package.nix { };
       in
       {
-        # `nix build` and `nix run` — builds the release binary
-        packages.default = pkgs.rustPlatform.buildRustPackage {
-          pname = cargoToml.package.name;
-          version = cargoToml.package.version;
-          src = ./.;
-          # Cargo.lock must be committed (true for executables — see .gitignore)
-          cargoLock.lockFile = ./Cargo.lock;
+        # `nix build` and `nix run` — the web server, frontend embedded
+        packages = {
+          score-server = scoreServer;
+          default = scoreServer;
+        };
+
+        # `nix flake check` — evaluation tests of the NixOS module (no VM)
+        checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          nixos-module = import ./nix/tests/module-eval.nix {
+            inherit nixpkgs pkgs;
+            module = self.nixosModules.guitar-io;
+          };
         };
 
         devShells.default = pkgs.mkShell {
@@ -237,5 +241,13 @@
           '';
         };
       }
-    );
+    )
+    // {
+      # NixOS: `imports = [ guitar-io.nixosModules.default ];`, then
+      # `services.guitar-io.enable = true;` (options in nix/module.nix).
+      nixosModules = {
+        guitar-io = import ./nix/module.nix;
+        default = self.nixosModules.guitar-io;
+      };
+    };
 }

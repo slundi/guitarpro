@@ -43,6 +43,43 @@ cargo run -p cli -- info -i path/to/song.mscz
 cargo run -p cli -- mscz list -i path/to/song.mscz
 ```
 
+### Web viewer on NixOS
+
+The flake exports the web server as a package (`nix run .#score-server`)
+and a NixOS module running it as a hardened systemd service:
+
+```nix
+{
+  inputs.guitar-io.url = "git+https://gitlab.com/slundi/guitar-io";
+
+  outputs = { nixpkgs, guitar-io, ... }: {
+    nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+      modules = [
+        guitar-io.nixosModules.default
+        {
+          services.guitar-io = {
+            enable = true;
+            openFirewall = true;
+            supplementaryGroups = [ "music" ]; # a group that can read the scores
+            settings = {
+              host = "0.0.0.0";
+              root = "/srv/music/scores";
+            };
+          };
+        }
+      ];
+    };
+  };
+}
+```
+
+`settings` becomes the `score_server.toml` (same keys as the CLI flags);
+favorites live in `/var/lib/guitar-io`, the search index in
+`/var/cache/guitar-io`, and SoundFonts dropped in
+`/var/lib/guitar-io/soundfonts/` are picked up. All options are in
+[nix/module.nix](nix/module.nix); its evaluation tests run with
+`nix flake check`.
+
 ## Roadmap
 
 ### Library
