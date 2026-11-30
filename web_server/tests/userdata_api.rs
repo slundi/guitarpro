@@ -6,10 +6,10 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode};
 use serde_json::{Value, json};
 use tower::ServiceExt;
-use web_server::api::api_routes;
-use web_server::library::LibraryIndex;
+use web_server::http::api_routes;
 use web_server::state::AppState;
-use web_server::userdata::UserLibrary;
+use web_server::store::index::LibraryIndex;
+use web_server::store::userdata::UserLibrary;
 
 struct Setup {
     _dir: tempfile::TempDir,

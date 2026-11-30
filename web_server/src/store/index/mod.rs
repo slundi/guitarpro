@@ -18,13 +18,10 @@ use thiserror::Error;
 
 use crate::app_dirs::{Kind, app_dir};
 
-pub mod family;
 pub mod record;
-pub mod run;
 pub mod schema;
 pub mod search;
 pub mod store;
-pub mod walk;
 
 const DB_FILE: &str = "index.db";
 /// How long a connection waits for another's write before giving up.

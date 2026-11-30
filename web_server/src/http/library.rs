@@ -7,7 +7,7 @@ use axum::response::IntoResponse;
 use serde::Deserialize;
 
 use super::sse;
-use crate::error::ApiError;
+use crate::http::error::ApiError;
 use crate::service::index::{
     DEFAULT_LIMIT, Facets, IndexStatus, SearchParams, SearchResults, clean,
 };

@@ -12,11 +12,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use tower_http::catch_panic::CatchPanicLayer;
 
-use crate::error::ApiError;
+use crate::http::error::ApiError;
 use crate::service::score_file::{MAX_MSCZ_FILE_SIZE, panic_message};
 use crate::state::AppState;
 
 mod analysis;
+pub mod error;
 mod extract;
 mod files;
 mod library;
@@ -220,8 +221,8 @@ mod tests {
     }
 
     #[test]
-    fn compressed_formats_are_not_gzipped_again() -> Result<(), crate::error::ApiError> {
-        let encoding = |name: &str| -> Result<Option<String>, crate::error::ApiError> {
+    fn compressed_formats_are_not_gzipped_again() -> Result<(), crate::http::error::ApiError> {
+        let encoding = |name: &str| -> Result<Option<String>, crate::http::error::ApiError> {
             let response = super::attachment(vec![1u8, 2, 3], name)?;
             Ok(response
                 .headers()

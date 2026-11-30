@@ -8,7 +8,7 @@ use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use uuid::Uuid;
 
-use crate::error::ApiError;
+use crate::http::error::ApiError;
 use crate::service::score_file::LoadedFile;
 use crate::state::AppState;
 
@@ -72,7 +72,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_session_is_found_by_its_id() -> Result<(), crate::error::ServiceError> {
+    async fn a_session_is_found_by_its_id() -> Result<(), crate::service::error::ServiceError> {
         let state = AppState::new("/".into());
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/let-ring.gp");
         let summary = state.scores.preload(&path).await?;

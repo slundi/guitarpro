@@ -2,7 +2,7 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Multipart, State};
 
-use crate::error::ApiError;
+use crate::http::error::ApiError;
 use crate::service::scores::ScoreSummary;
 use crate::state::AppState;
 
@@ -44,7 +44,7 @@ mod tests {
     use axum::http::{Request, StatusCode, header};
     use tower::ServiceExt;
 
-    use crate::api::api_routes;
+    use crate::http::api_routes;
     use crate::state::AppState;
 
     const BOUNDARY: &str = "XBOUNDARYX";

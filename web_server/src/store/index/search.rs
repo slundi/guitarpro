@@ -300,8 +300,8 @@ pub fn facets(conn: &Connection, root: &Path) -> Result<Facets, IndexError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::store::tests::{entry, failed, memory_db, track};
-    use crate::library::store::write_entry;
+    use crate::store::index::store::tests::{entry, failed, memory_db, track};
+    use crate::store::index::store::write_entry;
 
     fn library() -> Connection {
         let conn = memory_db();

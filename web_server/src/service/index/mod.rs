@@ -8,14 +8,19 @@ use std::sync::Arc;
 use serde::Serialize;
 use tokio::sync::mpsc;
 
+pub mod family;
+pub mod record;
+pub mod run;
+pub mod walk;
+
 use super::blocking;
-use crate::error::ServiceError;
-use crate::library::run::{RunSummary, run_index};
-use crate::library::search;
-pub use crate::library::search::{DEFAULT_LIMIT, Facets, SearchParams, SearchResults, clean};
-use crate::library::store::{counts_under, last_run};
-use crate::library::{LibraryIndex, RunProgress};
-use crate::userdata::{UserLibrary, favorites};
+use crate::service::error::ServiceError;
+use crate::service::index::run::{RunSummary, run_index};
+use crate::store::index::search;
+pub use crate::store::index::search::{DEFAULT_LIMIT, Facets, SearchParams, SearchResults, clean};
+use crate::store::index::store::{counts_under, last_run};
+use crate::store::index::{LibraryIndex, RunProgress};
+use crate::store::userdata::{UserLibrary, favorites};
 
 const DISABLED: &str = "The library index is disabled on this server (--no-index)";
 

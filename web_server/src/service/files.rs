@@ -15,8 +15,8 @@ use super::blocking;
 use super::duplicates::{self, DupGroup, ScanOptions};
 use super::paths::RootedPath;
 use super::score_file::is_score_file;
-use crate::error::ServiceError;
-use crate::library::LibraryIndex;
+use crate::service::error::ServiceError;
+use crate::store::index::LibraryIndex;
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {

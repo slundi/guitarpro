@@ -10,12 +10,12 @@ use super::blocking;
 use super::fingerprint::{Fingerprint, similarity};
 use super::paths::RootedPath;
 use super::score_file::{parse_song, read_score_file};
-use crate::error::ServiceError;
-use crate::library::LibraryIndex;
-use crate::library::store::{IndexedFingerprint, fingerprints_under};
-use crate::userdata::favorites::{self, Favorite, FavoriteInfo};
-use crate::userdata::recents::{self, Recent};
-use crate::userdata::{UserLibrary, unix_millis};
+use crate::service::error::ServiceError;
+use crate::store::index::LibraryIndex;
+use crate::store::index::store::{IndexedFingerprint, fingerprints_under};
+use crate::store::userdata::favorites::{self, Favorite, FavoriteInfo};
+use crate::store::userdata::recents::{self, Recent};
+use crate::store::userdata::{UserLibrary, unix_millis};
 
 const UNAVAILABLE: &str =
     "Favorites and recent files are unavailable (their database couldn't be opened)";

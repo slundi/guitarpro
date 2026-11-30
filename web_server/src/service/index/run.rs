@@ -10,9 +10,11 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use super::record::build_entry;
-use super::store::{counts_under, known_under, remove_paths, set_last_run, write_entry};
 use super::walk::{Candidate, walk};
-use super::{IndexError, unix_now};
+use crate::store::index::store::{
+    counts_under, known_under, remove_paths, set_last_run, write_entry,
+};
+use crate::store::index::{IndexError, unix_now};
 
 /// Files parsed before their rows are written in one transaction.
 pub const BATCH_SIZE: usize = 32;
@@ -33,7 +35,7 @@ pub struct RunSummary {
 /// The files to parse: all of them on a full run, else the new and changed.
 fn needing_index(
     candidates: Vec<Candidate>,
-    known: &std::collections::HashMap<String, super::store::Known>,
+    known: &std::collections::HashMap<String, crate::store::index::store::Known>,
     full: bool,
 ) -> Vec<Candidate> {
     candidates
@@ -99,7 +101,7 @@ pub fn run_index(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::store::{last_run, tests::memory_db};
+    use crate::store::index::store::{last_run, tests::memory_db};
     use std::fs;
 
     fn copy_fixture(name: &str, to: &Path) -> std::io::Result<()> {

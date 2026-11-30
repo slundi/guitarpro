@@ -19,8 +19,8 @@ use super::score_file::{
 };
 use super::score_info::{ScoreInfo, score_info};
 use super::sessions::SessionStore;
-use crate::error::ServiceError;
-use crate::userdata::{UserLibrary, favorites};
+use crate::service::error::ServiceError;
+use crate::store::userdata::{UserLibrary, favorites};
 
 /// A newly opened session, as the client is told about it.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]

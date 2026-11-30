@@ -4,12 +4,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::library::LibraryIndex;
 use crate::service::soundfont::SoundFont;
 use crate::service::{
     AnalysisService, FavoritesService, FileService, LibraryService, ScoreService, SessionStore,
 };
-use crate::userdata::UserLibrary;
+use crate::store::index::LibraryIndex;
+use crate::store::userdata::UserLibrary;
 
 #[derive(Clone)]
 pub struct AppState {

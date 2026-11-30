@@ -7,12 +7,12 @@ use std::path::Path;
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::error::ServiceError;
-use crate::library::record::build_entry;
-use crate::library::store::{stored_fingerprint, write_entry};
-use crate::library::walk::{Candidate, walk_dir};
-use crate::library::{IndexError, LibraryIndex, unix_now};
+use crate::service::error::ServiceError;
 use crate::service::fingerprint::{Fingerprint, find_groups, similarity};
+use crate::service::index::record::build_entry;
+use crate::service::index::walk::{Candidate, walk_dir};
+use crate::store::index::store::{stored_fingerprint, write_entry};
+use crate::store::index::{IndexError, LibraryIndex, unix_now};
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct DupFile {

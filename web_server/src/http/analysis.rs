@@ -7,7 +7,7 @@ use guitarpro::analysis::section_form::SectionFormOptions;
 use serde::Deserialize;
 
 use super::extract::Session;
-use crate::error::ApiError;
+use crate::http::error::ApiError;
 use crate::state::AppState;
 
 /// `GET /api/score/:id/analysis/repeats`: the library's `RepeatsReport`,
@@ -87,7 +87,7 @@ mod tests {
     use crate::state::AppState;
 
     async fn get(state: &AppState, uri: &str) -> (StatusCode, serde_json::Value) {
-        let response = crate::api::api_routes()
+        let response = crate::http::api_routes()
             .with_state(state.clone())
             .oneshot(Request::get(uri).body(Body::empty()).unwrap_or_default())
             .await
@@ -100,7 +100,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_analyses_answer_with_their_reports() -> Result<(), crate::error::ServiceError> {
+    async fn the_analyses_answer_with_their_reports()
+    -> Result<(), crate::service::error::ServiceError> {
         let state = AppState::new("/".into());
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/Demo v5.gp5");
         let id = state.scores.preload(&path).await?.id;

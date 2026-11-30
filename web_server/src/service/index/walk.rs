@@ -4,19 +4,11 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use crate::service::score_file::is_score_file;
-
-/// A score file found on disk.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Candidate {
-    pub path: PathBuf,
-    pub size: u64,
-    /// Nanoseconds since the Unix epoch (0 when unknown).
-    pub mtime: i64,
-}
+pub use crate::store::index::record::Candidate;
 
 impl Candidate {
     /// The file at `path` as it is now.
@@ -33,12 +25,6 @@ impl Candidate {
             size: metadata.len(),
             mtime,
         })
-    }
-
-    /// The path as stored: `None` for one that isn't UTF-8 (it couldn't be
-    /// sent back to open it).
-    pub fn path_text(&self) -> Option<&str> {
-        self.path.to_str()
     }
 }
 

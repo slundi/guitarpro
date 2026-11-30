@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use super::attachment;
 use super::extract::Session;
-use crate::error::ApiError;
+use crate::http::error::ApiError;
 use crate::service::score_file::ExportFormat;
 use crate::state::AppState;
 
@@ -266,7 +266,7 @@ mod tests {
         if let Some(range) = range {
             request = request.header(header::RANGE, range);
         }
-        crate::api::api_routes()
+        crate::http::api_routes()
             .with_state(state.clone())
             .oneshot(request.body(Body::empty()).unwrap_or_default())
             .await

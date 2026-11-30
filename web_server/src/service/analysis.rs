@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use super::blocking;
 use super::score_file::LoadedFile;
-use crate::error::ServiceError;
+use crate::service::error::ServiceError;
 
 /// The form of each track (the library's `TrackForm`, shared with the
 /// CLI's `form --json`).

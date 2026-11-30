@@ -4,7 +4,7 @@
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
-use crate::error::ServiceError;
+use crate::service::error::ServiceError;
 use crate::service::score_file::is_score_file;
 
 /// A canonical path under the root. Only built through its checks.

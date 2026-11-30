@@ -16,7 +16,7 @@ use guitarpro::model::mscz::{MsczArchive, MsczEntry, MsczFile};
 use guitarpro::model::optimized::LoadedScore;
 use serde::Deserialize;
 
-use crate::error::ServiceError;
+use crate::service::error::ServiceError;
 
 /// Legacy per-file cap for GP3/GP4/GP5/GP/GPX inputs.
 pub const MAX_FILE_SIZE: usize = 16 * 1024 * 1024; // 16 MB

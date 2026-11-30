@@ -1,82 +1,12 @@
-use std::path::PathBuf;
+//! The JSON error responses (`{ error, detail }`), and the one place a
+//! service error becomes an HTTP status.
 
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
-use crate::library::IndexError;
-use crate::userdata::UserDataError;
-
-/// What the domain code (score loading and export, client paths, scans)
-/// fails with. Converted to an HTTP error in one place
-/// (`From<ServiceError> for ApiError`), which owns the status codes.
-#[derive(Debug, thiserror::Error)]
-pub enum ServiceError {
-    /// A client path that doesn't resolve.
-    #[error("path not found or not accessible: {0}")]
-    InvalidPath(String),
-    #[error("path is outside the allowed root directory")]
-    OutsideRoot,
-    #[error("path is not a directory")]
-    NotADirectory,
-    /// A path that isn't a score file (wrong extension, or not a file).
-    #[error("'{0}' isn't a score file")]
-    NotAScore(String),
-    #[error("'.{0}' is not supported; use gp3, gp4, gp5, gp, gpx, or mscz")]
-    UnsupportedFormat(String),
-    #[error("{size} bytes exceeds the {max}-byte limit for .{ext}")]
-    TooLarge {
-        ext: String,
-        size: usize,
-        max: usize,
-    },
-    #[error("failed to read '{}': {source}", path.display())]
-    Read {
-        path: PathBuf,
-        source: std::io::Error,
-    },
-    /// The parser rejected the file (or panicked on it).
-    #[error("{0}")]
-    Parse(String),
-    /// More tracks or measures than a session can describe.
-    #[error("score too large: {0}")]
-    ScoreTooLarge(String),
-    /// A parsed song couldn't be written back out: the server's fault.
-    #[error("encode failed: {0}")]
-    Encode(String),
-    #[error(transparent)]
-    Index(#[from] IndexError),
-    #[error(transparent)]
-    UserData(#[from] UserDataError),
-    /// What was asked for doesn't exist (a session, a favorite, a thumbnail).
-    #[error("{0}")]
-    NotFound(String),
-    /// Work of this kind is already going (an index run, a duplicate scan).
-    #[error("{0}")]
-    Conflict(String),
-    /// A feature turned off on this server (`--no-index`, no favorites
-    /// database).
-    #[error("{0}")]
-    Unavailable(String),
-    /// A request the service can't do as asked, with the title the client
-    /// shows (e.g. "No tracks selected").
-    #[error("{detail}")]
-    Invalid { title: String, detail: String },
-    /// The server's own fault (a blocking task that died, a write that
-    /// didn't stick).
-    #[error("{0}")]
-    Internal(String),
-}
-
-impl ServiceError {
-    pub fn invalid(title: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self::Invalid {
-            title: title.into(),
-            detail: detail.into(),
-        }
-    }
-}
+use crate::service::error::ServiceError;
 
 impl From<ServiceError> for ApiError {
     fn from(err: ServiceError) -> Self {
@@ -107,18 +37,6 @@ impl From<ServiceError> for ApiError {
             | ServiceError::UserData(_)
             | ServiceError::Internal(_) => Self::internal(err.to_string()),
         }
-    }
-}
-
-impl From<IndexError> for ApiError {
-    fn from(err: IndexError) -> Self {
-        ServiceError::from(err).into()
-    }
-}
-
-impl From<UserDataError> for ApiError {
-    fn from(err: UserDataError) -> Self {
-        ServiceError::from(err).into()
     }
 }
 
@@ -204,6 +122,8 @@ impl IntoResponse for ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::index::IndexError;
+    use crate::store::userdata::UserDataError;
     use axum::body::to_bytes;
     use axum::response::IntoResponse;
 
@@ -352,14 +272,5 @@ mod tests {
         );
         let (_, json) = body_json(err.into()).await;
         assert_eq!(json["detail"], "no such file");
-    }
-
-    #[tokio::test]
-    async fn index_and_userdata_errors_convert_directly() {
-        let io = std::io::Error::other("disk");
-        let (status, _) = body_json(IndexError::Io(io).into()).await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-        let (status, _) = body_json(UserDataError::TooNew { found: 2, known: 1 }.into()).await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     }
 }

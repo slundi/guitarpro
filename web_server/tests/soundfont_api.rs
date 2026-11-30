@@ -11,7 +11,7 @@ use axum::http::{Request, StatusCode, header};
 use tower::ServiceExt;
 use tower_http::compression::CompressionLayer;
 
-use web_server::api::{SOUNDFONT_URL, api_routes};
+use web_server::http::{SOUNDFONT_URL, api_routes};
 use web_server::service::soundfont::SoundFont;
 use web_server::state::AppState;
 

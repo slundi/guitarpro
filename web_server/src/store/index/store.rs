@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::record::IndexEntry;
 use super::{IndexError, root_range};
-use crate::service::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
+use crate::store::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
 
 const LAST_RUN: &str = "last_run";
 
@@ -285,9 +285,8 @@ pub fn set_last_run(conn: &Connection, when: i64) -> Result<(), IndexError> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::library::record::{FileRecord, TrackRecord};
-    use crate::library::schema;
-    use crate::library::walk::Candidate;
+    use crate::store::index::record::{Candidate, FileRecord, TrackRecord};
+    use crate::store::index::schema;
 
     pub(crate) fn memory_db() -> Connection {
         let conn = Connection::open_in_memory().expect("in-memory database");

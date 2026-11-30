@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use super::sse;
-use crate::error::ApiError;
+use crate::http::error::ApiError;
 use crate::service::duplicates::ScanOptions;
 use crate::service::files::Listing;
 use crate::state::AppState;

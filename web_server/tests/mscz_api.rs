@@ -13,7 +13,7 @@ use tower::ServiceExt;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use web_server::api::api_routes;
+use web_server::http::api_routes;
 use web_server::state::AppState;
 
 // ---------------------------------------------------------------------------

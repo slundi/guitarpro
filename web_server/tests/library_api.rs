@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode};
 use tower::ServiceExt;
-use web_server::api::api_routes;
-use web_server::library::LibraryIndex;
+use web_server::http::api_routes;
 use web_server::state::AppState;
+use web_server::store::index::LibraryIndex;
 
 struct Library {
     _dir: tempfile::TempDir,

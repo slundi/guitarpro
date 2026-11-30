@@ -16,7 +16,7 @@ use thiserror::Error;
 use toml_span::Span;
 
 use crate::app_dirs::{Kind, app_dirs};
-pub use crate::library::IndexSetting;
+pub use crate::store::index::IndexSetting;
 
 const CONFIG_FILE: &str = "score_server.toml";
 use toml_span::value::{Table, ValueInner};

@@ -6,7 +6,9 @@
 //! return [`ServiceError`]; a handler only extracts the request, calls one
 //! method and shapes the response.
 
-use crate::error::ServiceError;
+pub mod error;
+
+pub use error::ServiceError;
 
 pub mod analysis;
 pub mod duplicates;

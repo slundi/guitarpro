@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::UserDataError;
-use crate::service::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
+use crate::store::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
 
 /// A favorite as stored.
 #[derive(Debug, Clone, PartialEq)]
@@ -191,7 +191,7 @@ pub fn paths(conn: &Connection) -> Result<HashSet<String>, UserDataError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::userdata::tests::memory_db;
+    use crate::store::userdata::tests::memory_db;
     use std::path::PathBuf;
 
     fn info(title: &str, hash: Option<u64>) -> FavoriteInfo {

@@ -6,12 +6,12 @@ use tokio::net::TcpListener;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 
-use web_server::api;
 use web_server::config::ServerConfig;
-use web_server::library::{IndexLocation, LibraryIndex, choose_location, default_db_path};
+use web_server::http;
 use web_server::service::soundfont;
 use web_server::state::AppState;
-use web_server::userdata::{self, UserLibrary};
+use web_server::store::index::{IndexLocation, LibraryIndex, choose_location, default_db_path};
+use web_server::store::userdata::{self, UserLibrary};
 
 const DEFAULT_PORT: u16 = 3000;
 const DEFAULT_HOST: &str = "127.0.0.1";
@@ -253,7 +253,7 @@ fn build_router(state: AppState, _port: u16) -> Router {
         );
     }
 
-    api::api_routes()
+    http::api_routes()
         .fallback_service(ServeDir::new(dist).fallback(ServeFile::new(index)))
         .with_state(state)
         .layer(CorsLayer::permissive())
@@ -356,7 +356,7 @@ fn build_router(state: AppState, port: u16) -> Router {
         .allow_methods([Method::GET, Method::POST])
         .allow_headers([header::CONTENT_TYPE]);
 
-    api::api_routes()
+    http::api_routes()
         .fallback(get(static_handler))
         .with_state(state)
         .layer(cors)

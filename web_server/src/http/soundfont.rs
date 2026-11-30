@@ -13,7 +13,7 @@ use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use tower_http::services::ServeFile;
 
-use crate::error::ApiError;
+use crate::http::error::ApiError;
 use crate::service::soundfont::{self, SoundFontInfo};
 use crate::state::AppState;
 

@@ -1,57 +1,11 @@
-//! What the index keeps of one file: its metadata, the 10.1 indicators of
-//! each track and its duplicate-scan fingerprint — or why it couldn't be
-//! read.
-
-use serde::Serialize;
+//! Reading a file into what the index keeps of it (the types are
+//! `store::index::record`): a failure is kept as the entry's error.
 
 use super::family::{instrument_family, instrument_name};
-use super::walk::Candidate;
 use crate::service::fingerprint::Fingerprint;
 use crate::service::score_file::{LoadedFile, catch_parser_panic, load_file_from_disk};
 use crate::service::track_info;
-
-/// One track, as indexed and as search results return it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct TrackRecord {
-    pub index: u8,
-    pub name: String,
-    /// General MIDI program name ("Distortion Guitar"; "Drums").
-    pub instrument: String,
-    /// Guitar, Bass, Drums, Keys, … (see `family::FAMILIES`).
-    pub family: String,
-    pub tuning_name: Option<String>,
-    pub string_count: u8,
-    pub capo: u8,
-    pub is_percussion: bool,
-    pub has_tab: bool,
-    /// `None` when the format's lyrics aren't read (MuseScore).
-    pub has_lyrics: Option<bool>,
-    pub has_chords: Option<bool>,
-    pub fill_ratio: f32,
-}
-
-/// A readable file.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FileRecord {
-    pub title: String,
-    pub artist: Option<String>,
-    pub album: Option<String>,
-    pub author: Option<String>,
-    pub tempo: f32,
-    pub measure_count: u16,
-    pub tracks: Vec<TrackRecord>,
-    pub fingerprint: Fingerprint,
-}
-
-/// A file to write to the index: what it is on disk, and what was read.
-#[derive(Debug, Clone)]
-pub struct IndexEntry {
-    pub candidate: Candidate,
-    /// Lowercase extension.
-    pub format: String,
-    /// The error message when the file couldn't be read.
-    pub outcome: Result<FileRecord, String>,
-}
+pub use crate::store::index::record::{Candidate, FileRecord, IndexEntry, TrackRecord};
 
 /// Read a file and gather what the index keeps; a failure is kept as the
 /// entry's error, never returned.

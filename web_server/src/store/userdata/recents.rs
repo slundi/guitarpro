@@ -81,7 +81,7 @@ pub fn clear_where(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::userdata::tests::memory_db;
+    use crate::store::userdata::tests::memory_db;
 
     fn order(conn: &Connection) -> Result<Vec<String>, UserDataError> {
         Ok(list(conn)?.into_iter().map(|recent| recent.path).collect())
