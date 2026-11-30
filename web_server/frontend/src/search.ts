@@ -259,27 +259,6 @@ export type IndexEvent =
   | { type: "done"; files: number; failed: number; indexed: number; removed: number }
   | { type: "error"; message: string };
 
-/** The JSON `data:` payloads of complete SSE messages in `buffer`, and the
- * incomplete rest to keep for the next chunk. */
-export function parseSseChunk(buffer: string): { messages: unknown[]; rest: string } {
-  const blocks = buffer.split("\n\n");
-  const rest = blocks.pop() ?? "";
-  const messages: unknown[] = [];
-  for (const block of blocks) {
-    for (const line of block.split("\n")) {
-      if (!line.startsWith("data:")) continue;
-      const raw = line.slice(5).trim();
-      if (!raw) continue;
-      try {
-        messages.push(JSON.parse(raw));
-      } catch {
-        // Not JSON (e.g. a keep-alive): skip it.
-      }
-    }
-  }
-  return { messages, rest };
-}
-
 /** The summary toast of a finished run. */
 export function runSummary(event: Extract<IndexEvent, { type: "done" }>): string {
   const parts = [`${plural(event.files, "file")} indexed`];

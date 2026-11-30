@@ -1,0 +1,49 @@
+// The Files dialog's folder browser (Roadmap-web 7.1): `GET /api/files`
+// and the breadcrumbs above the listing.
+//
+// Pure functions only — no DOM — so they can be unit tested with vitest.
+// `main.ts` renders them.
+
+/** An entry of `GET /api/files`. */
+export interface FileEntry {
+  name: string;
+  path: string;
+  size: number;
+  /** Seconds since the Unix epoch. */
+  modified: number;
+  is_dir: boolean;
+}
+
+export interface Listing {
+  current: string;
+  entries: FileEntry[];
+}
+
+/** The listing URL of `path`; the server's root when empty. */
+export function filesUrl(path: string): string {
+  return path ? `/api/files?path=${encodeURIComponent(path)}` : "/api/files";
+}
+
+/** One breadcrumb: its text, the folder it opens, and whether it's the current one. */
+export interface Breadcrumb {
+  label: string;
+  path: string;
+  current: boolean;
+}
+
+/** "/", then one crumb per folder of `current` (the last one being it). */
+export function breadcrumbs(current: string): Breadcrumb[] {
+  const crumbs: Breadcrumb[] = [{ label: "/", path: "/", current: false }];
+  const parts = current.split("/").filter((part) => part.length > 0);
+  let path = "";
+  parts.forEach((part, index) => {
+    path += "/" + part;
+    crumbs.push({ label: part, path, current: index === parts.length - 1 });
+  });
+  return crumbs;
+}
+
+/** 📁 for a folder, 🎵 for a score. */
+export function entryIcon(entry: FileEntry): string {
+  return entry.is_dir ? "📁" : "🎵";
+}

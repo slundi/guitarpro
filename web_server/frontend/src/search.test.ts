@@ -18,7 +18,6 @@ import {
   hitTitle,
   hitTooltip,
   isSearchActive,
-  parseSseChunk,
   runSummary,
   searchQueryString,
   snippetSegments,
@@ -216,20 +215,6 @@ describe("formatIndexStatus", () => {
     expect(runSummary({ type: "done", files: 1, failed: 2, indexed: 3, removed: 4 })).toBe(
       "1 file indexed · 2 failed · 4 removed",
     );
-  });
-});
-
-describe("parseSseChunk", () => {
-  it("returns complete messages and keeps the rest", () => {
-    const chunk = 'data: {"type":"progress","current":1}\n\ndata: {"type":"done"}\n\ndata: {"ty';
-    const { messages, rest } = parseSseChunk(chunk);
-    expect(messages).toEqual([{ type: "progress", current: 1 }, { type: "done" }]);
-    expect(rest).toBe('data: {"ty');
-    expect(parseSseChunk(`${rest}pe":"error"}\n\n`).messages).toEqual([{ type: "error" }]);
-  });
-
-  it("skips comments, blanks and non-JSON", () => {
-    expect(parseSseChunk(": keep-alive\n\ndata: ping\n\ndata:\n\n").messages).toEqual([]);
   });
 });
 

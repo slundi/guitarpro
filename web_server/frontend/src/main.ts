@@ -72,7 +72,6 @@ import {
   hitTitle,
   hitTooltip,
   isSearchActive,
-  parseSseChunk,
   runSummary,
   searchQueryString,
   snippetSegments,
@@ -92,6 +91,44 @@ import {
   starLook,
   withFavorite,
 } from "./favorites";
+import {
+  type FingeringLookup,
+  type FingeringReport,
+  type FormReport,
+  type FormTrack,
+  type IndexedBars,
+  type RepeatsData,
+  FINGER_COLORS,
+  FINGER_NAMES,
+  blockColor,
+  blockLabel,
+  buildFingeringLookup,
+  buildFormBands,
+  compactSequence,
+  findAssignment,
+  fingerColor,
+  formColor,
+  formLabelSummary,
+  formTrackAt,
+  hasFingering,
+  hasRepeatInfo,
+  indexMasterBars,
+  repeatsSummary,
+  sectionBadgeText,
+  simileBars,
+  simileHeading,
+  simileLabel,
+} from "./analysis";
+import {
+  type DupEvent,
+  type DupGroup,
+  eventText,
+  groupHeader,
+  parentDir,
+  similarityPercent,
+} from "./duplicates";
+import { type FileEntry, type Listing, breadcrumbs as breadcrumbTrail, entryIcon, filesUrl } from "./browser";
+import { readSseStream } from "./sse";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -294,60 +331,21 @@ zoomSlider.value      = String(savedPct);
 zoomValue.textContent = `${savedPct}%`;
 
 // ── Analysis state ────────────────────────────────────────────────────────────
-
-interface RepeatsBlock {
-  open_bar: number;
-  close_bar: number;
-  /** Passes as written on the repeat close. */
-  total_plays: number;
-  /** Passes as played: raised to the last ending's number for a repeat with endings. */
-  plays: number;
-  volta_bars: Array<{ bar: number; endings: number[] }>;
-}
-
-interface RepeatsData {
-  written_measures: number;
-  sounding_measures: number;
-  sounding_includes_jumps: boolean;
-  /** Jumps the sequence can't follow (D.S.S., double coda, D.S. without a segno) were skipped. */
-  sounding_skips_jumps: boolean;
-  /** The repeats don't resolve to an end: the sequence was cut short. */
-  sounding_truncated: boolean;
-  navigation_events: Array<{
-    bar: number;
-    repeat_open: boolean;
-    repeat_close?: number;
-    /** Passes the close plays (`repeat_close` is as written). */
-    repeat_plays?: number;
-    volta?: number[];
-    /** One sign, as the GP reader kept it before `directions` (GP files only). */
-    direction?: string;
-    /** Every direction sign in the bar. */
-    directions?: string[];
-    marker?: string;
-  }>;
-  repeat_blocks: RepeatsBlock[];
-  play_sequence: Array<{ bar: number; pass: number }>;
-  /** The server lists only the first bars of a very long sequence. */
-  play_sequence_truncated: boolean;
-  simile_runs: Array<{
-    track: string;
-    bars: string;
-    source_bars?: string;
-    kind: string;
-  }>;
-}
-
-// Palette for repeat blocks (semi-transparent for overlay, opaque for labels).
-const BLOCK_COLORS = [
-  "#e74c3c", "#3498db", "#2ecc71", "#e67e22", "#9b59b6",
-  "#1abc9c", "#e91e63", "#ff9800", "#00bcd4", "#8bc34a",
-];
+// The data, texts and geometry live in `analysis.ts`; this renders them.
 
 let repeatsData: RepeatsData | null = null;
 let repeatsVisible = false;
 let currentScoreId: string | null = null;
 let sequenceExpanded = false;
+
+/** The rendered master bars, from alphaTab's bounds lookup; `null` before a render. */
+function renderedBars(): IndexedBars | null {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const boundsLookup = (api as any).renderer?.boundsLookup;
+  if (!boundsLookup) return null;
+  const indexed = indexMasterBars(boundsLookup.staffSystems ?? []);
+  return indexed.byIndex.size ? indexed : null;
+}
 
 async function fetchRepeats(id: string): Promise<void> {
   repeatsDivider.style.display = "";
@@ -376,7 +374,6 @@ function renderRepeatsSidebar(): void {
   if (!repeatsData) return;
 
   const blocks = repeatsData.repeat_blocks;
-  const hasSomething = blocks.length > 0 || repeatsData.sounding_measures !== repeatsData.written_measures;
 
   repeatsDivider.style.display = "";
   repeatsLabel.style.display = "";
@@ -391,32 +388,21 @@ function renderRepeatsSidebar(): void {
   } else {
     const summary = document.createElement("p");
     summary.style.cssText = "padding:0 10px 4px;font-size:0.74rem;color:#777;";
-    summary.textContent =
-      `${blocks.length} block${blocks.length !== 1 ? "s" : ""} · ` +
-      `${repeatsData.sounding_measures} sounding bars` +
-      (repeatsData.sounding_includes_jumps ? " (incl. jumps)" : "") +
-      (repeatsData.sounding_skips_jumps
-        ? " (without jumps that can't be followed: D.S.S., double coda, D.S. without a segno)"
-        : "") +
-      (repeatsData.sounding_truncated ? " (cut short: the repeats don't resolve to an end)" : "");
+    summary.textContent = repeatsSummary(repeatsData);
     repeatsInfo.appendChild(summary);
 
-    for (const [i, block] of blocks.entries()) {
-      const color = BLOCK_COLORS[i % BLOCK_COLORS.length];
+    for (const [index, block] of blocks.entries()) {
       const item = document.createElement("div");
       item.className = "repeat-block-item";
 
       const swatch = document.createElement("span");
       swatch.className = "repeat-swatch";
-      swatch.style.background = color;
+      swatch.style.background = blockColor(index);
 
       const label = document.createElement("span");
-      label.textContent = `Bars ${block.open_bar}–${block.close_bar} ×${block.plays}`;
-      if (block.volta_bars.length > 0) {
-        const voltaDesc = block.volta_bars.map(v => `[${v.endings.join(",")}] bar ${v.bar}`).join(", ");
-        label.title = voltaDesc;
-        label.textContent += ` (${block.volta_bars.length} volta)`;
-      }
+      const { text, title } = blockLabel(block);
+      label.textContent = text;
+      if (title) label.title = title;
 
       item.append(swatch, label);
       repeatsInfo.appendChild(item);
@@ -427,8 +413,7 @@ function renderRepeatsSidebar(): void {
   if (repeatsData.simile_runs.length > 0) {
     const simHeading = document.createElement("p");
     simHeading.style.cssText = "padding:4px 10px 2px;font-size:0.74rem;color:#777;";
-    simHeading.textContent =
-      `${repeatsData.simile_runs.length} simile run${repeatsData.simile_runs.length !== 1 ? "s" : ""}:`;
+    simHeading.textContent = simileHeading(repeatsData.simile_runs);
     repeatsInfo.appendChild(simHeading);
 
     for (const run of repeatsData.simile_runs) {
@@ -439,16 +424,17 @@ function renderRepeatsSidebar(): void {
       glyph.style.cssText = "color:#c8a000;font-weight:bold;font-size:0.88rem;flex-shrink:0;";
       glyph.textContent = "%";
 
-      const lbl = document.createElement("span");
-      lbl.textContent = `${run.track}: bars ${run.bars}`;
-      lbl.title = `source: ${run.source_bars ? `bars ${run.source_bars}` : "none"} · ${run.kind}`;
+      const label = document.createElement("span");
+      const { text, title } = simileLabel(run);
+      label.textContent = text;
+      label.title = title;
 
-      item.append(glyph, lbl);
+      item.append(glyph, label);
       repeatsInfo.appendChild(item);
     }
   }
 
-  if (hasSomething && repeatsData.play_sequence.length > 0) {
+  if (hasRepeatInfo(repeatsData) && repeatsData.play_sequence.length > 0) {
     expandSeqBtn.style.display = "";
   }
 }
@@ -456,60 +442,32 @@ function renderRepeatsSidebar(): void {
 function drawRepeatsOverlay(): void {
   removeRepeatsOverlay();
   if (!repeatsData || !repeatsData.repeat_blocks.length) return;
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const boundsLookup = (api as any).renderer?.boundsLookup;
-  if (!boundsLookup) return;
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const masterBars: any[] = (boundsLookup.staffSystems ?? []).flatMap((ss: any) => ss.bars ?? []);
-  if (!masterBars.length) return;
-
-  // Build 0-based measure index → bounds map
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const boundsMap = new Map<number, any>();
-  for (const mb of masterBars) {
-    const idx: number = mb.masterBar?.index ?? -1;
-    if (idx >= 0) boundsMap.set(idx, mb);
-  }
+  const bars = renderedBars();
+  if (!bars) return;
 
   const svgNS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNS, "svg");
   svg.id = "repeats-overlay";
+  // Cover the full rendered area.
+  svg.setAttribute("width", String(bars.width + 20));
+  svg.setAttribute("height", String(bars.height + 20));
 
-  // Cover the full rendered height
-  let maxY = 0;
-  let maxX = 0;
-  for (const mb of masterBars) {
-    const rb = mb.realBounds;
-    if (rb) {
-      maxY = Math.max(maxY, rb.y + rb.h);
-      maxX = Math.max(maxX, rb.x + rb.w);
-    }
-  }
-  svg.setAttribute("width", String(maxX + 20));
-  svg.setAttribute("height", String(maxY + 20));
-
-  for (const [i, block] of repeatsData.repeat_blocks.entries()) {
-    const color = BLOCK_COLORS[i % BLOCK_COLORS.length];
-    // open_bar and close_bar are 1-based; convert to 0-based index
-    const openBounds = boundsMap.get(block.open_bar - 1);
-    const closeBounds = boundsMap.get(block.close_bar - 1);
-    if (!openBounds || !closeBounds) continue;
-
-    const ob = openBounds.realBounds;
-    const cb = closeBounds.realBounds;
+  for (const [index, block] of repeatsData.repeat_blocks.entries()) {
+    const color = blockColor(index);
+    // open_bar and close_bar are 1-based; the bars are indexed from 0.
+    const ob = bars.byIndex.get(block.open_bar - 1)?.realBounds;
+    const cb = bars.byIndex.get(block.close_bar - 1)?.realBounds;
     if (!ob || !cb) continue;
 
-    const g = document.createElementNS(svgNS, "g");
-    g.setAttribute("data-block", String(i));
+    const group = document.createElementNS(svgNS, "g");
+    group.setAttribute("data-block", String(index));
 
     // Left bracket  |—  at open bar
-    appendBracket(g, svgNS, ob.x - 1, ob.y + 4, ob.x + 7, ob.x - 1, ob.y + ob.h - 4, color, "left");
+    appendBracket(group, svgNS, ob.x - 1, ob.y + 4, ob.x + 7, ob.x - 1, ob.y + ob.h - 4, color);
 
     // Right bracket  —|  at close bar, with ×N label
     const rx = cb.x + cb.w + 1;
-    appendBracket(g, svgNS, rx, cb.y + 4, rx - 7, rx, cb.y + cb.h - 4, color, "right");
+    appendBracket(group, svgNS, rx, cb.y + 4, rx - 7, rx, cb.y + cb.h - 4, color);
 
     // "×N" label
     const text = document.createElementNS(svgNS, "text");
@@ -521,62 +479,49 @@ function drawRepeatsOverlay(): void {
     text.setAttribute("text-anchor", "end");
     text.setAttribute("dominant-baseline", "hanging");
     text.textContent = `×${block.plays}`;
-    g.appendChild(text);
+    group.appendChild(text);
 
     // Volta bar markers
-    for (const vb of block.volta_bars) {
-      const vBounds = boundsMap.get(vb.bar - 1);
-      if (!vBounds?.realBounds) continue;
-      const vb2 = vBounds.realBounds;
+    for (const volta of block.volta_bars) {
+      const vb = bars.byIndex.get(volta.bar - 1)?.realBounds;
+      if (!vb) continue;
       const rect = document.createElementNS(svgNS, "rect");
-      rect.setAttribute("x", String(vb2.x));
-      rect.setAttribute("y", String(vb2.y));
-      rect.setAttribute("width", String(vb2.w));
+      rect.setAttribute("x", String(vb.x));
+      rect.setAttribute("y", String(vb.y));
+      rect.setAttribute("width", String(vb.w));
       rect.setAttribute("height", "3");
       rect.setAttribute("fill", color);
       rect.setAttribute("opacity", "0.5");
-      g.appendChild(rect);
-      const vLabel = document.createElementNS(svgNS, "text");
-      vLabel.setAttribute("x", String(vb2.x + 3));
-      vLabel.setAttribute("y", String(vb2.y + 1));
-      vLabel.setAttribute("fill", color);
-      vLabel.setAttribute("font-size", "9");
-      vLabel.setAttribute("dominant-baseline", "hanging");
-      vLabel.textContent = vb.endings.join(",") + ".";
-      g.appendChild(vLabel);
+      group.appendChild(rect);
+      const voltaLabel = document.createElementNS(svgNS, "text");
+      voltaLabel.setAttribute("x", String(vb.x + 3));
+      voltaLabel.setAttribute("y", String(vb.y + 1));
+      voltaLabel.setAttribute("fill", color);
+      voltaLabel.setAttribute("font-size", "9");
+      voltaLabel.setAttribute("dominant-baseline", "hanging");
+      voltaLabel.textContent = volta.endings.join(",") + ".";
+      group.appendChild(voltaLabel);
     }
 
-    svg.appendChild(g);
+    svg.appendChild(group);
   }
 
   // ── Simile mark glyphs (%) ───────────────────────────────────────────────
-  const drawnSimMeasures = new Set<number>();
-  for (const run of repeatsData.simile_runs) {
-    const [startStr, endStr] = run.bars.split("-");
-    const barStart = parseInt(startStr);
-    const barEnd = parseInt(endStr ?? startStr);
-    if (isNaN(barStart)) continue;
+  for (const barNumber of simileBars(repeatsData.simile_runs)) {
+    const rb = bars.byIndex.get(barNumber - 1)?.realBounds;
+    if (!rb) continue;
 
-    for (let bar = barStart; bar <= barEnd; bar++) {
-      if (drawnSimMeasures.has(bar)) continue;
-      drawnSimMeasures.add(bar);
-
-      const mb = boundsMap.get(bar - 1);
-      if (!mb?.realBounds) continue;
-      const rb = mb.realBounds;
-
-      const simText = document.createElementNS(svgNS, "text");
-      simText.setAttribute("x", String(rb.x + rb.w / 2));
-      simText.setAttribute("y", String(rb.y - 3));
-      simText.setAttribute("fill", "#c8a000");
-      simText.setAttribute("font-size", "12");
-      simText.setAttribute("font-weight", "bold");
-      simText.setAttribute("text-anchor", "middle");
-      simText.setAttribute("dominant-baseline", "auto");
-      simText.setAttribute("font-family", "system-ui,sans-serif");
-      simText.textContent = "%";
-      svg.appendChild(simText);
-    }
+    const simText = document.createElementNS(svgNS, "text");
+    simText.setAttribute("x", String(rb.x + rb.w / 2));
+    simText.setAttribute("y", String(rb.y - 3));
+    simText.setAttribute("fill", "#c8a000");
+    simText.setAttribute("font-size", "12");
+    simText.setAttribute("font-weight", "bold");
+    simText.setAttribute("text-anchor", "middle");
+    simText.setAttribute("dominant-baseline", "auto");
+    simText.setAttribute("font-family", "system-ui,sans-serif");
+    simText.textContent = "%";
+    svg.appendChild(simText);
   }
 
   atContainer.style.position = "relative";
@@ -592,33 +537,22 @@ function appendBracket(
   vertX: number,
   botY: number,
   color: string,
-  _side: "left" | "right",
 ): void {
-  const vert = document.createElementNS(ns, "line");
-  vert.setAttribute("x1", String(vertX));
-  vert.setAttribute("y1", String(topY));
-  vert.setAttribute("x2", String(vertX));
-  vert.setAttribute("y2", String(botY));
-  vert.setAttribute("stroke", color);
-  vert.setAttribute("stroke-width", "2");
-
-  const top = document.createElementNS(ns, "line");
-  top.setAttribute("x1", String(x));
-  top.setAttribute("y1", String(topY));
-  top.setAttribute("x2", String(tickX));
-  top.setAttribute("y2", String(topY));
-  top.setAttribute("stroke", color);
-  top.setAttribute("stroke-width", "2");
-
-  const bot = document.createElementNS(ns, "line");
-  bot.setAttribute("x1", String(x));
-  bot.setAttribute("y1", String(botY));
-  bot.setAttribute("x2", String(tickX));
-  bot.setAttribute("y2", String(botY));
-  bot.setAttribute("stroke", color);
-  bot.setAttribute("stroke-width", "2");
-
-  parent.append(vert, top, bot);
+  const line = (x1: number, y1: number, x2: number, y2: number): Element => {
+    const element = document.createElementNS(ns, "line");
+    element.setAttribute("x1", String(x1));
+    element.setAttribute("y1", String(y1));
+    element.setAttribute("x2", String(x2));
+    element.setAttribute("y2", String(y2));
+    element.setAttribute("stroke", color);
+    element.setAttribute("stroke-width", "2");
+    return element;
+  };
+  parent.append(
+    line(vertX, topY, vertX, botY),
+    line(x, topY, tickX, topY),
+    line(x, botY, tickX, botY),
+  );
 }
 
 function removeRepeatsOverlay(): void {
@@ -627,68 +561,12 @@ function removeRepeatsOverlay(): void {
 
 function renderSequence(): void {
   if (!repeatsData) return;
-  const seq = repeatsData.play_sequence;
-  if (!seq.length) { sequenceList.textContent = "(empty)"; return; }
-
-  const hasMultiPass = seq.some(b => b.pass > 1);
-
-  // Compact into ranges
-  const parts: string[] = [];
-  let i = 0;
-  while (i < seq.length) {
-    const pass = seq[i].pass;
-    let end = i;
-    while (
-      end + 1 < seq.length &&
-      seq[end + 1].pass === pass &&
-      seq[end + 1].bar === seq[end].bar + 1
-    ) end++;
-    const first = seq[i].bar;
-    const last = seq[end].bar;
-    const passStr = hasMultiPass ? ` (p${pass})` : "";
-    parts.push(first === last ? `${first}${passStr}` : `${first}–${last}${passStr}`);
-    i = end + 1;
-  }
-
-  const more = repeatsData.play_sequence_truncated
-    ? `, … (${repeatsData.sounding_measures - seq.length} more)`
-    : "";
-  const cut = repeatsData.sounding_truncated && !repeatsData.play_sequence_truncated ? ", … (cut short)" : "";
-  sequenceList.textContent = parts.join(", ") + more + cut;
+  sequenceList.textContent = compactSequence(repeatsData);
 }
 
 // ── Form analysis state ───────────────────────────────────────────────────────
 
-interface FormSection {
-  label: string;
-  bar_start: number;
-  bar_end: number;
-  name?: string;
-}
-
-interface FormTrackData {
-  name: string;
-  form: string;
-  sections: FormSection[];
-}
-
-interface FormData {
-  tracks: FormTrackData[];
-}
-
-// Base-letter → color (consistent across variants A, A', A'')
-const FORM_COLORS = [
-  '#3498db', '#e74c3c', '#2ecc71', '#e67e22',
-  '#9b59b6', '#1abc9c', '#e91e63', '#ff9800',
-  '#00bcd4', '#8bc34a', '#795548', '#607d8b',
-];
-
-function formColor(label: string): string {
-  const base = label.charCodeAt(0) - 65; // 'A' = 0
-  return FORM_COLORS[Math.max(0, base) % FORM_COLORS.length];
-}
-
-let formData: FormData | null = null;
+let formData: FormReport | null = null;
 let formVisible = false;
 let activeFormTrackIdx = 0;
 
@@ -706,7 +584,7 @@ async function fetchForm(id: string): Promise<void> {
       spinner.remove();
       return;
     }
-    formData = await res.json() as FormData;
+    formData = await res.json() as FormReport;
     renderFormSidebar();
     updateSectionNav();
     if (formVisible) {
@@ -719,9 +597,8 @@ async function fetchForm(id: string): Promise<void> {
   }
 }
 
-function activeFormTrack(): FormTrackData | null {
-  if (!formData || !formData.tracks.length) return null;
-  return formData.tracks[activeFormTrackIdx] ?? formData.tracks[0];
+function activeFormTrack(): FormTrack | null {
+  return formTrackAt(formData, activeFormTrackIdx);
 }
 
 function renderFormSidebar(): void {
@@ -734,10 +611,10 @@ function renderFormSidebar(): void {
   // Track selector (only when more than one track)
   if (formData.tracks.length > 1) {
     formTrackSelect.innerHTML = "";
-    for (const [i, t] of formData.tracks.entries()) {
+    for (const [index, track] of formData.tracks.entries()) {
       const opt = document.createElement("option");
-      opt.value = String(i);
-      opt.textContent = t.name;
+      opt.value = String(index);
+      opt.textContent = track.name;
       formTrackSelect.appendChild(opt);
     }
     formTrackWrap.style.display = "";
@@ -756,28 +633,19 @@ function renderFormInfo(): void {
   summary.textContent = track.form;
   formInfo.appendChild(summary);
 
-  // Deduplicate: one item per unique label (first occurrence)
-  const seen = new Set<string>();
-  for (const sec of track.sections) {
-    if (seen.has(sec.label)) continue;
-    seen.add(sec.label);
-
-    const color = formColor(sec.label);
+  for (const { label, ranges } of formLabelSummary(track)) {
     const item = document.createElement("div");
     item.className = "form-section-item";
 
     const swatch = document.createElement("span");
     swatch.className = "form-swatch";
-    swatch.style.background = color;
+    swatch.style.background = formColor(label);
 
-    const occurrences = track.sections.filter(s => s.label === sec.label);
-    const rangeStr = occurrences.map(s => `${s.bar_start}–${s.bar_end}`).join(", ");
+    const text = document.createElement("span");
+    text.title = ranges;
+    text.textContent = `${label}  ${ranges}`;
 
-    const lbl = document.createElement("span");
-    lbl.title = rangeStr;
-    lbl.textContent = `${sec.label}  ${rangeStr}`;
-
-    item.append(swatch, lbl);
+    item.append(swatch, text);
     formInfo.appendChild(item);
   }
 }
@@ -791,113 +659,38 @@ function renderFormLegend(): void {
   }
 
   formLegend.style.display = "";
-  for (const sec of track.sections) {
-    const color = formColor(sec.label);
+  for (const section of track.sections) {
     const badge = document.createElement("span");
     badge.className = "form-badge";
-    badge.style.background = color;
+    badge.style.background = formColor(section.label);
 
-    const lbl = document.createElement("span");
-    lbl.textContent = sec.name ? `${sec.name} (${sec.label})` : sec.label;
+    const label = document.createElement("span");
+    label.textContent = sectionBadgeText(section);
 
     const bars = document.createElement("span");
     bars.className = "badge-bars";
-    bars.textContent = `${sec.bar_start}–${sec.bar_end}`;
+    bars.textContent = `${section.bar_start}–${section.bar_end}`;
 
-    badge.append(lbl, bars);
+    badge.append(label, bars);
     formLegend.appendChild(badge);
   }
-}
-
-// Band = one colored rectangle on one rendered line
-interface FormBand {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  label: string;
-  firstOfSection: boolean;
-}
-
-function buildFormBands(
-  sections: FormSection[],
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  boundsMap: Map<number, any>,
-): FormBand[] {
-  const bands: FormBand[] = [];
-
-  for (const sec of sections) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let cur: { x: number; y: number; w: number; h: number } | null = null;
-    let isFirstBand = true;
-
-    for (let idx = sec.bar_start - 1; idx < sec.bar_end; idx++) {
-      const mb = boundsMap.get(idx);
-      if (!mb) continue;
-      const rb = mb.realBounds;
-      if (!rb) continue;
-
-      const lineBreak: boolean = mb.isFirstOfLine === true && idx !== sec.bar_start - 1;
-
-      if (cur === null || lineBreak) {
-        if (cur !== null) {
-          bands.push({ ...cur, label: sec.label, firstOfSection: isFirstBand });
-          isFirstBand = false;
-        }
-        cur = { x: rb.x, y: rb.y, w: rb.w, h: rb.h };
-      } else {
-        const right = Math.max(cur.x + cur.w, rb.x + rb.w);
-        const bottom = Math.max(cur.y + cur.h, rb.y + rb.h);
-        cur.w = right - cur.x;
-        cur.h = bottom - cur.y;
-      }
-    }
-
-    if (cur !== null) {
-      bands.push({ ...cur, label: sec.label, firstOfSection: isFirstBand });
-    }
-  }
-
-  return bands;
 }
 
 function drawFormOverlay(): void {
   removeFormOverlay();
   const track = activeFormTrack();
   if (!track || !track.sections.length) return;
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const boundsLookup = (api as any).renderer?.boundsLookup;
-  if (!boundsLookup) return;
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const masterBars: any[] = (boundsLookup.staffSystems ?? []).flatMap((ss: any) => ss.bars ?? []);
-  if (!masterBars.length) return;
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const boundsMap = new Map<number, any>();
-  for (const mb of masterBars) {
-    const idx: number = mb.masterBar?.index ?? -1;
-    if (idx >= 0) boundsMap.set(idx, mb);
-  }
-
-  let maxY = 0, maxX = 0;
-  for (const mb of masterBars) {
-    const rb = mb.realBounds;
-    if (rb) { maxY = Math.max(maxY, rb.y + rb.h); maxX = Math.max(maxX, rb.x + rb.w); }
-  }
+  const bars = renderedBars();
+  if (!bars) return;
 
   const svgNS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNS, "svg");
   svg.id = "form-overlay";
-  svg.setAttribute("width", String(maxX + 20));
-  svg.setAttribute("height", String(maxY + 20));
+  svg.setAttribute("width", String(bars.width + 20));
+  svg.setAttribute("height", String(bars.height + 20));
 
-  const bands = buildFormBands(track.sections, boundsMap);
-
-  for (const band of bands) {
+  for (const band of buildFormBands(track.sections, bars.byIndex)) {
     const color = formColor(band.label);
-    const hex = color;
 
     // Translucent fill band
     const rect = document.createElementNS(svgNS, "rect");
@@ -905,7 +698,7 @@ function drawFormOverlay(): void {
     rect.setAttribute("y", String(band.y));
     rect.setAttribute("width", String(band.w));
     rect.setAttribute("height", String(band.h));
-    rect.setAttribute("fill", hex);
+    rect.setAttribute("fill", color);
     rect.setAttribute("opacity", "0.12");
     svg.appendChild(rect);
 
@@ -915,7 +708,7 @@ function drawFormOverlay(): void {
     line.setAttribute("y1", String(band.y));
     line.setAttribute("x2", String(band.x + band.w));
     line.setAttribute("y2", String(band.y));
-    line.setAttribute("stroke", hex);
+    line.setAttribute("stroke", color);
     line.setAttribute("stroke-width", "2");
     line.setAttribute("opacity", "0.7");
     svg.appendChild(line);
@@ -924,9 +717,7 @@ function drawFormOverlay(): void {
     if (band.firstOfSection) {
       const badgeH = 14;
       const badgePad = 5;
-
-      const labelText = band.label;
-      const badgeW = labelText.length * 7 + badgePad * 2;
+      const badgeW = band.label.length * 7 + badgePad * 2;
 
       const badgeRect = document.createElementNS(svgNS, "rect");
       badgeRect.setAttribute("x", String(band.x + 2));
@@ -934,7 +725,7 @@ function drawFormOverlay(): void {
       badgeRect.setAttribute("width", String(badgeW));
       badgeRect.setAttribute("height", String(badgeH));
       badgeRect.setAttribute("rx", "2");
-      badgeRect.setAttribute("fill", hex);
+      badgeRect.setAttribute("fill", color);
       badgeRect.setAttribute("opacity", "0.85");
       svg.appendChild(badgeRect);
 
@@ -945,7 +736,7 @@ function drawFormOverlay(): void {
       text.setAttribute("font-size", "10");
       text.setAttribute("font-weight", "bold");
       text.setAttribute("font-family", "system-ui,sans-serif");
-      text.textContent = labelText;
+      text.textContent = band.label;
       svg.appendChild(text);
     }
   }
@@ -960,29 +751,9 @@ function removeFormOverlay(): void {
 
 // ── Fingering analysis state ──────────────────────────────────────────────────
 
-interface FindAssignment {
-  string: number;
-  fret: number;
-  finger: number;
-  role: string;
-  position_shift: boolean;
-}
-
-interface FindData {
-  tracks: Array<{
-    name: string;
-    measures: Array<{ measure: number; assignments: FindAssignment[] }>;
-  }>;
-}
-
-// index 0 unused; 1=index(blue), 2=middle(green), 3=ring(orange), 4=pinky(red)
-const FIND_COLORS = ["", "#3498db", "#2ecc71", "#e67e22", "#e74c3c"];
-const FIND_NAMES  = ["", "Index", "Middle", "Ring", "Pinky"];
-
-let fingeringData: FindData | null = null;
+let fingeringData: FingeringReport | null = null;
 let fingeringVisible = false;
-// trackIdx → measureNum(1-based) → `string:fret` → assignment
-let fingeringLookup: Map<number, Map<number, Map<string, FindAssignment>>> = new Map();
+let fingeringLookup: FingeringLookup = new Map();
 
 async function fetchFingering(id: string): Promise<void> {
   findDivider.style.display = "";
@@ -998,8 +769,8 @@ async function fetchFingering(id: string): Promise<void> {
       spinner.remove();
       return;
     }
-    fingeringData = await res.json() as FindData;
-    buildFingeringLookup();
+    fingeringData = await res.json() as FingeringReport;
+    fingeringLookup = buildFingeringLookup(fingeringData);
     renderFindInfo();
     if (fingeringVisible) drawFingeringOverlay();
   } catch (e) {
@@ -1008,41 +779,23 @@ async function fetchFingering(id: string): Promise<void> {
   }
 }
 
-function buildFingeringLookup(): void {
-  fingeringLookup.clear();
-  if (!fingeringData) return;
-  fingeringData.tracks.forEach((track, trackIdx) => {
-    const measMap = new Map<number, Map<string, FindAssignment>>();
-    for (const m of track.measures) {
-      const noteMap = new Map<string, FindAssignment>();
-      for (const a of m.assignments) {
-        noteMap.set(`${a.string}:${a.fret}`, a);
-      }
-      measMap.set(m.measure, noteMap);
-    }
-    fingeringLookup.set(trackIdx, measMap);
-  });
-}
-
 function renderFindInfo(): void {
-  if (!fingeringData) return;
-  const hasData = fingeringData.tracks.some(t => t.measures.length > 0);
-  if (!hasData) return;
+  if (!hasFingering(fingeringData)) return;
 
   findDivider.style.display = "";
   findLabel.style.display = "";
   findInfo.innerHTML = "";
   findJsonBtn.style.display = "";
 
-  for (let f = 1; f <= 4; f++) {
+  for (let finger = 1; finger <= 4; finger++) {
     const item = document.createElement("div");
     item.className = "form-section-item";
     const swatch = document.createElement("span");
     swatch.className = "form-swatch";
-    swatch.style.background = FIND_COLORS[f];
-    const lbl = document.createElement("span");
-    lbl.textContent = FIND_NAMES[f];
-    item.append(swatch, lbl);
+    swatch.style.background = FINGER_COLORS[finger];
+    const label = document.createElement("span");
+    label.textContent = FINGER_NAMES[finger];
+    item.append(swatch, label);
     findInfo.appendChild(item);
   }
 }
@@ -1077,10 +830,13 @@ function drawFingeringOverlay(): void {
           for (const nb of notes) {
             const note = nb.note;
             if (!note) continue;
-            const trackIdx: number = note.voice?.bar?.track?.index ?? 0;
-            const string: number = note.string ?? 0;
-            const fret: number = note.fret ?? 0;
-            const assignment = fingeringLookup.get(trackIdx)?.get(measureNum)?.get(`${string}:${fret}`);
+            const assignment = findAssignment(
+              fingeringLookup,
+              note.voice?.bar?.track?.index ?? 0,
+              measureNum,
+              note.string ?? 0,
+              note.fret ?? 0,
+            );
             if (!assignment) continue;
 
             const hb = nb.noteHeadBounds;
@@ -1088,17 +844,17 @@ function drawFingeringOverlay(): void {
 
             const cx = hb.x + hb.w / 2;
             const cy = hb.y + hb.h / 2;
-            const r = 6;
-            const color = FIND_COLORS[assignment.finger] ?? "#888";
-            maxY = Math.max(maxY, cy + r + 2);
-            maxX = Math.max(maxX, cx + r + 2);
+            const radius = 6;
+            const color = fingerColor(assignment.finger);
+            maxY = Math.max(maxY, cy + radius + 2);
+            maxX = Math.max(maxX, cx + radius + 2);
 
             const isBarre = assignment.role !== "single";
 
             const circle = document.createElementNS(svgNS, "circle");
             circle.setAttribute("cx", String(cx));
             circle.setAttribute("cy", String(cy));
-            circle.setAttribute("r", String(r));
+            circle.setAttribute("r", String(radius));
             circle.setAttribute("fill", color);
             circle.setAttribute("opacity", isBarre ? "0.55" : "0.80");
             if (isBarre) {
@@ -2373,13 +2129,8 @@ const dupScanBtn       = document.getElementById("dup-scan-btn") as HTMLButtonEl
 const dupProgress      = document.getElementById("dup-progress")!;
 const dupResults       = document.getElementById("dup-results")!;
 
-interface FileEntry { name: string; path: string; size: number; modified: number; is_dir: boolean; }
-interface DupFile   { path: string; name: string; similarity: number; }
-interface DupGroup  { files: DupFile[]; }
-type SseMsg =
-  | { type: "progress"; file: string; current: number; total: number }
-  | { type: "result";   groups: DupGroup[] }
-  | { type: "error";    message: string };
+// The listing and breadcrumb logic is in `browser.ts`, the scan's texts in
+// `duplicates.ts`; this renders them.
 
 let dupAbortController: AbortController | null = null;
 
@@ -2400,15 +2151,14 @@ function closeFilesModal(): void {
 
 async function browseDir(path: string): Promise<void> {
   try {
-    const url = path ? `/api/files?path=${encodeURIComponent(path)}` : "/api/files";
-    const res = await fetch(url);
+    const res = await fetch(filesUrl(path));
     if (!res.ok) {
       const err = await parseApiError(res);
       fileList.textContent = "Error loading directory";
       showToast("error", `Directory list failed: ${err.error}`, err.detail);
       return;
     }
-    const data = await res.json() as { current: string; entries: FileEntry[] };
+    const data = await res.json() as Listing;
     renderBreadcrumbs(data.current);
     renderFileList(data.entries);
     dupDirInput.value = data.current;
@@ -2420,34 +2170,21 @@ async function browseDir(path: string): Promise<void> {
 
 function renderBreadcrumbs(current: string): void {
   breadcrumbs.innerHTML = "";
-  const parts = current.split("/").filter((p) => p.length > 0);
-
-  // Root segment
-  const rootBtn = document.createElement("button");
-  rootBtn.className = "breadcrumb-btn";
-  rootBtn.textContent = "/";
-  rootBtn.addEventListener("click", () => void browseDir("/"));
-  breadcrumbs.appendChild(rootBtn);
-
-  // Build up paths segment by segment
-  let accumulated = "";
-  for (let i = 0; i < parts.length; i++) {
-    accumulated += "/" + parts[i];
-    const capturedPath = accumulated;
-
-    const sep = document.createElement("span");
-    sep.className = "breadcrumb-sep";
-    sep.textContent = "/";
-    breadcrumbs.appendChild(sep);
-
+  for (const [index, crumb] of breadcrumbTrail(current).entries()) {
+    if (index > 0) {
+      const sep = document.createElement("span");
+      sep.className = "breadcrumb-sep";
+      sep.textContent = "/";
+      breadcrumbs.appendChild(sep);
+    }
     const btn = document.createElement("button");
     btn.className = "breadcrumb-btn";
-    btn.textContent = parts[i];
-    if (i === parts.length - 1) {
+    btn.textContent = crumb.label;
+    if (crumb.current) {
       btn.style.color = "#ccc";
       btn.style.cursor = "default";
     } else {
-      btn.addEventListener("click", () => void browseDir(capturedPath));
+      btn.addEventListener("click", () => void browseDir(crumb.path));
     }
     breadcrumbs.appendChild(btn);
   }
@@ -2469,7 +2206,7 @@ function renderFileList(entries: FileEntry[]): void {
 
     const icon = document.createElement("span");
     icon.className = "file-entry-icon";
-    icon.textContent = entry.is_dir ? "📁" : "🎵";
+    icon.textContent = entryIcon(entry);
 
     const name = document.createElement("span");
     name.className = "file-entry-name";
@@ -2547,26 +2284,13 @@ async function runDupScan(): Promise<void> {
       showToast("error", `Duplicate scan failed: ${err.error}`, err.detail);
       return;
     }
-
-    const reader = res.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const messages = buffer.split("\n\n");
-      buffer = messages.pop() ?? "";
-      for (const message of messages) {
-        for (const line of message.split("\n")) {
-          if (!line.startsWith("data: ")) continue;
-          const raw = line.slice(6).trim();
-          if (!raw || raw === "ping") continue;
-          try { handleDupEvent(JSON.parse(raw) as SseMsg); } catch { /* skip */ }
-        }
-      }
+    if (!res.body) {
+      dupProgress.textContent = "Scan failed";
+      showToast("error", "Duplicate scan failed", "The server sent no progress stream");
+      return;
     }
+
+    await readSseStream(res.body, (message) => handleDupEvent(message as DupEvent));
   } catch (err) {
     if ((err as Error).name !== "AbortError") {
       dupProgress.textContent = "Scan failed";
@@ -2577,30 +2301,20 @@ async function runDupScan(): Promise<void> {
   }
 }
 
-function handleDupEvent(msg: SseMsg): void {
-  if (msg.type === "progress") {
-    dupProgress.textContent = `${msg.current}/${msg.total}: ${msg.file.split("/").pop() ?? msg.file}`;
-  } else if (msg.type === "result") {
-    if (msg.groups.length === 0) {
-      dupProgress.textContent = "No duplicates found.";
-    } else {
-      dupProgress.textContent = `Found ${msg.groups.length} group${msg.groups.length !== 1 ? "s" : ""}.`;
-      renderDupResults(msg.groups);
-    }
-  } else if (msg.type === "error") {
-    dupProgress.textContent = `Error: ${msg.message}`;
-  }
+function handleDupEvent(event: DupEvent): void {
+  dupProgress.textContent = eventText(event);
+  if (event.type === "result" && event.groups.length > 0) renderDupResults(event.groups);
 }
 
 function renderDupResults(groups: DupGroup[]): void {
   dupResults.innerHTML = "";
-  for (const [gi, group] of groups.entries()) {
+  for (const [index, group] of groups.entries()) {
     const card = document.createElement("div");
     card.className = "dup-group";
 
     const header = document.createElement("div");
     header.className = "dup-group-header";
-    header.textContent = `Group ${gi + 1} · ${group.files.length} files`;
+    header.textContent = groupHeader(index, group);
     card.appendChild(header);
 
     for (const file of group.files) {
@@ -2617,12 +2331,10 @@ function renderDupResults(groups: DupGroup[]): void {
 
       const simBadge = document.createElement("span");
       simBadge.className = "dup-sim-badge";
-      simBadge.textContent = `${Math.round(file.similarity * 100)}%`;
+      simBadge.textContent = similarityPercent(file.similarity);
 
       const pathSpan = document.createElement("span");
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const dirPart = file.path.split("/").slice(0, -1).join("/") || "/";
-      pathSpan.textContent = dirPart;
+      pathSpan.textContent = parentDir(file.path);
       pathSpan.title = file.path;
       pathSpan.style.overflow = "hidden";
       pathSpan.style.textOverflow = "ellipsis";
@@ -3596,17 +3308,7 @@ async function startIndexRun(full: boolean): Promise<void> {
       showToast("error", `Indexing failed: ${err.error}`, err.detail);
       return;
     }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const parsed = parseSseChunk(buffer);
-      buffer = parsed.rest;
-      for (const message of parsed.messages) handleIndexEvent(message as IndexEvent);
-    }
+    await readSseStream(res.body, (message) => handleIndexEvent(message as IndexEvent));
   } catch (e) {
     showToast("error", "Indexing failed", e instanceof Error ? e.message : String(e));
   } finally {
