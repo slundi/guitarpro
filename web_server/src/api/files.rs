@@ -1,6 +1,6 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
-use std::{fs, io};
 
 use axum::Json;
 use axum::body::Body;
@@ -16,7 +16,7 @@ use crate::error::ApiError;
 use crate::fingerprint::{Fingerprint, find_groups, similarity};
 use crate::library::record::build_entry;
 use crate::library::store::{stored_fingerprint, write_entry};
-use crate::library::walk::Candidate;
+use crate::library::walk::{Candidate, walk_dir};
 use crate::library::{IndexError, LibraryIndex, unix_now};
 use crate::state::{AppState, SUPPORTED_EXTENSIONS};
 
@@ -94,9 +94,8 @@ pub async fn list(
             continue;
         }
 
-        let metadata = match entry.metadata() {
-            Ok(m) => m,
-            Err(_) => continue,
+        let Some((metadata, resolved)) = resolve_entry(&entry, &state.root) else {
+            continue;
         };
 
         let path_str = entry.path().to_string_lossy().into_owned();
@@ -116,7 +115,7 @@ pub async fn list(
                 modified,
                 is_dir: true,
             });
-        } else if is_gp_file(&entry.path()) {
+        } else if is_gp_file(&resolved) {
             files.push(FileEntry {
                 name: name_str,
                 path: path_str,
@@ -135,6 +134,20 @@ pub async fn list(
         current: base.to_string_lossy().into_owned(),
         entries: dirs,
     }))
+}
+
+/// A listed entry's metadata and the path it stands for. A symlink is
+/// followed (its target's metadata and path); one whose target is missing or
+/// outside `root` gives `None`, since opening it would be refused.
+fn resolve_entry(entry: &fs::DirEntry, root: &Path) -> Option<(fs::Metadata, PathBuf)> {
+    if !entry.file_type().ok()?.is_symlink() {
+        return Some((entry.metadata().ok()?, entry.path()));
+    }
+    let target = entry.path().canonicalize().ok()?;
+    if !target.starts_with(root) {
+        return None;
+    }
+    Some((fs::metadata(&target).ok()?, target))
 }
 
 fn is_gp_file(path: &Path) -> bool {
@@ -279,14 +292,14 @@ pub async fn duplicates(
 /// A file's fingerprint through the index: the stored one when the file
 /// hasn't changed since it was indexed, else the file is parsed and
 /// indexed (stored even when unreadable, with its error).
-fn fingerprint_with_index(conn: &Connection, path: &Path) -> Option<Fingerprint> {
-    let candidate = Candidate::stat(path).ok()?;
+fn fingerprint_with_index(conn: &Connection, candidate: &Candidate) -> Option<Fingerprint> {
+    let path = candidate.path.as_path();
     match stored_fingerprint(conn, path, candidate.size, candidate.mtime) {
         Ok(Some(stored)) => return Some(stored),
         Ok(None) => {}
         Err(err) => tracing::warn!(path = %path.display(), "reading the index failed: {err}"),
     }
-    let entry = build_entry(candidate);
+    let entry = build_entry(candidate.clone());
     let stored = conn
         .unchecked_transaction()
         .map_err(IndexError::from)
@@ -308,7 +321,9 @@ fn run_dup_scan(
     index: Option<&LibraryIndex>,
     mut emit: impl FnMut(SseMsg),
 ) {
-    let files = match collect_files(&dir, recursive) {
+    // Same walk as the index: hidden entries skipped, symlinked folders not
+    // entered, and only an unreadable `dir` itself is fatal.
+    let files = match walk_dir(&dir, recursive) {
         Ok(f) => f,
         Err(e) => {
             emit(SseMsg::Error {
@@ -329,17 +344,17 @@ fn run_dup_scan(
     let total = files.len();
     let mut fps: Vec<Fingerprint> = Vec::with_capacity(total);
 
-    for (i, path) in files.iter().enumerate() {
+    for (position, candidate) in files.iter().enumerate() {
         emit(SseMsg::Progress {
-            file: path.to_string_lossy().into_owned(),
-            current: i + 1,
+            file: candidate.path.to_string_lossy().into_owned(),
+            current: position + 1,
             total,
         });
 
         let fingerprint = match &conn {
-            Some(conn) => fingerprint_with_index(conn, path),
+            Some(conn) => fingerprint_with_index(conn, candidate),
             // Unparsable files are skipped silently.
-            None => Fingerprint::build(path).ok(),
+            None => Fingerprint::build(&candidate.path).ok(),
         };
         fps.extend(fingerprint);
     }
@@ -377,35 +392,10 @@ fn run_dup_scan(
     emit(SseMsg::Result { groups: dup_groups });
 }
 
-// ── File collection ───────────────────────────────────────────────────────────
-
-fn collect_files(dir: &Path, recursive: bool) -> io::Result<Vec<PathBuf>> {
-    let mut result = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-
-    while let Some(d) = stack.pop() {
-        let entries = fs::read_dir(&d)?;
-        let mut children: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).collect();
-        children.sort();
-        for path in children {
-            // Descend only into *real* directories. `is_dir()` follows symlinks,
-            // so a symlink pointing at an ancestor would otherwise make the scan
-            // loop forever; skip symlinked directories to break such cycles.
-            if recursive && path.is_dir() && !path.is_symlink() {
-                stack.push(path);
-            } else if is_gp_file(&path) {
-                result.push(path);
-            }
-        }
-    }
-
-    result.sort();
-    Ok(result)
-}
-
 #[cfg(test)]
 mod scan_tests {
     use super::*;
+    use std::io;
     use std::sync::Arc;
 
     fn scan(dir: &Path, index: Option<Arc<LibraryIndex>>) -> Vec<SseMsg> {
@@ -475,31 +465,5 @@ mod scan_tests {
         )?;
         assert_eq!(group_count(&scan(&scores, Some(index))), Some(0));
         Ok(())
-    }
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::collect_files;
-    use std::fs;
-
-    #[test]
-    fn recursive_scan_terminates_on_symlink_cycle() {
-        // Unique scratch dir under the system temp directory.
-        let root = std::env::temp_dir().join(format!("ws_dup_{}", uuid::Uuid::new_v4()));
-        let sub = root.join("sub");
-        fs::create_dir_all(&sub).unwrap();
-        fs::write(sub.join("song.gp5"), b"not a real score").unwrap();
-
-        // A symlink pointing back at the root would loop forever if followed.
-        std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
-
-        // Must return (not hang) and find the single real gp file exactly once.
-        let found = collect_files(&root, true).unwrap();
-        let cleanup = fs::remove_dir_all(&root);
-
-        assert_eq!(found.len(), 1, "cycle must not inflate or hang the scan");
-        assert!(found[0].ends_with("sub/song.gp5"));
-        cleanup.unwrap();
     }
 }

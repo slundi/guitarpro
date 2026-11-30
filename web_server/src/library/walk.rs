@@ -58,6 +58,11 @@ fn is_hidden(path: &Path) -> bool {
 /// Every score under `root`, sorted by path. An unreadable `root` is an
 /// error; an unreadable folder below it is skipped.
 pub fn walk(root: &Path) -> io::Result<Vec<Candidate>> {
+    walk_dir(root, true)
+}
+
+/// Like [`walk`], but only the scores directly in `root` unless `recursive`.
+pub fn walk_dir(root: &Path, recursive: bool) -> io::Result<Vec<Candidate>> {
     let mut found = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     let mut first = true;
@@ -77,7 +82,9 @@ pub fn walk(root: &Path) -> io::Result<Vec<Candidate>> {
                 continue;
             }
             if path.is_dir() {
-                stack.push(path);
+                if recursive {
+                    stack.push(path);
+                }
             } else if is_score_file(&path)
                 && let Ok(candidate) = Candidate::stat(&path)
             {
