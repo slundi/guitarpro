@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import * as alphaTab from "@coderline/alphatab";
 import { describe, expect, it } from "vitest";
 
+import { buildHighway, tickToMs } from "./highway";
 import { beatsAtTick, instrumentTrack, soundingNotes } from "./instrument";
 
 const DEMO = new URL("../../../test/Demo v5.gp5", import.meta.url);
@@ -55,5 +56,38 @@ describe("instrument panel on Demo v5.gp5", () => {
       expect(note.string).toBeLessThanOrEqual(target.tuning.length);
       expect(note.pitch).toBe(target.tuning[note.string - 1] + note.fret);
     }
+  });
+
+  it("builds the game highway from the tick cache", () => {
+    const midi = new alphaTab.midi.MidiFile();
+    const generator = new alphaTab.midi.MidiFileGenerator(
+      score,
+      settings,
+      new alphaTab.midi.AlphaSynthMidiFileHandler(midi),
+    );
+    generator.generate();
+    const cache = generator.tickLookup;
+    const target = tracks.find((track) => track.tuning.length > 0 && track.pitchRange);
+    if (!target) throw new Error("Demo has no stringed track");
+
+    // Tempo changes are absolute playback ticks, the first at the bar start.
+    for (const masterBar of cache.masterBars) {
+      expect(masterBar.tempoChanges[0].tick).toBe(masterBar.start);
+    }
+
+    const highway = buildHighway(cache, target.index);
+    expect(highway.notes.length).toBeGreaterThan(0);
+    expect(highway.bars).toHaveLength(cache.masterBars.length);
+    for (let index = 1; index < highway.notes.length; index++) {
+      expect(highway.notes[index].start).toBeGreaterThanOrEqual(highway.notes[index - 1].start);
+    }
+    for (const note of highway.notes) {
+      expect(note.end).toBeGreaterThan(note.start);
+      expect(note.string).toBeGreaterThanOrEqual(1);
+    }
+    // The last bar starts where the timeline says, at the score's tempo.
+    const lastBar = cache.masterBars[cache.masterBars.length - 1];
+    expect(highway.bars[highway.bars.length - 1].ms).toBeCloseTo(tickToMs(highway.tempo, lastBar.start));
+    expect(highway.tempo[0].bpm).toBe(score.tempo);
   });
 });

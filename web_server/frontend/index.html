@@ -299,6 +299,24 @@
       }
 
       #instrument-body { overflow-x: auto; overflow-y: hidden; }
+
+      /* Game mode: the highway takes the score's place; the panel keeps only
+         its header (track, size, speed, sounding notes). */
+      #game-view {
+        flex: 1;
+        min-width: 0;
+        position: relative;
+        overflow: hidden;
+        background: #141414;
+      }
+      #game-view[hidden] { display: none; }
+      #game-canvas { display: block; width: 100%; height: 100%; }
+      body.game-mode #score-container { display: none; }
+      body.game-mode #instrument-body { display: none; }
+      body.game-mode #instrument-header { margin-bottom: 0; }
+      #game-lookahead-wrap { display: flex; align-items: center; gap: 4px; }
+      #game-lookahead-wrap[hidden] { display: none; }
+      #game-lookahead { width: 90px; }
       #instrument-notice { color: #999; font-size: 0.8rem; padding: 10px 0; }
       #instrument-svg { display: block; }
       #instrument-svg[hidden] { display: none; }
@@ -1313,6 +1331,8 @@
         #toolbar         { display: none !important; }
         #sidebar         { display: none !important; }
         #instrument-panel { display: none !important; }
+        #game-view        { display: none !important; }
+        body.game-mode #score-container { display: block !important; }
         #score-container { overflow: visible; }
         #repeats-overlay   { display: none !important; }
         #form-overlay      { display: none !important; }
@@ -1395,6 +1415,7 @@
           <button class="instrument-btn"        data-instrument="strings" aria-pressed="false" title="Fretboard">Strings</button>
           <button class="instrument-btn"        data-instrument="piano"   aria-pressed="false" title="Piano keyboard">Piano</button>
         </div>
+        <button id="game-btn" aria-pressed="false" disabled title="Game mode: the score makes way for notes sliding onto the fretboard or keyboard (Shift+G, Esc leaves)">Game</button>
       </div>
 
       <div class="zoom-wrap">
@@ -1485,6 +1506,11 @@
         <div id="form-legend" style="display:none"></div>
         <div id="alphatab"></div>
       </div>
+
+      <!-- Game mode: replaces the score while on -->
+      <div id="game-view" hidden>
+        <canvas id="game-canvas" role="img" aria-label="Notes sliding toward the instrument"></canvas>
+      </div>
     </div>
 
     <!-- Instrument view: the notes being played, on strings or a piano -->
@@ -1496,6 +1522,11 @@
           <button class="instrument-range-btn" data-range="fit"  aria-pressed="false" title="Fit the instrument to the notes of the track">Fit</button>
           <button class="instrument-range-btn" data-range="full" aria-pressed="false" title="Whole instrument: 24 frets, or the 88 piano keys">Full</button>
         </div>
+        <label id="game-lookahead-wrap" hidden title="How far ahead the highway shows: more seconds, slower notes with more room between them">
+          Ahead
+          <input type="range" id="game-lookahead" min="1" max="8" step="0.5" value="3">
+          <output id="game-lookahead-value">3 s</output>
+        </label>
         <span id="instrument-notes" title="Notes sounding now"></span>
       </div>
       <div id="instrument-body">
@@ -1631,6 +1662,7 @@
               <tr><td><kbd>f</kbd></td><td>Toggle fingering overlay</td></tr>
               <tr><td><kbd>r</kbd></td><td>Toggle repeats overlay</td></tr>
               <tr><td><kbd>i</kbd></td><td>Cycle instrument view (Off / Auto / Strings / Piano)</td></tr>
+              <tr><td><kbd>Shift</kbd>+<kbd>G</kbd></td><td>Toggle game mode (Esc leaves)</td></tr>
               <tr><td><kbd>,</kbd> / <kbd>.</kbd></td><td>Tempo −5 % / +5 %</td></tr>
               <tr><td><kbd>l</kbd></td><td>Toggle looping</td></tr>
               <tr><td><kbd>m</kbd></td><td>Toggle metronome</td></tr>
@@ -1674,6 +1706,16 @@
               <input type="range" id="settings-zoom" min="50" max="200" step="10">
               <output id="settings-zoom-val">100%</output>
             </div>
+          </label>
+
+          <label class="settings-field">
+            <span>Game mode note colors</span>
+            <select id="settings-game-colors">
+              <option value="off">Off (one color)</option>
+              <option value="string">By string</option>
+              <option value="pitch">By pitch (note name)</option>
+              <option value="finger">By finger (fingering analysis)</option>
+            </select>
           </label>
 
           <label class="settings-field">

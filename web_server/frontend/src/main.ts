@@ -156,6 +156,23 @@ import {
   resolveView,
   soundingNotes,
 } from "./instrument";
+import {
+  type Highway,
+  type HighwayCacheLike,
+  type HighwayNote,
+  type NoteColoring,
+  type PlaybackClock,
+  EMPTY_HIGHWAY,
+  PREF_GAME_COLORS,
+  PREF_GAME_LOOKAHEAD,
+  buildHighway,
+  clockTime,
+  formatLookahead,
+  parseLookahead,
+  parseNoteColoring,
+  tickToMs,
+} from "./highway";
+import { drawCentredText, drawGame } from "./game";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -1748,6 +1765,7 @@ function beatAtTick(tick: number): BeatLike | null {
 api.playerStateChanged.on((e) => {
   playerPlaying = e.state === alphaTab.synth.PlayerState.Playing;
   updateTransportButtons();
+  setGameClockPlaying(playerPlaying);
 });
 
 // Fires only while playing; bar = written bar (repeats replay bar numbers).
@@ -1761,6 +1779,7 @@ api.playerPositionChanged.on((e) => {
     if (beat) showBeatPosition(beat);
   }
   updateInstrumentNotes(e.currentTick);
+  syncGameClock(e.currentTick);
 });
 
 // ── Instrument view: strings / piano at the bottom ───────────────────────────
@@ -1804,9 +1823,17 @@ let instrumentPiano: ReturnType<typeof pianoLayout> | null = null;
 let instrumentTick = 0;
 /** Identity of the notes drawn; `null` forces the next redraw. */
 let instrumentDrawnKey: string | null = null;
+/** From `scoreLoaded` until `midiLoaded`, `api.tickCache` is the previous
+ * score's: don't read it. */
+let tickCacheStale = false;
 
 function currentInstrumentTrack(): InstrumentTrack | null {
   return instrumentTracks.find((track) => track.index === instrumentTrackIndex) ?? null;
+}
+
+/** The view asked for; in game mode "Off" counts as "Auto". */
+function effectiveInstrumentPref(): InstrumentPref {
+  return gameMode && instrumentPref === "off" ? "auto" : instrumentPref;
 }
 
 function reflectInstrumentButtons(): void {
@@ -1815,7 +1842,7 @@ function reflectInstrumentButtons(): void {
 }
 
 function pickDefaultInstrumentTrack(): void {
-  instrumentTrackIndex = defaultTrack(instrumentTracks, instrumentPref, api.tracks.map((track) => track.index));
+  instrumentTrackIndex = defaultTrack(instrumentTracks, effectiveInstrumentPref(), api.tracks.map((track) => track.index));
 }
 
 function setInstrumentPref(pref: InstrumentPref): void {
@@ -1854,6 +1881,10 @@ function instrumentScoreLoaded(score: alphaTab.model.Score): void {
   instrumentTracks = score.tracks.map((track) => instrumentTrack(track as TrackLike));
   instrumentTrackChosen = false;
   instrumentTick = 0;
+  tickCacheStale = true;
+  gameHighway = EMPTY_HIGHWAY;
+  gameHighwayCache = null;
+  gameBtn.disabled = false;
   pickDefaultInstrumentTrack();
   fillInstrumentTrackSelect();
   refreshInstrument();
@@ -1862,19 +1893,27 @@ function instrumentScoreLoaded(score: alphaTab.model.Score): void {
 /** Show or hide the panel and redraw the instrument for the current choices. */
 function refreshInstrument(): void {
   const track = currentInstrumentTrack();
-  instrumentPanel.hidden = instrumentPref === "off" || instrumentTracks.length === 0;
+  const pref = effectiveInstrumentPref();
+  instrumentPanel.hidden = pref === "off" || instrumentTracks.length === 0;
+  instrumentResolved = instrumentPanel.hidden ? { view: "off", notice: null } : resolveView(pref, track);
+  refreshGame();
   if (instrumentPanel.hidden) return;
 
-  instrumentResolved = resolveView(instrumentPref, track);
   const { view, notice } = instrumentResolved;
   const viewName = view === "strings" ? "Strings" : view === "piano" ? "Piano" : "";
-  instrumentKind.textContent = instrumentPref === "auto" ? `Auto${viewName ? ` · ${viewName}` : ""}` : viewName || "Instrument";
+  instrumentKind.textContent = pref === "auto" ? `Auto${viewName ? ` · ${viewName}` : ""}` : viewName || "Instrument";
   if (instrumentTrackIndex !== null) instrumentTrackSelect.value = String(instrumentTrackIndex);
   instrumentNotice.textContent = notice ?? "";
   instrumentNotice.hidden = notice === null;
   instrumentSvg.toggleAttribute("hidden", view === "off");
   instrumentNotesText.textContent = "";
-  drawInstrumentBase(track);
+  // In game mode the panel shows its header only: nothing to draw below.
+  if (gameMode) {
+    instrumentFretboard = null;
+    instrumentPiano = null;
+  } else {
+    drawInstrumentBase(track);
+  }
   instrumentDrawnKey = null;
   updateInstrumentNotes(instrumentTick);
 }
@@ -1908,9 +1947,8 @@ function drawInstrumentBase(track: InstrumentTrack | null): void {
 /** Light the notes of the chosen track sounding at `tick`. */
 function updateInstrumentNotes(tick: number): void {
   instrumentTick = tick;
-  if (instrumentPanel.hidden || instrumentTrackIndex === null) return;
-  if (!instrumentFretboard && !instrumentPiano) return;
-  const cache = api.tickCache as TickCacheLike | null;
+  if (instrumentPanel.hidden || instrumentTrackIndex === null || instrumentResolved.view === "off") return;
+  const cache = tickCacheStale ? null : api.tickCache as TickCacheLike | null;
   const notes: SoundingNote[] = soundingNotes(beatsAtTick(cache, instrumentTrackIndex, tick), instrumentTrackIndex);
   const key = notesKey(notes);
   if (key === instrumentDrawnKey) return;
@@ -1935,8 +1973,10 @@ instrumentTrackSelect.addEventListener("change", () => {
 });
 // The tick cache arrives with the MIDI, after `scoreLoaded`.
 api.midiLoaded.on(() => {
+  tickCacheStale = false;
   instrumentDrawnKey = null;
   updateInstrumentNotes(instrumentTick);
+  refreshGame();
 });
 
 // Refit the instrument when the window (or the panel) changes width.
@@ -1951,6 +1991,163 @@ new ResizeObserver(() => {
 }).observe(instrumentPanel);
 
 reflectInstrumentButtons();
+
+// ── Game mode: notes slide onto the fretboard / keyboard ─────────────────────
+// Replaces the score (kept rendered, hidden, so leaving is instant) with a
+// canvas highway for the instrument panel's track and view. The player's
+// position reports drive a clock that runs on between them, so notes move
+// smoothly at the frame rate.
+
+const gameBtn             = document.getElementById("game-btn") as HTMLButtonElement;
+const gameView            = document.getElementById("game-view")!;
+const gameCanvas          = document.getElementById("game-canvas") as HTMLCanvasElement;
+const gameLookaheadWrap   = document.getElementById("game-lookahead-wrap")!;
+const gameLookaheadInput  = document.getElementById("game-lookahead") as HTMLInputElement;
+const gameLookaheadOutput = document.getElementById("game-lookahead-value")!;
+
+let gameMode = false;
+let gameColoring: NoteColoring = parseNoteColoring(readPref(PREF_GAME_COLORS));
+let gameLookahead = parseLookahead(readPref(PREF_GAME_LOOKAHEAD));
+let gameHighway: Highway = EMPTY_HIGHWAY;
+/** The tick cache and track `gameHighway` was built from. */
+let gameHighwayCache: unknown = null;
+let gameHighwayTrack: number | null = null;
+const gameClock: PlaybackClock = { ms: 0, at: 0, playing: false, rate: 1 };
+let gameFrame = 0;
+/** A position report this close behind the running clock is jitter, not a seek. */
+const CLOCK_JITTER_MS = 80;
+
+function setGameMode(enabled: boolean): void {
+  if (enabled && !api.score) return;
+  gameMode = enabled;
+  document.body.classList.toggle("game-mode", enabled);
+  gameView.hidden = !enabled;
+  gameLookaheadWrap.hidden = !enabled;
+  reflectToggle(gameBtn, enabled);
+  if (!instrumentTrackChosen) pickDefaultInstrumentTrack();
+  refreshInstrument();
+  if (enabled) {
+    // Position reports aren't followed outside game mode: catch up.
+    gameClock.ms = tickToMs(gameHighway.tempo, instrumentTick);
+    gameClock.at = performance.now();
+    requestGameFrame();
+  } else {
+    cancelAnimationFrame(gameFrame);
+    gameFrame = 0;
+  }
+}
+
+/** (Re)build the highway when the track or the tick cache changed, and redraw. */
+function refreshGame(): void {
+  if (!gameMode) return;
+  const cache = tickCacheStale ? null : api.tickCache;
+  if (cache !== gameHighwayCache || instrumentTrackIndex !== gameHighwayTrack) {
+    gameHighwayCache = cache;
+    gameHighwayTrack = instrumentTrackIndex;
+    gameHighway = cache && instrumentTrackIndex !== null
+      ? buildHighway(cache as HighwayCacheLike, instrumentTrackIndex)
+      : EMPTY_HIGHWAY;
+    gameClock.ms = tickToMs(gameHighway.tempo, instrumentTick);
+    gameClock.at = performance.now();
+  }
+  requestGameFrame();
+}
+
+function requestGameFrame(): void {
+  if (!gameMode || gameFrame) return;
+  gameFrame = requestAnimationFrame(() => {
+    gameFrame = 0;
+    drawGameFrame();
+    if (gameClock.playing) requestGameFrame();
+  });
+}
+
+function fingerColorOf(note: HighwayNote): string | undefined {
+  if (instrumentTrackIndex === null) return undefined;
+  const assignment = findAssignment(fingeringLookup, instrumentTrackIndex, note.bar, note.string, note.tabFret);
+  return assignment ? fingerColor(assignment.finger) || undefined : undefined;
+}
+
+function drawGameFrame(): void {
+  const width = gameView.clientWidth;
+  const height = gameView.clientHeight;
+  if (width <= 0 || height <= 0) return;
+  const ratio = window.devicePixelRatio || 1;
+  const pixelWidth = Math.round(width * ratio);
+  const pixelHeight = Math.round(height * ratio);
+  if (gameCanvas.width !== pixelWidth || gameCanvas.height !== pixelHeight) {
+    gameCanvas.width = pixelWidth;
+    gameCanvas.height = pixelHeight;
+  }
+  const ctx = gameCanvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+
+  const track = currentInstrumentTrack();
+  const { view, notice } = instrumentResolved;
+  if (!track || view === "off") {
+    ctx.fillStyle = "#141414";
+    ctx.fillRect(0, 0, width, height);
+    drawCentredText(ctx, { width, height }, notice ?? "Pick a track to play.");
+    return;
+  }
+  drawGame(ctx, {
+    width,
+    height,
+    view,
+    track,
+    range: instrumentRange,
+    highway: gameHighway,
+    nowMs: clockTime(gameClock, performance.now()),
+    lookaheadMs: gameLookahead * 1000,
+    coloring: gameColoring,
+    fingerColorOf,
+  });
+}
+
+/** A position report from the player. */
+function syncGameClock(tick: number): void {
+  if (!gameMode) return;
+  const now = performance.now();
+  const reported = tickToMs(gameHighway.tempo, tick);
+  const shown = clockTime(gameClock, now);
+  // Small steps back are report jitter: ease toward them instead of jumping.
+  const jitter = gameClock.playing && reported < shown && shown - reported < CLOCK_JITTER_MS;
+  gameClock.ms = jitter ? reported + (shown - reported) / 2 : reported;
+  gameClock.at = now;
+  gameClock.rate = api.playbackSpeed;
+  requestGameFrame();
+}
+
+function setGameClockPlaying(playing: boolean): void {
+  const now = performance.now();
+  gameClock.ms = clockTime(gameClock, now);
+  gameClock.at = now;
+  gameClock.playing = playing;
+  requestGameFrame();
+}
+
+function setGameLookahead(seconds: number): void {
+  gameLookahead = parseLookahead(String(seconds));
+  writePref(PREF_GAME_LOOKAHEAD, String(gameLookahead));
+  gameLookaheadInput.value = String(gameLookahead);
+  gameLookaheadOutput.textContent = formatLookahead(gameLookahead);
+  requestGameFrame();
+}
+
+/** From the Settings dialog. */
+function setGameColoring(coloring: NoteColoring): void {
+  gameColoring = coloring;
+  writePref(PREF_GAME_COLORS, coloring);
+  requestGameFrame();
+}
+
+gameBtn.addEventListener("click", () => setGameMode(!gameMode));
+gameLookaheadInput.addEventListener("input", () => setGameLookahead(Number(gameLookaheadInput.value)));
+gameLookaheadInput.addEventListener("change", () => gameLookaheadInput.blur()); // give shortcuts back
+new ResizeObserver(() => requestGameFrame()).observe(gameView);
+gameLookaheadInput.value = String(gameLookahead);
+gameLookaheadOutput.textContent = formatLookahead(gameLookahead);
 
 // ── Tempo, loop, count-in (Part 4.3) ─────────────────────────────────────────
 // alphaTab's player wrapper stores speed / looping / count-in / metronome and
@@ -2270,6 +2467,8 @@ document.addEventListener("keydown", (e) => {
     case "Escape":
       // Escape first dismisses any open overlay, otherwise stops playback.
       if (dismissTopOverlay()) { e.preventDefault(); return; }
+      // Then it leaves game mode, and only then stops playback.
+      if (gameMode) { e.preventDefault(); setGameMode(false); return; }
       tryStop();
       return;
     case "g":
@@ -2308,6 +2507,10 @@ document.addEventListener("keydown", (e) => {
     case "i":
       e.preventDefault();
       cycleInstrumentPref();
+      return;
+    case "G":
+      e.preventDefault();
+      setGameMode(!gameMode);
       return;
     case "?":
       e.preventDefault();
@@ -3426,6 +3629,7 @@ const settingsSoundfont = document.getElementById("settings-soundfont") as HTMLI
 const settingsSoundfontCurrent = document.getElementById("settings-soundfont-current")!;
 const settingsSave     = document.getElementById("settings-save") as HTMLButtonElement;
 const settingsReset    = document.getElementById("settings-reset") as HTMLButtonElement;
+const settingsGameColors = document.getElementById("settings-game-colors") as HTMLSelectElement;
 
 function loadSettingsFromStorage(): void {
   const mode      = localStorage.getItem(PREF_MODE)      ?? DEFAULT_MODE;
@@ -3439,6 +3643,7 @@ function loadSettingsFromStorage(): void {
   settingsZoom.value     = String(zoomPct);
   settingsZoomVal.textContent = `${zoomPct}%`;
   settingsSoundfont.value = soundfont;
+  settingsGameColors.value = gameColoring;
   settingsSoundfontCurrent.textContent = currentSoundFont
     ? `In use: ${currentSoundFont.label}${soundFontReady ? "" : " (not loaded yet)"}`
     : "";
@@ -3590,6 +3795,8 @@ function saveSettings(): void {
     localStorage.removeItem(PREF_SOUNDFONT);
   }
 
+  setGameColoring(parseNoteColoring(settingsGameColors.value));
+
   applyRenderingMode(mode);
   applyLayoutMode(layout);
   applyZoomScale(scale);
@@ -3607,6 +3814,9 @@ function resetSettings(): void {
   localStorage.removeItem(PREF_LAYOUT);
   localStorage.removeItem(PREF_SCALE);
   localStorage.removeItem(PREF_SOUNDFONT);
+  localStorage.removeItem(PREF_GAME_COLORS);
+  gameColoring = parseNoteColoring(null);
+  requestGameFrame();
   loadSettingsFromStorage();
 
   applyRenderingMode(DEFAULT_MODE);
