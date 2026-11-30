@@ -1,10 +1,11 @@
 use std::path::Path;
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Multipart, State};
 use uuid::Uuid;
 
-use crate::api::ScoreSummary;
+use crate::api::{ScoreSummary, blocking};
 use crate::error::ApiError;
 use crate::state::{AppState, SUPPORTED_EXTENSIONS, max_size_for, session_from_bytes};
 
@@ -12,7 +13,7 @@ pub async fn handler(
     State(state): State<AppState>,
     mut multipart: Multipart,
 ) -> Result<Json<ScoreSummary>, ApiError> {
-    let mut file_bytes: Option<Vec<u8>> = None;
+    let mut file_bytes: Option<Bytes> = None;
     let mut file_name: Option<String> = None;
 
     while let Some(field) = multipart
@@ -22,11 +23,10 @@ pub async fn handler(
     {
         if field.name() == Some("file") {
             file_name = field.file_name().map(str::to_owned);
-            let data = field
-                .bytes()
-                .await
-                .map_err(|e| ApiError::bad_request("Failed to read upload data", e.to_string()))?;
-            file_bytes = Some(data.to_vec());
+            file_bytes =
+                Some(field.bytes().await.map_err(|e| {
+                    ApiError::bad_request("Failed to read upload data", e.to_string())
+                })?);
         }
     }
 
@@ -59,13 +59,17 @@ pub async fn handler(
         ));
     }
 
-    let loaded = session_from_bytes(bytes, name.clone())
-        .map_err(|e| ApiError::bad_request("Parse error", e.to_string()))?;
+    let file_name = name.clone();
+    let loaded = blocking(move || {
+        session_from_bytes(bytes, file_name)
+            .map_err(|e| ApiError::bad_request("Parse error", e.to_string()))
+    })
+    .await?;
 
     let (track_count, measure_count) = (loaded.track_count(), loaded.measure_count());
 
     let id = Uuid::new_v4();
-    state.insert_session(id, loaded).await;
+    state.sessions.insert(id, loaded).await;
 
     Ok(Json(ScoreSummary {
         id,

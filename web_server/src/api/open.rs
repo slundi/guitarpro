@@ -1,12 +1,13 @@
 use std::path::Path;
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::State;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::api::ScoreSummary;
 use crate::api::userdata::record_recent;
+use crate::api::{ScoreSummary, blocking};
 use crate::error::ApiError;
 use crate::state::{AppState, SUPPORTED_EXTENSIONS, max_size_for, session_from_bytes};
 
@@ -42,26 +43,31 @@ pub async fn handler(
         ));
     }
 
-    let bytes = std::fs::read(&canonical)
-        .map_err(|e| ApiError::bad_request("Read error", e.to_string()))?;
-
-    let cap = max_size_for(&ext);
-    if bytes.len() > cap {
-        return Err(ApiError::bad_request(
-            "File too large",
-            format!("Maximum size for .{ext} is {} bytes", cap),
-        ));
-    }
-
     let file_name = canonical
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("unknown")
         .to_string();
 
-    let loaded = session_from_bytes(bytes, file_name.clone())
-        .map_err(|e| ApiError::bad_request("Parse error", e.to_string()))?
-        .with_source_path(canonical.clone());
+    // Reading and parsing run off the async workers.
+    let loaded = {
+        let (path, file_name) = (canonical.clone(), file_name.clone());
+        blocking(move || {
+            let bytes = std::fs::read(&path)
+                .map_err(|e| ApiError::bad_request("Read error", e.to_string()))?;
+            let cap = max_size_for(&ext);
+            if bytes.len() > cap {
+                return Err(ApiError::bad_request(
+                    "File too large",
+                    format!("Maximum size for .{ext} is {} bytes", cap),
+                ));
+            }
+            session_from_bytes(Bytes::from(bytes), file_name)
+                .map(|loaded| loaded.with_source_path(path))
+                .map_err(|e| ApiError::bad_request("Parse error", e.to_string()))
+        })
+        .await?
+    };
 
     if let Some(userdata) = state.userdata.clone() {
         let (title, artist) = (loaded.song.name.clone(), loaded.song.artist.clone());
@@ -72,7 +78,7 @@ pub async fn handler(
     let (track_count, measure_count) = (loaded.track_count(), loaded.measure_count());
 
     let id = Uuid::new_v4();
-    state.insert_session(id, loaded).await;
+    state.sessions.insert(id, loaded).await;
 
     Ok(Json(ScoreSummary {
         id,

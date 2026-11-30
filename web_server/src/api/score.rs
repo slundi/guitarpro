@@ -1,9 +1,10 @@
+use std::sync::Arc;
+
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use guitarpro::Song;
 use guitarpro::convert::mscz::loaded_score_to_mscx;
 use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 use guitarpro::io::mscz::write_mscz;
@@ -11,9 +12,9 @@ use guitarpro::model::mscz::{MsczArchive, MsczEntry, MsczFile};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::api::{attachment, track_info};
+use crate::api::{attachment, blocking, session, track_info};
 use crate::error::ApiError;
-use crate::state::AppState;
+use crate::state::{AppState, LoadedFile};
 use crate::userdata::favorites;
 
 #[derive(Serialize)]
@@ -88,7 +89,7 @@ struct TrackInfo {
 }
 
 /// The `/info` track list of a session.
-fn track_infos(loaded: &crate::state::LoadedFile) -> Vec<TrackInfo> {
+fn track_infos(loaded: &LoadedFile) -> Vec<TrackInfo> {
     let score = &loaded.score.score;
     let measure_count = u16::try_from(score.timeline.len()).unwrap_or(u16::MAX);
     let lyrics_detected = track_info::lyrics_detected(&loaded.ext);
@@ -118,53 +119,40 @@ fn track_infos(loaded: &crate::state::LoadedFile) -> Vec<TrackInfo> {
         .collect()
 }
 
-/// What the `raw` endpoint should hand back to the client.
+/// The session's file name without its extension.
+fn file_stem(loaded: &LoadedFile) -> &str {
+    loaded
+        .file_name
+        .rsplit_once('.')
+        .map_or(loaded.file_name.as_str(), |(stem, _)| stem)
+}
+
+/// The file for the viewer.
 ///
 /// AlphaTab (frontend renderer) parses GP3–GP7 / GPX / MusicXML but does not
 /// understand MSCZ, so serving MSCZ bytes verbatim leaves the viewer blank.
 /// For MSCZ sessions we transcode the parsed `Song` to GPX under the same
-/// filename stem; other sessions still get their original bytes back.
-enum RawPayload {
-    Verbatim(Vec<u8>),
-    TranscodeMsczToGpx(Box<Song>),
-}
-
+/// filename stem (off the async workers); other sessions get their original
+/// bytes back, without a copy.
 pub async fn raw(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
-    let (payload, file_name) = {
-        let sessions = state.sessions.read().await;
-        let loaded = sessions
-            .get(&id)
-            .ok_or_else(|| ApiError::not_found("Score session not found"))?;
-        loaded.touch();
-        if loaded.ext == "mscz" {
-            let stem = loaded
-                .file_name
-                .rsplit_once('.')
-                .map(|(s, _)| s)
-                .unwrap_or(&loaded.file_name);
-            (
-                RawPayload::TranscodeMsczToGpx(Box::new(loaded.song.clone())),
-                format!("{stem}.gpx"),
-            )
-        } else {
-            (
-                RawPayload::Verbatim(loaded.bytes.clone()),
-                loaded.file_name.clone(),
-            )
+    let loaded = session(&state, id).await?;
+    if loaded.ext != "mscz" {
+        return attachment(loaded.bytes.clone(), &loaded.file_name);
+    }
+    let gpx = blocking({
+        let loaded = Arc::clone(&loaded);
+        move || {
+            loaded
+                .song
+                .write_gpx()
+                .map_err(|e| ApiError::internal(format!("MSCZ→GPX transcode failed: {e}")))
         }
-    };
-
-    let bytes = match payload {
-        RawPayload::Verbatim(b) => b,
-        RawPayload::TranscodeMsczToGpx(song) => song
-            .write_gpx()
-            .map_err(|e| ApiError::internal(format!("MSCZ→GPX transcode failed: {e}")))?,
-    };
-
-    attachment(bytes, &file_name)
+    })
+    .await?;
+    attachment(gpx, &format!("{}.gpx", file_stem(&loaded)))
 }
 
 #[derive(Deserialize)]
@@ -185,40 +173,36 @@ pub async fn download(
     Path(id): Path<Uuid>,
     Query(query): Query<DownloadQuery>,
 ) -> Result<Response, ApiError> {
-    let (song, file_name) = {
-        let sessions = state.sessions.read().await;
-        let loaded = sessions
-            .get(&id)
-            .ok_or_else(|| ApiError::not_found("Score session not found"))?;
-        loaded.touch();
-        (loaded.song.clone(), loaded.file_name.clone())
-    };
+    let loaded = session(&state, id).await?;
+    // Encoded straight from the shared session (no copy of the song), off
+    // the async workers.
+    let (encoded, ext) = blocking({
+        let loaded = Arc::clone(&loaded);
+        move || {
+            let song = &loaded.song;
+            // The session parsed fine, so failing to encode it is the
+            // server's fault.
+            let encode_failed = |err: String| ApiError::internal(format!("Encode failed: {err}"));
+            Ok(match query.format {
+                DownloadFormat::Gp5 => (
+                    song.write((5, 1, 0), None)
+                        .map_err(|e| encode_failed(e.to_string()))?,
+                    "gp5",
+                ),
+                DownloadFormat::Gpx => (
+                    song.write_gpx().map_err(|e| encode_failed(e.to_string()))?,
+                    "gpx",
+                ),
+                DownloadFormat::Mscz => (
+                    encode_song_as_mscz(song).map_err(|e| encode_failed(e.to_string()))?,
+                    "mscz",
+                ),
+            })
+        }
+    })
+    .await?;
 
-    // The session parsed fine, so failing to encode it is the server's fault.
-    let encode_failed = |err: String| ApiError::internal(format!("Encode failed: {err}"));
-    let (encoded, ext) = match query.format {
-        DownloadFormat::Gp5 => (
-            song.write((5, 1, 0), None)
-                .map_err(|e| encode_failed(e.to_string()))?,
-            "gp5",
-        ),
-        DownloadFormat::Gpx => (
-            song.write_gpx().map_err(|e| encode_failed(e.to_string()))?,
-            "gpx",
-        ),
-        DownloadFormat::Mscz => (
-            encode_song_as_mscz(&song).map_err(|e| encode_failed(e.to_string()))?,
-            "mscz",
-        ),
-    };
-
-    let stem = file_name
-        .rsplit_once('.')
-        .map(|(s, _)| s)
-        .unwrap_or(&file_name);
-    let download_name = format!("{stem}.{ext}");
-
-    attachment(encoded, &download_name)
+    attachment(encoded, &format!("{}.{ext}", file_stem(&loaded)))
 }
 
 /// Convert a legacy `Song` into MSCZ bytes for the `/download?format=mscz`
@@ -254,17 +238,11 @@ pub async fn thumbnail(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
-    let png = {
-        let sessions = state.sessions.read().await;
-        let loaded = sessions
-            .get(&id)
-            .ok_or_else(|| ApiError::not_found("Score session not found"))?;
-        loaded.touch();
-        loaded
-            .thumbnail
-            .clone()
-            .ok_or_else(|| ApiError::not_found("No thumbnail available for this session"))?
-    };
+    let png = session(&state, id)
+        .await?
+        .thumbnail
+        .clone()
+        .ok_or_else(|| ApiError::not_found("No thumbnail available for this session"))?;
 
     Response::builder()
         .status(StatusCode::OK)
@@ -274,16 +252,30 @@ pub async fn thumbnail(
         .map_err(|e| ApiError::internal(e.to_string()))
 }
 
+/// `GET /api/score/:id/info`. The track occupancy walks every measure and
+/// the favorite lookup hits the database: both run off the async workers.
 pub async fn info(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let sessions = state.sessions.read().await;
-    let loaded = sessions
-        .get(&id)
-        .ok_or_else(|| ApiError::not_found("Score session not found"))?;
-    loaded.touch();
+    let loaded = session(&state, id).await?;
+    let userdata = state.userdata.clone();
+    let info = blocking(move || {
+        let mut info = score_info(&loaded);
+        if let (Some(path), Some(userdata)) = (info.path.as_deref(), userdata) {
+            info.favorite = userdata
+                .connect()
+                .and_then(|conn| favorites::get(&conn, path))
+                .is_ok_and(|favorite| favorite.is_some());
+        }
+        Ok(info)
+    })
+    .await?;
+    Ok(Json(info))
+}
 
+/// The `/info` of a session (`favorite` left `false`).
+fn score_info(loaded: &LoadedFile) -> ScoreInfo {
     let meta = &loaded.score.score.metadata;
     let tracks = track_infos(loaded);
 
@@ -300,7 +292,7 @@ pub async fn info(
         })
         .collect();
 
-    let mut info = ScoreInfo {
+    ScoreInfo {
         file_name: loaded.file_name.clone(),
         path: loaded
             .source_path
@@ -330,21 +322,21 @@ pub async fn info(
                 modified_tempo: sp.modified_tempo,
             })
             .collect(),
-    };
-    drop(sessions);
-
-    if let (Some(path), Some(userdata)) = (info.path.clone(), state.userdata.clone()) {
-        info.favorite = tokio::task::spawn_blocking(move || {
-            userdata
-                .connect()
-                .and_then(|conn| favorites::get(&conn, &path))
-                .map(|favorite| favorite.is_some())
-                .unwrap_or(false)
-        })
-        .await
-        .unwrap_or(false);
     }
-    Ok(Json(info))
+}
+
+/// A session's backing-track audio as a byte slice, so a response body can
+/// borrow it from the shared session (empty when there's none).
+struct BackingTrack(Arc<LoadedFile>);
+
+impl AsRef<[u8]> for BackingTrack {
+    fn as_ref(&self) -> &[u8] {
+        self.0
+            .song
+            .backing_track_audio
+            .as_deref()
+            .unwrap_or_default()
+    }
 }
 
 /// What a `Range` request header asks of a body of a given length.
@@ -422,19 +414,12 @@ pub async fn audio(
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let mp3 = {
-        let sessions = state.sessions.read().await;
-        let loaded = sessions
-            .get(&id)
-            .ok_or_else(|| ApiError::not_found("Score session not found"))?;
-        loaded.touch();
-        loaded
-            .song
-            .backing_track_audio
-            .clone()
-            .ok_or_else(|| ApiError::not_found("No embedded audio for this session"))?
-    };
-    let mp3 = Bytes::from(mp3);
+    let loaded = session(&state, id).await?;
+    if loaded.song.backing_track_audio.is_none() {
+        return Err(ApiError::not_found("No embedded audio for this session"));
+    }
+    // A view into the session's audio: no copy, even of a range.
+    let mp3 = Bytes::from_owner(BackingTrack(loaded));
     let len = mp3.len();
     let range = byte_range(
         headers

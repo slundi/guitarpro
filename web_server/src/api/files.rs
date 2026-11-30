@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use axum::Json;
@@ -11,6 +12,7 @@ use guitarpro::io::mscz::read_container;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use super::blocking;
 use super::sse::{self, EventStream, send_event};
 use crate::error::ApiError;
 use crate::fingerprint::{Fingerprint, find_groups, similarity};
@@ -42,24 +44,32 @@ pub struct ListResponse {
     entries: Vec<FileEntry>,
 }
 
+/// `GET /api/files`: one folder's subfolders and scores. The `read_dir` and
+/// a `stat` per entry run off the async workers (slow on network mounts).
 pub async fn list(
     State(state): State<AppState>,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<ListResponse>, ApiError> {
-    let base = match query.path {
-        Some(ref p) if !p.is_empty() => {
+    let root = state.root.clone();
+    blocking(move || list_dir(&root, query.path.as_deref()))
+        .await
+        .map(Json)
+}
+
+fn list_dir(root: &Path, path: Option<&str>) -> Result<ListResponse, ApiError> {
+    let base = match path {
+        Some(p) if !p.is_empty() => {
             let p = Path::new(p)
                 .canonicalize()
                 .map_err(|_| ApiError::bad_request("Invalid path", "Path not found"))?;
-            if !p.starts_with(&state.root) {
+            if !p.starts_with(root) {
                 return Err(ApiError::forbidden(
                     "Path is outside the allowed root directory",
                 ));
             }
             p
         }
-        _ => state
-            .root
+        _ => root
             .canonicalize()
             .map_err(|e| ApiError::bad_request("Root unavailable", e.to_string()))?,
     };
@@ -94,7 +104,7 @@ pub async fn list(
             continue;
         }
 
-        let Some((metadata, resolved)) = resolve_entry(&entry, &state.root) else {
+        let Some((metadata, resolved)) = resolve_entry(&entry, root) else {
             continue;
         };
 
@@ -130,10 +140,10 @@ pub async fn list(
     files.sort_by(|a, b| a.name.cmp(&b.name));
     dirs.extend(files);
 
-    Ok(Json(ListResponse {
+    Ok(ListResponse {
         current: base.to_string_lossy().into_owned(),
         entries: dirs,
-    }))
+    })
 }
 
 /// A listed entry's metadata and the path it stands for. A symlink is
@@ -171,10 +181,23 @@ pub async fn thumbnail(
     State(state): State<AppState>,
     Query(query): Query<ThumbnailQuery>,
 ) -> Result<Response, ApiError> {
-    let canonical = Path::new(&query.path)
+    // Reading and unzipping the archive run off the async workers.
+    let root = state.root.clone();
+    let png = blocking(move || mscz_thumbnail(&root, &query.path)).await?;
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "image/png")
+        .header(header::CACHE_CONTROL, "private, max-age=3600")
+        .body(Body::from(png))
+        .map_err(|e| ApiError::internal(e.to_string()))
+}
+
+fn mscz_thumbnail(root: &Path, path: &str) -> Result<Vec<u8>, ApiError> {
+    let canonical = Path::new(path)
         .canonicalize()
         .map_err(|_| ApiError::bad_request("Invalid path", "File not found"))?;
-    if !canonical.starts_with(&state.root) {
+    if !canonical.starts_with(root) {
         return Err(ApiError::forbidden(
             "Path is outside the allowed root directory",
         ));
@@ -196,18 +219,10 @@ pub async fn thumbnail(
     let archive =
         read_container(&bytes).map_err(|e| ApiError::bad_request("MSCZ error", e.to_string()))?;
 
-    let png = archive
+    archive
         .thumbnail_entry()
-        .ok_or_else(|| ApiError::not_found("Archive has no embedded thumbnail"))?
-        .data
-        .clone();
-
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "image/png")
-        .header(header::CACHE_CONTROL, "private, max-age=3600")
-        .body(Body::from(png))
-        .map_err(|e| ApiError::internal(e.to_string()))
+        .map(|entry| entry.data.clone())
+        .ok_or_else(|| ApiError::not_found("Archive has no embedded thumbnail"))
 }
 
 // ── Duplicate scanner ─────────────────────────────────────────────────────────

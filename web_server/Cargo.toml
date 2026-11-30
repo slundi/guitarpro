@@ -22,6 +22,7 @@ embed = ["dep:rust-embed", "dep:mime_guess"]
 anyhow = "1"
 argh = "0.1"
 axum = { version = "0.8", features = ["multipart"] }
+bytes = "1.9"
 etcetera = "0.11.0"
 guitarpro = { path = "../guitarpro" }
 mime_guess = { version = "2", optional = true }

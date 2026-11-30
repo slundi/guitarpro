@@ -4,13 +4,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use bytes::Bytes;
 use guitarpro::Song;
 use guitarpro::convert::legacy::loaded_score_to_legacy_song;
 use guitarpro::convert::mscz::mscx_to_loaded_score;
 use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 use guitarpro::io::mscz::read_mscz_bytes;
+use guitarpro::model::mscz::MsczFile;
 use guitarpro::model::optimized::LoadedScore;
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, Semaphore};
 use uuid::Uuid;
 
 use crate::library::LibraryIndex;
@@ -44,7 +46,9 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(3600); // 1 hour inactivit
 const SWEEP_INTERVAL: Duration = Duration::from_secs(300); // check every 5 minutes
 
 pub struct LoadedFile {
-    pub bytes: Vec<u8>,
+    /// The file as uploaded or read (`Bytes`: handing it out is a refcount
+    /// bump, not a copy).
+    pub bytes: Bytes,
     pub song: Song,
     pub score: LoadedScore,
     pub file_name: String,
@@ -55,7 +59,7 @@ pub struct LoadedFile {
     /// Preserved MSCZ thumbnail (embedded PNG), if the source was `.mscz`
     /// and the archive contained one. Enables `GET /api/score/:id/thumbnail`
     /// without re-reading the archive.
-    pub thumbnail: Option<Vec<u8>>,
+    pub thumbnail: Option<Bytes>,
     /// Where the file was opened from on disk (canonical); `None` for an
     /// upload. Lets the open score be starred.
     pub source_path: Option<std::path::PathBuf>,
@@ -66,7 +70,7 @@ pub struct LoadedFile {
 
 impl LoadedFile {
     pub fn new(
-        bytes: Vec<u8>,
+        bytes: impl Into<Bytes>,
         song: Song,
         score: LoadedScore,
         file_name: String,
@@ -74,7 +78,7 @@ impl LoadedFile {
         gp_version: Option<(u8, u8, u8)>,
     ) -> Self {
         Self {
-            bytes,
+            bytes: bytes.into(),
             song,
             score,
             file_name,
@@ -100,7 +104,7 @@ impl LoadedFile {
     }
 
     /// Construct a session with an embedded thumbnail (MSCZ path).
-    pub fn with_thumbnail(mut self, thumbnail: Option<Vec<u8>>) -> Self {
+    pub fn with_thumbnail(mut self, thumbnail: Option<Bytes>) -> Self {
         self.thumbnail = thumbnail;
         self
     }
@@ -134,9 +138,61 @@ impl LoadedFile {
     }
 }
 
+/// The open scores. Sessions are handed out as `Arc`s: the lock is held only
+/// to find or insert one, never while a handler reads, encodes or analyses
+/// it, so a long analysis can't hold up an upload.
+#[derive(Default)]
+pub struct SessionStore {
+    inner: RwLock<HashMap<Uuid, Arc<LoadedFile>>>,
+}
+
+impl SessionStore {
+    /// The session `id`, marked as accessed now.
+    pub async fn get(&self, id: Uuid) -> Option<Arc<LoadedFile>> {
+        let file = self.inner.read().await.get(&id).cloned()?;
+        file.touch();
+        Some(file)
+    }
+
+    /// Insert a session, evicting the least recently accessed one first if
+    /// the store is at capacity. Bounds total memory regardless of client
+    /// activity.
+    pub async fn insert(&self, id: Uuid, file: LoadedFile) {
+        let mut map = self.inner.write().await;
+        if map.len() >= MAX_SESSIONS
+            && let Some(oldest) = map
+                .iter()
+                .max_by_key(|(_, file)| file.age())
+                .map(|(key, _)| *key)
+        {
+            map.remove(&oldest);
+        }
+        map.insert(id, Arc::new(file));
+    }
+
+    #[cfg(test)]
+    async fn len(&self) -> usize {
+        self.inner.read().await.len()
+    }
+
+    #[cfg(test)]
+    async fn contains(&self, id: Uuid) -> bool {
+        self.inner.read().await.contains_key(&id)
+    }
+
+    /// Drop the sessions idle for `timeout` or longer; returns how many
+    /// were dropped and how many are left.
+    async fn sweep(&self, timeout: Duration) -> (usize, usize) {
+        let mut map = self.inner.write().await;
+        let before = map.len();
+        map.retain(|_, file| file.age() < timeout);
+        (before - map.len(), map.len())
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
-    pub sessions: Arc<RwLock<HashMap<Uuid, LoadedFile>>>,
+    pub sessions: Arc<SessionStore>,
     pub root: std::path::PathBuf,
     /// SoundFont served at `/api/soundfont`; `None` → frontend uses its
     /// bundled fallback.
@@ -153,7 +209,7 @@ pub struct AppState {
 impl AppState {
     pub fn new(root: std::path::PathBuf) -> Self {
         Self {
-            sessions: Arc::new(RwLock::new(HashMap::new())),
+            sessions: Arc::new(SessionStore::default()),
             root,
             soundfont: None,
             index: None,
@@ -183,18 +239,6 @@ impl AppState {
         self
     }
 
-    /// Insert a session, evicting the least recently accessed one first if the
-    /// store is at capacity. Bounds total memory regardless of client activity.
-    pub async fn insert_session(&self, id: Uuid, file: LoadedFile) {
-        let mut map = self.sessions.write().await;
-        if map.len() >= MAX_SESSIONS
-            && let Some(oldest) = map.iter().max_by_key(|(_, v)| v.age()).map(|(k, _)| *k)
-        {
-            map.remove(&oldest);
-        }
-        map.insert(id, file);
-    }
-
     pub fn spawn_sweep(&self) {
         let sessions = Arc::clone(&self.sessions);
         tokio::spawn(async move {
@@ -202,12 +246,9 @@ impl AppState {
             ticker.tick().await; // discard the immediate first tick
             loop {
                 ticker.tick().await;
-                let mut map = sessions.write().await;
-                let before = map.len();
-                map.retain(|_, v| v.age() < SESSION_TIMEOUT);
-                let removed = before - map.len();
+                let (removed, active) = sessions.sweep(SESSION_TIMEOUT).await;
                 if removed > 0 {
-                    tracing::info!(removed, active = map.len(), "session sweep");
+                    tracing::info!(removed, active, "session sweep");
                 }
             }
         });
@@ -310,10 +351,10 @@ pub fn parse_mscz(data: &[u8]) -> Result<MsczSession> {
 /// Centralises the parsing pipeline shared by the upload and open handlers:
 /// picks the correct parser from the extension, enforces the per-format size
 /// cap and the track (255) / measure (65 535) limits, turns a parser panic
-/// into an error, and — for MSCZ inputs — hangs on to the embedded thumbnail so the
-/// `/api/score/:id/thumbnail` endpoint can serve it without re-reading the
-/// archive.
-pub fn session_from_bytes(bytes: Vec<u8>, file_name: String) -> Result<LoadedFile> {
+/// into an error, and — for MSCZ inputs — hangs on to the embedded thumbnail
+/// so the `/api/score/:id/thumbnail` endpoint can serve it without
+/// re-reading the archive. CPU-heavy: call it from blocking code.
+pub fn session_from_bytes(bytes: Bytes, file_name: String) -> Result<LoadedFile> {
     let ext = Path::new(&file_name)
         .extension()
         .and_then(|e| e.to_str())
@@ -385,7 +426,7 @@ pub fn load_file_from_disk(path: &Path) -> Result<LoadedFile> {
         .and_then(|n| n.to_str())
         .unwrap_or("unknown")
         .to_string();
-    session_from_bytes(bytes, file_name)
+    session_from_bytes(Bytes::from(bytes), file_name)
         .with_context(|| format!("Failed to parse '{}'", path.display()))
 }
 
@@ -497,25 +538,31 @@ mod tests {
 
     #[tokio::test]
     async fn insert_session_evicts_when_over_capacity() {
-        let state = AppState::new(std::path::PathBuf::from("/"));
+        let sessions = SessionStore::default();
 
         let mut ids = Vec::new();
         for _ in 0..MAX_SESSIONS {
             let id = Uuid::new_v4();
             ids.push(id);
-            state.insert_session(id, dummy_file()).await;
+            sessions.insert(id, dummy_file()).await;
         }
-        assert_eq!(state.sessions.read().await.len(), MAX_SESSIONS);
+        assert_eq!(sessions.len().await, MAX_SESSIONS);
 
         // One more insert must evict, not grow past the cap.
         let extra = Uuid::new_v4();
-        state.insert_session(extra, dummy_file()).await;
+        sessions.insert(extra, dummy_file()).await;
 
-        let map = state.sessions.read().await;
-        assert_eq!(map.len(), MAX_SESSIONS, "capacity must hold steady");
-        assert!(map.contains_key(&extra), "newest session must survive");
+        assert_eq!(
+            sessions.len().await,
+            MAX_SESSIONS,
+            "capacity must hold steady"
+        );
         assert!(
-            !map.contains_key(&ids[0]),
+            sessions.contains(extra).await,
+            "newest session must survive"
+        );
+        assert!(
+            !sessions.contains(ids[0]).await,
             "least recently accessed session must be evicted"
         );
     }

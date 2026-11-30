@@ -1972,6 +1972,7 @@ dependencies = [
  "anyhow",
  "argh",
  "axum",
+ "bytes",
  "etcetera",
  "guitarpro",
  "mime",

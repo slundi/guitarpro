@@ -8,6 +8,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use serde::{Deserialize, Serialize};
 
+use super::blocking;
 use crate::error::ApiError;
 use crate::fingerprint::{Fingerprint, similarity};
 use crate::library::store::fingerprints_under;
@@ -29,14 +30,6 @@ fn userdata_of(state: &AppState) -> Result<Arc<UserLibrary>, ApiError> {
         .userdata
         .clone()
         .ok_or_else(|| ApiError::unavailable(UNAVAILABLE))
-}
-
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
-) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|err| ApiError::internal(err.to_string()))?
 }
 
 fn internal(err: UserDataError) -> ApiError {

@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -11,7 +12,7 @@ use guitarpro::model::mscz::{MsczArchive, MsczEntry, MsczFile};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::api::attachment;
+use crate::api::{attachment, blocking, session};
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -37,17 +38,8 @@ pub async fn handler(
     Path(id): Path<Uuid>,
     Json(req): Json<ExtractRequest>,
 ) -> Result<Response, ApiError> {
-    // Clone what we need, then release the lock before the (possibly slow) encode.
-    let (mut song, file_name) = {
-        let sessions = state.sessions.read().await;
-        let loaded = sessions
-            .get(&id)
-            .ok_or_else(|| ApiError::not_found("Score session not found"))?;
-        loaded.touch();
-        (loaded.song.clone(), loaded.file_name.clone())
-    };
-
-    let total = song.tracks.len();
+    let loaded = session(&state, id).await?;
+    let total = loaded.song.tracks.len();
 
     if req.tracks.is_empty() && !req.invert {
         return Err(ApiError::bad_request(
@@ -88,30 +80,37 @@ pub async fn handler(
         ));
     }
 
-    keep_tracks(&mut song, &keep);
+    // The song is copied (it's changed) and encoded off the async workers.
+    let format = req.format;
+    let (encoded, ext) = blocking({
+        let loaded = Arc::clone(&loaded);
+        move || {
+            let mut song = loaded.song.clone();
+            keep_tracks(&mut song, &keep);
+            // The session parsed fine, so failing to encode it is the
+            // server's fault.
+            let encode_failed = |err: String| ApiError::internal(format!("Encode failed: {err}"));
+            Ok(match format {
+                ExtractFormat::Gp5 => (
+                    song.write((5, 1, 0), None)
+                        .map_err(|e| encode_failed(e.to_string()))?,
+                    "gp5",
+                ),
+                ExtractFormat::Gpx => (
+                    song.write_gpx().map_err(|e| encode_failed(e.to_string()))?,
+                    "gpx",
+                ),
+                ExtractFormat::Mscz => (
+                    encode_song_as_mscz(&song).map_err(|e| encode_failed(e.to_string()))?,
+                    "mscz",
+                ),
+            })
+        }
+    })
+    .await?;
 
-    // The session parsed fine, so failing to encode it is the server's fault.
-    let encode_failed = |err: String| ApiError::internal(format!("Encode failed: {err}"));
-    let (encoded, ext) = match req.format {
-        ExtractFormat::Gp5 => (
-            song.write((5, 1, 0), None)
-                .map_err(|e| encode_failed(e.to_string()))?,
-            "gp5",
-        ),
-        ExtractFormat::Gpx => (
-            song.write_gpx().map_err(|e| encode_failed(e.to_string()))?,
-            "gpx",
-        ),
-        ExtractFormat::Mscz => (
-            encode_song_as_mscz(&song).map_err(|e| encode_failed(e.to_string()))?,
-            "mscz",
-        ),
-    };
-
-    let stem = file_name
-        .rsplit_once('.')
-        .map(|(s, _)| s)
-        .unwrap_or(&file_name);
+    let file_name = loaded.file_name.as_str();
+    let stem = file_name.rsplit_once('.').map_or(file_name, |(s, _)| s);
     let download_name = format!("{stem}_extracted.{ext}");
 
     attachment(encoded, &download_name)

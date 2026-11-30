@@ -10,8 +10,9 @@ use guitarpro::{MeasureHeader, NoteType};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::api::{blocking, session};
 use crate::error::ApiError;
-use crate::state::AppState;
+use crate::state::{AppState, LoadedFile};
 
 // ── JSON output types ──────────────────────────────────────────────────────────
 
@@ -24,32 +25,22 @@ pub async fn repeats(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
-    // The parts the report reads copied out under the lock (the headers,
-    // timeline and simile runs: not the notes), then resolved off the
-    // async workers with the lock released: nested repeats can take up to
-    // the resolver's million steps, which mustn't hold up other requests
-    // (an upload waits for the write lock).
-    let (headers, timeline, version, simile_runs) = {
-        let sessions = state.sessions.read().await;
-        let loaded = sessions
-            .get(&id)
-            .ok_or_else(|| ApiError::not_found("Score session not found"))?;
-        loaded.touch();
+    // Resolved off the async workers, on the shared session (no copy):
+    // nested repeats can take up to the resolver's million steps, which
+    // mustn't hold up other requests.
+    let loaded = session(&state, id).await?;
+    let report = blocking(move || {
         // Repeats and endings from the score's own timeline: the song loses
         // other formats' endings past pass 8, their texts and repeat counts.
         // Only a GP file's song has the one direction sign its reader kept.
-        (
-            loaded.song.measure_headers.clone(),
-            loaded.score.score.timeline.clone(),
+        Ok(RepeatsReport::from_parts(
+            &loaded.song.measure_headers,
+            &loaded.score.score.timeline,
             loaded.gp_version(),
             simile_runs(&loaded.song, None),
-        )
-    };
-    let report = tokio::task::spawn_blocking(move || {
-        RepeatsReport::from_parts(&headers, &timeline, version, simile_runs)
+        ))
     })
-    .await
-    .map_err(|error| ApiError::internal(format!("repeats analysis failed: {error}")))?;
+    .await?;
     Ok(Json(report))
 }
 
@@ -110,18 +101,20 @@ pub async fn form(
     Path(id): Path<Uuid>,
     Query(params): Query<FormQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let sessions = state.sessions.read().await;
-    let loaded = sessions
-        .get(&id)
-        .ok_or_else(|| ApiError::not_found("Score session not found"))?;
-    loaded.touch();
+    // The similarity matrix is O(sections²) per track: computed off the
+    // async workers, on the shared session.
+    let loaded = session(&state, id).await?;
+    let report = blocking(move || Ok(form_report(&loaded, &params))).await?;
+    Ok(Json(report))
+}
 
+fn form_report(loaded: &LoadedFile, params: &FormQuery) -> FormResponse {
     let threshold = params.threshold.clamp(0.0, 1.0);
     let variant_threshold = params.variant_threshold.clamp(threshold, 1.0);
     let headers = &loaded.song.measure_headers;
 
     if headers.is_empty() {
-        return Ok(Json(FormResponse { tracks: vec![] }));
+        return FormResponse { tracks: vec![] };
     }
 
     let sections = form_segment(headers, params.min_section);
@@ -170,7 +163,7 @@ pub async fn form(
         });
     }
 
-    Ok(Json(FormResponse { tracks }))
+    FormResponse { tracks }
 }
 
 // ── Domain types ──────────────────────────────────────────────────────────────
@@ -532,12 +525,14 @@ pub async fn fingering(
     Path(id): Path<Uuid>,
     Query(params): Query<FingeringQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let sessions = state.sessions.read().await;
-    let loaded = sessions
-        .get(&id)
-        .ok_or_else(|| ApiError::not_found("Score session not found"))?;
-    loaded.touch();
+    // Every track's fingering is searched: off the async workers, on the
+    // shared session.
+    let loaded = session(&state, id).await?;
+    let report = blocking(move || Ok(fingering_report(&loaded, &params))).await?;
+    Ok(Json(report))
+}
 
+fn fingering_report(loaded: &LoadedFile, params: &FingeringQuery) -> FingeringResponse {
     let filter = params.track.as_deref().map(|s| s.to_lowercase());
     let mut result_tracks: Vec<FingeringTrack> = Vec::new();
 
@@ -578,9 +573,9 @@ pub async fn fingering(
         });
     }
 
-    Ok(Json(FingeringResponse {
+    FingeringResponse {
         tracks: result_tracks,
-    }))
+    }
 }
 
 fn find_role_str(role: FingerRole) -> &'static str {
