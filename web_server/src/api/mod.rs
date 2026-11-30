@@ -1,7 +1,8 @@
 use std::any::Any;
+use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::DefaultBodyLimit;
 use axum::http::{StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
@@ -11,7 +12,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 use uuid::Uuid;
 
 use crate::error::ApiError;
-use crate::state::{AppState, MAX_MSCZ_FILE_SIZE, panic_message};
+use crate::state::{AppState, LoadedFile, MAX_MSCZ_FILE_SIZE, panic_message};
 
 mod analysis;
 mod extract;
@@ -58,19 +59,56 @@ pub fn sanitize_filename(name: &str) -> String {
     }
 }
 
+/// Formats that are already compressed archives (ZIP for .gp/.mscz, BCFZ
+/// for .gpx): gzipping them again costs CPU for nothing.
+const COMPRESSED_FORMATS: &[&str] = &["gp", "gpx", "mscz"];
+
+fn is_compressed_format(filename: &str) -> bool {
+    std::path::Path::new(filename)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| COMPRESSED_FORMATS.contains(&ext.to_lowercase().as_str()))
+}
+
 /// Build an `application/octet-stream` attachment response with a safe
 /// `Content-Disposition` filename. Shared by the raw/download/extract handlers.
-pub fn attachment(bytes: Vec<u8>, filename: &str) -> Result<Response, ApiError> {
+/// An already compressed format is sent with `Content-Encoding: identity`,
+/// which keeps `CompressionLayer` off it.
+pub fn attachment(bytes: impl Into<Bytes>, filename: &str) -> Result<Response, ApiError> {
     let safe = sanitize_filename(filename);
-    Response::builder()
+    let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(
             header::CONTENT_DISPOSITION,
             format!("attachment; filename=\"{safe}\""),
-        )
-        .body(Body::from(bytes))
+        );
+    if is_compressed_format(filename) {
+        builder = builder.header(header::CONTENT_ENCODING, "identity");
+    }
+    builder
+        .body(Body::from(bytes.into()))
         .map_err(|e| ApiError::internal(e.to_string()))
+}
+
+/// The session `id` (marked as accessed), or a 404. The returned `Arc` is
+/// the handler's own: no lock is held while it's used.
+pub async fn session(state: &AppState, id: Uuid) -> Result<Arc<LoadedFile>, ApiError> {
+    state
+        .sessions
+        .get(id)
+        .await
+        .ok_or_else(|| ApiError::not_found("Score session not found"))
+}
+
+/// Run parsing, encoding, analysis or file system work off the async
+/// workers, so it doesn't stall other requests.
+pub async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|err| ApiError::internal(err.to_string()))?
 }
 
 pub fn api_routes() -> Router<AppState> {
