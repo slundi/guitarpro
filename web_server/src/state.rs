@@ -238,9 +238,10 @@ pub fn parse_song(ext: &str, data: &[u8]) -> Result<Song> {
             "GP5" => song.read_gp5(data)?,
             "GP" => song.read_gp(data)?,
             "GPX" => song.read_gpx(data)?,
-            "MSCZ" => {
-                song = parse_mscz(data)?.song;
-            }
+            // The thumbnail isn't wanted here: skip `parse_mscz`'s copy of
+            // it. The LoadedScore is the only route from MSCX to a Song, so
+            // it's still built (then dropped).
+            "MSCZ" => song = mscz_to_song_and_score(&read_mscz(data)?).0,
             other => anyhow::bail!("unsupported extension: .{other}"),
         }
         Ok(song)
@@ -271,24 +272,32 @@ fn check_song_limits(song: &Song) -> Result<()> {
 pub struct MsczSession {
     pub song: Song,
     pub score: LoadedScore,
-    pub thumbnail: Option<Vec<u8>>,
+    pub thumbnail: Option<Bytes>,
+}
+
+fn read_mscz(data: &[u8]) -> Result<MsczFile> {
+    read_mscz_bytes(data).map_err(|e| anyhow::anyhow!("MSCZ parse: {e}"))
+}
+
+/// MSCX → LoadedScore (via the guitarpro converter), then LoadedScore →
+/// Song so downstream handlers keep working on the legacy model.
+fn mscz_to_song_and_score(file: &MsczFile) -> (Song, LoadedScore) {
+    let outcome = mscx_to_loaded_score(&file.mscx);
+    (loaded_score_to_legacy_song(&outcome.score), outcome.score)
 }
 
 /// Parse MSCZ bytes into a `Song` + `LoadedScore` + optional embedded PNG
-/// thumbnail. Bridges MSCX → LoadedScore (via the guitarpro converter) and
-/// LoadedScore → Song so downstream handlers keep working on the legacy
-/// model.
+/// thumbnail.
 pub fn parse_mscz(data: &[u8]) -> Result<MsczSession> {
-    let file = read_mscz_bytes(data).map_err(|e| anyhow::anyhow!("MSCZ parse: {e}"))?;
+    let file = read_mscz(data)?;
     let thumbnail = file
         .archive
         .thumbnail_entry()
-        .map(|entry| entry.data.clone());
-    let outcome = mscx_to_loaded_score(&file.mscx);
-    let song = loaded_score_to_legacy_song(&outcome.score);
+        .map(|entry| Bytes::copy_from_slice(&entry.data));
+    let (song, score) = mscz_to_song_and_score(&file);
     Ok(MsczSession {
         song,
-        score: outcome.score,
+        score,
         thumbnail,
     })
 }
