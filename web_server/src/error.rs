@@ -90,12 +90,13 @@ impl From<UserDataError> for ApiError {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 struct ErrorBody {
     error: String,
     detail: String,
 }
 
+#[derive(Debug)]
 pub struct ApiError(StatusCode, ErrorBody);
 
 impl ApiError {
@@ -224,5 +225,109 @@ mod tests {
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(json["error"], "Unavailable");
         assert_eq!(json["detail"], "index disabled");
+    }
+
+    /// One status and title per service error, in one place.
+    #[tokio::test]
+    async fn service_errors_map_to_their_status_and_title() {
+        let io = || std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        let cases: Vec<(ServiceError, StatusCode, &str)> = vec![
+            (
+                ServiceError::InvalidPath("/x".into()),
+                StatusCode::BAD_REQUEST,
+                "Invalid path",
+            ),
+            (
+                ServiceError::OutsideRoot,
+                StatusCode::FORBIDDEN,
+                "Forbidden",
+            ),
+            (
+                ServiceError::NotADirectory,
+                StatusCode::BAD_REQUEST,
+                "Not a directory",
+            ),
+            (
+                ServiceError::NotAScore("a.txt".into()),
+                StatusCode::BAD_REQUEST,
+                "Not a score",
+            ),
+            (
+                ServiceError::UnsupportedFormat("txt".into()),
+                StatusCode::BAD_REQUEST,
+                "Unsupported format",
+            ),
+            (
+                ServiceError::TooLarge {
+                    ext: "gp5".into(),
+                    size: 2,
+                    max: 1,
+                },
+                StatusCode::BAD_REQUEST,
+                "File too large",
+            ),
+            (
+                ServiceError::Read {
+                    path: "/secret/a.gp5".into(),
+                    source: io(),
+                },
+                StatusCode::BAD_REQUEST,
+                "Read error",
+            ),
+            (
+                ServiceError::Parse("bad header".into()),
+                StatusCode::BAD_REQUEST,
+                "Parse error",
+            ),
+            (
+                ServiceError::ScoreTooLarge("256 tracks".into()),
+                StatusCode::BAD_REQUEST,
+                "Score too large",
+            ),
+            (
+                ServiceError::Encode("boom".into()),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal error",
+            ),
+            (
+                ServiceError::Index(IndexError::Io(io())),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal error",
+            ),
+            (
+                ServiceError::UserData(UserDataError::TooNew { found: 9, known: 1 }),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal error",
+            ),
+        ];
+        for (err, expected_status, expected_title) in cases {
+            let message = err.to_string();
+            let (status, json) = body_json(err.into()).await;
+            assert_eq!(status, expected_status, "{message}");
+            assert_eq!(json["error"], expected_title, "{message}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_error_tells_the_cause_not_the_path() {
+        let err = ServiceError::Read {
+            path: "/secret/a.gp5".into(),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "no such file"),
+        };
+        assert!(
+            err.to_string().contains("/secret/a.gp5"),
+            "logs keep the path"
+        );
+        let (_, json) = body_json(err.into()).await;
+        assert_eq!(json["detail"], "no such file");
+    }
+
+    #[tokio::test]
+    async fn index_and_userdata_errors_convert_directly() {
+        let io = std::io::Error::other("disk");
+        let (status, _) = body_json(IndexError::Io(io).into()).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        let (status, _) = body_json(UserDataError::TooNew { found: 2, known: 1 }.into()).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     }
 }

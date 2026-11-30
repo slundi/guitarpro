@@ -188,4 +188,50 @@ mod tests {
             "least recently accessed session must be evicted"
         );
     }
+
+    #[tokio::test]
+    async fn get_finds_a_session_and_marks_it_accessed() {
+        let sessions = SessionStore::default();
+        let id = Uuid::new_v4();
+        sessions.insert(id, dummy_file()).await;
+        assert!(sessions.get(Uuid::new_v4()).await.is_none());
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let before = sessions.get(id).await.map(|file| file.age());
+        // `get` touched it: its age starts again from (about) zero.
+        assert!(
+            before.is_some_and(|age| age < Duration::from_millis(20)),
+            "{before:?}"
+        );
+        // The same file each time, shared, not copied.
+        let (first, second) = (sessions.get(id).await, sessions.get(id).await);
+        assert!(
+            matches!((first, second), (Some(first), Some(second)) if Arc::ptr_eq(&first, &second))
+        );
+    }
+
+    #[tokio::test]
+    async fn sweep_drops_only_idle_sessions() {
+        let sessions = SessionStore::default();
+        sessions.insert(Uuid::new_v4(), dummy_file()).await;
+        sessions.insert(Uuid::new_v4(), dummy_file()).await;
+        assert_eq!(sessions.sweep(Duration::from_secs(3600)).await, (0, 2));
+        assert_eq!(sessions.sweep(Duration::ZERO).await, (2, 0));
+        assert_eq!(sessions.len().await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_session_handed_out_outlives_its_eviction() {
+        let sessions = SessionStore::default();
+        let id = Uuid::new_v4();
+        sessions.insert(id, dummy_file()).await;
+        let held = sessions.get(id).await;
+        sessions.sweep(Duration::ZERO).await;
+        assert!(!sessions.contains(id).await);
+        // A handler still working on it keeps a valid file.
+        assert_eq!(
+            held.map(|file| file.file_name.clone()).as_deref(),
+            Some("dummy.gp5")
+        );
+    }
 }

@@ -310,4 +310,50 @@ mod tests {
         assert_eq!(root_prefix(Path::new("/music/")), "/music/");
         assert_eq!(root_prefix(Path::new("/")), "/");
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn root_range_is_the_prefix_up_to_the_next_character() {
+        assert_eq!(
+            root_range(Path::new("/music")),
+            ("/music/".to_owned(), "/music0".to_owned())
+        );
+        assert_eq!(root_range(Path::new("/")), ("/".to_owned(), "0".to_owned()));
+    }
+
+    /// The range selects exactly the paths under the root, through the
+    /// `UNIQUE(path)` index.
+    #[test]
+    fn root_range_selects_the_root_and_uses_the_index() -> rusqlite::Result<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(
+            "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE)",
+        )?;
+        let sep = std::path::MAIN_SEPARATOR;
+        let paths = [
+            format!("{sep}music{sep}a.gp5"),
+            format!("{sep}music{sep}sub{sep}b.gp"),
+            format!("{sep}musicals{sep}c.gp5"),
+            format!("{sep}music"),
+            format!("{sep}music0x"),
+        ];
+        for path in &paths {
+            conn.execute("INSERT INTO files (path) VALUES (?1)", [path])?;
+        }
+        let (lower, upper) = root_range(Path::new(&format!("{sep}music")));
+        let mut statement =
+            conn.prepare("SELECT path FROM files WHERE path >= ?1 AND path < ?2 ORDER BY path")?;
+        let found: Vec<String> = statement
+            .query_map([&lower, &upper], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(found, paths[..2]);
+
+        let plan: String = conn.query_row(
+            "EXPLAIN QUERY PLAN SELECT path FROM files WHERE path >= ?1 AND path < ?2",
+            [&lower, &upper],
+            |row| row.get(3),
+        )?;
+        assert!(plan.starts_with("SEARCH"), "{plan}");
+        Ok(())
+    }
 }

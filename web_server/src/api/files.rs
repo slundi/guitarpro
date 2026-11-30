@@ -376,4 +376,69 @@ mod tests {
         assert!(result["groups"].is_array());
         Ok(())
     }
+
+    #[tokio::test]
+    async fn a_second_duplicate_scan_is_refused_while_one_runs() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let state = AppState::new(root.clone());
+        let request = || {
+            Json(DupRequest {
+                dir: root.to_string_lossy().into_owned(),
+                threshold: 0.85,
+                recursive: false,
+            })
+        };
+        let status = |outcome: Result<EventStream, ApiError>| {
+            outcome
+                .err()
+                .map(|err| axum::response::IntoResponse::into_response(err).status())
+        };
+
+        // A scan in progress holds the slot.
+        let running = Arc::clone(&state.dup_scan).try_acquire_owned();
+        assert!(running.is_ok());
+        assert_eq!(
+            status(duplicates(State(state.clone()), request()).await),
+            Some(StatusCode::CONFLICT)
+        );
+        // Once it's over, a new scan starts.
+        drop(running);
+        assert_eq!(
+            status(duplicates(State(state.clone()), request()).await),
+            None
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_duplicate_scan_needs_a_folder_under_the_root() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?.join("root");
+        fs::create_dir_all(&root)?;
+        let state = AppState::new(root.clone());
+        let scan = |dir: &Path| {
+            duplicates(
+                State(state.clone()),
+                Json(DupRequest {
+                    dir: dir.to_string_lossy().into_owned(),
+                    threshold: 0.85,
+                    recursive: false,
+                }),
+            )
+        };
+        let status = |outcome: Result<EventStream, ApiError>| {
+            outcome
+                .err()
+                .map(|err| axum::response::IntoResponse::into_response(err).status())
+        };
+        assert_eq!(status(scan(dir.path()).await), Some(StatusCode::FORBIDDEN));
+        assert_eq!(
+            status(scan(&root.join("missing")).await),
+            Some(StatusCode::BAD_REQUEST)
+        );
+        // A refused request leaves the slot free.
+        assert!(state.dup_scan.try_acquire().is_ok());
+        Ok(())
+    }
 }

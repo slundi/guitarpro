@@ -174,7 +174,7 @@ fn panic_response(payload: Box<dyn Any + Send + 'static>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize_filename;
+    use super::{CatchPanicLayer, StatusCode, header, sanitize_filename};
 
     #[test]
     fn strips_control_chars_and_quotes() {
@@ -193,6 +193,83 @@ mod tests {
     fn falls_back_when_empty() {
         assert_eq!(sanitize_filename(""), "download");
         assert_eq!(sanitize_filename("   "), "download");
+    }
+
+    async fn json_of(response: axum::response::Response) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .unwrap_or_default();
+        serde_json::from_slice(&bytes).unwrap_or_default()
+    }
+
+    async fn get(router: axum::Router, uri: &str) -> axum::response::Response {
+        use tower::ServiceExt;
+        let request = axum::http::Request::get(uri)
+            .body(axum::body::Body::empty())
+            .unwrap_or_default();
+        router
+            .oneshot(request)
+            .await
+            .unwrap_or_else(|never| match never {})
+    }
+
+    #[tokio::test]
+    async fn an_unknown_api_route_is_a_json_404() {
+        let router = super::api_routes().with_state(crate::state::AppState::new("/".into()));
+        let response = get(router.clone(), "/api/score/typo/nope").await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let json = json_of(response).await;
+        assert_eq!(json["error"], "Not found");
+        assert_eq!(json["detail"], "No API route for /api/score/typo/nope");
+        // Known routes still win over the catch-all.
+        let response = get(router, "/api/soundfont/info").await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_handler_panic_is_a_json_500() {
+        let router = axum::Router::new()
+            .route(
+                "/boom",
+                axum::routing::get(|| async {
+                    if true {
+                        panic!("kaboom");
+                    }
+                }),
+            )
+            .layer(CatchPanicLayer::custom(super::panic_response));
+        let response = get(router, "/boom").await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let json = json_of(response).await;
+        assert_eq!(json["error"], "Internal error");
+        // The panic text stays in the log.
+        assert!(!json["detail"].to_string().contains("kaboom"));
+    }
+
+    #[test]
+    fn compressed_formats_are_not_gzipped_again() -> Result<(), crate::error::ApiError> {
+        let encoding = |name: &str| -> Result<Option<String>, crate::error::ApiError> {
+            let response = super::attachment(vec![1u8, 2, 3], name)?;
+            Ok(response
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned))
+        };
+        for name in ["a.gp", "a.GPX", "a.mscz"] {
+            assert_eq!(encoding(name)?.as_deref(), Some("identity"), "{name}");
+        }
+        for name in ["a.gp5", "a.gp3", "noext"] {
+            assert_eq!(encoding(name)?, None, "{name}");
+        }
+        let response = super::attachment(Vec::new(), "x\"y.gp5")?;
+        assert_eq!(
+            response.headers().get(header::CONTENT_DISPOSITION),
+            Some(&axum::http::HeaderValue::from_static(
+                "attachment; filename=\"x_y.gp5\""
+            ))
+        );
+        Ok(())
     }
 
     #[test]

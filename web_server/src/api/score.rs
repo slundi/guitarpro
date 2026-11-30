@@ -530,4 +530,142 @@ mod tests {
         assert!(json["tuning_name"].is_null());
         assert!(json["occupancy"].is_array());
     }
+
+    // ── Range requests on /audio ─────────────────────────────────────────────
+
+    #[test]
+    fn byte_ranges_follow_rfc_9110() {
+        let partial = |start, end| ByteRange::Partial { start, end };
+        assert_eq!(byte_range(None, 100), ByteRange::Full);
+        assert_eq!(byte_range(Some("bytes=0-9"), 100), partial(0, 9));
+        assert_eq!(byte_range(Some("bytes=90-"), 100), partial(90, 99));
+        assert_eq!(byte_range(Some("bytes=-10"), 100), partial(90, 99));
+        // A suffix longer than the body is the whole body.
+        assert_eq!(byte_range(Some("bytes=-500"), 100), partial(0, 99));
+        // An end past the body is clamped.
+        assert_eq!(byte_range(Some("bytes=50-500"), 100), partial(50, 99));
+        // Unit and spaces are lenient.
+        assert_eq!(byte_range(Some(" BYTES = 1 - 2 "), 100), partial(1, 2));
+    }
+
+    #[test]
+    fn unsatisfiable_and_ignored_ranges() {
+        assert_eq!(
+            byte_range(Some("bytes=100-"), 100),
+            ByteRange::Unsatisfiable
+        );
+        assert_eq!(
+            byte_range(Some("bytes=100-200"), 100),
+            ByteRange::Unsatisfiable
+        );
+        assert_eq!(byte_range(Some("bytes=-0"), 100), ByteRange::Unsatisfiable);
+        assert_eq!(byte_range(Some("bytes=0-"), 0), ByteRange::Unsatisfiable);
+        assert_eq!(byte_range(Some("bytes=-5"), 0), ByteRange::Unsatisfiable);
+        // Syntax we don't honour: the whole body, as the RFC allows.
+        for header in [
+            "bytes=0-1,5-6",
+            "items=0-1",
+            "bytes=5-2",
+            "bytes=a-b",
+            "bytes=-",
+            "bytes",
+        ] {
+            assert_eq!(byte_range(Some(header), 100), ByteRange::Full, "{header}");
+        }
+    }
+
+    /// A state holding one session whose song carries `audio`.
+    async fn state_with_audio(audio: Option<Vec<u8>>) -> (AppState, Uuid) {
+        let song = guitarpro::Song {
+            backing_track_audio: audio,
+            ..guitarpro::Song::default()
+        };
+        let score = legacy_song_to_loaded_score(&song);
+        let file = LoadedFile::new(
+            Bytes::new(),
+            song,
+            score,
+            "a.gp".to_owned(),
+            "gp".to_owned(),
+            Some((7, 0, 0)),
+        );
+        let state = AppState::new("/".into());
+        let id = Uuid::new_v4();
+        state.sessions.insert(id, file).await;
+        (state, id)
+    }
+
+    async fn audio_response(state: &AppState, id: Uuid, range: Option<&str>) -> Response {
+        let mut headers = HeaderMap::new();
+        if let Some(range) = range.and_then(|range| range.parse().ok()) {
+            headers.insert(header::RANGE, range);
+        }
+        match audio(State(state.clone()), Path(id), headers).await {
+            Ok(response) => response,
+            Err(err) => err.into_response(),
+        }
+    }
+
+    async fn body_of(response: Response) -> Vec<u8> {
+        axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .map(|bytes| bytes.to_vec())
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn audio_serves_the_whole_track_or_a_range() {
+        let mp3: Vec<u8> = (0..=99).collect();
+        let (state, id) = state_with_audio(Some(mp3.clone())).await;
+
+        let full = audio_response(&state, id, None).await;
+        assert_eq!(full.status(), StatusCode::OK);
+        assert_eq!(full.headers()[header::ACCEPT_RANGES], "bytes");
+        assert_eq!(full.headers()[header::CONTENT_ENCODING], "identity");
+        assert_eq!(body_of(full).await, mp3);
+
+        let part = audio_response(&state, id, Some("bytes=10-19")).await;
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(part.headers()[header::CONTENT_RANGE], "bytes 10-19/100");
+        assert_eq!(body_of(part).await, mp3[10..=19]);
+
+        let past = audio_response(&state, id, Some("bytes=200-")).await;
+        assert_eq!(past.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(past.headers()[header::CONTENT_RANGE], "bytes */100");
+        assert!(body_of(past).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn audio_is_404_without_a_track_or_a_session() {
+        let (state, id) = state_with_audio(None).await;
+        assert_eq!(
+            audio_response(&state, id, None).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        let unknown = Uuid::new_v4();
+        assert_eq!(
+            audio_response(&state, unknown, None).await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn the_backing_track_view_is_the_session_audio() {
+        let song = guitarpro::Song {
+            backing_track_audio: Some(vec![7, 8, 9]),
+            ..guitarpro::Song::default()
+        };
+        let score = legacy_song_to_loaded_score(&song);
+        let file = std::sync::Arc::new(LoadedFile::new(
+            Bytes::new(),
+            song,
+            score,
+            "a.gp".to_owned(),
+            "gp".to_owned(),
+            None,
+        ));
+        let view = Bytes::from_owner(BackingTrack(file));
+        assert_eq!(&view[..], &[7, 8, 9]);
+        assert_eq!(&view.slice(1..)[..], &[8, 9]);
+    }
 }

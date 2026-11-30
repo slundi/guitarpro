@@ -286,7 +286,7 @@ mod embedded {
 /// cached for good. Everything else (index.html, the fonts and SoundFont
 /// under `assets/font/`, `assets/soundfont/`) keeps its name across builds
 /// and is revalidated, so a server upgrade is picked up.
-#[cfg(feature = "embed")]
+#[cfg(any(feature = "embed", test))]
 fn cache_control(path: &str) -> &'static str {
     let hashed = path
         .strip_prefix("assets/")
@@ -369,4 +369,33 @@ fn build_router(state: AppState, port: u16) -> Router {
         .with_state(state)
         .layer(cors)
         .layer(CompressionLayer::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cache_control;
+
+    const FOREVER: &str = "public, max-age=31536000, immutable";
+
+    #[test]
+    fn vite_bundles_are_cached_for_good() {
+        assert_eq!(cache_control("assets/index-fzztazLi.js"), FOREVER);
+        assert_eq!(cache_control("assets/alphaTab.worker-BQCj0a_w.js"), FOREVER);
+        assert_eq!(cache_control("assets/style-0123abcd.css"), FOREVER);
+    }
+
+    #[test]
+    fn files_that_keep_their_name_are_revalidated() {
+        for path in [
+            "index.html",
+            "assets/soundfont/sonivox.sf3",
+            "assets/font/Bravura.woff2",
+            // No hash, or one too short to be Vite's.
+            "assets/logo.svg",
+            "assets/my-icon.png",
+            "favicon-12345678.ico",
+        ] {
+            assert_eq!(cache_control(path), "no-cache", "{path}");
+        }
+    }
 }
