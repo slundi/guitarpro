@@ -122,10 +122,16 @@ impl LibraryIndex {
     }
 
     /// A new connection, with foreign keys on and a busy timeout.
+    ///
+    /// `synchronous = NORMAL`: in WAL mode, commits skip the fsync (only a
+    /// checkpoint does one), so an index run doesn't fsync once per batch.
+    /// A power cut can lose the last commits but never corrupts the file —
+    /// and the index can always be rebuilt from the scores.
     pub fn connect(&self) -> Result<Connection, IndexError> {
         let conn = Connection::open(&self.db_path)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.pragma_update(None, "foreign_keys", true)?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         Ok(conn)
     }
 
@@ -179,8 +185,8 @@ impl Drop for RunGuard {
     }
 }
 
-/// `root` as a path prefix for SQL (`substr(path, 1, length(?)) = ?`):
-/// with a trailing separator, so `/music` doesn't match `/musicals`.
+/// `root` as a path prefix: with a trailing separator, so `/music` doesn't
+/// match `/musicals`.
 pub fn root_prefix(root: &Path) -> String {
     let text = root.to_string_lossy();
     if text.ends_with(std::path::MAIN_SEPARATOR) {
@@ -188,6 +194,23 @@ pub fn root_prefix(root: &Path) -> String {
     } else {
         format!("{text}{}", std::path::MAIN_SEPARATOR)
     }
+}
+
+/// The paths under `root` as a half-open range, for SQL
+/// `path >= ?1 AND path < ?2`: unlike `substr(path, …) = ?`, a range can use
+/// the `UNIQUE(path)` B-tree index. The upper bound is the prefix with its
+/// last character (the separator, `/` or `\`) bumped to the next one; with
+/// SQLite's default BINARY collation, every path starting with the prefix
+/// sorts inside the range and no other path does.
+pub fn root_range(root: &Path) -> (String, String) {
+    let lower = root_prefix(root);
+    let mut upper = lower.clone();
+    // The prefix always ends with an ASCII separator, so the bump stays a
+    // single valid character.
+    if let Some(last) = upper.pop() {
+        upper.push(char::from_u32(u32::from(last) + 1).unwrap_or(char::MAX));
+    }
+    (lower, upper)
 }
 
 /// Now, in seconds since the Unix epoch.
