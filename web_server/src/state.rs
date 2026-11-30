@@ -105,6 +105,18 @@ impl LoadedFile {
         self
     }
 
+    /// Number of tracks; fits a `u8` for any session built by
+    /// [`session_from_bytes`] (saturates otherwise).
+    pub fn track_count(&self) -> u8 {
+        u8::try_from(self.song.tracks.len()).unwrap_or(u8::MAX)
+    }
+
+    /// Number of measures; fits a `u16` for any session built by
+    /// [`session_from_bytes`] (saturates otherwise).
+    pub fn measure_count(&self) -> u16 {
+        u16::try_from(self.song.measure_headers.len()).unwrap_or(u16::MAX)
+    }
+
     /// Mark the session as accessed now. Callable through a shared reference.
     pub fn touch(&self) {
         if let Ok(mut guard) = self.last_accessed.lock() {
@@ -235,6 +247,24 @@ pub fn parse_song(ext: &str, data: &[u8]) -> Result<Song> {
     })
 }
 
+/// Reject a song whose track or measure count doesn't fit the session
+/// summary (`u8` tracks, `u16` measures).
+fn check_song_limits(song: &Song) -> Result<()> {
+    if u8::try_from(song.tracks.len()).is_err() {
+        anyhow::bail!(
+            "score too large: {} tracks (max {})",
+            song.tracks.len(),
+            u8::MAX
+        );
+    }
+    if u16::try_from(song.measure_headers.len()).is_err() {
+        anyhow::bail!(
+            "score too large: {} measures (max {})",
+            song.measure_headers.len(),
+            u16::MAX
+        );
+    }
+    Ok(())
 }
 
 /// Bundle produced by [`parse_mscz`].
@@ -267,7 +297,8 @@ pub fn parse_mscz(data: &[u8]) -> Result<MsczSession> {
 ///
 /// Centralises the parsing pipeline shared by the upload and open handlers:
 /// picks the correct parser from the extension, enforces the per-format size
-/// cap, and — for MSCZ inputs — hangs on to the embedded thumbnail so the
+/// cap and the track (255) / measure (65 535) limits, turns a parser panic
+/// into an error, and — for MSCZ inputs — hangs on to the embedded thumbnail so the
 /// `/api/score/:id/thumbnail` endpoint can serve it without re-reading the
 /// archive.
 pub fn session_from_bytes(bytes: Vec<u8>, file_name: String) -> Result<LoadedFile> {

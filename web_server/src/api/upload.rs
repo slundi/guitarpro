@@ -62,10 +62,7 @@ pub async fn handler(
     let loaded = session_from_bytes(bytes, name.clone())
         .map_err(|e| ApiError::bad_request("Parse error", e.to_string()))?;
 
-    let track_count = u8::try_from(loaded.song.tracks.len())
-        .map_err(|_| ApiError::bad_request("Score too large", "Track count exceeds 255"))?;
-    let measure_count = u16::try_from(loaded.song.measure_headers.len())
-        .map_err(|_| ApiError::bad_request("Score too large", "Measure count exceeds 65535"))?;
+    let (track_count, measure_count) = (loaded.track_count(), loaded.measure_count());
 
     let id = Uuid::new_v4();
     state.insert_session(id, loaded).await;
