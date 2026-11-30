@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Multipart, State};
@@ -7,7 +5,8 @@ use uuid::Uuid;
 
 use crate::api::{ScoreSummary, blocking};
 use crate::error::ApiError;
-use crate::state::{AppState, SUPPORTED_EXTENSIONS, max_size_for, session_from_bytes};
+use crate::scores::session_from_bytes;
+use crate::state::AppState;
 
 pub async fn handler(
     State(state): State<AppState>,
@@ -38,33 +37,9 @@ pub async fn handler(
         ApiError::bad_request("Missing filename", "The `file` field must have a filename")
     })?;
 
-    let ext = Path::new(&name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_lowercase)
-        .unwrap_or_default();
-
-    if !SUPPORTED_EXTENSIONS.contains(&ext.as_str()) {
-        return Err(ApiError::bad_request(
-            "Unsupported format",
-            format!("'.{ext}' is not supported; use gp3, gp4, gp5, gp, gpx, or mscz"),
-        ));
-    }
-
-    let cap = max_size_for(&ext);
-    if bytes.len() > cap {
-        return Err(ApiError::bad_request(
-            "File too large",
-            format!("Maximum size for .{ext} is {} bytes", cap),
-        ));
-    }
-
+    // The format and size are checked first thing, before any parsing.
     let file_name = name.clone();
-    let loaded = blocking(move || {
-        session_from_bytes(bytes, file_name)
-            .map_err(|e| ApiError::bad_request("Parse error", e.to_string()))
-    })
-    .await?;
+    let loaded = blocking(move || Ok(session_from_bytes(bytes, file_name)?)).await?;
 
     let (track_count, measure_count) = (loaded.track_count(), loaded.measure_count());
 

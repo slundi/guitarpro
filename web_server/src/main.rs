@@ -7,11 +7,12 @@ use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 
 use web_server::api;
-use web_server::api::userdata::record_recent;
 use web_server::config::ServerConfig;
 use web_server::library::{IndexLocation, LibraryIndex, choose_location, default_db_path};
+use web_server::scores::{LoadedFile, load_file_from_disk};
 use web_server::soundfont;
-use web_server::state::{AppState, LoadedFile, load_file_from_disk};
+use web_server::state::AppState;
+use web_server::userdata::recents::record_recent;
 use web_server::userdata::{self, UserLibrary};
 
 const DEFAULT_PORT: u16 = 3000;

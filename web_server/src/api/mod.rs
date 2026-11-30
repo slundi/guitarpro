@@ -12,7 +12,8 @@ use tower_http::catch_panic::CatchPanicLayer;
 use uuid::Uuid;
 
 use crate::error::ApiError;
-use crate::state::{AppState, LoadedFile, MAX_MSCZ_FILE_SIZE, panic_message};
+use crate::scores::{LoadedFile, MAX_MSCZ_FILE_SIZE, panic_message};
+use crate::state::AppState;
 
 mod analysis;
 mod extract;
@@ -22,7 +23,6 @@ mod open;
 mod score;
 mod soundfont;
 mod sse;
-pub mod track_info;
 mod upload;
 pub mod userdata;
 
@@ -119,7 +119,7 @@ pub fn api_routes() -> Router<AppState> {
         // axum's `Multipart` extractor caps the request body at 2 MB by
         // default; GP files routinely exceed that (MAX_MSCZ_FILE_SIZE covers
         // the largest supported input, .mscz). Per-extension caps are still
-        // enforced inside the handler via `max_size_for`.
+        // enforced by `scores::session_from_bytes`.
         .route(
             "/api/score/upload",
             post(upload::handler).layer(DefaultBodyLimit::max(MAX_MSCZ_FILE_SIZE)),

@@ -8,12 +8,13 @@ use axum::Json;
 use axum::extract::{Query, State};
 use serde::{Deserialize, Serialize};
 
+use super::blocking;
 use super::sse::{self, EventStream, send_event};
 use crate::error::ApiError;
 use crate::library::run::{RunSummary, run_index};
 use crate::library::search::{self, DEFAULT_LIMIT, Facets, SearchParams, SearchResults, clean};
 use crate::library::store::{counts_under, last_run};
-use crate::library::{IndexError, LibraryIndex, RunProgress};
+use crate::library::{LibraryIndex, RunProgress};
 use crate::state::AppState;
 use crate::userdata::favorites;
 
@@ -24,20 +25,6 @@ fn index_of(state: &AppState) -> Result<Arc<LibraryIndex>, ApiError> {
         .index
         .clone()
         .ok_or_else(|| ApiError::unavailable(DISABLED))
-}
-
-fn internal(err: IndexError) -> ApiError {
-    ApiError::internal(err.to_string())
-}
-
-/// Run blocking database work off the async runtime.
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, IndexError> + Send + 'static,
-) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|err| ApiError::internal(err.to_string()))?
-        .map_err(internal)
 }
 
 // ── Rebuild ───────────────────────────────────────────────────────────────────
@@ -229,7 +216,12 @@ pub async fn search(
     let root = state.root.clone();
     let results = blocking(move || {
         let favorites = favorite_paths(&state);
-        search::search(&index.connect()?, &root, &params, &favorites)
+        Ok(search::search(
+            &index.connect()?,
+            &root,
+            &params,
+            &favorites,
+        )?)
     })
     .await?;
     Ok(Json(results))
@@ -239,7 +231,7 @@ pub async fn search(
 pub async fn facets(State(state): State<AppState>) -> Result<Json<Facets>, ApiError> {
     let index = index_of(&state)?;
     let root = state.root.clone();
-    let facets = blocking(move || search::facets(&index.connect()?, &root)).await?;
+    let facets = blocking(move || Ok(search::facets(&index.connect()?, &root)?)).await?;
     Ok(Json(facets))
 }
 

@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use guitarpro::{NoteType, Song};
 
-use crate::state::parse_song;
+use crate::error::ServiceError;
+use crate::scores::{parse_song, read_score_file};
 
 /// Bytes of a stored note histogram: 128 little-endian `u32`s.
 pub const NOTE_HIST_BYTES: usize = 128 * 4;
@@ -25,14 +26,10 @@ pub struct Fingerprint {
 }
 
 impl Fingerprint {
-    /// Read and parse `path`, then fingerprint it.
-    pub fn build(path: &Path) -> anyhow::Result<Self> {
-        let bytes = std::fs::read(path)?;
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase();
+    /// Read and parse `path` (within the format's size cap, like every
+    /// other read), then fingerprint it.
+    pub fn build(path: &Path) -> Result<Self, ServiceError> {
+        let (ext, bytes) = read_score_file(path)?;
         let song = parse_song(&ext, &bytes)?;
         Ok(Self::from_song(path, &song))
     }

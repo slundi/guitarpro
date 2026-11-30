@@ -1,7 +1,94 @@
+use std::path::PathBuf;
+
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
+
+use crate::library::IndexError;
+use crate::userdata::UserDataError;
+
+/// What the domain code (score loading and export, client paths, scans)
+/// fails with. Converted to an HTTP error in one place
+/// (`From<ServiceError> for ApiError`), which owns the status codes.
+#[derive(Debug, thiserror::Error)]
+pub enum ServiceError {
+    /// A client path that doesn't resolve.
+    #[error("path not found or not accessible: {0}")]
+    InvalidPath(String),
+    #[error("path is outside the allowed root directory")]
+    OutsideRoot,
+    #[error("path is not a directory")]
+    NotADirectory,
+    /// A path that isn't a score file (wrong extension, or not a file).
+    #[error("'{0}' isn't a score file")]
+    NotAScore(String),
+    #[error("'.{0}' is not supported; use gp3, gp4, gp5, gp, gpx, or mscz")]
+    UnsupportedFormat(String),
+    #[error("{size} bytes exceeds the {max}-byte limit for .{ext}")]
+    TooLarge {
+        ext: String,
+        size: usize,
+        max: usize,
+    },
+    #[error("failed to read '{}': {source}", path.display())]
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// The parser rejected the file (or panicked on it).
+    #[error("{0}")]
+    Parse(String),
+    /// More tracks or measures than a session can describe.
+    #[error("score too large: {0}")]
+    ScoreTooLarge(String),
+    /// A parsed song couldn't be written back out: the server's fault.
+    #[error("encode failed: {0}")]
+    Encode(String),
+    #[error(transparent)]
+    Index(#[from] IndexError),
+    #[error(transparent)]
+    UserData(#[from] UserDataError),
+}
+
+impl From<ServiceError> for ApiError {
+    fn from(err: ServiceError) -> Self {
+        // The error titles are the ones the frontend has always shown.
+        match err {
+            ServiceError::InvalidPath(_) => Self::bad_request("Invalid path", err.to_string()),
+            ServiceError::OutsideRoot => {
+                Self::forbidden("Path is outside the allowed root directory")
+            }
+            ServiceError::NotADirectory => Self::bad_request("Not a directory", err.to_string()),
+            ServiceError::NotAScore(_) => Self::bad_request("Not a score", err.to_string()),
+            ServiceError::UnsupportedFormat(_) => {
+                Self::bad_request("Unsupported format", err.to_string())
+            }
+            ServiceError::TooLarge { .. } => Self::bad_request("File too large", err.to_string()),
+            // The client knows which path it sent: only the cause.
+            ServiceError::Read { source, .. } => {
+                Self::bad_request("Read error", source.to_string())
+            }
+            ServiceError::Parse(_) => Self::bad_request("Parse error", err.to_string()),
+            ServiceError::ScoreTooLarge(_) => Self::bad_request("Score too large", err.to_string()),
+            ServiceError::Encode(_) | ServiceError::Index(_) | ServiceError::UserData(_) => {
+                Self::internal(err.to_string())
+            }
+        }
+    }
+}
+
+impl From<IndexError> for ApiError {
+    fn from(err: IndexError) -> Self {
+        ServiceError::from(err).into()
+    }
+}
+
+impl From<UserDataError> for ApiError {
+    fn from(err: UserDataError) -> Self {
+        ServiceError::from(err).into()
+    }
+}
 
 #[derive(Serialize)]
 struct ErrorBody {

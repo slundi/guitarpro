@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::state::SUPPORTED_EXTENSIONS;
+use crate::scores::is_score_file;
 
 /// A score file found on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,13 +40,6 @@ impl Candidate {
     pub fn path_text(&self) -> Option<&str> {
         self.path.to_str()
     }
-}
-
-/// A score extension, any case.
-pub fn is_score_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| SUPPORTED_EXTENSIONS.contains(&ext.to_lowercase().as_str()))
 }
 
 fn is_hidden(path: &Path) -> bool {

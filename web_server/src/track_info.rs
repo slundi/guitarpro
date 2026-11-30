@@ -1,6 +1,7 @@
-//! Per-track content indicators for `GET /api/score/:id/info` (roadmap
-//! 10.1): what a track holds (lyrics, chords, tab, drums), how much of the
-//! song it plays, and its tuning by name.
+//! Per-track content indicators (roadmap 10.1), shared by
+//! `GET /api/score/:id/info` and the library index: what a track holds
+//! (lyrics, chords, tab, drums), how much of the song it plays, and its
+//! tuning by name.
 
 use guitarpro::model::optimized::{
     global::{InstrumentKind, Score},

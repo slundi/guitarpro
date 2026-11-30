@@ -1,3 +1,6 @@
+//! The file browser, MSCZ thumbnails from disk and the duplicate scan's
+//! endpoint (the scan itself is [`crate::duplicates`]).
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,18 +12,15 @@ use axum::extract::{Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::Response;
 use guitarpro::io::mscz::read_container;
-use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::blocking;
 use super::sse::{self, EventStream, send_event};
-use crate::error::ApiError;
-use crate::fingerprint::{Fingerprint, find_groups, similarity};
-use crate::library::record::build_entry;
-use crate::library::store::{stored_fingerprint, write_entry};
-use crate::library::walk::{Candidate, walk_dir};
-use crate::library::{IndexError, LibraryIndex, unix_now};
-use crate::state::{AppState, SUPPORTED_EXTENSIONS};
+use crate::duplicates::{self, DupGroup, ScanOptions};
+use crate::error::{ApiError, ServiceError};
+use crate::paths::RootedPath;
+use crate::scores::is_score_file;
+use crate::state::AppState;
 
 // ── File browser ─────────────────────────────────────────────────────────────
 
@@ -56,88 +56,53 @@ pub async fn list(
         .map(Json)
 }
 
+/// The folder `path` (the root when absent or empty): folders first, then
+/// scores, each sorted by name; hidden entries left out.
 fn list_dir(root: &Path, path: Option<&str>) -> Result<ListResponse, ApiError> {
     let base = match path {
-        Some(p) if !p.is_empty() => {
-            let p = Path::new(p)
-                .canonicalize()
-                .map_err(|_| ApiError::bad_request("Invalid path", "Path not found"))?;
-            if !p.starts_with(root) {
-                return Err(ApiError::forbidden(
-                    "Path is outside the allowed root directory",
-                ));
-            }
-            p
-        }
-        _ => root
-            .canonicalize()
-            .map_err(|e| ApiError::bad_request("Root unavailable", e.to_string()))?,
+        Some(path) if !path.is_empty() => RootedPath::directory(root, path)?,
+        _ => RootedPath::directory(root, root)?,
     };
-
-    if !base.is_dir() {
-        return Err(ApiError::bad_request(
-            "Not a directory",
-            "Path is not a directory",
-        ));
-    }
 
     let mut dirs: Vec<FileEntry> = Vec::new();
     let mut files: Vec<FileEntry> = Vec::new();
 
-    let read_dir = fs::read_dir(&base)
-        .map_err(|e| ApiError::bad_request("Cannot read directory", e.to_string()))?;
+    let read_dir = fs::read_dir(&base).map_err(|source| ServiceError::Read {
+        path: base.to_path_buf(),
+        source,
+    })?;
 
-    for entry_result in read_dir {
-        let entry = match entry_result {
-            Ok(e) => e,
-            Err(_) => continue,
+    for entry in read_dir.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
         };
-
-        let name = entry.file_name();
-        let name_str = match name.to_str() {
-            Some(s) => s.to_string(),
-            None => continue,
-        };
-
-        // Skip hidden entries
-        if name_str.starts_with('.') {
+        if name.starts_with('.') {
             continue;
         }
-
         let Some((metadata, resolved)) = resolve_entry(&entry, root) else {
             continue;
         };
 
-        let path_str = entry.path().to_string_lossy().into_owned();
-        let size = metadata.len();
-        let modified = metadata
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-
-        if metadata.is_dir() {
-            dirs.push(FileEntry {
-                name: name_str,
-                path: path_str,
-                size,
-                modified,
-                is_dir: true,
-            });
-        } else if is_gp_file(&resolved) {
-            files.push(FileEntry {
-                name: name_str,
-                path: path_str,
-                size,
-                modified,
-                is_dir: false,
-            });
+        let file_entry = FileEntry {
+            name,
+            path: entry.path().to_string_lossy().into_owned(),
+            size: metadata.len(),
+            modified: metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map_or(0, |elapsed| elapsed.as_secs()),
+            is_dir: metadata.is_dir(),
+        };
+        if file_entry.is_dir {
+            dirs.push(file_entry);
+        } else if is_score_file(&resolved) {
+            files.push(file_entry);
         }
     }
 
-    dirs.sort_by(|a, b| a.name.cmp(&b.name));
-    files.sort_by(|a, b| a.name.cmp(&b.name));
+    dirs.sort_by(|left, right| left.name.cmp(&right.name));
+    files.sort_by(|left, right| left.name.cmp(&right.name));
     dirs.extend(files);
 
     Ok(ListResponse {
@@ -153,18 +118,8 @@ fn resolve_entry(entry: &fs::DirEntry, root: &Path) -> Option<(fs::Metadata, Pat
     if !entry.file_type().ok()?.is_symlink() {
         return Some((entry.metadata().ok()?, entry.path()));
     }
-    let target = entry.path().canonicalize().ok()?;
-    if !target.starts_with(root) {
-        return None;
-    }
-    Some((fs::metadata(&target).ok()?, target))
-}
-
-fn is_gp_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| SUPPORTED_EXTENSIONS.contains(&e.to_lowercase().as_str()))
-        .unwrap_or(false)
+    let target = RootedPath::resolve(root, entry.path()).ok()?;
+    Some((fs::metadata(&target).ok()?, target.into_path_buf()))
 }
 
 // ── Thumbnail preview (MSCZ only) ─────────────────────────────────────────────
@@ -194,28 +149,21 @@ pub async fn thumbnail(
 }
 
 fn mscz_thumbnail(root: &Path, path: &str) -> Result<Vec<u8>, ApiError> {
-    let canonical = Path::new(path)
-        .canonicalize()
-        .map_err(|_| ApiError::bad_request("Invalid path", "File not found"))?;
-    if !canonical.starts_with(root) {
-        return Err(ApiError::forbidden(
-            "Path is outside the allowed root directory",
-        ));
-    }
-
-    let ext = canonical
+    let file = RootedPath::resolve(root, path)?;
+    let is_mscz = file
         .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_lowercase)
-        .unwrap_or_default();
-    if ext != "mscz" {
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mscz"));
+    if !is_mscz {
         return Err(ApiError::not_found(
             "Thumbnail preview only available for MSCZ files",
         ));
     }
 
-    let bytes =
-        fs::read(&canonical).map_err(|e| ApiError::bad_request("Read error", e.to_string()))?;
+    let bytes = fs::read(&file).map_err(|source| ServiceError::Read {
+        path: file.to_path_buf(),
+        source,
+    })?;
     let archive =
         read_container(&bytes).map_err(|e| ApiError::bad_request("MSCZ error", e.to_string()))?;
 
@@ -240,18 +188,7 @@ fn default_threshold() -> f64 {
     0.85
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct DupFile {
-    path: String,
-    name: String,
-    similarity: f64,
-}
-
-#[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct DupGroup {
-    files: Vec<DupFile>,
-}
-
+/// The scan's server-sent events.
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum SseMsg {
@@ -268,235 +205,175 @@ enum SseMsg {
     },
 }
 
+/// `POST /api/duplicates`: scan a folder, streaming progress and the result
+/// as SSE. 409 while another scan is going; the scan stops when the client
+/// goes away.
 pub async fn duplicates(
     State(state): State<AppState>,
     Json(req): Json<DupRequest>,
 ) -> Result<EventStream, ApiError> {
-    let dir_path = Path::new(&req.dir)
-        .canonicalize()
-        .map_err(|_| ApiError::bad_request("Invalid directory", "Directory not found"))?;
-
-    if !dir_path.starts_with(&state.root) {
-        return Err(ApiError::forbidden(
-            "Path is outside the allowed root directory",
-        ));
-    }
-
-    if !dir_path.is_dir() {
-        return Err(ApiError::bad_request(
-            "Not a directory",
-            "Path is not a directory",
-        ));
-    }
+    let dir = RootedPath::directory(&state.root, &req.dir)?;
 
     // One scan at a time, like index runs: each parses a whole folder.
     let permit = Arc::clone(&state.dup_scan)
         .try_acquire_owned()
         .map_err(|_| ApiError::conflict("A duplicate scan is already in progress"))?;
 
-    let threshold = req.threshold.clamp(0.0, 1.0);
-    let recursive = req.recursive;
+    let options = ScanOptions {
+        threshold: req.threshold,
+        recursive: req.recursive,
+    };
     let index = state.index.clone();
-
     let (tx, stream) = sse::channel();
 
     tokio::task::spawn_blocking(move || {
         // A closed stream (the tab was closed, the scan cancelled) stops it.
-        let last = run_dup_scan(dir_path, threshold, recursive, index.as_deref(), |msg| {
-            send_event(&tx, &msg)
+        let outcome = duplicates::scan(&dir, options, index.as_deref(), |file, current, total| {
+            send_event(
+                &tx,
+                &SseMsg::Progress {
+                    file: file.to_string_lossy().into_owned(),
+                    current,
+                    total,
+                },
+            )
         });
         // The slot is freed before the last event, so a client that reacts
         // to it can start another scan.
         drop(permit);
-        if let Some(msg) = last {
-            send_event(&tx, &msg);
-        }
+        let last = match outcome {
+            Ok(Some(groups)) => SseMsg::Result { groups },
+            Ok(None) => return,
+            Err(err) => SseMsg::Error {
+                message: err.to_string(),
+            },
+        };
+        send_event(&tx, &last);
     });
 
     Ok(stream)
 }
 
-/// A file's fingerprint through the index: the stored one when the file
-/// hasn't changed since it was indexed, else the file is parsed and
-/// indexed (stored even when unreadable, with its error).
-fn fingerprint_with_index(conn: &Connection, candidate: &Candidate) -> Option<Fingerprint> {
-    let path = candidate.path.as_path();
-    match stored_fingerprint(conn, path, candidate.size, candidate.mtime) {
-        Ok(Some(stored)) => return Some(stored),
-        Ok(None) => {}
-        Err(err) => tracing::warn!(path = %path.display(), "reading the index failed: {err}"),
-    }
-    let entry = build_entry(candidate.clone());
-    let stored = conn
-        .unchecked_transaction()
-        .map_err(IndexError::from)
-        .and_then(|tx| {
-            write_entry(&tx, &entry, unix_now())?;
-            tx.commit().map_err(IndexError::from)
-        });
-    if let Err(err) = stored {
-        tracing::warn!(path = %path.display(), "indexing failed: {err}");
-    }
-    entry.outcome.ok().map(|record| record.fingerprint)
-}
-
-/// Scan `dir`, reporting progress through `emit`, and return the last
-/// message (the result, or the error). When `emit` returns `false` (nobody
-/// is listening any more) the scan stops and returns `None`.
-fn run_dup_scan(
-    dir: PathBuf,
-    threshold: f64,
-    recursive: bool,
-    index: Option<&LibraryIndex>,
-    mut emit: impl FnMut(SseMsg) -> bool,
-) -> Option<SseMsg> {
-    // Same walk as the index: hidden entries skipped, symlinked folders not
-    // entered, and only an unreadable `dir` itself is fatal.
-    let files = match walk_dir(&dir, recursive) {
-        Ok(f) => f,
-        Err(e) => {
-            return Some(SseMsg::Error {
-                message: e.to_string(),
-            });
-        }
-    };
-
-    // Without a usable index, every file is parsed as before.
-    let conn = index.and_then(|index| {
-        index
-            .connect()
-            .map_err(|err| tracing::warn!("duplicate scan without the index: {err}"))
-            .ok()
-    });
-
-    let total = files.len();
-    let mut fps: Vec<Fingerprint> = Vec::with_capacity(total);
-
-    for (position, candidate) in files.iter().enumerate() {
-        let listening = emit(SseMsg::Progress {
-            file: candidate.path.to_string_lossy().into_owned(),
-            current: position + 1,
-            total,
-        });
-        if !listening {
-            tracing::info!(dir = %dir.display(), "duplicate scan cancelled");
-            return None;
-        }
-
-        let fingerprint = match &conn {
-            Some(conn) => fingerprint_with_index(conn, candidate),
-            // Unparsable files are skipped silently.
-            None => Fingerprint::build(&candidate.path).ok(),
-        };
-        fps.extend(fingerprint);
-    }
-
-    let groups = find_groups(&fps, threshold);
-
-    let dup_groups: Vec<DupGroup> = groups
-        .iter()
-        .map(|group| DupGroup {
-            files: group
-                .iter()
-                .enumerate()
-                .map(|(rank, &idx)| {
-                    let score = if rank == 0 {
-                        1.0
-                    } else {
-                        similarity(&fps[group[0]], &fps[idx])
-                    };
-                    let path = fps[idx].path.to_string_lossy().into_owned();
-                    let name = fps[idx]
-                        .path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| path.clone());
-                    DupFile {
-                        path,
-                        name,
-                        similarity: (score * 1000.0).round() / 1000.0,
-                    }
-                })
-                .collect(),
-        })
-        .collect();
-
-    Some(SseMsg::Result { groups: dup_groups })
-}
-
 #[cfg(test)]
-mod scan_tests {
+mod tests {
     use super::*;
-    use std::io;
-
-    fn scan(dir: &Path, index: Option<Arc<LibraryIndex>>) -> Vec<SseMsg> {
-        let mut events = Vec::new();
-        let last = run_dup_scan(dir.to_path_buf(), 0.85, false, index.as_deref(), |msg| {
-            events.push(msg);
-            true
-        });
-        events.extend(last);
-        events
-    }
-
-    fn group_count(events: &[SseMsg]) -> Option<usize> {
-        events.iter().find_map(|event| match event {
-            SseMsg::Result { groups } => Some(groups.len()),
-            _ => None,
-        })
-    }
-
-    fn copy_demo(to: &Path) -> io::Result<()> {
-        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/Demo v5.gp5");
-        fs::copy(from, to).map(|_| ())
-    }
 
     #[test]
-    fn without_an_index_copies_are_found() -> io::Result<()> {
+    fn the_listing_puts_folders_first_and_skips_the_rest() -> Result<(), Box<dyn std::error::Error>>
+    {
         let dir = tempfile::tempdir()?;
-        copy_demo(&dir.path().join("a.gp5"))?;
-        copy_demo(&dir.path().join("b.gp5"))?;
-        fs::write(dir.path().join("broken.gp5"), b"not a score")?;
-        let events = scan(dir.path(), None);
-        assert_eq!(group_count(&events), Some(1));
-        let progress = events
+        let root = dir.path().canonicalize()?;
+        fs::create_dir_all(root.join("b-folder"))?;
+        fs::create_dir_all(root.join(".git"))?;
+        fs::write(root.join("song.GP5"), b"x")?;
+        fs::write(root.join("a.mscz"), b"x")?;
+        fs::write(root.join("notes.txt"), b"x")?;
+        fs::write(root.join(".hidden.gp5"), b"x")?;
+
+        let listing = list_dir(&root, None).map_err(|_| "list failed")?;
+        let names: Vec<(&str, bool)> = listing
+            .entries
             .iter()
-            .filter(|event| matches!(event, SseMsg::Progress { .. }))
-            .count();
-        assert_eq!(progress, 3);
+            .map(|entry| (entry.name.as_str(), entry.is_dir))
+            .collect();
+        assert_eq!(
+            names,
+            [("b-folder", true), ("a.mscz", false), ("song.GP5", false)]
+        );
+        assert_eq!(listing.current, root.to_string_lossy());
+        // An empty path is the root too.
+        assert_eq!(
+            list_dir(&root, Some(""))
+                .map_err(|_| "list failed")?
+                .entries
+                .len(),
+            3
+        );
         Ok(())
     }
 
     #[test]
-    fn with_the_index_new_files_are_stored_then_read_back() -> Result<(), IndexError> {
+    fn the_listing_refuses_files_and_paths_outside_the_root() -> std::io::Result<()> {
         let dir = tempfile::tempdir()?;
-        let scores = dir.path().join("scores");
-        fs::create_dir_all(&scores)?;
-        copy_demo(&scores.join("a.gp5"))?;
-        copy_demo(&scores.join("b.gp5"))?;
-        fs::write(scores.join("broken.gp5"), b"not a score")?;
-        let index = Arc::new(LibraryIndex::open(&dir.path().join("index.db"))?);
-
-        // First scan: every file is parsed and stored, the broken one too.
+        let root = dir.path().canonicalize()?.join("root");
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("song.gp5"), b"x")?;
+        let status = |path: &Path| {
+            list_dir(&root, path.to_str())
+                .err()
+                .map(|err| axum::response::IntoResponse::into_response(err).status())
+        };
         assert_eq!(
-            group_count(&scan(&scores, Some(Arc::clone(&index)))),
-            Some(1)
+            status(&root.join("song.gp5")),
+            Some(StatusCode::BAD_REQUEST)
         );
-        let conn = index.connect()?;
-        let (files, failed): (i64, i64) =
-            conn.query_row("SELECT count(*), count(error) FROM files", [], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })?;
-        assert_eq!((files, failed), (3, 1));
+        assert_eq!(status(dir.path()), Some(StatusCode::FORBIDDEN));
+        assert_eq!(status(&root.join("missing")), Some(StatusCode::BAD_REQUEST));
+        Ok(())
+    }
 
-        // Second scan: unchanged files come from the index — so a stored
-        // fingerprint changed behind its back is what the scan sees.
-        conn.execute(
-            "UPDATE fingerprints SET content_hash = 1, note_hist = zeroblob(512), title_norm = 'other'
-             WHERE file_id = (SELECT id FROM files WHERE path LIKE '%/b.gp5')",
-            [],
-        )?;
-        assert_eq!(group_count(&scan(&scores, Some(index))), Some(0));
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_are_listed_only_when_their_target_is_under_the_root()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir()?;
+        let base = dir.path().canonicalize()?;
+        let root = base.join("root");
+        fs::create_dir_all(root.join("real"))?;
+        fs::write(root.join("real/song.gp5"), b"x")?;
+        fs::write(root.join("data.bin"), b"x")?;
+        fs::write(base.join("outside.gp5"), b"x")?;
+        symlink(root.join("real"), root.join("linked-folder"))?;
+        symlink(root.join("real/song.gp5"), root.join("linked.gp5"))?;
+        symlink(base.join("outside.gp5"), root.join("escape.gp5"))?;
+        // Named like a score, but the target isn't one.
+        symlink(root.join("data.bin"), root.join("fake.gp5"))?;
+        symlink(root.join("gone"), root.join("dangling.gp5"))?;
+
+        let listing = list_dir(&root, None).map_err(|_| "list failed")?;
+        let names: Vec<&str> = listing
+            .entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, ["linked-folder", "real", "linked.gp5"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_thumbnail_needs_an_mscz_with_one() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        fs::write(root.join("song.gp5"), b"x")?;
+        fs::write(root.join("broken.mscz"), b"not a zip")?;
+        let status = |name: &str| {
+            mscz_thumbnail(&root, &root.join(name).to_string_lossy())
+                .err()
+                .map(|err| axum::response::IntoResponse::into_response(err).status())
+        };
+        assert_eq!(status("song.gp5"), Some(StatusCode::NOT_FOUND));
+        assert_eq!(status("broken.mscz"), Some(StatusCode::BAD_REQUEST));
+        assert_eq!(status("missing.mscz"), Some(StatusCode::BAD_REQUEST));
+        Ok(())
+    }
+
+    #[test]
+    fn scan_events_are_tagged_json() -> Result<(), serde_json::Error> {
+        let progress = serde_json::to_value(SseMsg::Progress {
+            file: "a.gp5".to_owned(),
+            current: 1,
+            total: 2,
+        })?;
+        assert_eq!(progress["type"], "progress");
+        assert_eq!(progress["current"], 1);
+        let error = serde_json::to_value(SseMsg::Error {
+            message: "nope".to_owned(),
+        })?;
+        assert_eq!(error["type"], "error");
+        let result = serde_json::to_value(SseMsg::Result { groups: vec![] })?;
+        assert_eq!(result["type"], "result");
+        assert!(result["groups"].is_array());
         Ok(())
     }
 }

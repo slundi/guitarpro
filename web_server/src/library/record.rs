@@ -6,9 +6,9 @@ use serde::Serialize;
 
 use super::family::{instrument_family, instrument_name};
 use super::walk::Candidate;
-use crate::api::track_info;
 use crate::fingerprint::Fingerprint;
-use crate::state::{LoadedFile, catch_parser_panic, load_file_from_disk};
+use crate::scores::{LoadedFile, catch_parser_panic, load_file_from_disk};
+use crate::track_info;
 
 /// One track, as indexed and as search results return it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -170,8 +170,24 @@ mod tests {
         std::fs::write(&path, b"not a guitar pro file")?;
         let entry = build_entry(Candidate::stat(&path)?);
         assert_eq!(entry.format, "gp5");
+        // The parser's own message (the path is the row's key).
         let error = entry.outcome.expect_err("unreadable");
-        assert!(error.contains("broken.gp5"), "{error}");
+        assert!(error.contains("EOF"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_over_the_track_limit_keeps_its_error() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("wide.gp5");
+        let mut song = crate::scores::load_file_from_disk(&fixture("Demo v5.gp5").path)?.song;
+        let track = song.tracks[0].clone();
+        song.tracks = vec![track; 256];
+        std::fs::write(&path, song.write((5, 1, 0), None)?)?;
+        let error = build_entry(Candidate::stat(&path)?)
+            .outcome
+            .expect_err("too many tracks");
+        assert!(error.contains("256 tracks"), "{error}");
         Ok(())
     }
 

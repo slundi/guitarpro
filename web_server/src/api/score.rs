@@ -5,16 +5,14 @@ use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use guitarpro::convert::mscz::loaded_score_to_mscx;
-use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
-use guitarpro::io::mscz::write_mscz;
-use guitarpro::model::mscz::{MsczArchive, MsczEntry, MsczFile};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::api::{attachment, blocking, session, track_info};
+use crate::api::{attachment, blocking, session};
 use crate::error::ApiError;
-use crate::state::{AppState, LoadedFile};
+use crate::scores::{ExportFormat, LoadedFile, encode};
+use crate::state::AppState;
+use crate::track_info;
 use crate::userdata::favorites;
 
 #[derive(Serialize)]
@@ -119,14 +117,6 @@ fn track_infos(loaded: &LoadedFile) -> Vec<TrackInfo> {
         .collect()
 }
 
-/// The session's file name without its extension.
-fn file_stem(loaded: &LoadedFile) -> &str {
-    loaded
-        .file_name
-        .rsplit_once('.')
-        .map_or(loaded.file_name.as_str(), |(stem, _)| stem)
-}
-
 /// The file for the viewer.
 ///
 /// AlphaTab (frontend renderer) parses GP3–GP7 / GPX / MusicXML but does not
@@ -144,30 +134,18 @@ pub async fn raw(
     }
     let gpx = blocking({
         let loaded = Arc::clone(&loaded);
-        move || {
-            loaded
-                .song
-                .write_gpx()
-                .map_err(|e| ApiError::internal(format!("MSCZ→GPX transcode failed: {e}")))
-        }
+        move || Ok(encode(&loaded.song, ExportFormat::Gpx)?)
     })
     .await?;
-    attachment(gpx, &format!("{}.gpx", file_stem(&loaded)))
+    attachment(gpx, &format!("{}.gpx", loaded.stem()))
 }
 
 #[derive(Deserialize)]
 pub struct DownloadQuery {
-    format: DownloadFormat,
+    format: ExportFormat,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum DownloadFormat {
-    Gp5,
-    Gpx,
-    Mscz,
-}
-
+/// `GET /api/score/:id/download?format=gp5|gpx|mscz`: the score converted.
 pub async fn download(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -176,59 +154,15 @@ pub async fn download(
     let loaded = session(&state, id).await?;
     // Encoded straight from the shared session (no copy of the song), off
     // the async workers.
-    let (encoded, ext) = blocking({
+    let encoded = blocking({
         let loaded = Arc::clone(&loaded);
-        move || {
-            let song = &loaded.song;
-            // The session parsed fine, so failing to encode it is the
-            // server's fault.
-            let encode_failed = |err: String| ApiError::internal(format!("Encode failed: {err}"));
-            Ok(match query.format {
-                DownloadFormat::Gp5 => (
-                    song.write((5, 1, 0), None)
-                        .map_err(|e| encode_failed(e.to_string()))?,
-                    "gp5",
-                ),
-                DownloadFormat::Gpx => (
-                    song.write_gpx().map_err(|e| encode_failed(e.to_string()))?,
-                    "gpx",
-                ),
-                DownloadFormat::Mscz => (
-                    encode_song_as_mscz(song).map_err(|e| encode_failed(e.to_string()))?,
-                    "mscz",
-                ),
-            })
-        }
+        move || Ok(encode(&loaded.song, query.format)?)
     })
     .await?;
-
-    attachment(encoded, &format!("{}.{ext}", file_stem(&loaded)))
-}
-
-/// Convert a legacy `Song` into MSCZ bytes for the `/download?format=mscz`
-/// path. The generated archive contains only `META-INF/container.xml` and
-/// `score.mscx` — no thumbnail or style file — because the source Song may
-/// have been produced from GP or MusicXML input that never carried those.
-fn encode_song_as_mscz(song: &guitarpro::Song) -> anyhow::Result<Vec<u8>> {
-    let loaded = legacy_song_to_loaded_score(song);
-    let mscx = loaded_score_to_mscx(&loaded);
-    let manifest =
-        b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<container><rootfiles><rootfile full-path=\"score.mscx\"/></rootfiles></container>\n";
-    let archive = MsczArchive {
-        rootfiles: vec!["score.mscx".to_string()],
-        entries: vec![
-            MsczEntry {
-                path: "META-INF/container.xml".to_string(),
-                data: manifest.to_vec(),
-            },
-            MsczEntry {
-                path: "score.mscx".to_string(),
-                data: mscx.raw_xml.as_bytes().to_vec(),
-            },
-        ],
-    };
-    let file = MsczFile { archive, mscx };
-    write_mscz(&file).map_err(|e| anyhow::anyhow!("MSCZ write failed: {e}"))
+    attachment(
+        encoded,
+        &format!("{}.{}", loaded.stem(), query.format.extension()),
+    )
 }
 
 /// Serve the PNG thumbnail embedded in the source MSCZ archive.
@@ -452,7 +386,7 @@ pub async fn audio(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{LoadedFile, load_file_from_disk};
+    use crate::scores::{LoadedFile, load_file_from_disk};
     use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 
     fn fixture(name: &str) -> LoadedFile {

@@ -1,12 +1,29 @@
 //! Recently opened files (opened from disk: the Files dialog, search, the
 //! CLI argument), newest first, the last [`KEEP`] kept.
 
+use std::path::Path;
+
 use rusqlite::{Connection, params};
 
-use super::UserDataError;
+use super::{UserDataError, UserLibrary, unix_millis};
 
 /// How many recent files are kept.
 pub const KEEP: usize = 50;
+
+/// Note that the file at `path` was just opened from disk; a failure is
+/// only logged (the file opened fine, the list is a convenience).
+pub fn record_recent(userdata: &UserLibrary, path: &Path, title: &str, artist: &str) {
+    let Some(text) = path.to_str() else {
+        return;
+    };
+    let artist = Some(artist.trim()).filter(|artist| !artist.is_empty());
+    let outcome = userdata
+        .connect()
+        .and_then(|conn| record(&conn, text, title.trim(), artist, unix_millis()));
+    if let Err(err) = outcome {
+        tracing::warn!(path = %path.display(), "recording a recent file failed: {err}");
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recent {
