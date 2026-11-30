@@ -17,17 +17,18 @@ XML lib: **`quick-xml` v0.39** with the `serialize` feature (both `de::from_str`
 
 ## Files
 
-| File | Role |
-|---|---|
-| `guitarpro/src/io/gpx.rs` | container read/write for BOTH `.gp` and `.gpx` |
-| `guitarpro/src/io/gpif.rs` | the `Gpif` XML struct tree (serde) |
-| `guitarpro/src/io/gpif_import.rs` | `Gpif` → internal `Song` |
-| `guitarpro/src/io/gpif_export.rs` | `Song` → GPIF XML string |
-| `guitarpro/src/convert/guitarpro/mod.rs` | higher-level conversion helpers |
+| File                                     | Role                                           |
+| ---------------------------------------- | ---------------------------------------------- |
+| `guitarpro/src/io/gpx.rs`                | container read/write for BOTH `.gp` and `.gpx` |
+| `guitarpro/src/io/gpif.rs`               | the `Gpif` XML struct tree (serde)             |
+| `guitarpro/src/io/gpif_import.rs`        | `Gpif` → internal `Song`                       |
+| `guitarpro/src/io/gpif_export.rs`        | `Song` → GPIF XML string                       |
+| `guitarpro/src/convert/guitarpro/mod.rs` | higher-level conversion helpers                |
 
 ## Entry points
 
 `guitarpro/src/model/legacy/song.rs`:
+
 - `Song::read_gp(data)` (~L205) → `gpx::read_gp` → `read_gpif`; sets version `(7,0,0)`
 - `Song::read_gpx(data)` (~L213) → `gpx::read_gpx` → `read_gpif`; sets version `(6,0,0)`
 - `Song::write_gp()` (~L227) and `Song::write_gpx()` (~L222) — round-trip supported
@@ -38,11 +39,13 @@ number is hardcoded on read, NOT extracted from the XML `GPVersion`/`GPRevision`
 ## Container mechanics
 
 ### .gp (ZIP) — `gpx.rs`
+
 - `read_gp()` (~L166): `ZipArchive::new()` on the in-memory buffer, read
   `Content/score.gpif` into a `String`, `quick_xml::de::from_str` → `Gpif`.
 - `write_gp_bytes()` (~L143): `ZipWriter` + deflate, GPIF XML at `Content/score.gpif`.
 
 ### .gpx (BCFZ/BCFS) — `gpx.rs`
+
 - `read_gpx()` (~L386):
   1. **BCFZ decompress** (~L245): magic `b"BCFZ"`, 4-byte LE uncompressed size, then a
      bit-level `BitStream` (MSB-first). Blocks: literal (flag 0) or LZ77 back-reference
@@ -75,6 +78,7 @@ pitch/harmonics via flexible `properties`, tie, vibrato, let_ring, accent, trill
 ## Conversion `Gpif` → `Song` — `gpif_import.rs`
 
 `SongGpifOps::read_gpif()` (~L209):
+
 - Metadata from `Score` (~L210)
 - Tempo from `MasterTrack.automations` where type `"Tempo"` (~L226)
 - Builds ID→object HashMaps (~L247)

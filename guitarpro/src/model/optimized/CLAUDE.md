@@ -33,6 +33,7 @@ Arenas are plain `Vec<T>` indexed by `id.0 as usize`. No `SlotMap` in serialized
 ## File format
 
 Two file types:
+
 - `.msor` — canonical score (`FileHeader` + `Score`)
 - `.msorlayout` — user display hints (`FileHeader` + `LayoutFile`)
 
@@ -40,13 +41,13 @@ Two file types:
 
 ## Key design decisions
 
-| Decision | Rationale |
-|----------|-----------|
-| `MeasureDef` is global | Tempo, key, navigation events are shared by all tracks |
-| `MeasureData` is per-track | Notes and voices differ per instrument |
-| Effects are point events on `Beat` | Avoids redundant range structs; state resolved by backward scan |
-| `LayoutFile` is a separate file | Different author (user), different lifecycle, optional |
-| `LyricProjection` decouples anchor from display | Lyrics can appear above any track, not just the vocal one |
-| `PlaybackScore` is never serialized | MIDI output is always recomputed; merge rules are user-defined |
-| `u8`/`u16` IDs instead of `usize` | Compact binary; scores never exceed 255 tracks or 65535 measures |
+| Decision                                           | Rationale                                                          |
+| -------------------------------------------------- | ------------------------------------------------------------------ |
+| `MeasureDef` is global                             | Tempo, key, navigation events are shared by all tracks             |
+| `MeasureData` is per-track                         | Notes and voices differ per instrument                             |
+| Effects are point events on `Beat`                 | Avoids redundant range structs; state resolved by backward scan    |
+| `LayoutFile` is a separate file                    | Different author (user), different lifecycle, optional             |
+| `LyricProjection` decouples anchor from display    | Lyrics can appear above any track, not just the vocal one          |
+| `PlaybackScore` is never serialized                | MIDI output is always recomputed; merge rules are user-defined     |
+| `u8`/`u16` IDs instead of `usize`                  | Compact binary; scores never exceed 255 tracks or 65535 measures   |
 | `pitch` and `(string, fret)` both stored on `Note` | Tab and notation are redundant but both needed; computed on import |

@@ -28,13 +28,13 @@ Converts the internal `Song` model ↔ **MusicXML 4.0, score-partwise, plain XML
 
 ## File responsibilities (export side)
 
-| File | Handles |
-|---|---|
-| `convert/musicxml/note.rs` | Voice → notes; `<backup>` to rewind cursor between voices; MIDI→pitch; rests; chord flag (`is_chord = note_idx>0`); dotted/tuplet timing |
-| `convert/musicxml/measure.rs` | first-measure `<attributes>` (clef, key fifths+mode, time sig, staff count = notation + TAB, tunings); tempo `<direction>/<metronome>` (first measure of first track); repeat barlines |
-| `convert/musicxml/notations.rs` | GP effects → `<notations>`: fret/string, hammer-on, bend (`bend-alter`), let-ring, palm-mute (`half-muted`), natural harmonic, slides, vibrato (`wavy-line`), articulations (staccato/accent/strong-accent) |
-| `convert/musicxml/metadata.rs` | `<identification>` creators (artist→composer, author→arranger, words→lyricist, writer→transcriber), rights, `<miscellaneous>` fields; `<part-list>` per track (P1, P2, …; MIDI program 0→1-based; volume/pan scaling; percussion) |
-| `convert/musicxml/helpers.rs` | `midi_to_pitch` (sharps; MIDI 60=C4; octave = midi/12 − 1); `duration_to_divisions`; `duration_to_note_type` (1→Whole … 128→128th) |
+| File                            | Handles                                                                                                                                                                                                                           |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `convert/musicxml/note.rs`      | Voice → notes; `<backup>` to rewind cursor between voices; MIDI→pitch; rests; chord flag (`is_chord = note_idx>0`); dotted/tuplet timing                                                                                          |
+| `convert/musicxml/measure.rs`   | first-measure `<attributes>` (clef, key fifths+mode, time sig, staff count = notation + TAB, tunings); tempo `<direction>/<metronome>` (first measure of first track); repeat barlines                                            |
+| `convert/musicxml/notations.rs` | GP effects → `<notations>`: fret/string, hammer-on, bend (`bend-alter`), let-ring, palm-mute (`half-muted`), natural harmonic, slides, vibrato (`wavy-line`), articulations (staccato/accent/strong-accent)                       |
+| `convert/musicxml/metadata.rs`  | `<identification>` creators (artist→composer, author→arranger, words→lyricist, writer→transcriber), rights, `<miscellaneous>` fields; `<part-list>` per track (P1, P2, …; MIDI program 0→1-based; volume/pan scaling; percussion) |
+| `convert/musicxml/helpers.rs`   | `midi_to_pitch` (sharps; MIDI 60=C4; octave = midi/12 − 1); `duration_to_divisions`; `duration_to_note_type` (1→Whole … 128→128th)                                                                                                |
 
 Import (`convert/guitarpro/mod.rs`) inverts all of the above — metadata (~L63),
 channels (~L113), tempo from `<sound tempo>` (~L150), headers/key/time/repeat (~L177),

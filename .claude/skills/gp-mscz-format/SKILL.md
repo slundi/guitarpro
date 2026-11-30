@@ -31,23 +31,23 @@ score.mscz  (ZIP)
 ```
 
 Every entry is preserved verbatim on `MsczArchive.entries`. The raw MSCX
-XML is *also* preserved on `Mscx::raw_xml` — this is the source of truth
+XML is _also_ preserved on `Mscx::raw_xml` — this is the source of truth
 for byte-stable round-trips of unmodified archives.
 
 ## Files (crate paths)
 
-| File | Role |
-|---|---|
-| `guitarpro/src/io/mscz/container.rs` | ZIP read/write, `container.xml` manifest parsing, `MAX_MSCZ_BYTES`/`MAX_MSCZ_ENTRIES` guards |
-| `guitarpro/src/io/mscz/parse.rs` | streaming MSCX parser (`parse_mscx`, `write_mscx`) |
-| `guitarpro/src/io/mscz/mod.rs` | `read_mscz` / `read_mscz_bytes` / `write_mscz` / `write_mscz_to_path` |
-| `guitarpro/src/model/mscz/mod.rs` | `MsczFile { archive, mscx }`, `MsczArchive`, `MsczEntry` |
-| `guitarpro/src/model/mscz/mscx.rs` | full AST (`Mscx`, `MetaTag`, `Part`, `Staff`, `Instrument`, `MscxStaff`, `MscxMeasure`, `MscxVoice`, `MscxBeat`, `MscxNote`, …) |
-| `guitarpro/src/convert/mscz/to_optimized.rs` | `mscx_to_loaded_score` → `ConvertOutcome { score, report }` |
-| `guitarpro/src/convert/mscz/from_optimized.rs` | `loaded_score_to_mscx` (regenerates a MuseScore 4.10 MSCX from the optimized model) |
-| `guitarpro/src/convert/loss.rs` | `LossReport` (sorted `BTreeMap<String, u32>`), re-exported as `convert::mscz::LossReport` |
-| `guitarpro/src/convert/mscz/spelling.rs` | tonal pitch classes (`<tpc>`/`<tpc2>`), written pitch and key of a transposing staff |
-| `guitarpro/src/convert/mscz/instruments.rs` | MuseScore `<Instrument id>` + `<instrumentId>` sound from `instrument_sound` or the GM program |
+| File                                           | Role                                                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `guitarpro/src/io/mscz/container.rs`           | ZIP read/write, `container.xml` manifest parsing, `MAX_MSCZ_BYTES`/`MAX_MSCZ_ENTRIES` guards                                    |
+| `guitarpro/src/io/mscz/parse.rs`               | streaming MSCX parser (`parse_mscx`, `write_mscx`)                                                                              |
+| `guitarpro/src/io/mscz/mod.rs`                 | `read_mscz` / `read_mscz_bytes` / `write_mscz` / `write_mscz_to_path`                                                           |
+| `guitarpro/src/model/mscz/mod.rs`              | `MsczFile { archive, mscx }`, `MsczArchive`, `MsczEntry`                                                                        |
+| `guitarpro/src/model/mscz/mscx.rs`             | full AST (`Mscx`, `MetaTag`, `Part`, `Staff`, `Instrument`, `MscxStaff`, `MscxMeasure`, `MscxVoice`, `MscxBeat`, `MscxNote`, …) |
+| `guitarpro/src/convert/mscz/to_optimized.rs`   | `mscx_to_loaded_score` → `ConvertOutcome { score, report }`                                                                     |
+| `guitarpro/src/convert/mscz/from_optimized.rs` | `loaded_score_to_mscx` (regenerates a MuseScore 4.10 MSCX from the optimized model)                                             |
+| `guitarpro/src/convert/loss.rs`                | `LossReport` (sorted `BTreeMap<String, u32>`), re-exported as `convert::mscz::LossReport`                                       |
+| `guitarpro/src/convert/mscz/spelling.rs`       | tonal pitch classes (`<tpc>`/`<tpc2>`), written pitch and key of a transposing staff                                            |
+| `guitarpro/src/convert/mscz/instruments.rs`    | MuseScore `<Instrument id>` + `<instrumentId>` sound from `instrument_sound` or the GM program                                  |
 
 ## Entry points
 
@@ -90,7 +90,7 @@ let bytes: Vec<u8> = guitarpro::write_mscz(&file)?;
   pathological expansion MuseScore's thumbnails sometimes trigger.
 - ZIP timestamps come from the `zip` crate defaults — byte equality with
   MuseScore-produced archives is not promised; `read → write → read`
-  stability *is* what round-trip tests exercise.
+  stability _is_ what round-trip tests exercise.
 
 ## MSCX parser (`parse.rs`)
 
