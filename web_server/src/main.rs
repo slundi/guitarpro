@@ -170,7 +170,7 @@ async fn preload_file(state: &AppState, path: &std::path::Path) -> Result<uuid::
         loaded = loaded.with_source_path(canonical);
     }
     let id = uuid::Uuid::new_v4();
-    state.insert_session(id, loaded).await;
+    state.sessions.insert(id, loaded).await;
     tracing::info!(?id, path = %path.display(), "preloaded score");
     Ok(id)
 }
@@ -280,29 +280,63 @@ mod embedded {
     pub struct Assets;
 }
 
+/// `Cache-Control` for a frontend file. Vite names its bundles
+/// `assets/<name>-<hash>.<ext>`: a new build gets new names, so those can be
+/// cached for good. Everything else (index.html, the fonts and SoundFont
+/// under `assets/font/`, `assets/soundfont/`) keeps its name across builds
+/// and is revalidated, so a server upgrade is picked up.
+#[cfg(feature = "embed")]
+fn cache_control(path: &str) -> &'static str {
+    let hashed = path
+        .strip_prefix("assets/")
+        .filter(|name| !name.contains('/'))
+        .and_then(|name| name.rsplit_once('.'))
+        .and_then(|(stem, _)| stem.rsplit_once('-'))
+        .is_some_and(|(_, hash)| {
+            hash.len() >= 8
+                && hash
+                    .chars()
+                    .all(|letter| letter.is_ascii_alphanumeric() || letter == '_' || letter == '-')
+        });
+    if hashed {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    }
+}
+
 #[cfg(feature = "embed")]
 fn build_router(state: AppState, port: u16) -> Router {
     use axum::{
+        body::Body,
         http::{HeaderValue, Method, StatusCode, Uri, header},
         response::{IntoResponse, Response},
         routing::get,
     };
     use embedded::Assets;
 
+    // The embedded data is borrowed from the binary (`Cow::Borrowed`):
+    // `Body::from` serves it without a copy.
     fn serve_asset(path: &str) -> Response {
         match Assets::get(path) {
             Some(content) => {
                 let mime = mime_guess::from_path(path).first_or_octet_stream();
                 (
-                    [(header::CONTENT_TYPE, mime.as_ref().to_string())],
-                    content.data.to_vec(),
+                    [
+                        (header::CONTENT_TYPE, mime.as_ref().to_string()),
+                        (header::CACHE_CONTROL, cache_control(path).to_string()),
+                    ],
+                    Body::from(content.data),
                 )
                     .into_response()
             }
             None => match Assets::get("index.html") {
                 Some(index) => (
-                    [(header::CONTENT_TYPE, "text/html; charset=utf-8".to_string())],
-                    index.data.to_vec(),
+                    [
+                        (header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
+                        (header::CACHE_CONTROL, "no-cache".to_string()),
+                    ],
+                    Body::from(index.data),
                 )
                     .into_response(),
                 None => (StatusCode::NOT_FOUND, "index.html not embedded").into_response(),
