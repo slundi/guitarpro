@@ -69,15 +69,15 @@ guitarpro/src/analysis/
 **What it does.** Detects consecutive measures that are musically identical and annotates them
 with the standard notation shorthand:
 
-| Symbol | Meaning |
-|--------|---------|
-| `%`    | Repeat the previous measure |
-| `%%`   | Repeat the previous two measures |
+| Symbol | Meaning                           |
+| ------ | --------------------------------- |
+| `%`    | Repeat the previous measure       |
+| `%%`   | Repeat the previous two measures  |
 | `%%%%` | Repeat the previous four measures |
 
 **Why it matters.** Guitar Pro 6/7 files already carry a `simile_mark` field on `Measure`
 (populated by the importer when the file was originally written with those symbols). This
-function is the *generator* for files that lack them — GP3/4/5, MusicXML, etc. — and for
+function is the _generator_ for files that lack them — GP3/4/5, MusicXML, etc. — and for
 verifying that existing marks are correct.
 
 **Algorithm sketch.**
@@ -151,6 +151,7 @@ content of a segment of music — a measure, a phrase, a track, or the whole sco
 blues, Dorian, Phrygian, Lydian, Mixolydian, Locrian, whole-tone, diminished.
 
 **Why it matters.** Knowing the key is a prerequisite for:
+
 - Suggesting correct accidentals / enharmonic spellings when converting to notation.
 - Transposing intelligently (preserving scale-degree relationships).
 - Generating chord names with correct root spellings (F# vs G♭).
@@ -294,6 +295,7 @@ position preferences.
 form (e.g. `A B A B A′ C` for a typical verse-chorus-bridge structure).
 
 **Why it matters.** Structural knowledge enables:
+
 - Smarter compression of the tablature (print choruses once with a "D.S." instead of four
   times).
 - Meaningful navigation in a TUI or web player ("jump to chorus").

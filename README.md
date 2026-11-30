@@ -13,13 +13,13 @@ This workspace is divided into several crates:
 
 ## Supported formats
 
-| Format | Read | Write | Notes |
-|---|---|---|---|
-| `.gp3` / `.gp4` / `.gp5` | ✅ | ✅ | High-fidelity legacy binary |
-| `.gpx` (GP6) | ✅ | ✅ | BCFZ/BCFS container |
-| `.gp` (GP7+) | ✅ | ✅ | ZIP container with GPIF XML |
-| `.mscz` (MuseScore 4.x) | ✅ | ✅ | ZIP container with MSCX XML — see [`docs/Roadmap-mscz.md`](docs/Roadmap-mscz.md) |
-| MusicXML (`.xml` / `.musicxml`) | ✅ | ✅ | Score-partwise and timewise |
+| Format                          | Read | Write | Notes                                                                            |
+| ------------------------------- | ---- | ----- | -------------------------------------------------------------------------------- |
+| `.gp3` / `.gp4` / `.gp5`        | ✅   | ✅    | High-fidelity legacy binary                                                      |
+| `.gpx` (GP6)                    | ✅   | ✅    | BCFZ/BCFS container                                                              |
+| `.gp` (GP7+)                    | ✅   | ✅    | ZIP container with GPIF XML                                                      |
+| `.mscz` (MuseScore 4.x)         | ✅   | ✅    | ZIP container with MSCX XML — see [`docs/Roadmap-mscz.md`](docs/Roadmap-mscz.md) |
+| MusicXML (`.xml` / `.musicxml`) | ✅   | ✅    | Score-partwise and timewise                                                      |
 
 ## Features
 
@@ -46,6 +46,7 @@ cargo run -p cli -- mscz list -i path/to/song.mscz
 ## Roadmap
 
 ### Library
+
 - [x] Refactor core into `model`, `io`, and `audio` modules.
 - [x] Comprehensive trait-based API for `Song` operations.
 - [x] High-fidelity GP5 parsing.
@@ -55,6 +56,7 @@ cargo run -p cli -- mscz list -i path/to/song.mscz
 - [ ] Export to MIDI/Audio.
 
 ### CLI
+
 - [x] Basic metadata inspection.
 - [x] ASCII Tablature generation.
 - [x] Batch conversion (`score_tool convert`).

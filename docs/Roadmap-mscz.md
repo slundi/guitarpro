@@ -58,6 +58,7 @@ version="3.x">`) is a stretch goal.
 ```
 
 Design principles (aligned with the existing GPIF / MusicXML modules):
+
 - `src/io/mscz/` owns container (un)packing, side-file JSON, thumbnails
 - `src/model/mscz/` owns the pure `Mscx` AST (strongly typed structs, no I/O)
 - `src/convert/mscz/` owns `Mscx ↔ optimized::LoadedScore` conversion
@@ -196,11 +197,11 @@ work inside this Part rather than a separate roadmap Part.
 ### 2.2 MSCZ ↔ Guitar Pro (via optimized)
 
 - [x] Real-world smoke: 94/94 files in the local corpus parse and convert
-  cleanly to `LoadedScore` (469 379 notes, 361 655 beats)
+      cleanly to `LoadedScore` (469 379 notes, 361 655 beats)
 - [ ] Add MSCZ tests to `src/tests/roundtrip_optimized.rs` (or a sibling file
-  `roundtrip_mscz.rs`) modeled after the existing GP3/4/5/7/GPX tables
+      `roundtrip_mscz.rs`) modeled after the existing GP3/4/5/7/GPX tables
 - [ ] Collect an anonymized corpus of MSCZ test files under
-  `guitarpro/samples/mscz/` (a mix of MuseScore 4.0 – 4.6 exports)
+      `guitarpro/samples/mscz/` (a mix of MuseScore 4.0 – 4.6 exports)
 - [ ] MSCZ → Song → MSCZ byte-stable round-trip (or documented tolerances)
 - [ ] GP5 → MSCZ → GP5 semantic round-trip (notes, timing, tunings survive)
 - [ ] GPX/GP7 → MSCZ → GPX/GP7 semantic round-trip
@@ -208,10 +209,10 @@ work inside this Part rather than a separate roadmap Part.
 ### 2.3 MSCZ ↔ MusicXML
 
 - [x] Cross-format works implicitly through `LoadedScore` — both
-  `mscx_to_loaded_score` and the existing `loaded_score_to_score_partwise`
-  are wired
+      `mscx_to_loaded_score` and the existing `loaded_score_to_score_partwise`
+      are wired
 - [ ] Add a MusicXML → MSCZ → MusicXML round-trip test to
-  `roundtrip_musicxml.rs` (or the equivalent existing file)
+      `roundtrip_musicxml.rs` (or the equivalent existing file)
 
 ### 2.4 Version compatibility ✅
 
@@ -224,10 +225,10 @@ work inside this Part rather than a separate roadmap Part.
 ### 2.5 Loss report ✅
 
 - [x] `guitarpro::convert::mscz::LossReport` — sorted `BTreeMap<String, u32>`
-  of MSCX features the converter observed but did not map to `LoadedScore`,
-  returned as `ConvertOutcome.report`
+      of MSCX features the converter observed but did not map to `LoadedScore`,
+      returned as `ConvertOutcome.report`
 - [ ] Wire into CLI `convert --report` and web-server `/api/score/:id/lossreport`
-  (Parts 3 / 4)
+      (Parts 3 / 4)
 
 ---
 
@@ -254,9 +255,9 @@ via `score_tool info`.
 ### 3.2 `score_tool info` ✅
 
 - [x] Works via the loader; `MSCZ` is reported as its own format label
-  (`MuseScore (MSCZ)`) — verified against the full corpus (94/94 parsed)
+      (`MuseScore (MSCZ)`) — verified against the full corpus (94/94 parsed)
 - [ ] MSCZ-specific `--verbose` fields (MuseScore version, style hash,
-  has-thumbnail flag) — deferred until anyone needs them
+      has-thumbnail flag) — deferred until anyone needs them
 
 ### 3.3 `score_tool convert` ✅
 
@@ -268,7 +269,7 @@ via `score_tool info`.
   - MSCZ → GP5 (via the same bridge; note: page-setup defaults from
     `loaded_score_to_legacy_song` are lossy — captured as Part 2 gap)
 - [ ] `--report` flag surfacing `LossReport` — deferred; the report is
-  already exposed programmatically through `ConvertOutcome.report`
+      already exposed programmatically through `ConvertOutcome.report`
 
 ### 3.4 `score_tool repeats` / `form` / `fingering` / `extract` ✅
 
@@ -313,64 +314,64 @@ frontend-focused pass since it doesn't affect the API contract.
 ### 4.1 Upload / open ✅
 
 - [x] `POST /api/score/upload` — multipart handler accepts `.mscz` (extension
-  whitelist extended to include `mscz`)
+      whitelist extended to include `mscz`)
 - [x] `POST /api/score/open` — accepts `.mscz` paths under `--root`
 - [x] `LoadedFile` gained a `thumbnail: Option<Vec<u8>>` field so uploaded
-  MSCZ archives keep their embedded PNG for later serving
+      MSCZ archives keep their embedded PNG for later serving
 - [x] Per-format size caps: `MAX_FILE_SIZE = 16 MB` (legacy), new
-  `MAX_MSCZ_FILE_SIZE = 32 MB` (`max_size_for(ext)` helper)
+      `MAX_MSCZ_FILE_SIZE = 32 MB` (`max_size_for(ext)` helper)
 
 ### 4.2 Raw bytes / rendering
 
 - [x] `GET /api/score/:id/raw` — returns the original MSCZ bytes verbatim
-  (attachment download; alphaTab renderers can fetch this URL if they add
-  MSCZ support upstream)
+      (attachment download; alphaTab renderers can fetch this URL if they add
+      MSCZ support upstream)
 - [ ] Server-side render shim (`/api/score/:id/render?format=gp5|musicxml`)
-  for browsers that can't load MSCZ directly — deferred; the `download`
-  endpoint already fills this role manually
+      for browsers that can't load MSCZ directly — deferred; the `download`
+      endpoint already fills this role manually
 - [ ] Cache of converted bytes — deferred (no measured hit yet)
 
 ### 4.3 Metadata & analysis endpoints ✅
 
 - [x] `GET /api/score/:id/info` — unchanged, runs against `LoadedScore`;
-  integration test asserts title, tuning and MIDI numbers survive an
-  MSCZ upload
+      integration test asserts title, tuning and MIDI numbers survive an
+      MSCZ upload
 - [x] `/api/score/:id/analysis/repeats` verified to return valid JSON on
-  an MSCZ session (loader bridge covers all analysis endpoints identically)
+      an MSCZ session (loader bridge covers all analysis endpoints identically)
 
 ### 4.4 Download / export ✅
 
 - [x] `GET /api/score/:id/download?format=mscz` — re-encodes via
-  `LoadedScore → MSCX → MSCZ` and streams as an attachment. The archive
-  contains `META-INF/container.xml` + `score.mscx`.
+      `LoadedScore → MSCX → MSCZ` and streams as an attachment. The archive
+      contains `META-INF/container.xml` + `score.mscx`.
 - [x] `POST /api/score/:id/extract` — `ExtractFormat::Mscz` added; same
-  archive shape as the download path
+      archive shape as the download path
 - [x] Filename: `<stem>.{mscz,gp5,gpx}` with `Content-Disposition: attachment`
 
 ### 4.5 File browser ✅
 
 - [x] `GET /api/files` — walker already used `SUPPORTED_EXTENSIONS`; MSCZ
-  now shows up automatically alongside GP files
+      now shows up automatically alongside GP files
 - [x] `GET /api/files/thumbnail?path=<mscz>` — reads the archive on disk
-  and serves the embedded PNG. Rejects non-MSCZ paths (`404`) and paths
-  outside `--root` (`403`)
+      and serves the embedded PNG. Rejects non-MSCZ paths (`404`) and paths
+      outside `--root` (`403`)
 - [x] `GET /api/score/:id/thumbnail` — serves the PNG cached from the
-  session (populated when the source was `.mscz` and the archive shipped
-  one); `404` when unavailable
+      session (populated when the source was `.mscz` and the archive shipped
+      one); `404` when unavailable
 
 ### 4.6 Duplicate scan ✅
 
 - [x] `POST /api/duplicates` — the fingerprint walker calls `parse_song`,
-  which now dispatches `.mscz` to the MSCZ→Song bridge automatically; no
-  code change beyond the whitelist extension
+      which now dispatches `.mscz` to the MSCZ→Song bridge automatically; no
+      code change beyond the whitelist extension
 
 ### 4.7 UI touch-ups
 
 - [ ] Upload dialog: advertise `.mscz` — deferred (frontend pass)
 - [ ] Format selector in the download menu: add "MuseScore (.mscz)" —
-  deferred (frontend pass)
+      deferred (frontend pass)
 - [ ] Toast on load: show a small `MSCZ` badge next to the title —
-  deferred (frontend pass)
+      deferred (frontend pass)
 
 ---
 
@@ -394,26 +395,26 @@ Committed fixtures:
 - [x] `single_measure.mscz` — smallest non-empty score
 - [x] `four_voices.mscz` — one measure with 4 voices (piano-style four-part harmony)
 - [ ] Advanced guitar techniques (bends, slides, harmonics, palm mute,
-  let-ring, fret diagrams, capo) and D.C./D.S./al-Coda navigation —
-  deferred until the converter maps those features on the read side
+      let-ring, fret diagrams, capo) and D.C./D.S./al-Coda navigation —
+      deferred until the converter maps those features on the read side
 
 ### 5.2 Round-trip test matrix ✅
 
 [`guitarpro/src/tests/roundtrip_mscz.rs`](../guitarpro/src/tests/roundtrip_mscz.rs):
 
 - [x] `mscz_fixture_roundtrip_matrix` — walks every fixture, does
-  MSCZ → `LoadedScore` → MSCZ → `LoadedScore`, and asserts per-fixture
-  `Expect { tracks, measures, notes }` invariants. Prints
-  `MSCZ round-trip: 7/7 ✓` on success (mirrors the `GP3: 13/13 ✓`
-  reporting style)
+      MSCZ → `LoadedScore` → MSCZ → `LoadedScore`, and asserts per-fixture
+      `Expect { tracks, measures, notes }` invariants. Prints
+      `MSCZ round-trip: 7/7 ✓` on success (mirrors the `GP3: 13/13 ✓`
+      reporting style)
 - [x] `mscz_semantic_equality_across_two_passes` — track names, track
-  count, measure count, note count all survive the round-trip
+      count, measure count, note count all survive the round-trip
 - [x] `cross_format_gp7_to_mscz_preserves_track_set` — GP7
-  fixture → `LoadedScore` → MSCX → MSCZ → `LoadedScore` (via
-  `test/accent.gp`)
+      fixture → `LoadedScore` → MSCX → MSCZ → `LoadedScore` (via
+      `test/accent.gp`)
 - [x] `cross_format_musicxml_to_mscz_preserves_part_set` — MusicXML
-  fixture → `LoadedScore` → MSCX → MSCZ → `LoadedScore` (via
-  `test/01c-Pitches-NoVoiceElement.xml`)
+      fixture → `LoadedScore` → MSCX → MSCZ → `LoadedScore` (via
+      `test/01c-Pitches-NoVoiceElement.xml`)
 
 ### 5.3 CLI tests ✅
 
@@ -443,8 +444,8 @@ Committed fixtures:
 - [x] `cargo fmt --all` clean
 - [x] `cargo test --workspace` — 550 pass, 6 ignored (regeneration test)
 - [ ] `just coverage-check` — no `Justfile` in the workspace yet;
-  measuring coverage manually gives >90% on the MSCZ modules but formal
-  coverage gating is deferred
+      measuring coverage manually gives >90% on the MSCZ modules but formal
+      coverage gating is deferred
 
 ---
 

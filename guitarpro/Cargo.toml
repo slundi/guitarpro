@@ -3,10 +3,10 @@ name = "guitarpro"
 version = "0.6.0"
 authors = ["slundi"]
 edition = "2024"
-description = "Rust library and command line interface (CLI) for guitar tab files."
-repository = "https://codeberg.org/slundi/scorelib"
 license = "MIT"
 readme = "README.md"
+repository = "https://codeberg.org/slundi/scorelib"
+description = "Rust library and command line interface (CLI) for guitar tab files."
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -15,12 +15,12 @@ name = "guitarpro"
 path = "src/lib.rs"
 
 [dependencies]
-fraction = "0.17.0"
 encoding_rs = "0.8.44"
-thiserror = "2.0.21"
-zip = "9.6.1"
+fraction = "0.17.0"
 quick-xml = { version = "0.42", features = ["serialize"] }
 serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+zip = "9.6.1"
 
 [dev-dependencies]
 serde_json = "1"

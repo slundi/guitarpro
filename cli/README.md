@@ -14,16 +14,16 @@ cargo build -p cli
 
 ## Sub-commands
 
-| Command | Purpose |
-|---|---|
-| `info` | Print metadata, tracks, and timeline |
-| `convert` | Convert between formats (gp3/gp4/gp5/gpx/gp/musicxml/mscz/score) |
-| `extract` | Extract selected tracks into a new score |
-| `duplicates` | Find near-duplicate score files in a directory |
-| `repeats` | Analyse repeat structures and simile marks |
-| `form` | Detect musical form (verse/chorus/bridge/…) |
-| `fingering` | Compute left-hand guitar fingering |
-| `mscz list / extract / thumbnail` | Inspect and unpack MSCZ archives |
+| Command                           | Purpose                                                          |
+| --------------------------------- | ---------------------------------------------------------------- |
+| `info`                            | Print metadata, tracks, and timeline                             |
+| `convert`                         | Convert between formats (gp3/gp4/gp5/gpx/gp/musicxml/mscz/score) |
+| `extract`                         | Extract selected tracks into a new score                         |
+| `duplicates`                      | Find near-duplicate score files in a directory                   |
+| `repeats`                         | Analyse repeat structures and simile marks                       |
+| `form`                            | Detect musical form (verse/chorus/bridge/…)                      |
+| `fingering`                       | Compute left-hand guitar fingering                               |
+| `mscz list / extract / thumbnail` | Inspect and unpack MSCZ archives                                 |
 
 Run `score_tool <command> --help` for per-command options.
 

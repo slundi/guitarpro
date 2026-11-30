@@ -19,6 +19,6 @@ prefer to remain anonymous.
 Only the latest released version receives security fixes.
 
 | Version | Supported |
-|---------|-----------|
+| ------- | --------- |
 | latest  | Yes       |
 | older   | No        |

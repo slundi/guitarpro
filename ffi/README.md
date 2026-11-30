@@ -19,16 +19,16 @@ out as bytes, with an opaque handle in between. Everything is already
 
 ## API
 
-| Function | Purpose |
-|---|---|
-| `gpio_version()` | Library version string |
-| `gpio_parse(data, len, format)` | Bytes → `GpioScore *` |
-| `gpio_score_format(score)` | Format a handle was parsed as |
-| `gpio_score_to_json(score)` | Handle → optimized-model JSON |
+| Function                           | Purpose                              |
+| ---------------------------------- | ------------------------------------ |
+| `gpio_version()`                   | Library version string               |
+| `gpio_parse(data, len, format)`    | Bytes → `GpioScore *`                |
+| `gpio_score_format(score)`         | Format a handle was parsed as        |
+| `gpio_score_to_json(score)`        | Handle → optimized-model JSON        |
 | `gpio_convert(data, len, in, out)` | Bytes → bytes, one format to another |
-| `gpio_last_error()` | Message for the last failed call |
-| `gpio_buffer_free(buffer)` | Release a `GpioBuffer` |
-| `gpio_score_free(score)` | Release a `GpioScore *` |
+| `gpio_last_error()`                | Message for the last failed call     |
+| `gpio_buffer_free(buffer)`         | Release a `GpioBuffer`               |
+| `gpio_score_free(score)`           | Release a `GpioScore *`              |
 
 Formats: `GPIO_FORMAT_AUTO` (input only), `GP3`, `GP4`, `GP5`, `GPX`, `GP`,
 `MUSIC_XML`, `SCORE`, `MSCZ`. Every format works as both input and output,
@@ -114,7 +114,7 @@ covered by `converted_output_can_be_parsed_back`, which starts from a GP4
 source precisely because it carries no page setup, RSE master effect or lyric
 lines, and so exercises every section the GP5 writer has to pad.
 
-Note that *parsing back* is not the same as *byte-identical*: MusicXML in
+Note that _parsing back_ is not the same as _byte-identical_: MusicXML in
 particular cannot express every Guitar Pro detail, so a score routed through
 it loses some fidelity. The crate-level `roundtrip_musicxml_bytes` tests track
 the stricter byte-identity goal and remain `#[ignore]`d.

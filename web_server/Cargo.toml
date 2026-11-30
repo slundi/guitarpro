@@ -3,9 +3,9 @@ name = "web_server"
 version = "0.2.0"
 authors = ["slundi"]
 edition = "2024"
-description = "Web-based score viewer and analysis tool"
-repository = "https://gitlab.com/slundi/guitar-io"
 license = "MIT"
+repository = "https://gitlab.com/slundi/guitar-io"
+description = "Web-based score viewer and analysis tool"
 
 [lib]
 name = "web_server"
@@ -19,30 +19,30 @@ path = "src/main.rs"
 embed = ["dep:rust-embed", "dep:mime_guess"]
 
 [dependencies]
-axum = { version = "0.8", features = ["multipart"] }
-tokio-stream = "0.1"
-tokio = { version = "1", features = ["full"] }
-tower-http = { version = "0.7", features = ["fs", "cors", "compression-gzip"] }
-argh = "0.1"
-open = "5"
 anyhow = "1"
+argh = "0.1"
+axum = { version = "0.8", features = ["multipart"] }
+etcetera = "0.11.0"
+guitarpro = { path = "../guitarpro" }
+mime_guess = { version = "2", optional = true }
+open = "5"
+rayon = "1.12"
+rusqlite = { version = "0.43", features = ["bundled"] }
+rust-embed = { version = "8", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = "0.1"
+toml-span = "0.7"
+tower-http = { version = "0.7", features = ["fs", "cors", "compression-gzip"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-toml-span = "0.7"
-thiserror = "2"
-guitarpro = { path = "../guitarpro" }
-rust-embed = { version = "8", optional = true }
-mime_guess = { version = "2", optional = true }
-rusqlite = { version = "0.43", features = ["bundled"] }
-rayon = "1.12"
-etcetera = "0.11.0"
 
 [dev-dependencies]
+mime = "0.3"
+serde_urlencoded = "0.7"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
-mime = "0.3"
 zip = "9.0.5"
-serde_urlencoded = "0.7"

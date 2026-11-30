@@ -8,11 +8,11 @@ A safe, modular, and high-performance Rust library for parsing and writing Guita
 ## Features
 
 - **Multi-Format Support**:
-    - **GP3, GP4, GP5**: High-fidelity reading and writing.
-    - **GP6 (.gpx)** and **GP7+ (.gp)**: read and write via GPIF XML.
-    - **MuseScore 4.x (.mscz)**: read and write; MSCX ↔ `LoadedScore`
-      conversion with `LossReport`. See [Roadmap-mscz](../docs/Roadmap-mscz.md).
-    - **MusicXML** (`.xml` / `.musicxml`): score-partwise and timewise.
+  - **GP3, GP4, GP5**: High-fidelity reading and writing.
+  - **GP6 (.gpx)** and **GP7+ (.gp)**: read and write via GPIF XML.
+  - **MuseScore 4.x (.mscz)**: read and write; MSCX ↔ `LoadedScore`
+    conversion with `LossReport`. See [Roadmap-mscz](../docs/Roadmap-mscz.md).
+  - **MusicXML** (`.xml` / `.musicxml`): score-partwise and timewise.
 - **Safety First**: Written in 100% safe Rust to handle untrusted binary files securely.
 - **Modular Architecture**: Separated into `model`, `io` (binary primitives), and `audio` (MIDI/GM).
 - **Extensible**: Uses a trait-based system to keep the core `Song` model clean while providing rich format-specific functionality.

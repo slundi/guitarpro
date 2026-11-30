@@ -17,10 +17,10 @@ A Rust library for reading, writing, and processing music notation files (Guitar
 
 The library defines two binary file formats serialized with [Postcard](https://github.com/jamesmunns/postcard):
 
-| Extension | Content | Required |
-|-----------|---------|----------|
-| `.msor` | Canonical score data (notes, rhythm, lyrics, effects) | ✅ |
-| `.msorlayout` | User display hints (line breaks, zoom, staff sizes) | ❌ optional |
+| Extension     | Content                                               | Required    |
+| ------------- | ----------------------------------------------------- | ----------- |
+| `.msor`       | Canonical score data (notes, rhythm, lyrics, effects) | ✅          |
+| `.msorlayout` | User display hints (line breaks, zoom, staff sizes)   | ❌ optional |
 
 The layout file embeds a checksum of the song file to detect desync after re-import.
 

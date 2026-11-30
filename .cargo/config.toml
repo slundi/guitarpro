@@ -1,9 +1,9 @@
 [alias]
-b  = "build"
+b = "build"
 br = "build --release"
-c  = "check"
-t  = "test"
-r  = "run"
+c = "check"
+t = "test"
+r = "run"
 rr = "run --release"
 
 # Faster linker on Linux — mold is provided by the Nix devShell (flake.nix).

@@ -3,24 +3,24 @@ name = "cli"
 version = "0.0.3"
 authors = ["slundi"]
 edition = "2024"
-description = "Rust command line interface (CLI) for guitar tab files."
-repository = "https://gitlab.com/slundi/guitar-io"
 license = "MIT"
 readme = "README.md"
+repository = "https://gitlab.com/slundi/guitar-io"
+description = "Rust command line interface (CLI) for guitar tab files."
 
 [[bin]]
 name = "score_tool"
 path = "src/main.rs"
 
 [dependencies]
-guitarpro = { path = "../guitarpro" }
+anyhow = "1"
 bpaf = { version = "0.9", features = ["derive"] }
+guitarpro = { path = "../guitarpro" }
+quick-xml = { version = "0.42", features = ["serialize"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-anyhow = "1"
-quick-xml = { version = "0.42", features = ["serialize"] }
 zip = "9.0.5"
 
 [dev-dependencies]
-tempfile = "3"
 serde_json = "1"
+tempfile = "3"
