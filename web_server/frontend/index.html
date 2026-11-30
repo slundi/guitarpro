@@ -263,6 +263,78 @@
 
       #score-container.drag-over { outline: 2px dashed #555; outline-offset: -6px; }
 
+      /* ── Instrument view (strings / piano) ──────────────────── */
+      #instrument-panel {
+        flex-shrink: 0;
+        background: #1e1e1e;
+        border-top: 1px solid #333;
+        padding: 4px 10px 6px;
+      }
+      #instrument-panel[hidden] { display: none; }
+
+      #instrument-header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.78rem;
+        color: #999;
+        margin-bottom: 4px;
+        white-space: nowrap;
+      }
+      #instrument-kind { font-weight: 600; color: #bbb; }
+      #instrument-track {
+        max-width: 240px;
+        background: #2a2a2a;
+        color: #ddd;
+        border: 1px solid #444;
+        border-radius: 3px;
+        font-size: 0.78rem;
+        padding: 1px 4px;
+      }
+      #instrument-notes {
+        font-family: ui-monospace, monospace;
+        color: #e8c46a;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      #instrument-body { overflow-x: auto; overflow-y: hidden; }
+      #instrument-notice { color: #999; font-size: 0.8rem; padding: 10px 0; }
+      #instrument-svg { display: block; }
+      #instrument-svg[hidden] { display: none; }
+
+      #instrument-svg .string { stroke: #b9b2a3; }
+      #instrument-svg .fret   { stroke: #6b6b6b; stroke-width: 2; }
+      #instrument-svg .nut    { stroke: #e6e0d0; stroke-width: 5; }
+      #instrument-svg .inlay  { fill: #3a3a3a; }
+      #instrument-svg .capo   { fill: #8a6d3b; opacity: 0.85; }
+      #instrument-svg .string-name,
+      #instrument-svg .fret-number,
+      #instrument-svg .key-label {
+        fill: #888;
+        font-size: 10px;
+        text-anchor: middle;
+        font-family: system-ui, sans-serif;
+      }
+      #instrument-svg .note circle { fill: #e8c46a; stroke: #1e1e1e; stroke-width: 1.5; }
+      #instrument-svg .note.open circle { fill: #1e1e1e; stroke: #e8c46a; stroke-width: 2; }
+      #instrument-svg .note.dead circle { fill: #555; }
+      #instrument-svg .note text {
+        fill: #1a1a1a;
+        font-size: 9px;
+        font-weight: 700;
+        text-anchor: middle;
+        font-family: system-ui, sans-serif;
+      }
+      #instrument-svg .note.open text { fill: #e8c46a; }
+      #instrument-svg .note.dead text { fill: #eee; }
+
+      #instrument-svg .key.white { fill: #ece9e2; stroke: #555; stroke-width: 1; }
+      #instrument-svg .key.black { fill: #222; stroke: #000; stroke-width: 1; }
+      #instrument-svg .key.lit   { fill: #e8c46a; }
+      #instrument-svg .key.black.lit { fill: #c79a2c; }
+      #instrument-svg .key-label { fill: #666; }
+
       /* ── Placeholder ────────────────────────────────────────── */
       #placeholder {
         display: flex;
@@ -1240,6 +1312,7 @@
       @media print {
         #toolbar         { display: none !important; }
         #sidebar         { display: none !important; }
+        #instrument-panel { display: none !important; }
         #score-container { overflow: visible; }
         #repeats-overlay   { display: none !important; }
         #form-overlay      { display: none !important; }
@@ -1312,6 +1385,16 @@
       <div class="btn-group">
         <button class="layout-btn active" data-layout="page"       title="Page layout">Page</button>
         <button class="layout-btn"        data-layout="horizontal" title="Horizontal layout">Horiz</button>
+      </div>
+
+      <div class="zoom-wrap" title="Instrument view at the bottom: the notes being played on a fretboard or a piano (i)">
+        View
+        <div class="btn-group" role="group" aria-label="Instrument view">
+          <button class="instrument-btn active" data-instrument="off"     aria-pressed="true"  title="No instrument view">Off</button>
+          <button class="instrument-btn"        data-instrument="auto"    aria-pressed="false" title="Fretboard for stringed tracks, piano otherwise">Auto</button>
+          <button class="instrument-btn"        data-instrument="strings" aria-pressed="false" title="Fretboard">Strings</button>
+          <button class="instrument-btn"        data-instrument="piano"   aria-pressed="false" title="Piano keyboard">Piano</button>
+        </div>
       </div>
 
       <div class="zoom-wrap">
@@ -1403,6 +1486,26 @@
         <div id="alphatab"></div>
       </div>
     </div>
+
+    <!-- Instrument view: the notes being played, on strings or a piano -->
+    <section id="instrument-panel" hidden aria-label="Instrument view">
+      <div id="instrument-header">
+        <span id="instrument-kind"></span>
+        <select id="instrument-track" title="Track shown on the instrument" aria-label="Track shown on the instrument"></select>
+        <div class="btn-group" role="group" aria-label="Instrument size">
+          <button class="instrument-range-btn" data-range="fit"  aria-pressed="false" title="Fit the instrument to the notes of the track">Fit</button>
+          <button class="instrument-range-btn" data-range="full" aria-pressed="false" title="Whole instrument: 24 frets, or the 88 piano keys">Full</button>
+        </div>
+        <span id="instrument-notes" title="Notes sounding now"></span>
+      </div>
+      <div id="instrument-body">
+        <p id="instrument-notice" hidden></p>
+        <svg id="instrument-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Notes sounding now">
+          <g id="instrument-base"></g>
+          <g id="instrument-overlay"></g>
+        </svg>
+      </div>
+    </section>
 
     <!-- Files modal -->
     <div id="files-modal" class="files-modal-overlay" role="dialog" aria-label="File browser">
@@ -1527,6 +1630,7 @@
               <tr><td><kbd>t</kbd></td><td>Cycle rendering mode (N+T / Notation / Tab)</td></tr>
               <tr><td><kbd>f</kbd></td><td>Toggle fingering overlay</td></tr>
               <tr><td><kbd>r</kbd></td><td>Toggle repeats overlay</td></tr>
+              <tr><td><kbd>i</kbd></td><td>Cycle instrument view (Off / Auto / Strings / Piano)</td></tr>
               <tr><td><kbd>,</kbd> / <kbd>.</kbd></td><td>Tempo −5 % / +5 %</td></tr>
               <tr><td><kbd>l</kbd></td><td>Toggle looping</td></tr>
               <tr><td><kbd>m</kbd></td><td>Toggle metronome</td></tr>

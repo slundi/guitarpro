@@ -129,6 +129,33 @@ import {
 } from "./duplicates";
 import { type FileEntry, type Listing, breadcrumbs as breadcrumbTrail, entryIcon, filesUrl } from "./browser";
 import { readSseStream } from "./sse";
+import {
+  type InstrumentPref,
+  type InstrumentRange,
+  type InstrumentTrack,
+  type ResolvedView,
+  type SoundingNote,
+  type TickCacheLike,
+  type TrackLike,
+  PREF_INSTRUMENT,
+  PREF_INSTRUMENT_RANGE,
+  beatsAtTick,
+  defaultTrack,
+  fretCount,
+  fretboardLayout,
+  fretboardNotesSvg,
+  fretboardSvg,
+  instrumentTrack,
+  notesKey,
+  notesSummary,
+  parseInstrumentPref,
+  parseInstrumentRange,
+  pianoLayout,
+  pianoRange,
+  pianoSvg,
+  resolveView,
+  soundingNotes,
+} from "./instrument";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -991,6 +1018,7 @@ api.scoreLoaded.on((score) => {
   }
 
   buildTrackList(score.tracks as Array<{ name: string }>);
+  instrumentScoreLoaded(score);
 
   // Audio-sync diagnostics: which player mode alphaTab picked and whether the
   // GP file carried an embedded backing track + sync points.
@@ -1732,7 +1760,197 @@ api.playerPositionChanged.on((e) => {
     const beat = beatAtTick(e.currentTick);
     if (beat) showBeatPosition(beat);
   }
+  updateInstrumentNotes(e.currentTick);
 });
+
+// ── Instrument view: strings / piano at the bottom ───────────────────────────
+// The notes sounding at the playback position, on a fretboard or a keyboard.
+// Driven by the playback tick (not `activeBeatsChanged`, which fires only
+// while playing and only for rendered tracks), so it also follows stop, seek
+// and clicks, and shows a track that isn't rendered.
+
+const instrumentPanel       = document.getElementById("instrument-panel")!;
+const instrumentKind        = document.getElementById("instrument-kind")!;
+const instrumentTrackSelect = document.getElementById("instrument-track") as HTMLSelectElement;
+const instrumentNotesText   = document.getElementById("instrument-notes")!;
+const instrumentBody        = document.getElementById("instrument-body")!;
+const instrumentNotice      = document.getElementById("instrument-notice")!;
+const instrumentSvg         = document.getElementById("instrument-svg")!;
+const instrumentBase        = document.getElementById("instrument-base")!;
+const instrumentOverlay     = document.getElementById("instrument-overlay")!;
+const instrumentPrefButtons  = document.querySelectorAll<HTMLButtonElement>(".instrument-btn");
+const instrumentRangeButtons = document.querySelectorAll<HTMLButtonElement>(".instrument-range-btn");
+
+const INSTRUMENT_CYCLE: InstrumentPref[] = ["off", "auto", "strings", "piano"];
+
+function readPref(key: string): string | null {
+  try { return browserStorage()?.getItem(key) ?? null; } catch { return null; }
+}
+function writePref(key: string, value: string): void {
+  try { browserStorage()?.setItem(key, value); } catch { /* storage unavailable */ }
+}
+
+let instrumentPref: InstrumentPref = parseInstrumentPref(readPref(PREF_INSTRUMENT));
+let instrumentRange: InstrumentRange = parseInstrumentRange(readPref(PREF_INSTRUMENT_RANGE));
+/** The current score's tracks; empty until a score loads. */
+let instrumentTracks: InstrumentTrack[] = [];
+let instrumentTrackIndex: number | null = null;
+/** The user chose the track: keep it when the view changes. */
+let instrumentTrackChosen = false;
+let instrumentResolved: ResolvedView = { view: "off", notice: null };
+let instrumentFretboard: ReturnType<typeof fretboardLayout> | null = null;
+let instrumentPiano: ReturnType<typeof pianoLayout> | null = null;
+/** Last playback tick seen, to redraw after a change of view or size. */
+let instrumentTick = 0;
+/** Identity of the notes drawn; `null` forces the next redraw. */
+let instrumentDrawnKey: string | null = null;
+
+function currentInstrumentTrack(): InstrumentTrack | null {
+  return instrumentTracks.find((track) => track.index === instrumentTrackIndex) ?? null;
+}
+
+function reflectInstrumentButtons(): void {
+  instrumentPrefButtons.forEach((button) => reflectToggle(button, button.dataset.instrument === instrumentPref));
+  instrumentRangeButtons.forEach((button) => reflectToggle(button, button.dataset.range === instrumentRange));
+}
+
+function pickDefaultInstrumentTrack(): void {
+  instrumentTrackIndex = defaultTrack(instrumentTracks, instrumentPref, api.tracks.map((track) => track.index));
+}
+
+function setInstrumentPref(pref: InstrumentPref): void {
+  instrumentPref = pref;
+  writePref(PREF_INSTRUMENT, pref);
+  if (!instrumentTrackChosen) pickDefaultInstrumentTrack();
+  reflectInstrumentButtons();
+  refreshInstrument();
+}
+
+function cycleInstrumentPref(): void {
+  const next = (INSTRUMENT_CYCLE.indexOf(instrumentPref) + 1) % INSTRUMENT_CYCLE.length;
+  setInstrumentPref(INSTRUMENT_CYCLE[next]);
+}
+
+function setInstrumentRange(range: InstrumentRange): void {
+  instrumentRange = range;
+  writePref(PREF_INSTRUMENT_RANGE, range);
+  reflectInstrumentButtons();
+  refreshInstrument();
+}
+
+function fillInstrumentTrackSelect(): void {
+  instrumentTrackSelect.replaceChildren(
+    ...instrumentTracks.map((track) => {
+      const option = document.createElement("option");
+      option.value = String(track.index);
+      option.textContent = track.isPercussion ? `${track.name} (drums)` : track.name;
+      return option;
+    }),
+  );
+}
+
+/** A new score: summarise its tracks and start on the best one. */
+function instrumentScoreLoaded(score: alphaTab.model.Score): void {
+  instrumentTracks = score.tracks.map((track) => instrumentTrack(track as TrackLike));
+  instrumentTrackChosen = false;
+  instrumentTick = 0;
+  pickDefaultInstrumentTrack();
+  fillInstrumentTrackSelect();
+  refreshInstrument();
+}
+
+/** Show or hide the panel and redraw the instrument for the current choices. */
+function refreshInstrument(): void {
+  const track = currentInstrumentTrack();
+  instrumentPanel.hidden = instrumentPref === "off" || instrumentTracks.length === 0;
+  if (instrumentPanel.hidden) return;
+
+  instrumentResolved = resolveView(instrumentPref, track);
+  const { view, notice } = instrumentResolved;
+  const viewName = view === "strings" ? "Strings" : view === "piano" ? "Piano" : "";
+  instrumentKind.textContent = instrumentPref === "auto" ? `Auto${viewName ? ` · ${viewName}` : ""}` : viewName || "Instrument";
+  if (instrumentTrackIndex !== null) instrumentTrackSelect.value = String(instrumentTrackIndex);
+  instrumentNotice.textContent = notice ?? "";
+  instrumentNotice.hidden = notice === null;
+  instrumentSvg.toggleAttribute("hidden", view === "off");
+  instrumentNotesText.textContent = "";
+  drawInstrumentBase(track);
+  instrumentDrawnKey = null;
+  updateInstrumentNotes(instrumentTick);
+}
+
+function sizeInstrumentSvg(width: number, height: number): void {
+  instrumentSvg.setAttribute("width", String(width));
+  instrumentSvg.setAttribute("height", String(height));
+  instrumentSvg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+}
+
+/** The instrument without notes (strings); the piano is drawn whole with its
+ * notes in `updateInstrumentNotes`. */
+function drawInstrumentBase(track: InstrumentTrack | null): void {
+  instrumentFretboard = null;
+  instrumentPiano = null;
+  instrumentBase.innerHTML = "";
+  instrumentOverlay.innerHTML = "";
+  if (!track) return;
+  const width = instrumentBody.clientWidth;
+  if (instrumentResolved.view === "strings") {
+    instrumentFretboard = fretboardLayout(width, track.tuning.length, fretCount(instrumentRange, track));
+    sizeInstrumentSvg(instrumentFretboard.width, instrumentFretboard.height);
+    instrumentBase.innerHTML = fretboardSvg(instrumentFretboard, track);
+  } else if (instrumentResolved.view === "piano") {
+    const [low, high] = pianoRange(instrumentRange, track);
+    instrumentPiano = pianoLayout(width, low, high);
+    sizeInstrumentSvg(instrumentPiano.width, instrumentPiano.height);
+  }
+}
+
+/** Light the notes of the chosen track sounding at `tick`. */
+function updateInstrumentNotes(tick: number): void {
+  instrumentTick = tick;
+  if (instrumentPanel.hidden || instrumentTrackIndex === null) return;
+  if (!instrumentFretboard && !instrumentPiano) return;
+  const cache = api.tickCache as TickCacheLike | null;
+  const notes: SoundingNote[] = soundingNotes(beatsAtTick(cache, instrumentTrackIndex, tick), instrumentTrackIndex);
+  const key = notesKey(notes);
+  if (key === instrumentDrawnKey) return;
+  instrumentDrawnKey = key;
+  instrumentOverlay.innerHTML = instrumentFretboard
+    ? fretboardNotesSvg(instrumentFretboard, notes)
+    : instrumentPiano ? pianoSvg(instrumentPiano, notes) : "";
+  instrumentNotesText.textContent = notesSummary(notes);
+}
+
+instrumentPrefButtons.forEach((button) =>
+  button.addEventListener("click", () => setInstrumentPref(parseInstrumentPref(button.dataset.instrument)))
+);
+instrumentRangeButtons.forEach((button) =>
+  button.addEventListener("click", () => setInstrumentRange(parseInstrumentRange(button.dataset.range)))
+);
+instrumentTrackSelect.addEventListener("change", () => {
+  instrumentTrackIndex = parseInt(instrumentTrackSelect.value, 10);
+  instrumentTrackChosen = true;
+  refreshInstrument();
+  instrumentTrackSelect.blur(); // give keyboard shortcuts back
+});
+// The tick cache arrives with the MIDI, after `scoreLoaded`.
+api.midiLoaded.on(() => {
+  instrumentDrawnKey = null;
+  updateInstrumentNotes(instrumentTick);
+});
+
+// Refit the instrument when the window (or the panel) changes width.
+let instrumentWidth = 0;
+let instrumentResizeFrame = 0;
+new ResizeObserver(() => {
+  const width = instrumentBody.clientWidth;
+  if (width === instrumentWidth || instrumentPanel.hidden) return;
+  instrumentWidth = width;
+  cancelAnimationFrame(instrumentResizeFrame);
+  instrumentResizeFrame = requestAnimationFrame(refreshInstrument);
+}).observe(instrumentPanel);
+
+reflectInstrumentButtons();
 
 // ── Tempo, loop, count-in (Part 4.3) ─────────────────────────────────────────
 // alphaTab's player wrapper stores speed / looping / count-in / metronome and
@@ -2086,6 +2304,10 @@ document.addEventListener("keydown", (e) => {
     case "r":
       e.preventDefault();
       toggleRepeatsOverlay();
+      return;
+    case "i":
+      e.preventDefault();
+      cycleInstrumentPref();
       return;
     case "?":
       e.preventDefault();
