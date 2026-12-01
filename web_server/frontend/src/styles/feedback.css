@@ -1,0 +1,118 @@
+/* Toast notifications and loading spinners. */
+
+/* ── Toast notifications ────────────────────────────────── */
+#toast-container {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 500;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+  max-width: min(90vw, 380px);
+}
+
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 5px;
+  border: 1px solid #444;
+  background: #2a2a2a;
+  color: #e0e0e0;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.toast.visible { opacity: 1; transform: translateY(0); }
+
+.toast.success { border-color: #2a5f3a; }
+.toast.error   { border-color: #7a2a2a; background: #3a1e1e; }
+.toast.info    { border-color: #2a4f6f; }
+
+.toast-icon {
+  flex-shrink: 0;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.toast.success .toast-icon { color: #7c7; }
+.toast.error   .toast-icon { color: #e77; }
+.toast.info    .toast-icon { color: #7bc; }
+
+.toast-body {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.toast-title {
+  font-weight: 600;
+  margin-bottom: 1px;
+}
+
+.toast-detail {
+  font-size: 0.74rem;
+  color: #aaa;
+}
+
+.toast-close {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: #888;
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.toast-close:hover { color: #ddd; background: transparent; }
+
+/* ── Loading spinners ───────────────────────────────────── */
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #444;
+  border-top-color: #aaa;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  vertical-align: -2px;
+}
+
+#global-loading {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  background: rgba(15, 15, 15, 0.65);
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 12px;
+  color: #ddd;
+  font-size: 0.9rem;
+}
+#global-loading.visible { display: flex; }
+
+#global-loading .spinner {
+  width: 32px;
+  height: 32px;
+  border-width: 3px;
+}
+
+.sidebar-loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 6px;
+  font-size: 0.74rem;
+  color: #777;
+}

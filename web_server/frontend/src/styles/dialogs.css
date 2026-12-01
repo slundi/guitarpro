@@ -1,0 +1,195 @@
+/* Analysis JSON buttons, save-as popover, extract dialog, shortcuts and settings modals. */
+
+/* ── Analysis JSON download button ─────────────────────── */
+.json-dl-btn {
+  display: block;
+  margin: 2px 10px 6px;
+  font-size: 0.74rem;
+  color: #666;
+  border-color: #383838;
+  padding: 2px 6px;
+}
+
+.json-dl-btn:hover { color: #aaa; border-color: #555; }
+
+/* ── Save-as popover ────────────────────────────────────── */
+#saveas-popover {
+  display: none;
+  position: fixed;
+  z-index: 100;
+  background: #2a2a2a;
+  border: 1px solid #555;
+  border-radius: 6px;
+  padding: 6px 8px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+  flex-direction: column;
+  gap: 4px;
+  min-width: 120px;
+}
+
+#saveas-popover.visible { display: flex; }
+
+.saveas-item {
+  padding: 5px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 0.82rem;
+  color: #ccc;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.saveas-item:hover { background: #3a3a3a; color: #e0e0e0; }
+.saveas-item:disabled { color: #555; cursor: not-allowed; }
+.saveas-item:disabled:hover { background: transparent; color: #555; }
+
+.saveas-sep {
+  height: 1px;
+  background: #3a3a3a;
+  margin: 2px 0;
+}
+
+/* ── Extract dialog ─────────────────────────────────────── */
+#extract-dialog {
+  display: none;
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  background: #2a2a2a;
+  border: 1px solid #555;
+  border-radius: 6px;
+  padding: 10px 14px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: #ccc;
+  min-width: 220px;
+}
+
+#extract-dialog.visible { display: flex; }
+
+.extract-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.extract-row label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: #ccc;
+  cursor: pointer;
+}
+
+.extract-label { color: #888; min-width: 5ch; }
+
+#extract-summary {
+  font-size: 0.74rem;
+  color: #666;
+  padding: 2px 0;
+}
+
+/* ── Keyboard shortcuts modal ───────────────────────────── */
+.shortcuts-body {
+  padding: 12px 16px 14px;
+  overflow-y: auto;
+}
+
+.shortcuts-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  color: #ccc;
+}
+
+.shortcuts-table td {
+  padding: 5px 6px;
+  border-bottom: 1px solid #2a2a2a;
+}
+.shortcuts-table tr:last-child td { border-bottom: none; }
+.shortcuts-table td:first-child {
+  width: 30%;
+  white-space: nowrap;
+}
+
+kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  margin: 0 1px;
+  border: 1px solid #444;
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: #1a1a1a;
+  color: #ddd;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.2;
+}
+
+/* ── Settings modal ─────────────────────────────────────── */
+.settings-body {
+  padding: 12px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: #aaa;
+}
+
+.settings-field select,
+.settings-field input[type="text"] {
+  background: #1a1a1a;
+  color: #ccc;
+  border: 1px solid #444;
+  border-radius: 3px;
+  padding: 4px 6px;
+  font-size: 0.82rem;
+}
+
+.settings-field select:focus,
+.settings-field input[type="text"]:focus {
+  outline: 1px solid #666;
+  border-color: #666;
+}
+
+.settings-hint { font-size: 0.72rem; color: #777; }
+
+.settings-zoom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#settings-zoom {
+  flex: 1;
+  accent-color: #888;
+  cursor: pointer;
+}
+
+#settings-zoom-val {
+  color: #ccc;
+  font-size: 0.82rem;
+  min-width: 3.2ch;
+}
+
+.settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.settings-index-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-index-actions .secondary { font-size: 0.76rem; color: #999; }

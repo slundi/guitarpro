@@ -1,0 +1,159 @@
+/* Score overlays and their sidebar sections: placeholder, repeats, fingering, form. */
+
+/* ── Placeholder ────────────────────────────────────────── */
+#placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  gap: 8px;
+  color: #555;
+  pointer-events: none;
+}
+
+#placeholder p     { font-size: 1rem; }
+#placeholder small { font-size: 0.78rem; color: #444; }
+
+/* ── Repeats overlay ────────────────────────────────────── */
+#repeats-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 10;
+}
+
+/* ── Fingering overlay ──────────────────────────────────── */
+#fingering-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 11;
+}
+
+/* ── Form legend strip ──────────────────────────────────── */
+#form-legend {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: #1a1a1acc;
+  backdrop-filter: blur(4px);
+  padding: 4px 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid #333;
+}
+
+.form-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px 2px;
+  border-radius: 3px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #fff;
+  cursor: default;
+  white-space: nowrap;
+}
+
+.form-badge .badge-bars {
+  font-weight: 400;
+  opacity: 0.85;
+  font-size: 0.68rem;
+}
+
+/* ── Form overlay ───────────────────────────────────────── */
+#form-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 9;
+}
+
+/* ── Form sidebar section ───────────────────────────────── */
+#form-info {
+  padding: 0 10px 4px;
+  font-size: 0.78rem;
+  color: #999;
+  flex-shrink: 0;
+}
+
+.form-section-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 0.78rem;
+  color: #bbb;
+}
+
+.form-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+#form-track-select-wrap {
+  padding: 2px 10px 6px;
+  flex-shrink: 0;
+}
+
+#form-track-select {
+  width: 100%;
+  background: #242424;
+  color: #ccc;
+  border: 1px solid #444;
+  border-radius: 3px;
+  padding: 2px 4px;
+  font-size: 0.78rem;
+}
+
+/* ── Repeats sidebar section ─────────────────────────────── */
+#repeats-info {
+  padding: 0 10px 6px;
+  font-size: 0.78rem;
+  color: #999;
+  flex-shrink: 0;
+}
+
+.repeat-block-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 0.78rem;
+  color: #bbb;
+}
+
+.repeat-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+#expand-sequence-btn {
+  display: none;
+  margin: 4px 10px 2px;
+  width: calc(100% - 20px);
+  font-size: 0.78rem;
+}
+
+#sequence-list {
+  display: none;
+  padding: 4px 10px 8px;
+  font-size: 0.74rem;
+  color: #888;
+  line-height: 1.6;
+  word-break: break-all;
+  flex-shrink: 0;
+}

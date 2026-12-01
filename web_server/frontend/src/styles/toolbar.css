@@ -1,0 +1,153 @@
+/* Toolbar: buttons, zoom, tempo / loop (with the lick & riff form), status bar, transport readout, SoundFont status. */
+
+/* ── Toolbar ────────────────────────────────────────────── */
+#toolbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: #242424;
+  border-bottom: 1px solid #333;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+#score-title {
+  font-weight: 600;
+  font-size: 0.88rem;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sep { flex: 1; min-width: 4px; }
+
+/* ── Buttons ────────────────────────────────────────────── */
+button, .file-btn {
+  padding: 3px 8px;
+  border: 1px solid #444;
+  border-radius: 3px;
+  background: transparent;
+  color: #ccc;
+  cursor: pointer;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  user-select: none;
+  white-space: nowrap;
+}
+
+button:hover, .file-btn:hover {
+  background: #2e2e2e;
+  border-color: #666;
+  color: #e0e0e0;
+}
+
+button.active { background: #3a3a3a; border-color: #888; color: #fff; }
+
+.btn-group { display: flex; }
+.btn-group button { border-radius: 0; margin-left: -1px; }
+.btn-group button:first-child { border-radius: 3px 0 0 3px; margin-left: 0; }
+.btn-group button:last-child  { border-radius: 0 3px 3px 0; }
+
+/* ── Zoom ───────────────────────────────────────────────── */
+.zoom-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: #999;
+}
+
+#zoom-slider { width: 72px; accent-color: #888; cursor: pointer; }
+
+/* ── Tempo / loop / count-in (Part 4.3) ─────────────────── */
+#tempo-slider { width: 72px; accent-color: #7bc; cursor: pointer; }
+#tempo-value  { min-width: 4.2ch; color: #ccc; font-variant-numeric: tabular-nums; }
+#tempo-bpm    { color: #777; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#loop-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.74rem;
+  color: #7bc;
+  white-space: nowrap;
+}
+#loop-range[hidden] { display: none; }
+#loop-clear-btn { padding: 0 4px; font-size: 0.7rem; line-height: 1.4; }
+#loop-save-btn { padding: 0 5px; font-size: 0.7rem; line-height: 1.4; }
+#loop-save-btn[hidden] { display: none; }
+
+/* ── Licks & riffs ──────────────────────────────────────── */
+#lick-dialog {
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  background: #2a2a2a;
+  border: 1px solid #555;
+  border-radius: 6px;
+  padding: 8px 12px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  font-size: 0.82rem;
+  color: #ccc;
+}
+#lick-dialog.visible { display: flex; }
+#lick-place { color: #7bc; white-space: nowrap; }
+.lick-kinds { display: inline-flex; gap: 8px; }
+.lick-kinds label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
+#lick-name {
+  width: 22ch; max-width: 100%; background: #1a1a1a; border: 1px solid #555; border-radius: 3px;
+  color: #e0e0e0; font-size: 0.82rem; padding: 2px 5px;
+}
+#lick-name:focus { outline: 1px solid #888; border-color: #888; }
+.licks-filter { margin-left: auto; display: inline-flex; gap: 2px; }
+.licks-filter button { font-size: 0.68rem; padding: 0 5px; line-height: 1.5; }
+.licks-filter button[aria-pressed="true"] { border-color: #7bc; color: #e0e0e0; }
+.lick-kind-badge { font-size: 0.66rem; color: #7bc; margin-right: 4px; }
+#score-container.selecting-loop,
+#score-container.selecting-loop * { cursor: crosshair; }
+#zoom-value  { min-width: 3.2ch; color: #ccc; }
+
+/* ── Status bar ─────────────────────────────────────────── */
+#status-bar { font-size: 0.74rem; color: #666; min-width: 7ch; }
+
+/* ── Transport readout (Part 4.2) ───────────────────────── */
+#transport-readout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#transport-pos  { color: #ccc; min-width: 7ch; text-align: center; }
+#transport-time { color: #777; }
+
+/* ── SoundFont load status (Part 4.1) ───────────────────── */
+#soundfont-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  color: #888;
+  white-space: nowrap;
+  max-width: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#soundfont-status[hidden] { display: none; }
+#soundfont-status progress { width: 56px; height: 6px; accent-color: #7bc; }
+#soundfont-status:not(.loading) progress { display: none; }
+#soundfont-status.error { color: #e57373; }
+
+/* ── File input ─────────────────────────────────────────── */
+#file-input { display: none; }
+
+.file-btn { display: inline-flex; align-items: center; gap: 4px; }
