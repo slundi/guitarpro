@@ -150,3 +150,7 @@ details.menu.has-active > summary { border-color: #7bc; color: #cfe8f0; }
 
 /* Dialogs anchored at the bottom sit above the playback bar. */
 #jump-dialog, #lick-dialog, #extract-dialog { bottom: 52px; }
+
+/* A labelled choice inside a menu (Overlays › Fingering). */
+.menu-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.menu-label { font-size: 0.8rem; color: #ccc; min-width: 5.5em; }

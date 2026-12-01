@@ -373,3 +373,42 @@ export function findAssignment(
 export function hasFingering(report: FingeringReport | null): boolean {
   return report?.tracks.some((track) => track.measures.length > 0) ?? false;
 }
+
+/** How fingering shows: a small badge beside each note (the notes stay
+ * visible), or alphaTab's own drawing — the note heads and fret numbers in
+ * the finger's color, the number engraved beside the notation head. */
+export type FingeringStyle = "beside" | "colored";
+export const PREF_FINGERING_STYLE = "fingeringStyle";
+export const DEFAULT_FINGERING_STYLE: FingeringStyle = "colored";
+
+export function parseFingeringStyle(raw: string | null | undefined): FingeringStyle {
+  return raw === "beside" || raw === "colored" ? raw : DEFAULT_FINGERING_STYLE;
+}
+
+export interface Badge {
+  cx: number;
+  cy: number;
+  radius: number;
+  fontSize: number;
+}
+
+/** Where a finger badge goes for a note whose head (or tab fret number)
+ * fills `head`: to its left, a little above its middle, never on it. Sized
+ * from the head, so it follows the zoom and stays inside a staff space in
+ * chords. */
+export function besideBadge(head: Rect): Badge {
+  const radius = Math.min(7, Math.max(3.5, head.h * 0.45));
+  return {
+    cx: head.x - radius - 1,
+    cy: head.y + head.h / 2 - radius * 0.35,
+    radius,
+    fontSize: Math.round(radius * 1.45 * 10) / 10,
+  };
+}
+
+/** `#rrggbb` as red, green, blue (0–255); `null` for anything else. */
+export function hexToRgb(hex: string): [number, number, number] | null {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  if (!match) return null;
+  return [parseInt(match[1], 16), parseInt(match[2], 16), parseInt(match[3], 16)];
+}

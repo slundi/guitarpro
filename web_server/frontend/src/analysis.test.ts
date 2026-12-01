@@ -7,6 +7,7 @@ import {
   type RepeatsData,
   BLOCK_COLORS,
   FORM_COLORS,
+  besideBadge,
   blockColor,
   blockLabel,
   buildFingeringLookup,
@@ -19,8 +20,10 @@ import {
   formTrackAt,
   hasFingering,
   hasRepeatInfo,
+  hexToRgb,
   indexMasterBars,
   parseBarRange,
+  parseFingeringStyle,
   repeatsSummary,
   sectionBadgeText,
   simileBars,
@@ -258,5 +261,36 @@ describe("fingering", () => {
   it("colors fingers, grey past the palette", () => {
     expect(fingerColor(1)).toBe("#3498db");
     expect(fingerColor(7)).toBe("#888");
+  });
+});
+
+describe("fingering styles", () => {
+  it("reads the saved style, defaulting to colored", () => {
+    expect(parseFingeringStyle("beside")).toBe("beside");
+    expect(parseFingeringStyle("colored")).toBe("colored");
+    expect(parseFingeringStyle("disc")).toBe("colored");
+    expect(parseFingeringStyle(null)).toBe("colored");
+  });
+
+  it("puts the badge left of the head, clear of it", () => {
+    const head = { x: 100, y: 50, w: 9, h: 8 };
+    const badge = besideBadge(head);
+    expect(badge.cx + badge.radius).toBeLessThan(head.x);
+    expect(badge.cy).toBeLessThan(head.y + head.h / 2);
+    expect(badge.cy).toBeGreaterThan(head.y);
+    expect(badge.fontSize).toBeGreaterThan(badge.radius);
+  });
+
+  it("sizes the badge from the head, within bounds", () => {
+    expect(besideBadge({ x: 0, y: 0, w: 4, h: 2 }).radius).toBe(3.5);
+    expect(besideBadge({ x: 0, y: 0, w: 30, h: 40 }).radius).toBe(7);
+    expect(besideBadge({ x: 0, y: 0, w: 10, h: 10 }).radius).toBe(4.5);
+  });
+
+  it("parses hex colors", () => {
+    expect(hexToRgb("#3498db")).toEqual([52, 152, 219]);
+    expect(hexToRgb(" #E74C3C ")).toEqual([231, 76, 60]);
+    expect(hexToRgb("blue")).toBeNull();
+    expect(hexToRgb("#fff")).toBeNull();
   });
 });

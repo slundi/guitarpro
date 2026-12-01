@@ -143,6 +143,9 @@ import {
   type IndexedBars,
   type RepeatsData,
   FINGER_COLORS,
+  type FingeringStyle,
+  PREF_FINGERING_STYLE,
+  besideBadge,
   FINGER_NAMES,
   blockColor,
   blockLabel,
@@ -156,7 +159,9 @@ import {
   formTrackAt,
   hasFingering,
   hasRepeatInfo,
+  hexToRgb,
   indexMasterBars,
+  parseFingeringStyle,
   repeatsSummary,
   sectionBadgeText,
   simileBars,
@@ -261,7 +266,7 @@ const formInfo          = document.getElementById("form-info")!;
 const findDivider       = document.getElementById("find-divider")!;
 const findLabel         = document.getElementById("find-label")!;
 const findInfo          = document.getElementById("find-info")!;
-const findBtn           = document.getElementById("find-btn") as HTMLButtonElement;
+const fingeringButtons  = document.querySelectorAll<HTMLButtonElement>(".fingering-btn");
 const markersDivider    = document.getElementById("markers-divider")!;
 const markersLabel      = document.getElementById("markers-label")!;
 const markersSearchWrap = document.getElementById("markers-search-wrap")!;
@@ -842,6 +847,11 @@ function removeFormOverlay(): void {
 let fingeringData: FingeringReport | null = null;
 let fingeringVisible = false;
 let fingeringLookup: FingeringLookup = new Map();
+/** How fingering shows when on (Overlays › Fingering), remembered. */
+let fingeringStyle: FingeringStyle = parseFingeringStyle(readPref(PREF_FINGERING_STYLE));
+/** Notes the "colored" style changed in alphaTab's model, with the finger
+ * and style they had, to put back. */
+const coloredNotes = new Map<alphaTab.model.Note, { finger: alphaTab.model.Fingers; style: alphaTab.model.NoteStyle | undefined }>();
 
 async function fetchFingering(id: string): Promise<void> {
   findDivider.style.display = "";
@@ -860,7 +870,7 @@ async function fetchFingering(id: string): Promise<void> {
     fingeringData = await res.json() as FingeringReport;
     fingeringLookup = buildFingeringLookup(fingeringData);
     renderFindInfo();
-    if (fingeringVisible) drawFingeringOverlay();
+    if (fingeringVisible) applyFingering();
   } catch (e) {
     spinner.remove();
     showToast("error", "Fingering analysis failed", e instanceof Error ? e.message : String(e));
@@ -906,7 +916,7 @@ function drawFingeringOverlay(): void {
   const staffSystems: any[] = boundsLookup.staffSystems ?? [];
   for (const ss of staffSystems) {
     for (const mb of (ss.bars ?? []) as any[]) {
-      const measureNum: number = (mb.masterBar?.index ?? 0) + 1;
+      const measureNum: number = (mb.index ?? 0) + 1;
       for (const barBounds of (mb.bars ?? []) as any[]) {
         const rb = barBounds.realBounds;
         if (rb) {
@@ -930,9 +940,8 @@ function drawFingeringOverlay(): void {
             const hb = nb.noteHeadBounds;
             if (!hb) continue;
 
-            const cx = hb.x + hb.w / 2;
-            const cy = hb.y + hb.h / 2;
-            const radius = 6;
+            // Beside the note head / fret number, so they stay readable.
+            const { cx, cy, radius, fontSize } = besideBadge(hb);
             const color = fingerColor(assignment.finger);
             maxY = Math.max(maxY, cy + radius + 2);
             maxX = Math.max(maxX, cx + radius + 2);
@@ -944,7 +953,7 @@ function drawFingeringOverlay(): void {
             circle.setAttribute("cy", String(cy));
             circle.setAttribute("r", String(radius));
             circle.setAttribute("fill", color);
-            circle.setAttribute("opacity", isBarre ? "0.55" : "0.80");
+            circle.setAttribute("opacity", isBarre ? "0.7" : "0.95");
             if (isBarre) {
               circle.setAttribute("stroke", color);
               circle.setAttribute("stroke-width", "1.5");
@@ -953,9 +962,9 @@ function drawFingeringOverlay(): void {
 
             const text = document.createElementNS(svgNS, "text");
             text.setAttribute("x", String(cx));
-            text.setAttribute("y", String(cy + 1));
+            text.setAttribute("y", String(cy + 0.5));
             text.setAttribute("fill", "#fff");
-            text.setAttribute("font-size", "8");
+            text.setAttribute("font-size", String(fontSize));
             text.setAttribute("font-weight", "bold");
             text.setAttribute("font-family", "system-ui,sans-serif");
             text.setAttribute("text-anchor", "middle");
@@ -976,6 +985,87 @@ function drawFingeringOverlay(): void {
 
 function removeFingeringOverlay(): void {
   document.getElementById("fingering-overlay")?.remove();
+}
+
+/** The "colored" style: in alphaTab's model, each assigned note gets its
+ * finger (engraved beside the notation head) and the finger's color on its
+ * head, its tab fret number and that number. Whether anything changed. */
+function colorFingeringNotes(): boolean {
+  const score = api.score;
+  if (!score || coloredNotes.size > 0) return false;
+  const colored = [
+    alphaTab.model.NoteSubElement.StandardNotationNoteHead,
+    alphaTab.model.NoteSubElement.StandardNotationEffects,
+    alphaTab.model.NoteSubElement.GuitarTabFretNumber,
+  ];
+  for (const track of score.tracks) {
+    for (const staff of track.staves) {
+      for (const bar of staff.bars) {
+        for (const voice of bar.voices) {
+          for (const beat of voice.beats) {
+            for (const note of beat.notes) {
+              const assignment = findAssignment(fingeringLookup, track.index, bar.index + 1, note.string, note.fret);
+              if (!assignment) continue;
+              coloredNotes.set(note, { finger: note.leftHandFinger, style: note.style });
+              // 1–4 = index … pinky, alphaTab's numbering too.
+              note.leftHandFinger = assignment.finger as alphaTab.model.Fingers;
+              const rgb = hexToRgb(fingerColor(assignment.finger));
+              if (!rgb) continue;
+              const style = new alphaTab.model.NoteStyle();
+              const color = new alphaTab.model.Color(rgb[0], rgb[1], rgb[2]);
+              for (const element of colored) style.colors.set(element, color);
+              note.style = style;
+            }
+          }
+        }
+      }
+    }
+  }
+  return coloredNotes.size > 0;
+}
+
+/** Put back what {@link colorFingeringNotes} changed; whether it had. */
+function uncolorFingeringNotes(): boolean {
+  if (coloredNotes.size === 0) return false;
+  for (const [note, original] of coloredNotes) {
+    note.leftHandFinger = original.finger;
+    note.style = original.style;
+  }
+  coloredNotes.clear();
+  return true;
+}
+
+/** Show the fingering as chosen (off, beside, colored) for the score now. */
+function applyFingering(): void {
+  removeFingeringOverlay();
+  const colored = fingeringVisible && fingeringStyle === "colored" && hasFingering(fingeringData);
+  const changed = colored ? colorFingeringNotes() : uncolorFingeringNotes();
+  // A re-render redraws the badges itself (postRenderFinished).
+  if (changed) api.render();
+  else if (fingeringVisible && fingeringStyle === "beside") drawFingeringOverlay();
+}
+
+function reflectFingeringButtons(): void {
+  const shown = fingeringVisible ? fingeringStyle : "off";
+  fingeringButtons.forEach((button) => {
+    const on = button.dataset.fingering === shown;
+    button.classList.toggle("active", on);
+    button.setAttribute("aria-pressed", String(on));
+  });
+  refreshMenuBadges();
+}
+
+/** Overlays › Fingering: off, or a style (remembered for next time). */
+function setFingering(choice: "off" | FingeringStyle): void {
+  if (choice === "off") {
+    fingeringVisible = false;
+  } else {
+    fingeringVisible = true;
+    fingeringStyle = choice;
+    writePref(PREF_FINGERING_STYLE, choice);
+  }
+  reflectFingeringButtons();
+  applyFingering();
 }
 
 // ── File loading ──────────────────────────────────────────────────────────────
@@ -1053,6 +1143,8 @@ function loadScore(id: string): void {
   // Reset fingering state
   fingeringData = null;
   fingeringLookup.clear();
+  // The colored notes belong to the score being replaced: nothing to undo.
+  coloredNotes.clear();
   removeFingeringOverlay();
   findInfo.innerHTML = "";
   findDivider.style.display = "none";
@@ -1118,7 +1210,7 @@ api.scoreLoaded.on((score) => {
 api.postRenderFinished.on(() => {
   if (repeatsVisible) drawRepeatsOverlay();
   if (formVisible) drawFormOverlay();
-  if (fingeringVisible) drawFingeringOverlay();
+  if (fingeringVisible && fingeringStyle === "beside") drawFingeringOverlay();
   saveasSvgBtn.disabled = false;
   saveasSvgBtn.title = "Download score as SVG";
 });
@@ -1532,15 +1624,13 @@ expandSeqBtn.addEventListener("click", () => {
 });
 
 // ── Fingering toggle ──────────────────────────────────────────────────────────
-findBtn.addEventListener("click", () => {
-  fingeringVisible = !fingeringVisible;
-  findBtn.classList.toggle("active", fingeringVisible);
-  if (fingeringVisible) {
-    drawFingeringOverlay();
-  } else {
-    removeFingeringOverlay();
-  }
+fingeringButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    const choice = button.dataset.fingering;
+    setFingering(choice === "beside" || choice === "colored" ? choice : "off");
+  });
 });
+reflectFingeringButtons();
 
 // ── Marker search ─────────────────────────────────────────────────────────────
 
@@ -1718,7 +1808,7 @@ function jumpToMeasure(n: number): void {
   if (boundsLookup) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const allBars: any[] = (boundsLookup.staffSystems ?? []).flatMap((ss: any) => ss.bars ?? []);
-    const target = allBars.find((mb) => (mb.masterBar?.index ?? -1) === n - 1);
+    const target = allBars.find((mb) => (mb.index ?? -1) === n - 1);
     if (target?.realBounds) {
       scoreContainer.scrollTo({ top: Math.max(0, target.realBounds.y - 32), behavior: "smooth" });
     }
@@ -1758,7 +1848,8 @@ function cycleRenderingMode(): void {
 
 /** Fire a click on the button that owns a given overlay toggle. */
 function toggleRepeatsOverlay(): void { repeatsBtn.click(); }
-function toggleFingeringOverlay(): void { findBtn.click(); }
+/** `f`: fingering off, or back on in the last style. */
+function toggleFingeringOverlay(): void { setFingering(fingeringVisible ? "off" : fingeringStyle); }
 
 /** Space / Escape and the toolbar buttons. alphaTab ignores these until the
  * player is ready for playback; the guard covers a missing player. */
