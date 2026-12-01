@@ -93,6 +93,42 @@
       }
       #loop-range[hidden] { display: none; }
       #loop-clear-btn { padding: 0 4px; font-size: 0.7rem; line-height: 1.4; }
+      #loop-save-btn { padding: 0 5px; font-size: 0.7rem; line-height: 1.4; }
+      #loop-save-btn[hidden] { display: none; }
+
+      /* ── Licks & riffs ──────────────────────────────────────── */
+      #lick-dialog {
+        position: fixed;
+        bottom: 28px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 100;
+        background: #2a2a2a;
+        border: 1px solid #555;
+        border-radius: 6px;
+        padding: 8px 12px;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+        display: none;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        max-width: calc(100vw - 32px);
+        font-size: 0.82rem;
+        color: #ccc;
+      }
+      #lick-dialog.visible { display: flex; }
+      #lick-place { color: #7bc; white-space: nowrap; }
+      .lick-kinds { display: inline-flex; gap: 8px; }
+      .lick-kinds label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
+      #lick-name {
+        width: 22ch; max-width: 100%; background: #1a1a1a; border: 1px solid #555; border-radius: 3px;
+        color: #e0e0e0; font-size: 0.82rem; padding: 2px 5px;
+      }
+      #lick-name:focus { outline: 1px solid #888; border-color: #888; }
+      .licks-filter { margin-left: auto; display: inline-flex; gap: 2px; }
+      .licks-filter button { font-size: 0.68rem; padding: 0 5px; line-height: 1.5; }
+      .licks-filter button[aria-pressed="true"] { border-color: #7bc; color: #e0e0e0; }
+      .lick-kind-badge { font-size: 0.66rem; color: #7bc; margin-right: 4px; }
       #score-container.selecting-loop,
       #score-container.selecting-loop * { cursor: crosshair; }
       #zoom-value  { min-width: 3.2ch; color: #ccc; }
@@ -1348,6 +1384,7 @@
         #form-legend       { display: none !important; }
         #fingering-overlay { display: none !important; }
         #jump-dialog       { display: none !important; }
+        #lick-dialog       { display: none !important; }
         .files-modal-overlay { display: none !important; }
         #toast-container   { display: none !important; }
         #global-loading    { display: none !important; }
@@ -1393,6 +1430,7 @@
       </div>
       <span id="loop-range" hidden>
         <span id="loop-range-label"></span>
+        <button id="loop-save-btn" title="Save these bars of the track as a lick or riff" hidden>★ Save…</button>
         <button id="loop-clear-btn" title="Clear loop range" aria-label="Clear loop range">✕</button>
       </span>
 
@@ -1594,6 +1632,16 @@
                 </summary>
                 <div id="recents-list" class="saved-list"></div>
               </details>
+              <details id="licks-section" class="saved-section">
+                <summary>🎸 Licks &amp; riffs <span id="licks-count" class="saved-count"></span>
+                  <span class="licks-filter" role="radiogroup" aria-label="Show">
+                    <button type="button" data-filter="all" aria-pressed="true">All</button>
+                    <button type="button" data-filter="lick" aria-pressed="false">Licks</button>
+                    <button type="button" data-filter="riff" aria-pressed="false">Riffs</button>
+                  </span>
+                </summary>
+                <div id="licks-list" class="saved-list"></div>
+              </details>
             </div>
             <div id="search-results" hidden></div>
             <div id="file-list"></div>
@@ -1656,6 +1704,18 @@
       <input id="jump-input" type="number" min="1" step="1" placeholder="1">
       <span id="jump-hint">Enter · Esc</span>
     </div>
+
+    <!-- Save the looped bars of a track as a lick or riff -->
+    <form id="lick-dialog" role="dialog" aria-label="Save as lick or riff">
+      <span id="lick-place"></span>
+      <span class="lick-kinds" role="radiogroup" aria-label="Kind">
+        <label><input type="radio" name="lick-kind" value="lick" checked> Lick</label>
+        <label><input type="radio" name="lick-kind" value="riff"> Riff</label>
+      </span>
+      <input id="lick-name" type="text" maxlength="120" autocomplete="off" aria-label="Name (optional)">
+      <button type="submit" id="lick-save">Save</button>
+      <button type="button" id="lick-cancel">Cancel</button>
+    </form>
 
     <!-- Keyboard shortcuts modal -->
     <div id="shortcuts-modal" class="files-modal-overlay" role="dialog" aria-label="Keyboard shortcuts">

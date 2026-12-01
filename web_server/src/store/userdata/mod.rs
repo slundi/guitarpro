@@ -16,6 +16,7 @@ use thiserror::Error;
 use crate::app_dirs::{Kind, app_dir};
 
 pub mod favorites;
+pub mod licks;
 pub mod recents;
 
 const DB_FILE: &str = "library.db";
@@ -23,7 +24,8 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Each step brings the schema from version `i` to `i + 1`; append only,
 /// never edit a released step.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
 CREATE TABLE favorites (
     path          TEXT    PRIMARY KEY,
     title         TEXT    NOT NULL DEFAULT '',
@@ -45,7 +47,34 @@ CREATE TABLE recents (
     -- Milliseconds since the Unix epoch.
     opened_at INTEGER NOT NULL
 );
-"];
+",
+    "
+-- Bars of one track saved as a lick or a riff.
+CREATE TABLE licks (
+    id            INTEGER PRIMARY KEY,
+    path          TEXT    NOT NULL,
+    track         INTEGER NOT NULL,
+    track_name    TEXT    NOT NULL DEFAULT '',
+    -- 0-based measure indexes, first <= last.
+    first_bar     INTEGER NOT NULL,
+    last_bar      INTEGER NOT NULL,
+    kind          TEXT    NOT NULL CHECK (kind IN ('lick', 'riff')),
+    -- What the user called it; '' for none.
+    name          TEXT    NOT NULL DEFAULT '',
+    title         TEXT    NOT NULL DEFAULT '',
+    artist        TEXT,
+    -- Milliseconds since the Unix epoch.
+    added_at      INTEGER NOT NULL,
+    -- The score's fingerprint, to find the file again if it moves.
+    content_hash  INTEGER,
+    note_hist     BLOB,
+    measure_count INTEGER,
+    title_norm    TEXT,
+    artist_norm   TEXT
+);
+CREATE INDEX licks_path ON licks(path);
+",
+];
 
 #[derive(Error, Debug)]
 pub enum UserDataError {
@@ -146,7 +175,7 @@ pub(crate) mod tests {
         let conn = memory_db();
         let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         assert_eq!(version, schema_version());
-        for table in ["favorites", "recents"] {
+        for table in ["favorites", "recents", "licks"] {
             let count: i64 =
                 conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
                     row.get(0)
@@ -166,6 +195,23 @@ pub(crate) mod tests {
         migrate(&mut conn)?;
         let count: i64 = conn.query_row("SELECT count(*) FROM recents", [], |row| row.get(0))?;
         assert_eq!(count, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_1_database_gains_licks_and_keeps_its_favorites() -> Result<(), UserDataError> {
+        let mut conn = Connection::open_in_memory()?;
+        conn.execute_batch(MIGRATIONS[0])?;
+        conn.execute_batch("PRAGMA user_version = 1")?;
+        conn.execute(
+            "INSERT INTO favorites (path, title, added_at) VALUES ('/a.gp5', 'A', 1)",
+            [],
+        )?;
+        migrate(&mut conn)?;
+        let favorites: i64 =
+            conn.query_row("SELECT count(*) FROM favorites", [], |row| row.get(0))?;
+        let licks: i64 = conn.query_row("SELECT count(*) FROM licks", [], |row| row.get(0))?;
+        assert_eq!((favorites, licks), (1, 0));
         Ok(())
     }
 

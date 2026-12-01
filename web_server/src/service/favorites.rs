@@ -59,9 +59,9 @@ pub struct Candidate {
 }
 
 pub struct FavoritesService {
-    userdata: Option<Arc<UserLibrary>>,
-    index: Option<Arc<LibraryIndex>>,
-    root: PathBuf,
+    pub(super) userdata: Option<Arc<UserLibrary>>,
+    pub(super) index: Option<Arc<LibraryIndex>>,
+    pub(super) root: PathBuf,
 }
 
 impl FavoritesService {
@@ -77,7 +77,7 @@ impl FavoritesService {
         }
     }
 
-    fn userdata(&self) -> Result<Arc<UserLibrary>, ServiceError> {
+    pub(super) fn userdata(&self) -> Result<Arc<UserLibrary>, ServiceError> {
         self.userdata
             .clone()
             .ok_or_else(|| ServiceError::Unavailable(UNAVAILABLE.to_owned()))
@@ -204,7 +204,7 @@ impl FavoritesService {
     }
 }
 
-fn path_text(path: &Path) -> Result<&str, ServiceError> {
+pub(super) fn path_text(path: &Path) -> Result<&str, ServiceError> {
     path.to_str()
         .ok_or_else(|| ServiceError::invalid("Invalid path", "Path isn't valid UTF-8"))
 }
@@ -236,6 +236,15 @@ fn non_empty(text: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The title, artist and fingerprint of the parsed score at `path`.
+pub fn info_from_song(path: &Path, song: &guitarpro::Song) -> FavoriteInfo {
+    FavoriteInfo {
+        title: song.name.trim().to_owned(),
+        artist: non_empty(&song.artist),
+        fingerprint: Some(Fingerprint::from_song(path, song)),
+    }
+}
+
 /// What starring the score at `path` records: its title, artist and
 /// fingerprint. An unreadable file is still starred, without them (Find
 /// can't follow it). Parses the file: call from blocking code.
@@ -244,11 +253,7 @@ pub fn favorite_info(path: &Path) -> FavoriteInfo {
         .and_then(|(ext, bytes)| parse_song(&ext, &bytes))
         .ok();
     match song {
-        Some(song) => FavoriteInfo {
-            title: song.name.trim().to_owned(),
-            artist: non_empty(&song.artist),
-            fingerprint: Some(Fingerprint::from_song(path, &song)),
-        },
+        Some(song) => info_from_song(path, &song),
         None => FavoriteInfo {
             title: String::new(),
             artist: None,

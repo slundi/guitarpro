@@ -16,6 +16,7 @@ pub mod favorites;
 pub mod files;
 pub mod fingerprint;
 pub mod index;
+pub mod licks;
 pub mod paths;
 pub mod score_file;
 pub mod score_info;

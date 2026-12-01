@@ -114,7 +114,7 @@ fn query(path: &Path) -> String {
 async fn without_a_user_library_the_endpoints_say_so() {
     let dir = tempfile::tempdir().expect("temp dir");
     let state = AppState::new(dir.path().to_path_buf());
-    for uri in ["/api/favorites", "/api/recents"] {
+    for uri in ["/api/favorites", "/api/recents", "/api/licks"] {
         assert_eq!(
             get(&state, uri).await.0,
             StatusCode::SERVICE_UNAVAILABLE,
@@ -392,4 +392,95 @@ async fn search_marks_and_filters_favorites() {
     assert_eq!(only["results"][0]["path"], text(&demo));
     let (status, _) = get(&setup.state, "/api/search?favorite=maybe").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn save_list_find_move_and_remove_licks() {
+    let setup = setup();
+    let demo = setup.root.join("demo.gp5");
+    let (status, saved) = post(
+        &setup.state,
+        "/api/licks/add",
+        json!({ "path": text(&demo), "track": 2, "first_bar": 3, "last_bar": 1, "kind": "lick", "name": " Hook " }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["kind"], "lick");
+    assert_eq!(saved["name"], "Hook");
+    assert_eq!(
+        (saved["first_bar"].as_u64(), saved["last_bar"].as_u64()),
+        (Some(1), Some(3))
+    );
+    assert_eq!(saved["track_name"], "Melody");
+    assert_eq!(saved["exists"], true);
+    let (_, riff) = post(
+        &setup.state,
+        "/api/licks/add",
+        json!({ "path": text(&demo), "track": 0, "first_bar": 0, "last_bar": 0, "kind": "riff" }),
+    )
+    .await;
+    assert_eq!(riff["name"], "");
+
+    let (status, listed) = get(&setup.state, "/api/licks").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed.as_array().map(Vec::len), Some(2));
+    assert_eq!(listed[0]["kind"], "riff", "newest first");
+
+    // Bad requests: unknown kind, a track the score hasn't, a file outside the root.
+    let (status, _) = post(
+        &setup.state,
+        "/api/licks/add",
+        json!({ "path": text(&demo), "track": 0, "first_bar": 0, "last_bar": 0, "kind": "solo" }),
+    )
+    .await;
+    assert!(status.is_client_error(), "{status}");
+    let (status, error) = post(
+        &setup.state,
+        "/api/licks/add",
+        json!({ "path": text(&demo), "track": 40, "first_bar": 0, "last_bar": 0, "kind": "riff" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["error"], "No such track");
+    let (status, _) = post(
+        &setup.state,
+        "/api/licks/add",
+        json!({ "path": text(&fixture("Demo v5.gp5")), "track": 0, "first_bar": 0, "last_bar": 0, "kind": "riff" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // The file moves: Find (from the index) points at it, both licks follow.
+    let moved = setup.root.join("moved.gp5");
+    std::fs::rename(&demo, &moved).expect("rename");
+    post(&setup.state, "/api/index/rebuild", json!({ "full": false })).await;
+    let (status, found) = get(&setup.state, &format!("/api/licks/find?id={}", saved["id"])).await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(found["candidates"][0]["path"], text(&moved));
+    let (_, result) = post(
+        &setup.state,
+        "/api/licks/move",
+        json!({ "id": saved["id"], "to": text(&moved) }),
+    )
+    .await;
+    assert_eq!(result["moved"], 2);
+    let (_, listed) = get(&setup.state, "/api/licks").await;
+    assert!(paths(&listed).iter().all(|path| path == &text(&moved)));
+
+    let (_, removed) = post(
+        &setup.state,
+        "/api/licks/remove",
+        json!({ "id": saved["id"] }),
+    )
+    .await;
+    assert_eq!(removed["removed"], true);
+    let (_, again) = post(
+        &setup.state,
+        "/api/licks/remove",
+        json!({ "id": saved["id"] }),
+    )
+    .await;
+    assert_eq!(again["removed"], false);
+    let (status, _) = get(&setup.state, &format!("/api/licks/find?id={}", saved["id"])).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

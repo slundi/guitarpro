@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::http::error::ApiError;
 use crate::service::favorites::{Candidate, FavoriteView, RecentView};
+use crate::service::licks::{LickView, NewLick};
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -100,4 +101,62 @@ pub async fn remove_recent(
 pub async fn clear_recents(State(state): State<AppState>) -> Result<Json<Cleared>, ApiError> {
     let removed = state.favorites.clear_recents().await?;
     Ok(Json(Cleared { removed }))
+}
+
+/// `GET /api/licks`: the licks and riffs under the root, latest first.
+pub async fn list_licks(State(state): State<AppState>) -> Result<Json<Vec<LickView>>, ApiError> {
+    Ok(Json(state.favorites.licks().await?))
+}
+
+/// `POST /api/licks/add { path, track, first_bar, last_bar, kind, name? }`:
+/// save bars (0-based, in either order) of a track as a lick or riff.
+pub async fn add_lick(
+    State(state): State<AppState>,
+    Json(req): Json<NewLick>,
+) -> Result<Json<LickView>, ApiError> {
+    Ok(Json(state.favorites.add_lick(req).await?))
+}
+
+#[derive(Deserialize)]
+pub struct IdRequest {
+    id: i64,
+}
+
+/// `POST /api/licks/remove { id }`.
+pub async fn remove_lick(
+    State(state): State<AppState>,
+    Json(req): Json<IdRequest>,
+) -> Result<Json<Removed>, ApiError> {
+    let removed = state.favorites.remove_lick(req.id).await?;
+    Ok(Json(Removed { removed }))
+}
+
+/// `GET /api/licks/find?id=`: where a lick's moved file may be now.
+pub async fn find_lick(
+    State(state): State<AppState>,
+    Query(query): Query<IdRequest>,
+) -> Result<Json<Candidates>, ApiError> {
+    let candidates = state.favorites.find_lick(query.id).await?;
+    Ok(Json(Candidates { candidates }))
+}
+
+#[derive(Deserialize)]
+pub struct MoveLicksRequest {
+    id: i64,
+    to: String,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Moved {
+    moved: usize,
+}
+
+/// `POST /api/licks/move { id, to }`: every lick of that lick's file
+/// follows it to `to`.
+pub async fn move_licks(
+    State(state): State<AppState>,
+    Json(req): Json<MoveLicksRequest>,
+) -> Result<Json<Moved>, ApiError> {
+    let moved = state.favorites.move_licks(req.id, &req.to).await?;
+    Ok(Json(Moved { moved }))
 }

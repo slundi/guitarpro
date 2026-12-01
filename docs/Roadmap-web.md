@@ -629,3 +629,34 @@ line of a track in
 - [x] Files dialog: a "Notes" field under the filters with an "Any key"
       checkbox; half-typed notes show what's missing instead of searching; result
       rows add "Notes: Lead (bar 12), Bass (bar 3)"
+
+### 10.5 Licks and riffs ✅
+
+Goal: keep bars of one track as a favorite **lick** or **riff**, and get back
+to them in one click.
+
+Storage in [`store/userdata/licks.rs`](../web_server/src/store/userdata/licks.rs)
+(user library, migration 2), service in
+[`service/licks.rs`](../web_server/src/service/licks.rs), page logic in
+[`src/licks.ts`](../web_server/frontend/src/licks.ts) (vitest).
+
+- [x] Picking reuses the 4.3 loop selection (Set loop + two clicks, or a drag):
+      the track is the one of the beat the selection started on. **★ Save…**
+      next to the loop label (scores opened from disk, with the user library)
+      opens a small form: Lick / Riff and an optional name (default
+      "Lead · bars 5–8"); Enter saves, Esc cancels
+- [x] `licks(id, path, track, track_name, first_bar, last_bar, kind, name,
+  title, artist, added_at, fingerprint…)` in `library.db` — bars 0-based,
+      `kind` checked to `lick` / `riff`; the score's fingerprint is kept like a
+      favorite's
+- [x] `GET /api/licks` (under the root, newest first),
+      `POST /api/licks/add { path, track, first_bar, last_bar, kind, name? }`
+      (bars in either order; 400 for a track or bar the score hasn't, a name over
+      120 characters), `POST /api/licks/remove { id }`,
+      `GET /api/licks/find?id=` and `POST /api/licks/move { id, to }` — Find as
+      for favorites; moving takes every lick of that file along
+- [x] Files dialog: a collapsible "🎸 Licks & riffs" section beside Favorites
+      and Recent (All / Licks / Riffs filter, open state remembered). Clicking one
+      opens the score (or uses it if already open), shows only that track, sets
+      the loop on its bars and scrolls there, without playing. A missing file is
+      greyed with Find and Remove

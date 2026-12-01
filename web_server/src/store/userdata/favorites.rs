@@ -32,13 +32,56 @@ fn hash_to_sql(hash: u64) -> i64 {
     i64::from_ne_bytes(hash.to_ne_bytes())
 }
 
+/// A fingerprint as its five stored columns (`content_hash`, `note_hist`,
+/// `measure_count`, `title_norm`, `artist_norm`), all NULL without one.
+pub(super) type FingerprintColumns<'a> = (
+    Option<i64>,
+    Option<Vec<u8>>,
+    Option<i64>,
+    Option<&'a str>,
+    Option<&'a str>,
+);
+
+pub(super) fn fingerprint_columns(fingerprint: Option<&Fingerprint>) -> FingerprintColumns<'_> {
+    (
+        fingerprint.map(|fingerprint| hash_to_sql(fingerprint.content_hash)),
+        fingerprint.map(|fingerprint| note_hist_to_blob(&fingerprint.note_hist)),
+        fingerprint.map(|fingerprint| i64::try_from(fingerprint.measure_count).unwrap_or(i64::MAX)),
+        fingerprint.map(|fingerprint| fingerprint.title_norm.as_str()),
+        fingerprint.map(|fingerprint| fingerprint.artist_norm.as_str()),
+    )
+}
+
+/// The fingerprint of the file at `path` from its stored columns; `None`
+/// when they're NULL or damaged.
+pub(super) fn fingerprint_from_columns(
+    path: &str,
+    hash: Option<i64>,
+    blob: Option<&[u8]>,
+    measure_count: Option<i64>,
+    title_norm: Option<String>,
+    artist_norm: Option<String>,
+) -> Option<Fingerprint> {
+    Some(Fingerprint {
+        path: path.into(),
+        content_hash: u64::from_ne_bytes(hash?.to_ne_bytes()),
+        note_hist: note_hist_from_blob(blob?)?,
+        measure_count: measure_count
+            .and_then(|count| usize::try_from(count).ok())
+            .unwrap_or(0),
+        title_norm: title_norm.unwrap_or_default(),
+        artist_norm: artist_norm.unwrap_or_default(),
+    })
+}
+
 fn write(
     conn: &Connection,
     path: &str,
     info: &FavoriteInfo,
     added_at: i64,
 ) -> Result<(), UserDataError> {
-    let fingerprint = info.fingerprint.as_ref();
+    let (hash, note_hist, measure_count, title_norm, artist_norm) =
+        fingerprint_columns(info.fingerprint.as_ref());
     conn.execute(
         "INSERT INTO favorites (path, title, artist, added_at, content_hash, note_hist,
                                 measure_count, title_norm, artist_norm)
@@ -53,12 +96,11 @@ fn write(
             info.title,
             info.artist,
             added_at,
-            fingerprint.map(|fingerprint| hash_to_sql(fingerprint.content_hash)),
-            fingerprint.map(|fingerprint| note_hist_to_blob(&fingerprint.note_hist)),
-            fingerprint
-                .map(|fingerprint| i64::try_from(fingerprint.measure_count).unwrap_or(i64::MAX)),
-            fingerprint.map(|fingerprint| fingerprint.title_norm.as_str()),
-            fingerprint.map(|fingerprint| fingerprint.artist_norm.as_str()),
+            hash,
+            note_hist,
+            measure_count,
+            title_norm,
+            artist_norm,
         ],
     )?;
     Ok(())
@@ -121,19 +163,14 @@ type Row = (
 
 fn from_row(row: Row) -> Favorite {
     let (path, title, artist, added_at, hash, blob, measure_count, title_norm, artist_norm) = row;
-    let fingerprint = match (hash, blob.as_deref().and_then(note_hist_from_blob)) {
-        (Some(hash), Some(note_hist)) => Some(Fingerprint {
-            path: path.clone().into(),
-            content_hash: u64::from_ne_bytes(hash.to_ne_bytes()),
-            note_hist,
-            measure_count: measure_count
-                .and_then(|count| usize::try_from(count).ok())
-                .unwrap_or(0),
-            title_norm: title_norm.unwrap_or_default(),
-            artist_norm: artist_norm.unwrap_or_default(),
-        }),
-        _ => None,
-    };
+    let fingerprint = fingerprint_from_columns(
+        &path,
+        hash,
+        blob.as_deref(),
+        measure_count,
+        title_norm,
+        artist_norm,
+    );
     Favorite {
         path,
         title,

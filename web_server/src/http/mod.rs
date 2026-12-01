@@ -125,6 +125,11 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/recents", get(userdata::list_recents))
         .route("/api/recents/remove", post(userdata::remove_recent))
         .route("/api/recents/clear", post(userdata::clear_recents))
+        .route("/api/licks", get(userdata::list_licks))
+        .route("/api/licks/add", post(userdata::add_lick))
+        .route("/api/licks/remove", post(userdata::remove_lick))
+        .route("/api/licks/find", get(userdata::find_lick))
+        .route("/api/licks/move", post(userdata::move_licks))
         // Without it, a mistyped API URL falls through to the SPA fallback
         // and gets `index.html` with a 200, which `res.json()` can't parse.
         .route("/api/{*rest}", any(unknown_api_route))

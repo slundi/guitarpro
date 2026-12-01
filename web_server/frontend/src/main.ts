@@ -79,6 +79,22 @@ import {
   snippetSegments,
 } from "./search";
 import {
+  type LickFilter,
+  type LickKind,
+  type LickView,
+  PREF_LICKS_OPEN,
+  defaultLickName,
+  filterLicks,
+  kindLabel,
+  lickFindBlocker,
+  licksCount,
+  licksEmptyText,
+  lickSubtitle,
+  lickTitle,
+  newLick,
+  showsOnlyTrack,
+} from "./licks";
+import {
   type FavoriteView,
   type FindCandidate,
   type RecentView,
@@ -2258,16 +2274,30 @@ api.beatMouseUp.on((beat) => {
   if (step.range) applyLoopBars(step.range);
 });
 
+/** The bars of the loop range (`null` without one, or when they can't be
+ * told), and the track the selection was made on (the last beat pressed
+ * outside the second click of "Set loop") — what "★ Save…" saves. */
+let loopBars: BarRange | null = null;
+let rangeTrack: number | null = null;
+
+api.beatMouseDown.on((beat) => {
+  if (!beat || loopSelection.phase === "awaitingEnd") return;
+  rangeTrack = beat.voice.bar.staff.track.index;
+});
+
 function showLoopRange(range: { startTick: number; endTick: number } | null): void {
   loopRange.hidden = range === null;
-  if (!range) return;
-  const startBeat = beatAtTick(range.startTick);
-  const endBeat = beatAtTick(range.endTick);
-  const bars = startBeat && endBeat
-    ? orderedBarRange(startBeat.voice.bar.masterBar.index, endBeat.voice.bar.masterBar.index)
-    : null;
-  // A drag selection from alphaTab itself lands here too.
-  loopRangeLabel.textContent = bars ? formatBarRange(bars) : "Selection";
+  loopBars = null;
+  if (range) {
+    const startBeat = beatAtTick(range.startTick);
+    const endBeat = beatAtTick(range.endTick);
+    loopBars = startBeat && endBeat
+      ? orderedBarRange(startBeat.voice.bar.masterBar.index, endBeat.voice.bar.masterBar.index)
+      : null;
+    // A drag selection from alphaTab itself lands here too.
+    loopRangeLabel.textContent = loopBars ? formatBarRange(loopBars) : "Selection";
+  }
+  updateLickSave();
 }
 
 api.playbackRangeChanged.on((e) => showLoopRange(e.playbackRange));
@@ -2446,6 +2476,7 @@ void resolveSoundFont().then(applySoundFont);
 function dismissTopOverlay(): boolean {
   if (cancelLoopSelection()) return true;
   if (jumpDialog.classList.contains("visible")) { closeJumpDialog(); return true; }
+  if (lickDialog.classList.contains("visible")) { closeLickDialog(); return true; }
   if (extractDialog.classList.contains("visible")) { closeExtractDialog(); return true; }
   if (settingsModal.classList.contains("visible")) { closeSettings(); return true; }
   if (shortcutsModal.classList.contains("visible")) { closeShortcuts(); return true; }
@@ -2657,7 +2688,8 @@ function renderFileList(entries: FileEntry[]): void {
   }
 }
 
-async function openFilePath(path: string): Promise<void> {
+/** Open a score from disk; whether its loading started. */
+async function openFilePath(path: string): Promise<boolean> {
   showLoading("Opening file…");
   try {
     const res = await fetch("/api/score/open", {
@@ -2668,14 +2700,16 @@ async function openFilePath(path: string): Promise<void> {
     if (!res.ok) {
       const err = await parseApiError(res);
       showToast("error", `Open failed: ${err.error}`, err.detail);
-      return;
+      return false;
     }
     const { id, name } = await res.json() as { id: string; name: string };
     showToast("success", "File loaded", name);
     loadScore(id);
     closeFilesModal();
+    return true;
   } catch (e) {
     showToast("error", "Open failed", e instanceof Error ? e.message : String(e));
+    return false;
   } finally {
     hideLoading();
   }
@@ -3092,6 +3126,8 @@ function buildStarButton(path: string): HTMLButtonElement {
 }
 
 function updateScoreStar(): void {
+  // Saving a lick depends on the same two things.
+  updateLickSave();
   if (!userdataAvailable || !scoreReady) {
     favoriteBtn.hidden = true;
     return;
@@ -3331,6 +3367,7 @@ async function refreshSavedLists(): Promise<void> {
   await loadFavorites();
   if (!userdataAvailable) return;
   await loadRecents();
+  await loadLicks();
   if (!isSearchActive(readSearchState())) savedLists.hidden = false;
 }
 
@@ -3366,6 +3403,326 @@ favoriteBtn.addEventListener("click", () => {
 // Know the favorites (and whether there are any) before Files is opened,
 // for the toolbar star.
 void loadFavorites();
+
+// ── Licks & riffs ─────────────────────────────────────────────────────────────
+// Bars of one track saved from the loop selection ("★ Save…"), listed in the
+// Files dialog; opening one shows only its track with those bars looped.
+const lickDialog     = document.getElementById("lick-dialog") as HTMLFormElement;
+const lickPlace      = document.getElementById("lick-place")!;
+const lickNameInput  = document.getElementById("lick-name") as HTMLInputElement;
+const lickCancel     = document.getElementById("lick-cancel") as HTMLButtonElement;
+const licksSection   = document.getElementById("licks-section") as HTMLDetailsElement;
+const licksList      = document.getElementById("licks-list")!;
+const licksCountEl   = document.getElementById("licks-count")!;
+const licksFilterButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>(".licks-filter button[data-filter]"),
+);
+
+let lickFilter: LickFilter = "all";
+let licks: LickView[] = [];
+/** Saved from Files while its score loads: shown once it's in. */
+let pendingLick: LickView | null = null;
+/** Its track is being rendered alone; the loop follows once rendered. */
+let lickToLoop: LickView | null = null;
+
+interface LickSelection {
+  path: string;
+  track: number;
+  trackName: string;
+  bars: BarRange;
+}
+
+/** What "★ Save…" would save: a score opened from disk, a loop range of
+ * whole bars and the track it was made on. */
+function lickSelection(): LickSelection | null {
+  if (!userdataAvailable || !scoreReady || !currentScorePath || !loopBars) return null;
+  const rendered = api.tracks.map((track) => track.index);
+  const track = rangeTrack ?? (rendered.length === 1 ? rendered[0] : null);
+  if (track === null) return null;
+  const scoreTrack = api.score?.tracks[track];
+  if (!scoreTrack) return null;
+  return { path: currentScorePath, track, trackName: scoreTrack.name, bars: loopBars };
+}
+
+function updateLickSave(): void {
+  // Looked up here: called from the favorites code, which may run first.
+  const button = document.getElementById("loop-save-btn") as HTMLButtonElement | null;
+  if (!button) return;
+  const selection = lickSelection();
+  button.hidden = selection === null;
+  if (selection) {
+    const where = defaultLickName(selection.trackName, selection.track, selection.bars.firstBar, selection.bars.lastBar);
+    button.title = `Save ${where} as a lick or riff`;
+  }
+}
+
+function openLickDialog(): void {
+  const selection = lickSelection();
+  if (!selection) return;
+  const where = defaultLickName(selection.trackName, selection.track, selection.bars.firstBar, selection.bars.lastBar);
+  lickPlace.textContent = `${where} as`;
+  lickNameInput.value = "";
+  lickNameInput.placeholder = `Name (optional) — ${where}`;
+  lickDialog.classList.add("visible");
+  lickNameInput.focus();
+}
+
+function closeLickDialog(): void {
+  lickDialog.classList.remove("visible");
+}
+
+function checkedLickKind(): LickKind {
+  const checked = lickDialog.querySelector<HTMLInputElement>('input[name="lick-kind"]:checked');
+  return checked?.value === "riff" ? "riff" : "lick";
+}
+
+async function saveLick(): Promise<void> {
+  const selection = lickSelection();
+  if (!selection) {
+    closeLickDialog();
+    return;
+  }
+  const kind = checkedLickKind();
+  try {
+    const res = await postJson(
+      "/api/licks/add",
+      newLick(selection.path, selection.track, selection.bars, kind, lickNameInput.value),
+    );
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", `Saving failed: ${err.error}`, err.detail);
+      return;
+    }
+    const saved = await res.json() as LickView;
+    closeLickDialog();
+    showToast("success", `${kindLabel(kind)} saved`, lickTitle(saved));
+    if (filesModal.classList.contains("visible")) void loadLicks();
+  } catch (e) {
+    showToast("error", "Saving failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+document.getElementById("loop-save-btn")!.addEventListener("click", openLickDialog);
+lickDialog.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void saveLick();
+});
+lickCancel.addEventListener("click", closeLickDialog);
+// The global shortcuts skip inputs, so Escape in the name field is handled here.
+lickDialog.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    closeLickDialog();
+  }
+});
+lickDialog.addEventListener("mousedown", (event) => event.stopPropagation());
+document.addEventListener("mousedown", () => {
+  if (lickDialog.classList.contains("visible")) closeLickDialog();
+});
+
+/** Render only `track` (the sidebar's checkboxes follow); `false` when the
+ * score hasn't it. */
+function showOnlyTrack(track: number): boolean {
+  const score = api.score;
+  const scoreTrack = score?.tracks[track];
+  if (!score || !scoreTrack) return false;
+  trackList.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((checkbox) => {
+    checkbox.checked = parseInt(checkbox.dataset.index ?? "-1", 10) === track;
+  });
+  if (!showsOnlyTrack(api.tracks.map((rendered) => rendered.index), track)) {
+    api.renderTracks([scoreTrack]);
+  }
+  return true;
+}
+
+/** Show a lick of the loaded score: its track alone, then (once rendered
+ * and timed) its bars looped and scrolled to. */
+function showLick(lick: LickView): void {
+  if (!showOnlyTrack(lick.track)) {
+    showToast("error", "Lick not found", `The score has no track ${lick.track + 1} any more`);
+    return;
+  }
+  rangeTrack = lick.track;
+  lickToLoop = lick;
+  tryLoopLick();
+}
+
+function tryLoopLick(): void {
+  const lick = lickToLoop;
+  if (!lick || tickCacheStale || !api.tickCache) return;
+  if (!showsOnlyTrack(api.tracks.map((rendered) => rendered.index), lick.track)) return;
+  lickToLoop = null;
+  const barCount = api.score?.masterBars.length ?? 0;
+  if (lick.last_bar >= barCount) {
+    showToast("error", "Lick not found", `The score has ${barCount} bars, the lick ends at bar ${lick.last_bar + 1}`);
+    return;
+  }
+  applyLoopBars({ firstBar: lick.first_bar, lastBar: lick.last_bar });
+  jumpToMeasure(lick.first_bar + 1);
+}
+
+// Registered after the main `scoreLoaded` handler, so the track list exists.
+api.scoreLoaded.on(() => {
+  const lick = pendingLick;
+  pendingLick = null;
+  if (lick) showLick(lick);
+});
+api.postRenderFinished.on(tryLoopLick);
+api.midiLoaded.on(tryLoopLick);
+
+async function openLick(lick: LickView): Promise<void> {
+  if (scoreReady && currentScorePath === lick.path) {
+    closeFilesModal();
+    showLick(lick);
+    return;
+  }
+  pendingLick = lick;
+  if (!(await openFilePath(lick.path))) pendingLick = null;
+}
+
+async function loadLicks(): Promise<void> {
+  try {
+    const res = await fetch("/api/licks");
+    if (!res.ok) return;
+    licks = await res.json() as LickView[];
+  } catch {
+    return;
+  }
+  renderLicks();
+}
+
+function renderLicks(): void {
+  const shown = filterLicks(licks, lickFilter);
+  licksCountEl.textContent = licksCount(shown.length, licks.length);
+  for (const button of licksFilterButtons) {
+    button.setAttribute("aria-pressed", String(button.dataset.filter === lickFilter));
+  }
+  licksList.innerHTML = "";
+  if (shown.length === 0) renderSavedEmpty(licksList, licksEmptyText(lickFilter));
+  for (const lick of shown) licksList.append(buildLickRow(lick));
+}
+
+function buildLickRow(lick: LickView): HTMLDivElement {
+  const row = document.createElement("div");
+  row.className = "saved-row";
+  row.classList.toggle("missing", !lick.exists);
+  const open = document.createElement("button");
+  open.className = "saved-open";
+  open.title = lick.path;
+  const title = document.createElement("span");
+  const badge = document.createElement("span");
+  badge.className = "lick-kind-badge";
+  badge.textContent = lick.kind === "riff" ? "RIFF" : "LICK";
+  title.append(badge, document.createTextNode(lickTitle(lick)));
+  const sub = document.createElement("span");
+  sub.className = "saved-sub";
+  sub.textContent = lickSubtitle(lick);
+  open.append(title, sub);
+  row.append(open);
+  if (lick.exists) {
+    open.addEventListener("click", () => void openLick(lick));
+  } else {
+    open.disabled = true;
+    const missing = document.createElement("span");
+    missing.className = "saved-missing";
+    missing.textContent = "File not found";
+    open.append(missing);
+    const findButton = savedAction("Find", "Look for the moved file in the library", () => {
+      void findLick(lick, row);
+    });
+    const blocker = lickFindBlocker(lick);
+    if (blocker) {
+      findButton.disabled = true;
+      findButton.title = blocker;
+    }
+    row.append(findButton);
+  }
+  row.append(savedAction(lick.exists ? "✕" : "Remove", `Remove this ${lick.kind}`, () => void removeLick(lick.id)));
+  return row;
+}
+
+async function removeLick(id: number): Promise<void> {
+  try {
+    const res = await postJson("/api/licks/remove", { id });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", `Removing failed: ${err.error}`, err.detail);
+      return;
+    }
+    await loadLicks();
+  } catch (e) {
+    showToast("error", "Removing failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** Show where a lick's moved file may be, under its row. */
+async function findLick(lick: LickView, row: HTMLElement): Promise<void> {
+  const previous = row.nextElementSibling;
+  if (previous?.classList.contains("saved-candidates")) previous.remove();
+  const box = document.createElement("div");
+  box.className = "saved-candidates";
+  box.textContent = "Looking in the library…";
+  row.after(box);
+  try {
+    const res = await fetch(`/api/licks/find?${new URLSearchParams({ id: String(lick.id) })}`);
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      box.textContent = `Find failed: ${err.error}`;
+      return;
+    }
+    const { candidates } = await res.json() as { candidates: FindCandidate[] };
+    box.textContent = "";
+    if (candidates.length === 0) {
+      const note = document.createElement("span");
+      note.className = "saved-note";
+      note.textContent = "No match in the library (Re-index after moving files)";
+      box.append(note);
+      return;
+    }
+    for (const candidate of candidates) {
+      const pick = document.createElement("button");
+      pick.className = "saved-candidate";
+      pick.textContent = `${candidateLabel(candidate)} · ${candidate.path}`;
+      pick.title = `Move this file's licks and riffs to ${candidate.path}`;
+      pick.addEventListener("click", () => void moveLicks(lick.id, candidate.path));
+      box.append(pick);
+    }
+  } catch (e) {
+    box.textContent = `Find failed: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+
+async function moveLicks(id: number, to: string): Promise<void> {
+  try {
+    const res = await postJson("/api/licks/move", { id, to });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", `Moving failed: ${err.error}`, err.detail);
+      return;
+    }
+    const { moved } = await res.json() as { moved: number };
+    showToast("success", moved === 1 ? "1 lick/riff moved" : `${moved} licks/riffs moved`, to);
+    await loadLicks();
+  } catch (e) {
+    showToast("error", "Moving failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+for (const button of licksFilterButtons) {
+  button.addEventListener("click", (event) => {
+    // Inside the <summary>: don't fold the section.
+    event.preventDefault();
+    event.stopPropagation();
+    const filter = button.dataset.filter;
+    lickFilter = filter === "lick" || filter === "riff" ? filter : "all";
+    if (!licksSection.open) licksSection.open = true;
+    renderLicks();
+  });
+}
+licksSection.open = loadFlag(browserStorage(), PREF_LICKS_OPEN, true);
+licksSection.addEventListener("toggle", () => {
+  saveFlag(browserStorage(), PREF_LICKS_OPEN, licksSection.open);
+});
 
 // ── Analysis JSON export (Part 8.3) ──────────────────────────────────────────
 const repeatsJsonBtn = document.getElementById("repeats-json-btn") as HTMLButtonElement;
