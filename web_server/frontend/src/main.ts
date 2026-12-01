@@ -1908,6 +1908,18 @@ function pickDefaultInstrumentTrack(): void {
   instrumentTrackIndex = defaultTrack(instrumentTracks, effectiveInstrumentPref(), api.tracks.map((track) => track.index));
 }
 
+/** The tracks shown changed (a lick, a restored tab, the sidebar's
+ * checkboxes): the instrument follows them, unless a track was picked in its
+ * header. Picked at load time only, it stayed on the first track shown. */
+function followShownTracks(): void {
+  if (instrumentTrackChosen || instrumentTracks.length === 0) return;
+  const previous = instrumentTrackIndex;
+  pickDefaultInstrumentTrack();
+  if (instrumentTrackIndex !== previous) refreshInstrument();
+}
+
+api.postRenderFinished.on(followShownTracks);
+
 function setInstrumentPref(pref: InstrumentPref): void {
   instrumentPref = pref;
   writePref(PREF_INSTRUMENT, pref);
@@ -3575,6 +3587,9 @@ function showLick(lick: LickView): void {
     return;
   }
   rangeTrack = lick.track;
+  // The instrument shows the lick's track, even over one picked before.
+  instrumentTrackChosen = false;
+  followShownTracks();
   lickToLoop = lick;
   tryLoopLick();
 }
