@@ -320,3 +320,44 @@ async fn the_duplicate_scan_fills_the_index() {
     let (_, json) = get_json(&library.state, "/api/index/status").await;
     assert_eq!(json["files"], 2, "{json}");
 }
+
+#[tokio::test]
+async fn the_folder_listing_carries_indexed_track_styles() {
+    let library = library();
+    let listing_uri = format!("/api/files?path={}", library.root.display()).replace(' ', "%20");
+    let entry = |listing: &serde_json::Value, name: &str| {
+        listing["entries"]
+            .as_array()
+            .and_then(|entries| entries.iter().find(|entry| entry["name"] == name))
+            .cloned()
+            .unwrap_or_default()
+    };
+
+    // Not indexed yet: no styles.
+    let (status, before) = get_json(&library.state, &listing_uri).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    assert!(entry(&before, "demo.gp5").get("tracks").is_none());
+
+    rebuild(&library.state, false).await;
+    let (_, after) = get_json(&library.state, &listing_uri).await;
+    let demo = entry(&after, "demo.gp5");
+    let tracks = demo["tracks"].as_array().cloned().unwrap_or_default();
+    // Five tracks, the drums left out.
+    assert_eq!(tracks.len(), 4, "{demo}");
+    assert!(
+        tracks
+            .iter()
+            .all(|track| track["style"]["single"].is_number())
+    );
+    assert!(tracks.iter().all(|track| track["index"] != 4));
+    assert!(entry(&after, "broken.gp5").get("tracks").is_none());
+    assert!(entry(&after, "sub").get("tracks").is_none(), "a folder");
+    // The search results' tracks carry their style too.
+    let (_, found) = get_json(&library.state, "/api/search?q=melo").await;
+    assert!(found["results"][0]["tracks"][0]["style"]["chords"].is_number());
+
+    // Changed since it was indexed: left out until the next run.
+    std::fs::copy(fixture("let-ring.gp"), library.root.join("demo.gp5")).expect("overwrite");
+    let (_, changed) = get_json(&library.state, &listing_uri).await;
+    assert!(entry(&changed, "demo.gp5").get("tracks").is_none());
+}

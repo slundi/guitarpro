@@ -27,6 +27,18 @@ impl Candidate {
     }
 }
 
+/// How a track is played, as shares (0–1): of its played beats, those that
+/// are single notes, chords (3+ notes struck together) and arpeggios; of its
+/// played bars, those with a thumb bass under higher notes. The client
+/// decides from which share an indicator shows.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
+pub struct PlayingStyle {
+    pub single: f32,
+    pub chords: f32,
+    pub arpeggios: f32,
+    pub thumb_bass: f32,
+}
+
 /// One track, as indexed and as search results return it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TrackRecord {
@@ -45,6 +57,8 @@ pub struct TrackRecord {
     pub has_lyrics: Option<bool>,
     pub has_chords: Option<bool>,
     pub fill_ratio: f32,
+    /// `None` for drums and tracks without a note.
+    pub style: Option<PlayingStyle>,
     /// What a search by notes looks in; written, never read back.
     #[serde(skip)]
     pub melody: Option<Melody>,

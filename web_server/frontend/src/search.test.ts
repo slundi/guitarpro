@@ -198,7 +198,7 @@ describe("hitIcons", () => {
   });
 
   it("names unnamed tracks by number and handles none", () => {
-    expect(hitIcons([track({ name: "", has_chords: true })])[0].title).toBe("Chords: Track 1");
+    expect(hitIcons([track({ name: "", has_chords: true })])[0].title).toBe("Chord symbols: Track 1");
     expect(hitIcons([])).toEqual([]);
   });
 });
@@ -320,5 +320,20 @@ describe("debounce", () => {
     vi.advanceTimersByTime(500);
     expect(seen).toEqual([]);
     debounced.cancel();
+  });
+});
+
+describe("hitIcons with playing styles", () => {
+  it("adds the styles some track reaches, after the content icons", () => {
+    const styled = track({
+      name: "Rhythm",
+      style: { single: 0.05, chords: 0.7, arpeggios: 0.2, thumb_bass: 0 },
+    });
+    const icons = hitIcons([styled], 10);
+    expect(icons.map((icon) => icon.kind)).toEqual(["tab", "chord", "arpeggio"]);
+    expect(icons[1].title).toBe("Chords: Rhythm 70 %");
+    // A higher threshold hides the arpeggios; the default is 10 %.
+    expect(hitIcons([styled], 25).map((icon) => icon.kind)).toEqual(["tab", "chord"]);
+    expect(hitIcons([styled]).map((icon) => icon.kind)).toEqual(["tab", "chord", "arpeggio"]);
   });
 });

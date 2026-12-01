@@ -660,3 +660,41 @@ Storage in [`store/userdata/licks.rs`](../web_server/src/store/userdata/licks.rs
       opens the score (or uses it if already open), shows only that track, sets
       the loop on its bars and scrolls there, without playing. A missing file is
       greyed with Find and Remove
+
+### 10.6 Playing-style indicators ✅
+
+Goal: see at a glance how each track is played — single notes, chords,
+arpeggios, a fingerstyle thumb bass — in the Files dialog, search results and
+the track list.
+
+Analysis in [`service/track_style.rs`](../web_server/src/service/track_style.rs),
+icons in [`src/tracks.ts`](../web_server/frontend/src/tracks.ts) (vitest).
+
+- [x] Per track, shares (0–1) — the server reports them, the client decides
+      what shows:
+  - **♪ single notes** / **≣ chords** / **⌇ arpeggios**: of the played beats
+    (a note starts on them; each voice counts on its own). A chord is 3+
+    different pitches struck together; 2 notes (power chord, double stop) are
+    neither. An arpeggio is a chord marked as rolled, or 3+ consecutive single
+    notes of a voice in a bar, each on its own string (pitch without tab),
+    each shorter than a quarter or let ring, together spelling a chord (major,
+    minor, dim, aug, sus2/4, 7th chords) — those notes count as arpeggio, not
+    single notes
+  - **👍 thumb bass** (6+ string tracks that aren't a bass): of the played
+    bars, those where notes on the 3 lowest strings start on the beat at least
+    twice (alone or with one higher note) and the higher strings play between
+    those beats or with a bass note. Bass strings are told by open pitch
+    (pitch − fret) and positions by summed durations, so GP6–7 files (strings
+    numbered from the bottom, `tick_offset` always 0 in the import) agree with
+    GP3–5
+- [x] Index schema 3: `tracks.single_ratio`, `chord_ratio`, `arpeggio_ratio`,
+      `thumb_bass_ratio` (NULL for drums and silent tracks); search results'
+      tracks carry `style`; `/info` tracks carry `style`
+- [x] `GET /api/files`: score entries the index knows as they are now (same size
+      and modification time) carry `tracks: [{ index, name, style }]`; failing
+      to read the index only leaves them out
+- [x] Icons: Files folder rows and search results (one per style, the tooltip
+      naming the tracks with their share), the sidebar track list (per track).
+      The 10.1 🎸 tooltip now says "Chord symbols"
+- [x] Settings: "Show from N % of a track" (1–100, default 10), kept in
+      `localStorage`

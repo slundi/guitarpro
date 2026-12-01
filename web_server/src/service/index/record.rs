@@ -5,7 +5,7 @@ use super::family::{instrument_family, instrument_name};
 use super::melody;
 use crate::service::fingerprint::Fingerprint;
 use crate::service::score_file::{LoadedFile, catch_parser_panic, load_file_from_disk};
-use crate::service::track_info;
+use crate::service::{track_info, track_style};
 pub use crate::store::index::record::{Candidate, FileRecord, IndexEntry, TrackRecord};
 
 /// Read a file and gather what the index keeps; a failure is kept as the
@@ -66,6 +66,7 @@ pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRec
                 has_lyrics: lyrics_detected.then(|| track_info::track_has_lyrics(score, index)),
                 has_chords: Some(track_info::track_has_chords(track)),
                 fill_ratio: track_info::occupancy(track, measure_count).fill_ratio,
+                style: track_style::track_style(score, track),
                 melody: melody::track_melody(track, facts.is_percussion),
             }
         })
@@ -125,6 +126,10 @@ mod tests {
                 .is_some_and(|line| !line.pitches.is_empty())
         );
         assert_eq!(drums.melody, None);
+        // Every pitched track has a style, the drums none.
+        assert_eq!(drums.style, None);
+        let melody_style = melody.style.expect("a style");
+        assert!(melody_style.single > 0.5, "{melody_style:?}");
     }
 
     #[test]

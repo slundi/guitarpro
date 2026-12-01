@@ -23,9 +23,77 @@ export interface TrackInfo {
   fill_ratio: number;
   /** Filled measures as inclusive 1-based ranges. */
   occupancy: [number, number][];
+  /** How the track is played; `null` for drums and silent tracks (and
+   * absent from an older server). */
+  style?: PlayingStyle | null;
 }
 
-export type TrackIconKind = "lyrics" | "chords" | "tab" | "setup" | "drums";
+/** Shares (0–1): of a track's played beats, single notes, chords (3+ notes
+ * struck together) and arpeggios; of its played bars, those with a thumb
+ * bass under higher notes. */
+export interface PlayingStyle {
+  single: number;
+  chords: number;
+  arpeggios: number;
+  thumb_bass: number;
+}
+
+export type StyleKind = "single" | "chord" | "arpeggio" | "thumb";
+export type TrackIconKind = "lyrics" | "chords" | "tab" | "setup" | "drums" | StyleKind;
+
+/** From which share a playing style shows (Settings), in percent. */
+export const PREF_STYLE_THRESHOLD = "styleThreshold";
+export const DEFAULT_STYLE_THRESHOLD_PCT = 10;
+export const MIN_STYLE_THRESHOLD_PCT = 1;
+export const MAX_STYLE_THRESHOLD_PCT = 100;
+
+/** A stored or typed threshold, whole and within bounds; the default for
+ * anything unreadable. */
+export function clampStyleThreshold(raw: string | number | null | undefined): number {
+  const value = typeof raw === "number" ? raw : raw == null || raw === "" ? NaN : Number(raw);
+  if (!Number.isFinite(value)) return DEFAULT_STYLE_THRESHOLD_PCT;
+  return Math.min(MAX_STYLE_THRESHOLD_PCT, Math.max(MIN_STYLE_THRESHOLD_PCT, Math.round(value)));
+}
+
+const STYLE_KINDS: Array<{ kind: StyleKind; key: keyof PlayingStyle; glyph: string; label: string }> = [
+  { kind: "single", key: "single", glyph: "♪", label: "Single notes" },
+  { kind: "chord", key: "chords", glyph: "≣", label: "Chords" },
+  { kind: "arpeggio", key: "arpeggios", glyph: "⌇", label: "Arpeggios" },
+  { kind: "thumb", key: "thumb_bass", glyph: "👍", label: "Thumb bass" },
+];
+
+/** What a share is of, for tooltips. */
+function shareUnit(kind: StyleKind): string {
+  return kind === "thumb" ? "of the bars" : "of the beats";
+}
+
+/** The styles of a track reaching `thresholdPct`, in display order. */
+export function styleIcons(style: PlayingStyle | null | undefined, thresholdPct: number): TrackIcon[] {
+  if (!style) return [];
+  const threshold = clampStyleThreshold(thresholdPct) / 100;
+  return STYLE_KINDS.flatMap(({ kind, key, glyph, label }) =>
+    style[key] >= threshold ? [{ kind, glyph, title: `${label} · ${formatPercent(style[key])} ${shareUnit(kind)}` }] : [],
+  );
+}
+
+/** A track's style, named, as a file's tracks are listed. */
+export interface NamedStyle {
+  index: number;
+  name: string;
+  style?: PlayingStyle | null;
+}
+
+/** A file's styles: each reached by some track, once, its tooltip naming
+ * those tracks with their share ("Chords: Rhythm 62 %, Lead 15 %"). */
+export function fileStyleIcons(tracks: NamedStyle[], thresholdPct: number): TrackIcon[] {
+  const threshold = clampStyleThreshold(thresholdPct) / 100;
+  return STYLE_KINDS.flatMap(({ kind, key, glyph, label }) => {
+    const players = tracks
+      .filter((track) => track.style && track.style[key] >= threshold)
+      .map((track) => `${track.name.trim() || `Track ${track.index + 1}`} ${formatPercent(track.style![key])}`);
+    return players.length > 0 ? [{ kind, glyph, title: `${label}: ${players.join(", ")}` }] : [];
+  });
+}
 
 export interface TrackIcon {
   kind: TrackIconKind;
@@ -55,7 +123,7 @@ export function setupSummary(info: TrackInfo): string {
 export function trackIcons(info: TrackInfo): TrackIcon[] {
   const icons: TrackIcon[] = [];
   if (info.has_lyrics === true) icons.push({ kind: "lyrics", glyph: "🎤", title: "Lyrics" });
-  if (info.has_chords === true) icons.push({ kind: "chords", glyph: "🎸", title: "Chords" });
+  if (info.has_chords === true) icons.push({ kind: "chords", glyph: "🎸", title: "Chord symbols" });
   if (info.has_tab) {
     const tuning = info.tuning_name ?? "Custom tuning";
     icons.push({
@@ -68,6 +136,11 @@ export function trackIcons(info: TrackInfo): TrackIcon[] {
   if (setup) icons.push({ kind: "setup", glyph: "⚙", title: setup });
   if (info.is_percussion) icons.push({ kind: "drums", glyph: "🥁", title: "Drums" });
   return icons;
+}
+
+/** {@link trackIcons}, then the playing styles reaching `thresholdPct`. */
+export function trackIconsWithStyle(info: TrackInfo, thresholdPct: number): TrackIcon[] {
+  return [...trackIcons(info), ...styleIcons(info.style, thresholdPct)];
 }
 
 /** A filled run of measures, placed on the strip in percent of its width. */

@@ -30,13 +30,19 @@ import {
   speedFactor,
 } from "./practice";
 import {
+  MAX_STYLE_THRESHOLD_PCT,
+  MIN_STYLE_THRESHOLD_PCT,
+  PREF_STYLE_THRESHOLD,
+  type TrackIcon,
   type TrackInfo,
+  clampStyleThreshold,
+  fileStyleIcons,
   infoForTrack,
   isEmptyTrack,
   measureAtFraction,
   occupancySegments,
   stripTitle,
-  trackIcons,
+  trackIconsWithStyle,
 } from "./tracks";
 import {
   type BarLyrics,
@@ -1135,6 +1141,31 @@ function buildTrackList(tracks: Array<{ name: string }>): void {
   });
 }
 
+/** The playing-style threshold in percent (Settings), the default when
+ * unset or unreadable. */
+function styleThreshold(): number {
+  try {
+    return clampStyleThreshold(browserStorage()?.getItem(PREF_STYLE_THRESHOLD));
+  } catch {
+    return clampStyleThreshold(null);
+  }
+}
+
+/** A row of track icons, each with its tooltip. */
+function buildIconSpan(className: string, icons: TrackIcon[]): HTMLSpanElement {
+  const span = document.createElement("span");
+  span.className = className;
+  for (const icon of icons) {
+    const glyph = document.createElement("span");
+    glyph.className = `track-icon track-icon-${icon.kind}`;
+    glyph.textContent = icon.glyph;
+    glyph.title = icon.title;
+    glyph.setAttribute("aria-label", icon.title);
+    span.append(glyph);
+  }
+  return span;
+}
+
 /** Add the 10.1 indicators (icons, occupancy strip) to the track list once
  * the score's info is in. */
 function decorateTrackList(): void {
@@ -1148,17 +1179,7 @@ function decorateTrackList(): void {
     item.querySelector(".track-icons")?.remove();
     item.querySelector(".track-strip")?.remove();
 
-    const icons = document.createElement("span");
-    icons.className = "track-icons";
-    for (const icon of trackIcons(info)) {
-      const glyph = document.createElement("span");
-      glyph.className = `track-icon track-icon-${icon.kind}`;
-      glyph.textContent = icon.glyph;
-      glyph.title = icon.title;
-      glyph.setAttribute("aria-label", icon.title);
-      icons.append(glyph);
-    }
-    head.append(icons);
+    head.append(buildIconSpan("track-icons", trackIconsWithStyle(info, styleThreshold())));
 
     const strip = document.createElement("div");
     strip.className = "track-strip";
@@ -2672,6 +2693,12 @@ function renderFileList(entries: FileEntry[]): void {
     name.title = entry.path;
 
     btn.append(icon, name);
+    // Playing styles of an indexed score (one icon per style, the tooltip
+    // naming the tracks).
+    if (entry.tracks) {
+      const styles = fileStyleIcons(entry.tracks, styleThreshold());
+      if (styles.length > 0) btn.append(buildIconSpan("file-entry-styles", styles));
+    }
 
     if (entry.is_dir) {
       btn.addEventListener("click", () => void browseDir(entry.path));
@@ -3025,17 +3052,7 @@ function buildSearchHitButton(hit: SearchHit): HTMLButtonElement {
   const title = document.createElement("span");
   title.className = "search-hit-title";
   title.textContent = hitTitle(hit);
-  const icons = document.createElement("span");
-  icons.className = "search-hit-icons";
-  for (const icon of hitIcons(hit.tracks)) {
-    const glyph = document.createElement("span");
-    glyph.className = `track-icon track-icon-${icon.kind}`;
-    glyph.textContent = icon.glyph;
-    glyph.title = icon.title;
-    glyph.setAttribute("aria-label", icon.title);
-    icons.append(glyph);
-  }
-  head.append(title, icons);
+  head.append(title, buildIconSpan("search-hit-icons", hitIcons(hit.tracks, styleThreshold())));
   row.append(head);
 
   const sub = document.createElement("div");
@@ -4016,6 +4033,9 @@ const settingsSoundfontCurrent = document.getElementById("settings-soundfont-cur
 const settingsSave     = document.getElementById("settings-save") as HTMLButtonElement;
 const settingsReset    = document.getElementById("settings-reset") as HTMLButtonElement;
 const settingsGameColors = document.getElementById("settings-game-colors") as HTMLSelectElement;
+const settingsStyleThreshold = document.getElementById("settings-style-threshold") as HTMLInputElement;
+settingsStyleThreshold.min = String(MIN_STYLE_THRESHOLD_PCT);
+settingsStyleThreshold.max = String(MAX_STYLE_THRESHOLD_PCT);
 
 function loadSettingsFromStorage(): void {
   const mode      = localStorage.getItem(PREF_MODE)      ?? DEFAULT_MODE;
@@ -4030,6 +4050,7 @@ function loadSettingsFromStorage(): void {
   settingsZoomVal.textContent = `${zoomPct}%`;
   settingsSoundfont.value = soundfont;
   settingsGameColors.value = gameColoring;
+  settingsStyleThreshold.value = String(styleThreshold());
   settingsSoundfontCurrent.textContent = currentSoundFont
     ? `In use: ${currentSoundFont.label}${soundFontReady ? "" : " (not loaded yet)"}`
     : "";
@@ -4182,6 +4203,9 @@ function saveSettings(): void {
   }
 
   setGameColoring(parseNoteColoring(settingsGameColors.value));
+  localStorage.setItem(PREF_STYLE_THRESHOLD, String(clampStyleThreshold(settingsStyleThreshold.value)));
+  // The Files lists are fetched again when opened; the sidebar is redrawn now.
+  decorateTrackList();
 
   applyRenderingMode(mode);
   applyLayoutMode(layout);
@@ -4201,6 +4225,8 @@ function resetSettings(): void {
   localStorage.removeItem(PREF_SCALE);
   localStorage.removeItem(PREF_SOUNDFONT);
   localStorage.removeItem(PREF_GAME_COLORS);
+  localStorage.removeItem(PREF_STYLE_THRESHOLD);
+  decorateTrackList();
   gameColoring = parseNoteColoring(null);
   requestGameFrame();
   loadSettingsFromStorage();

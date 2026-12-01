@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use super::melody::{NotePattern, bar_marks_from_blob};
 use super::record::TrackRecord;
+use super::store::style_from_row;
 use super::{IndexError, root_range};
 
 pub const DEFAULT_LIMIT: u32 = 50;
@@ -244,7 +245,8 @@ fn tracks_of(
     let ids = serde_json::to_string(file_ids).unwrap_or_else(|_| "[]".to_owned());
     let mut statement = conn.prepare_cached(
         "SELECT file_id, idx, name, instrument, family, tuning_name, string_count, capo,
-                is_percussion, has_tab, has_lyrics, has_chords, fill_ratio
+                is_percussion, has_tab, has_lyrics, has_chords, fill_ratio,
+                single_ratio, chord_ratio, arpeggio_ratio, thumb_bass_ratio
          FROM tracks WHERE file_id IN (SELECT value FROM json_each(?1))
          ORDER BY file_id, idx",
     )?;
@@ -264,6 +266,7 @@ fn tracks_of(
                 has_lyrics: row.get(10)?,
                 has_chords: row.get(11)?,
                 fill_ratio: row.get::<_, f64>(12)? as f32,
+                style: style_from_row(row, 13)?,
                 melody: None,
             },
         ))

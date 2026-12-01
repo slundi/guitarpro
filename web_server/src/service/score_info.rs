@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use super::score_file::LoadedFile;
 use super::track_info;
+use super::track_style::{PlayingStyle, track_style};
 
 #[derive(Serialize)]
 pub struct ScoreInfo {
@@ -75,6 +76,8 @@ pub struct TrackInfo {
     fill_ratio: f32,
     /// The filled measures as inclusive 1-based ranges, e.g. `[[1, 32], [57, 64]]`.
     occupancy: Vec<[u16; 2]>,
+    /// How the track is played (shares); `null` for drums and silent tracks.
+    style: Option<PlayingStyle>,
 }
 
 /// The `/info` track list of a session.
@@ -103,6 +106,7 @@ pub(crate) fn track_infos(loaded: &LoadedFile) -> Vec<TrackInfo> {
                 filled_measures: occupancy.filled_measures,
                 fill_ratio: occupancy.fill_ratio,
                 occupancy: occupancy.ranges,
+                style: track_style(score, track),
             }
         })
         .collect()
@@ -300,10 +304,17 @@ mod tests {
             "filled_measures",
             "fill_ratio",
             "occupancy",
+            "style",
         ] {
             assert!(json.get(key).is_some(), "missing {key}: {json}");
         }
         assert!(json["tuning_name"].is_null());
         assert!(json["occupancy"].is_array());
+        // Track 4 is the drums: no style.
+        assert!(json["style"].is_null());
+        let rhythm = serde_json::to_value(&infos("Demo v5.gp5")[0]).expect("serialize");
+        for key in ["single", "chords", "arpeggios", "thumb_bass"] {
+            assert!(rhythm["style"][key].is_number(), "{key}: {rhythm}");
+        }
     }
 }

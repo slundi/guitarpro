@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use super::IndexError;
 
 /// Bump when the tables change.
-pub const SCHEMA_VERSION: i32 = 2;
+pub const SCHEMA_VERSION: i32 = 3;
 
 const DROP: &str = "
 DROP TABLE IF EXISTS files_fts;
@@ -54,6 +54,12 @@ CREATE TABLE tracks (
     has_lyrics    INTEGER,
     has_chords    INTEGER,
     fill_ratio    REAL    NOT NULL,
+    -- Playing style shares (0–1, see `record::PlayingStyle`); all NULL for
+    -- drums and tracks without notes.
+    single_ratio     REAL,
+    chord_ratio      REAL,
+    arpeggio_ratio   REAL,
+    thumb_bass_ratio REAL,
     -- The top note of each beat, for searching by notes (see
     -- `melody.rs`); NULL for drums and tracks without notes.
     melody_pitches   TEXT,

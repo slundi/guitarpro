@@ -11,6 +11,12 @@ import {
   setupSummary,
   stripTitle,
   trackIcons,
+  trackIconsWithStyle,
+  styleIcons,
+  fileStyleIcons,
+  clampStyleThreshold,
+  DEFAULT_STYLE_THRESHOLD_PCT,
+  type PlayingStyle,
 } from "./tracks";
 
 function track(overrides: Partial<TrackInfo> = {}): TrackInfo {
@@ -163,5 +169,58 @@ describe("helpers", () => {
     const infos = [track({ index: 0, name: "A" }), track({ index: 2, name: "C" })];
     expect(infoForTrack(infos, 2)?.name).toBe("C");
     expect(infoForTrack(infos, 1)).toBeUndefined();
+  });
+});
+
+describe("playing styles", () => {
+  const style = (overrides: Partial<PlayingStyle> = {}): PlayingStyle => ({
+    single: 0.6,
+    chords: 0.3,
+    arpeggios: 0.05,
+    thumb_bass: 0.5,
+    ...overrides,
+  });
+
+  it("clamps the threshold, defaulting what can't be read", () => {
+    expect(clampStyleThreshold(25)).toBe(25);
+    expect(clampStyleThreshold("12.6")).toBe(13);
+    expect(clampStyleThreshold("0")).toBe(1);
+    expect(clampStyleThreshold(400)).toBe(100);
+    expect(clampStyleThreshold("lots")).toBe(DEFAULT_STYLE_THRESHOLD_PCT);
+    expect(clampStyleThreshold(null)).toBe(DEFAULT_STYLE_THRESHOLD_PCT);
+    expect(clampStyleThreshold("")).toBe(DEFAULT_STYLE_THRESHOLD_PCT);
+  });
+
+  it("shows the styles reaching the threshold, with their share", () => {
+    const icons = styleIcons(style(), 10);
+    expect(icons.map((icon) => icon.kind)).toEqual(["single", "chord", "thumb"]);
+    expect(icons[1].title).toBe("Chords · 30 % of the beats");
+    expect(icons[2].title).toBe("Thumb bass · 50 % of the bars");
+    expect(styleIcons(style(), 5).map((icon) => icon.kind)).toContain("arpeggio");
+    expect(styleIcons(style(), 55).map((icon) => icon.kind)).toEqual(["single"]);
+    expect(styleIcons(null, 10)).toEqual([]);
+    expect(styleIcons(undefined, 10)).toEqual([]);
+  });
+
+  it("adds them after a track's content icons", () => {
+    const info = track({ has_chords: true, style: style({ thumb_bass: 0 }) });
+    expect(trackIconsWithStyle(info, 10).map((icon) => icon.kind)).toEqual(["chords", "tab", "single", "chord"]);
+    expect(trackIconsWithStyle(track(), 10).map((icon) => icon.kind)).toEqual(["tab"]);
+    expect(trackIcons(info).find((icon) => icon.kind === "chords")?.title).toBe("Chord symbols");
+  });
+
+  it("merges a file's tracks, naming who plays each style", () => {
+    const icons = fileStyleIcons(
+      [
+        { index: 0, name: "Rhythm", style: style({ single: 0.1, chords: 0.62 }) },
+        { index: 1, name: "", style: style({ chords: 0.15, thumb_bass: 0 }) },
+        { index: 2, name: "Pad", style: null },
+      ],
+      10,
+    );
+    expect(icons.map((icon) => icon.kind)).toEqual(["single", "chord", "thumb"]);
+    expect(icons[1].title).toBe("Chords: Rhythm 62 %, Track 2 15 %");
+    expect(icons[2].title).toBe("Thumb bass: Rhythm 50 %");
+    expect(fileStyleIcons([], 10)).toEqual([]);
   });
 });

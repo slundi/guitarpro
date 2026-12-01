@@ -4,7 +4,15 @@
 // Pure functions only — no DOM, no fetch — so they can be unit tested with
 // vitest. `main.ts` renders them.
 
-import { type TrackIcon, type TrackIconKind, type TrackInfo, trackIcons } from "./tracks";
+import {
+  DEFAULT_STYLE_THRESHOLD_PCT,
+  type PlayingStyle,
+  type TrackIcon,
+  type TrackIconKind,
+  type TrackInfo,
+  fileStyleIcons,
+  trackIcons,
+} from "./tracks";
 
 /** A track as the index keeps it (`GET /api/search`). */
 export interface IndexedTrack {
@@ -22,6 +30,8 @@ export interface IndexedTrack {
   has_lyrics: boolean | null;
   has_chords: boolean | null;
   fill_ratio: number;
+  /** How it's played; `null` for drums and silent tracks. */
+  style?: PlayingStyle | null;
 }
 
 export interface SearchHit {
@@ -212,17 +222,20 @@ function asTrackInfo(track: IndexedTrack): TrackInfo {
   };
 }
 
-const ICON_LABELS: Record<TrackIconKind, string> = {
+type ContentKind = Exclude<TrackIconKind, "single" | "chord" | "arpeggio" | "thumb">;
+
+const ICON_LABELS: Record<ContentKind, string> = {
   lyrics: "Lyrics",
-  chords: "Chords",
+  chords: "Chord symbols",
   tab: "Tab",
   setup: "Capo / tuning",
   drums: "Drums",
 };
 
 /** A file's icons: each 10.1 icon some track has, once, its tooltip naming
- * the tracks ("Lyrics: Vocals, Choir"). */
-export function hitIcons(tracks: IndexedTrack[]): TrackIcon[] {
+ * the tracks ("Lyrics: Vocals, Choir"); then the playing styles some track
+ * reaches `thresholdPct` in, with each track's share. */
+export function hitIcons(tracks: IndexedTrack[], thresholdPct = DEFAULT_STYLE_THRESHOLD_PCT): TrackIcon[] {
   const byKind = new Map<TrackIconKind, { glyph: string; names: string[] }>();
   for (const track of tracks) {
     for (const icon of trackIcons(asTrackInfo(track))) {
@@ -231,11 +244,12 @@ export function hitIcons(tracks: IndexedTrack[]): TrackIcon[] {
       byKind.set(icon.kind, entry);
     }
   }
-  const order: TrackIconKind[] = ["lyrics", "chords", "tab", "setup", "drums"];
-  return order.flatMap((kind) => {
+  const order: ContentKind[] = ["lyrics", "chords", "tab", "setup", "drums"];
+  const content = order.flatMap((kind) => {
     const entry = byKind.get(kind);
     return entry ? [{ kind, glyph: entry.glyph, title: `${ICON_LABELS[kind]}: ${entry.names.join(", ")}` }] : [];
   });
+  return [...content, ...fileStyleIcons(tracks, thresholdPct)];
 }
 
 /** One line per track: "Lead – Distortion Guitar – Drop D · Capo 2". */

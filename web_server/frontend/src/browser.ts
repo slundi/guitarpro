@@ -4,6 +4,8 @@
 // Pure functions only — no DOM — so they can be unit tested with vitest.
 // `main.ts` renders them.
 
+import type { NamedStyle } from "./tracks";
+
 /** An entry of `GET /api/files`. */
 export interface FileEntry {
   name: string;
@@ -12,6 +14,9 @@ export interface FileEntry {
   /** Seconds since the Unix epoch. */
   modified: number;
   is_dir: boolean;
+  /** The tracks' playing styles (drums and silent tracks left out), when
+   * the file is indexed as it is now; absent otherwise. */
+  tracks?: NamedStyle[];
 }
 
 export interface Listing {

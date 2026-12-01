@@ -907,6 +907,12 @@
 
       .file-entry-icon { flex-shrink: 0; }
       .file-entry-name { overflow: hidden; text-overflow: ellipsis; }
+      .file-entry-styles {
+        margin-left: auto; flex-shrink: 0; display: flex; gap: 2px;
+        font-size: 0.72rem; color: #8fb39a;
+      }
+      .settings-threshold-row { display: flex; align-items: center; gap: 6px; }
+      #settings-style-threshold { width: 6ch; }
 
       /* ── Library search (10.3) ──────────────────────────────── */
       #library-search {
@@ -1791,6 +1797,16 @@
               <option value="pitch">By pitch (note name)</option>
               <option value="finger">By finger (fingering analysis)</option>
             </select>
+          </label>
+
+          <label class="settings-field">
+            <span>Playing-style icons (♪ single notes, ≣ chords, ⌇ arpeggios, 👍 thumb bass)</span>
+            <span class="settings-threshold-row">
+              Show from
+              <input type="number" id="settings-style-threshold" min="1" max="100" step="1" inputmode="numeric">
+              % of a track
+            </span>
+            <span class="settings-hint">Of its played beats (of its bars for the thumb bass). Tracks, Files and search.</span>
           </label>
 
           <label class="settings-field">

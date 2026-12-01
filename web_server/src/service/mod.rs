@@ -24,6 +24,7 @@ pub mod scores;
 pub mod sessions;
 pub mod soundfont;
 pub mod track_info;
+pub mod track_style;
 
 pub use analysis::AnalysisService;
 pub use favorites::FavoritesService;

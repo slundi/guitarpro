@@ -17,8 +17,9 @@ use super::paths::RootedPath;
 use super::score_file::{is_score_file, read_score_file};
 use crate::service::error::ServiceError;
 use crate::store::index::LibraryIndex;
+use crate::store::index::store::{Known, TrackStyle, styles_of};
 
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct FileEntry {
     pub name: String,
     pub path: String,
@@ -26,9 +27,17 @@ pub struct FileEntry {
     /// Seconds since the Unix epoch.
     pub modified: u64,
     pub is_dir: bool,
+    /// Nanoseconds since the Unix epoch, to tell whether the index is
+    /// up to date with the file.
+    #[serde(skip)]
+    pub mtime_nanos: i64,
+    /// The playing style of each track (drums and silent ones left out),
+    /// from the index; absent when the file isn't indexed as it is now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracks: Option<Vec<TrackStyle>>,
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Listing {
     pub current: String,
     pub entries: Vec<FileEntry>,
@@ -76,7 +85,15 @@ impl FileService {
     /// per entry, slow on network mounts: off the async workers.
     pub async fn list(&self, path: Option<String>) -> Result<Listing, ServiceError> {
         let root = self.root.clone();
-        blocking(move || list_dir(&root, path.as_deref())).await
+        let index = self.index.clone();
+        blocking(move || {
+            let mut listing = list_dir(&root, path.as_deref())?;
+            if let Some(index) = index {
+                add_styles(&index, &mut listing.entries);
+            }
+            Ok(listing)
+        })
+        .await
     }
 
     /// The PNG thumbnail embedded in the MSCZ file at `path` (under the
@@ -155,16 +172,20 @@ fn list_dir(root: &Path, path: Option<&str>) -> Result<Listing, ServiceError> {
             continue;
         };
 
+        let elapsed = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
         let file_entry = FileEntry {
             name,
             path: entry.path().to_string_lossy().into_owned(),
             size: metadata.len(),
-            modified: metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |elapsed| elapsed.as_secs()),
+            modified: elapsed.map_or(0, |elapsed| elapsed.as_secs()),
             is_dir: metadata.is_dir(),
+            mtime_nanos: elapsed
+                .and_then(|elapsed| i64::try_from(elapsed.as_nanos()).ok())
+                .unwrap_or(0),
+            tracks: None,
         };
         if file_entry.is_dir {
             dirs.push(file_entry);
@@ -181,6 +202,34 @@ fn list_dir(root: &Path, path: Option<&str>) -> Result<Listing, ServiceError> {
         current: base.to_string_lossy().into_owned(),
         entries: dirs,
     })
+}
+
+/// Give the listed scores the index knows as they are now (same size and
+/// modification time) their tracks' playing styles. The index is a
+/// convenience: failing to read it only leaves the styles out.
+fn add_styles(index: &LibraryIndex, entries: &mut [FileEntry]) {
+    let paths: Vec<&str> = entries
+        .iter()
+        .filter(|entry| !entry.is_dir)
+        .map(|entry| entry.path.as_str())
+        .collect();
+    let found = match index.connect().and_then(|conn| styles_of(&conn, &paths)) {
+        Ok(found) => found,
+        Err(err) => {
+            tracing::warn!("reading track styles for the listing failed: {err}");
+            return;
+        }
+    };
+    for entry in entries.iter_mut().filter(|entry| !entry.is_dir) {
+        let current = Known {
+            size: entry.size,
+            mtime: entry.mtime_nanos,
+        };
+        entry.tracks = found
+            .get(&entry.path)
+            .filter(|indexed| indexed.known == current)
+            .map(|indexed| indexed.tracks.clone());
+    }
 }
 
 /// A listed entry's metadata and the path it stands for. A symlink is

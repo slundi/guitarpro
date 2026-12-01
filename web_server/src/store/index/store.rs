@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::melody::bar_marks_to_blob;
-use super::record::IndexEntry;
+use super::record::{IndexEntry, PlayingStyle};
 use super::{IndexError, root_range};
 use crate::store::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
+use serde::Serialize;
 
 const LAST_RUN: &str = "last_run";
 
@@ -85,11 +86,14 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
     let mut insert_track = conn.prepare_cached(
         "INSERT INTO tracks (file_id, idx, name, instrument, family, tuning_name, string_count,
                              capo, is_percussion, has_tab, has_lyrics, has_chords, fill_ratio,
-                             melody_pitches, melody_intervals, melody_bars)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                             melody_pitches, melody_intervals, melody_bars,
+                             single_ratio, chord_ratio, arpeggio_ratio, thumb_bass_ratio)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                 ?17, ?18, ?19, ?20)",
     )?;
     for track in &record.tracks {
         let melody = track.melody.as_ref();
+        let style = track.style.as_ref();
         insert_track.execute(params![
             file_id,
             track.index,
@@ -107,6 +111,10 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
             melody.map(|melody| melody.pitches.as_str()),
             melody.map(|melody| melody.intervals.as_str()),
             melody.map(|melody| bar_marks_to_blob(&melody.bar_marks)),
+            style.map(|style| f64::from(style.single)),
+            style.map(|style| f64::from(style.chords)),
+            style.map(|style| f64::from(style.arpeggios)),
+            style.map(|style| f64::from(style.thumb_bass)),
         ])?;
     }
 
@@ -254,6 +262,93 @@ pub fn fingerprints_under(
     Ok(found)
 }
 
+/// The playing style in the 4 columns from `first` (single, chord,
+/// arpeggio, thumb bass ratios); `None` when they're NULL.
+pub fn style_from_row(
+    row: &rusqlite::Row<'_>,
+    first: usize,
+) -> rusqlite::Result<Option<PlayingStyle>> {
+    let ratio = |offset: usize| -> rusqlite::Result<Option<f32>> {
+        Ok(row
+            .get::<_, Option<f64>>(first + offset)?
+            .map(|ratio| ratio as f32))
+    };
+    Ok(match (ratio(0)?, ratio(1)?, ratio(2)?, ratio(3)?) {
+        (Some(single), Some(chords), Some(arpeggios), Some(thumb_bass)) => Some(PlayingStyle {
+            single,
+            chords,
+            arpeggios,
+            thumb_bass,
+        }),
+        _ => None,
+    })
+}
+
+/// A track's playing style, as the folder listing shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TrackStyle {
+    pub index: u8,
+    pub name: String,
+    pub style: PlayingStyle,
+}
+
+/// What the index knows of a listed file: when it was read, and the styles
+/// of its tracks (drums and silent tracks left out).
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexedStyles {
+    pub known: Known,
+    pub tracks: Vec<TrackStyle>,
+}
+
+/// The indexed, readable files among `paths`, with their tracks' styles.
+pub fn styles_of(
+    conn: &Connection,
+    paths: &[&str],
+) -> Result<HashMap<String, IndexedStyles>, IndexError> {
+    let mut found: HashMap<String, IndexedStyles> = HashMap::new();
+    if paths.is_empty() {
+        return Ok(found);
+    }
+    let list = serde_json::to_string(paths).unwrap_or_else(|_| "[]".to_owned());
+    let mut statement = conn.prepare(
+        "SELECT f.path, f.size, f.mtime, t.idx, t.name,
+                t.single_ratio, t.chord_ratio, t.arpeggio_ratio, t.thumb_bass_ratio
+         FROM files f LEFT JOIN tracks t ON t.file_id = f.id
+         WHERE f.path IN (SELECT value FROM json_each(?1)) AND f.error IS NULL
+         ORDER BY f.path, t.idx",
+    )?;
+    let rows = statement.query_map([list], |row| {
+        let index: Option<u8> = row.get(3)?;
+        let name: Option<String> = row.get(4)?;
+        let track = match (index, style_from_row(row, 5)?) {
+            (Some(index), Some(style)) => Some(TrackStyle {
+                index,
+                name: name.unwrap_or_default(),
+                style,
+            }),
+            _ => None,
+        };
+        let size: i64 = row.get(1)?;
+        Ok((
+            row.get::<_, String>(0)?,
+            Known {
+                size: u64::try_from(size).unwrap_or(0),
+                mtime: row.get(2)?,
+            },
+            track,
+        ))
+    })?;
+    for row in rows {
+        let (path, known, track) = row?;
+        let entry = found.entry(path).or_insert_with(|| IndexedStyles {
+            known,
+            tracks: Vec::new(),
+        });
+        entry.tracks.extend(track);
+    }
+    Ok(found)
+}
+
 /// Readable and failed files under `root`.
 pub fn counts_under(conn: &Connection, root: &Path) -> Result<(u64, u64), IndexError> {
     let (lower, upper) = root_range(root);
@@ -316,6 +411,7 @@ pub(crate) mod tests {
             has_lyrics: Some(false),
             has_chords: Some(false),
             fill_ratio: 1.0,
+            style: None,
             melody: None,
         }
     }
@@ -515,6 +611,57 @@ pub(crate) mod tests {
         assert_eq!(found[0].artist.as_deref(), Some("X"));
         assert_eq!(found[0].fingerprint.path, PathBuf::from("/music/a.gp5"));
         assert_eq!(found[0].fingerprint.content_hash, u64::MAX - 1);
+        Ok(())
+    }
+
+    #[test]
+    fn styles_come_back_by_path_with_when_they_were_read() -> Result<(), IndexError> {
+        let conn = memory_db();
+        let style = PlayingStyle {
+            single: 0.5,
+            chords: 0.25,
+            arpeggios: 0.125,
+            thumb_bass: 1.0,
+        };
+        let styled = TrackRecord {
+            style: Some(style),
+            ..track(0, "Lead", "Guitar")
+        };
+        // The drums (no style) are left out.
+        let tracks = vec![styled, track(1, "Drums", "Drums")];
+        write_entry(&conn, &entry("/m/a.gp5", "A", "X", tracks), 1)?;
+        write_entry(&conn, &entry("/m/silent.gp5", "S", "X", vec![]), 1)?;
+        write_entry(&conn, &failed("/m/broken.gp5"), 1)?;
+        let found = styles_of(
+            &conn,
+            &[
+                "/m/a.gp5",
+                "/m/silent.gp5",
+                "/m/broken.gp5",
+                "/m/unknown.gp5",
+            ],
+        )?;
+        let mut paths: Vec<&String> = found.keys().collect();
+        paths.sort();
+        assert_eq!(paths, ["/m/a.gp5", "/m/silent.gp5"]);
+        let styled = &found["/m/a.gp5"];
+        assert_eq!(
+            styled.known,
+            Known {
+                size: 100,
+                mtime: 5
+            }
+        );
+        assert_eq!(
+            styled.tracks,
+            [TrackStyle {
+                index: 0,
+                name: "Lead".to_owned(),
+                style
+            }]
+        );
+        assert!(found["/m/silent.gp5"].tracks.is_empty());
+        assert!(styles_of(&conn, &[])?.is_empty());
         Ok(())
     }
 
