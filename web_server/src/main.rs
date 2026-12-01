@@ -65,10 +65,26 @@ struct Args {
     file: Option<std::path::PathBuf>,
 }
 
+/// What to log without `RUST_LOG`: this server's own info lines (where it
+/// listens, the root, the SoundFont, a browser that failed to open), only
+/// warnings from the libraries.
+const DEFAULT_LOG: &str = "warn,score_server=info,web_server=info";
+
+/// `RUST_LOG` when set and not blank, else [`DEFAULT_LOG`]. Without it the
+/// filter would show errors only, and a server started from a terminal
+/// where no browser opens would say nothing at all.
+fn log_directives(rust_log: Option<String>) -> String {
+    rust_log
+        .filter(|directives| !directives.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_LOG.to_owned())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(tracing_subscriber::EnvFilter::new(log_directives(
+            std::env::var("RUST_LOG").ok(),
+        )))
         .init();
 
     let args: Args = argh::from_env();
@@ -365,9 +381,23 @@ fn build_router(state: AppState, port: u16) -> Router {
 
 #[cfg(test)]
 mod tests {
-    use super::cache_control;
+    use super::{DEFAULT_LOG, cache_control, log_directives};
 
     const FOREVER: &str = "public, max-age=31536000, immutable";
+
+    #[test]
+    fn without_rust_log_the_server_says_where_it_listens() {
+        assert_eq!(log_directives(None), DEFAULT_LOG);
+        assert_eq!(log_directives(Some("  ".to_owned())), DEFAULT_LOG);
+        assert!(DEFAULT_LOG.contains("score_server=info"));
+        // The filter accepts it.
+        assert!(tracing_subscriber::EnvFilter::try_new(DEFAULT_LOG).is_ok());
+    }
+
+    #[test]
+    fn rust_log_wins_when_set() {
+        assert_eq!(log_directives(Some("debug".to_owned())), "debug");
+    }
 
     #[test]
     fn vite_bundles_are_cached_for_good() {
