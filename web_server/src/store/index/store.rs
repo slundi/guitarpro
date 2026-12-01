@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::melody::bar_marks_to_blob;
 use super::record::IndexEntry;
 use super::{IndexError, root_range};
 use crate::store::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
@@ -83,10 +84,12 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
 
     let mut insert_track = conn.prepare_cached(
         "INSERT INTO tracks (file_id, idx, name, instrument, family, tuning_name, string_count,
-                             capo, is_percussion, has_tab, has_lyrics, has_chords, fill_ratio)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                             capo, is_percussion, has_tab, has_lyrics, has_chords, fill_ratio,
+                             melody_pitches, melody_intervals, melody_bars)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
     )?;
     for track in &record.tracks {
+        let melody = track.melody.as_ref();
         insert_track.execute(params![
             file_id,
             track.index,
@@ -101,6 +104,9 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
             track.has_lyrics,
             track.has_chords,
             f64::from(track.fill_ratio),
+            melody.map(|melody| melody.pitches.as_str()),
+            melody.map(|melody| melody.intervals.as_str()),
+            melody.map(|melody| bar_marks_to_blob(&melody.bar_marks)),
         ])?;
     }
 
@@ -310,6 +316,19 @@ pub(crate) mod tests {
             has_lyrics: Some(false),
             has_chords: Some(false),
             fill_ratio: 1.0,
+            melody: None,
+        }
+    }
+
+    /// `track` with a melody of `notes` (MIDI), one bar each.
+    pub(crate) fn melodic(index: u8, name: &str, notes: &[i32]) -> TrackRecord {
+        let mut builder = crate::store::index::melody::MelodyBuilder::default();
+        for (bar, note) in (0u16..).zip(notes) {
+            builder.push(*note, bar);
+        }
+        TrackRecord {
+            melody: builder.finish(),
+            ..track(index, name, "Guitar")
         }
     }
 

@@ -9,6 +9,7 @@ use serde::Serialize;
 use tokio::sync::mpsc;
 
 pub mod family;
+pub mod melody;
 pub mod record;
 pub mod run;
 pub mod walk;
@@ -16,6 +17,7 @@ pub mod walk;
 use super::blocking;
 use crate::service::error::ServiceError;
 use crate::service::index::run::{RunSummary, run_index};
+pub use crate::store::index::melody::NotePattern;
 use crate::store::index::search;
 pub use crate::store::index::search::{DEFAULT_LIMIT, Facets, SearchParams, SearchResults, clean};
 use crate::store::index::store::{counts_under, last_run};

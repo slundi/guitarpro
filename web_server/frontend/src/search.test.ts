@@ -14,10 +14,13 @@ import {
   formatResultCount,
   formatTimestamp,
   hitIcons,
+  hitNoteLine,
   hitSubtitle,
   hitTitle,
   hitTooltip,
   isSearchActive,
+  notesProblem,
+  parseNotes,
   runSummary,
   searchQueryString,
   snippetSegments,
@@ -52,6 +55,7 @@ function hit(overrides: Partial<SearchHit> = {}): SearchHit {
     tracks: [track()],
     snippet: null,
     favorite: false,
+    note_matches: [],
     ...overrides,
   };
 }
@@ -93,6 +97,77 @@ describe("isSearchActive / searchQueryString", () => {
 
   it("encodes special characters", () => {
     expect(searchQueryString({ ...EMPTY_SEARCH, album: "Rock & Roll" })).toBe("album=Rock+%26+Roll&limit=50");
+  });
+
+  it("is active with notes, not with 'any key' alone", () => {
+    expect(isSearchActive({ ...EMPTY_SEARCH, notes: "C E G" })).toBe(true);
+    expect(isSearchActive({ ...EMPTY_SEARCH, notes: "  " })).toBe(false);
+    expect(isSearchActive({ ...EMPTY_SEARCH, any_key: true })).toBe(false);
+  });
+
+  it("sends notes, and 'any key' only with them", () => {
+    expect(searchQueryString({ ...EMPTY_SEARCH, notes: " F# A C# " })).toBe("notes=F%23+A+C%23&limit=50");
+    expect(searchQueryString({ ...EMPTY_SEARCH, notes: "CEG", any_key: true })).toBe(
+      "notes=CEG&any_key=true&limit=50",
+    );
+    expect(searchQueryString({ ...EMPTY_SEARCH, any_key: true })).toBe("limit=50");
+  });
+});
+
+describe("parseNotes / notesProblem", () => {
+  const classes = (text: string) => {
+    const parsed = parseNotes(text);
+    return "notes" in parsed ? parsed.notes : parsed.error;
+  };
+
+  it("reads letters with accidentals, any case and separators", () => {
+    expect(classes("CEG")).toEqual([0, 4, 7]);
+    expect(classes("c e g")).toEqual([0, 4, 7]);
+    expect(classes("F# A C#")).toEqual([6, 9, 1]);
+    expect(classes("Bb, D-F")).toEqual([10, 2, 5]);
+    expect(classes("B♭ E♭ G♯")).toEqual([10, 3, 8]);
+    expect(classes("Cb B#")).toEqual([11, 0]);
+  });
+
+  it("treats a lowercase b as a flat only right after a note", () => {
+    expect(classes("AB")).toEqual([9, 11]);
+    expect(classes("ab c")).toEqual([8, 0]);
+    expect(classes("c a b")).toEqual([0, 9, 11]);
+  });
+
+  it("says what's wrong", () => {
+    expect(classes("CXG")).toMatch("“X”");
+    expect(classes("# C E")).toMatch("accidental");
+    expect(classes("C # E")).toMatch("accidental");
+    expect(classes("C")).toMatch("At least 2");
+    expect(classes("C".repeat(33))).toMatch("At most 32");
+    expect(classes("C".repeat(32))).toHaveLength(32);
+  });
+
+  it("finds no problem when nothing is typed", () => {
+    expect(notesProblem("")).toBeNull();
+    expect(notesProblem("   ")).toBeNull();
+    expect(notesProblem("C E")).toBeNull();
+    expect(notesProblem("C")).toBe("At least 2 notes");
+  });
+});
+
+describe("hitNoteLine", () => {
+  it("names the matching tracks and their bars", () => {
+    const tracks = [track(), track({ index: 1, name: "" }), track({ index: 2, name: "Bass" })];
+    const found = hit({
+      tracks,
+      note_matches: [
+        { track: 0, bar: 12 },
+        { track: 1, bar: 1 },
+        { track: 2, bar: 3 },
+      ],
+    });
+    expect(hitNoteLine(found)).toBe("Notes: Lead (bar 12), Track 2 (bar 1), Bass (bar 3)");
+  });
+
+  it("is null without a note match", () => {
+    expect(hitNoteLine(hit())).toBeNull();
   });
 });
 

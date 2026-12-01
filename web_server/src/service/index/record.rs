@@ -2,6 +2,7 @@
 //! `store::index::record`): a failure is kept as the entry's error.
 
 use super::family::{instrument_family, instrument_name};
+use super::melody;
 use crate::service::fingerprint::Fingerprint;
 use crate::service::score_file::{LoadedFile, catch_parser_panic, load_file_from_disk};
 use crate::service::track_info;
@@ -65,6 +66,7 @@ pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRec
                 has_lyrics: lyrics_detected.then(|| track_info::track_has_lyrics(score, index)),
                 has_chords: Some(track_info::track_has_chords(track)),
                 fill_ratio: track_info::occupancy(track, measure_count).fill_ratio,
+                melody: melody::track_melody(track, facts.is_percussion),
             }
         })
         .collect();
@@ -115,6 +117,14 @@ mod tests {
         assert_eq!(rhythm.tuning_name.as_deref(), Some("Standard"));
         assert_eq!(record.tracks[3].family, "Bass");
         assert!(record.fingerprint.note_hist.iter().any(|count| *count > 0));
+        // Pitched tracks get a melody line, the drums none.
+        assert!(
+            melody
+                .melody
+                .as_ref()
+                .is_some_and(|line| !line.pitches.is_empty())
+        );
+        assert_eq!(drums.melody, None);
     }
 
     #[test]

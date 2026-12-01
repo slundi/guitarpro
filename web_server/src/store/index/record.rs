@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
+use super::melody::Melody;
 use crate::store::fingerprint::Fingerprint;
 
 /// A score file found on disk.
@@ -44,6 +45,9 @@ pub struct TrackRecord {
     pub has_lyrics: Option<bool>,
     pub has_chords: Option<bool>,
     pub fill_ratio: f32,
+    /// What a search by notes looks in; written, never read back.
+    #[serde(skip)]
+    pub melody: Option<Melody>,
 }
 
 /// A readable file.

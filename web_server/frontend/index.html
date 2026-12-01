@@ -934,6 +934,15 @@
         text-overflow: ellipsis;
         white-space: nowrap;
       }
+      .search-notes-row { display: flex; align-items: center; gap: 6px; }
+      #search-notes {
+        flex: 1; min-width: 0; background: #1a1a1a; color: #ddd; border: 1px solid #444;
+        border-radius: 4px; padding: 3px 6px; font-size: 0.78rem; font-family: inherit;
+      }
+      #search-notes:focus { outline: 1px solid #666; border-color: #666; }
+      #search-notes.invalid { border-color: #8f5c5c; }
+      .search-any-key { display: flex; align-items: center; gap: 3px; font-size: 0.74rem; color: #aaa; cursor: pointer; white-space: nowrap; }
+      .search-hit-notes { font-size: 0.7rem; color: #8fb39a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .search-hit-snippet mark { background: #3a4a2a; color: #dfe8c8; border-radius: 2px; padding: 0 1px; }
       .search-more {
         display: block;
@@ -1563,6 +1572,12 @@
                 </select>
                 <label class="search-favorites" id="search-favorites-label" hidden>
                   <input type="checkbox" id="search-favorites"> ★ only
+                </label>
+              </div>
+              <div class="search-notes-row">
+                <input type="search" id="search-notes" placeholder="Notes, e.g. C E G or F# A C#" autocomplete="off" spellcheck="false" aria-label="Search by notes" title="Consecutive melody notes (the top note of each beat), in any octave. A lowercase b after a note is a flat: Bb, Eb.">
+                <label class="search-any-key" title="Also find the same melody transposed to any key">
+                  <input type="checkbox" id="search-any-key"> Any key
                 </label>
               </div>
               <div id="search-info" class="search-info"></div>

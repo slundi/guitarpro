@@ -224,6 +224,76 @@ async fn search_finds_by_text_and_filters() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+/// Note names of stored pitch-class letters (`a` = C … `l` = B).
+fn note_names(letters: &str) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    letters
+        .bytes()
+        .filter_map(|letter| NAMES.get(usize::from(letter.wrapping_sub(b'a'))))
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[tokio::test]
+async fn search_by_notes_finds_the_track_and_bar() {
+    let library = library();
+    rebuild(&library.state, false).await;
+
+    // The demo's Melody track (index 2): its first five notes, as stored.
+    let db = library
+        .root
+        .parent()
+        .expect("a parent")
+        .join("cache/index.db");
+    let conn = rusqlite::Connection::open(db).expect("index");
+    let pitches: String = conn
+        .query_row(
+            "SELECT t.melody_pitches FROM tracks t JOIN files f ON f.id = t.file_id
+             WHERE f.path LIKE '%demo.gp5' AND t.idx = 2",
+            [],
+            |row| row.get(0),
+        )
+        .expect("the melody line");
+    let opening = note_names(&pitches[..5]);
+
+    let uri = format!(
+        "/api/search?notes={}",
+        opening.replace('#', "%23").replace(' ', "%20")
+    );
+    let (status, found) = get_json(&library.state, &uri).await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    let hit = found["results"]
+        .as_array()
+        .and_then(|results| {
+            results.iter().find(|hit| {
+                hit["path"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with("demo.gp5"))
+            })
+        })
+        .cloned()
+        .unwrap_or_default();
+    let matches = hit["note_matches"].as_array().cloned().unwrap_or_default();
+    let melody = matches.iter().find(|found| found["track"] == 2);
+    assert!(
+        melody.is_some_and(|found| found["bar"].as_u64().is_some_and(|bar| bar >= 1)),
+        "{opening}: {hit}"
+    );
+
+    // Any key finds it too; a plain search carries no matches.
+    let (_, any_key) = get_json(&library.state, &format!("{uri}&any_key=true")).await;
+    assert!(any_key["total"].as_u64().is_some_and(|total| total >= 1));
+    let (_, plain) = get_json(&library.state, "/api/search").await;
+    assert_eq!(plain["results"][0]["note_matches"], serde_json::json!([]));
+
+    let (status, error) = get_json(&library.state, "/api/search?notes=C").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["error"], "Invalid notes");
+}
+
 #[tokio::test]
 async fn facets_list_values_with_counts() {
     let library = library();

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use super::sse;
 use crate::http::error::ApiError;
 use crate::service::index::{
-    DEFAULT_LIMIT, Facets, IndexStatus, SearchParams, SearchResults, clean,
+    DEFAULT_LIMIT, Facets, IndexStatus, NotePattern, SearchParams, SearchResults, clean,
 };
 use crate::state::AppState;
 
@@ -45,6 +45,10 @@ pub struct SearchQuery {
     has_lyrics: Option<String>,
     /// `true`: only favorites; empty or `false`: all.
     favorite: Option<String>,
+    /// Consecutive notes ("C E G", "F# A C#", "Bb D F").
+    notes: Option<String>,
+    /// `true`: `notes` in any key (the interval pattern).
+    any_key: Option<String>,
     limit: Option<u32>,
     offset: Option<u32>,
 }
@@ -64,7 +68,13 @@ fn parse_flag(name: &str, value: Option<String>) -> Result<Option<bool>, ApiErro
 
 impl SearchQuery {
     fn into_params(self) -> Result<SearchParams, ApiError> {
+        let any_key = parse_flag("any_key", self.any_key)?.unwrap_or(false);
+        let notes = clean(self.notes)
+            .map(|notes| NotePattern::parse(&notes, any_key))
+            .transpose()
+            .map_err(|err| ApiError::bad_request("Invalid notes", err.to_string()))?;
         Ok(SearchParams {
+            notes,
             q: clean(self.q),
             artist: clean(self.artist),
             album: clean(self.album),
@@ -78,7 +88,7 @@ impl SearchQuery {
     }
 }
 
-/// `GET /api/search?q=&artist=&album=&tuning=&family=&has_lyrics=&favorite=&limit=&offset=`.
+/// `GET /api/search?q=&artist=&album=&tuning=&family=&has_lyrics=&favorite=&notes=&any_key=&limit=&offset=`.
 pub async fn search(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
@@ -129,6 +139,34 @@ mod tests {
             ..SearchQuery::default()
         };
         assert!(bad.into_params().is_err());
+    }
+
+    #[test]
+    fn notes_are_parsed_in_the_asked_mode() {
+        let query = |notes: &str, any_key: Option<&str>| SearchQuery {
+            notes: Some(notes.into()),
+            any_key: any_key.map(Into::into),
+            ..SearchQuery::default()
+        };
+        let exact = query(" C E G ", None).into_params().ok();
+        assert_eq!(
+            exact
+                .and_then(|params| params.notes)
+                .map(|notes| notes.any_key),
+            Some(false)
+        );
+        let any_key = query("CEG", Some("true")).into_params().ok();
+        assert_eq!(
+            any_key
+                .and_then(|params| params.notes)
+                .map(|notes| notes.any_key),
+            Some(true)
+        );
+        let blank = query("  ", Some("true")).into_params().ok();
+        assert_eq!(blank.map(|params| params.notes), Some(None));
+        assert!(query("C", None).into_params().is_err());
+        assert!(query("C X", None).into_params().is_err());
+        assert!(query("CEG", Some("maybe")).into_params().is_err());
     }
 
     #[test]

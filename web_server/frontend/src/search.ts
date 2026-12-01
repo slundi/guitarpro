@@ -36,6 +36,16 @@ export interface SearchHit {
   snippet: string | null;
   /** One of the user's favorites. */
   favorite: boolean;
+  /** Tracks playing the searched notes; empty without a note search. */
+  note_matches: NoteMatch[];
+}
+
+/** Where a track first plays the searched notes. */
+export interface NoteMatch {
+  /** Track index. */
+  track: number;
+  /** 1-based bar number. */
+  bar: number;
 }
 
 export interface SearchResults {
@@ -75,6 +85,10 @@ export interface SearchState {
   has_lyrics: "" | "true" | "false";
   /** Only favorites ("★ only"). */
   favorite: boolean;
+  /** Consecutive notes of a melody ("C E G"). */
+  notes: string;
+  /** The notes in any key (their interval pattern). */
+  any_key: boolean;
 }
 
 export const EMPTY_SEARCH: SearchState = {
@@ -85,7 +99,53 @@ export const EMPTY_SEARCH: SearchState = {
   family: "",
   has_lyrics: "",
   favorite: false,
+  notes: "",
+  any_key: false,
 };
+
+/** Bounds of a note search (as the server's). */
+export const MIN_PATTERN_NOTES = 2;
+export const MAX_PATTERN_NOTES = 32;
+
+const STEP_SEMITONES: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+
+/** Typed notes as pitch classes (0 = C … 11 = B), or why they can't be
+ * read — the server's rules: letters A–G in either case, each followed by
+ * any `#`/`♯` or `b`/`♭`; spaces, commas and dashes ignored; a lowercase
+ * `b` right after a note is a flat (`Bb`), so `AB` is A then B. */
+export function parseNotes(text: string): { notes: number[] } | { error: string } {
+  const notes: number[] = [];
+  let afterNote = false;
+  for (const symbol of text) {
+    let alteration = 0;
+    if (symbol === "#" || symbol === "♯") alteration = 1;
+    else if (symbol === "♭" || (symbol === "b" && afterNote)) alteration = -1;
+    if (alteration !== 0) {
+      if (!afterNote || notes.length === 0) return { error: "An accidental must follow a note" };
+      notes[notes.length - 1] += alteration;
+      continue;
+    }
+    if (/\s/.test(symbol) || symbol === "," || symbol === "-") {
+      afterNote = false;
+      continue;
+    }
+    const semitones = STEP_SEMITONES[symbol.toUpperCase()];
+    if (semitones === undefined) return { error: `“${symbol}” isn't a note (A to G, with # or b)` };
+    notes.push(semitones);
+    afterNote = true;
+  }
+  if (notes.length < MIN_PATTERN_NOTES) return { error: `At least ${MIN_PATTERN_NOTES} notes` };
+  if (notes.length > MAX_PATTERN_NOTES) return { error: `At most ${MAX_PATTERN_NOTES} notes` };
+  return { notes: notes.map((note) => ((note % 12) + 12) % 12) };
+}
+
+/** Why the typed notes can't be searched; `null` when they can or none
+ * are typed. */
+export function notesProblem(text: string): string | null {
+  if (text.trim() === "") return null;
+  const parsed = parseNotes(text);
+  return "error" in parsed ? parsed.error : null;
+}
 
 export const PAGE_SIZE = 50;
 export const SEARCH_DEBOUNCE_MS = 250;
@@ -96,7 +156,12 @@ const FILTER_KEYS = ["artist", "album", "tuning", "family", "has_lyrics"] as con
 
 /** Whether anything is typed or picked (else the directory listing shows). */
 export function isSearchActive(state: SearchState): boolean {
-  return state.q.trim() !== "" || state.favorite || FILTER_KEYS.some((key) => state[key] !== "");
+  return (
+    state.q.trim() !== "" ||
+    state.notes.trim() !== "" ||
+    state.favorite ||
+    FILTER_KEYS.some((key) => state[key] !== "")
+  );
 }
 
 /** `/api/search`'s query string for a page of results. */
@@ -108,6 +173,11 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
     if (state[key] !== "") params.set(key, state[key]);
   }
   if (state.favorite) params.set("favorite", "true");
+  const notes = state.notes.trim();
+  if (notes) {
+    params.set("notes", notes);
+    if (state.any_key) params.set("any_key", "true");
+  }
   params.set("limit", String(limit));
   if (offset > 0) params.set("offset", String(offset));
   return params.toString();
@@ -180,6 +250,17 @@ export function hitTooltip(hit: SearchHit): string {
     return parts.join(" – ");
   });
   return [hit.path, ...lines].join("\n");
+}
+
+/** "Notes: Lead (bar 12), Bass (bar 3)"; `null` without a note match. */
+export function hitNoteLine(hit: SearchHit): string | null {
+  if (!hit.note_matches || hit.note_matches.length === 0) return null;
+  const parts = hit.note_matches.map((found) => {
+    const track = hit.tracks.find((candidate) => candidate.index === found.track);
+    const name = track?.name.trim() || `Track ${found.track + 1}`;
+    return `${name} (bar ${found.bar})`;
+  });
+  return `Notes: ${parts.join(", ")}`;
 }
 
 export interface SnippetSegment {

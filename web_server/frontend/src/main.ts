@@ -68,10 +68,12 @@ import {
   formatIndexStatus,
   formatResultCount,
   hitIcons,
+  hitNoteLine,
   hitSubtitle,
   hitTitle,
   hitTooltip,
   isSearchActive,
+  notesProblem,
   runSummary,
   searchQueryString,
   snippetSegments,
@@ -2799,6 +2801,8 @@ const searchFamily  = document.getElementById("search-family") as HTMLSelectElem
 const searchLyrics  = document.getElementById("search-lyrics") as HTMLSelectElement;
 const searchFavorites = document.getElementById("search-favorites") as HTMLInputElement;
 const searchFavoritesLabel = document.getElementById("search-favorites-label")!;
+const searchNotes   = document.getElementById("search-notes") as HTMLInputElement;
+const searchAnyKey  = document.getElementById("search-any-key") as HTMLInputElement;
 const searchInfo    = document.getElementById("search-info")!;
 const searchResults = document.getElementById("search-results")!;
 
@@ -2826,6 +2830,8 @@ function readSearchState(): SearchState {
     family: searchFamily.value,
     has_lyrics: lyrics === "true" || lyrics === "false" ? lyrics : "",
     favorite: searchFavorites.checked,
+    notes: searchNotes.value,
+    any_key: searchAnyKey.checked,
   };
 }
 
@@ -2883,6 +2889,7 @@ async function loadFacets(): Promise<void> {
 
 function markActiveFilters(): void {
   for (const select of SEARCH_SELECTS) select.classList.toggle("active", select.value !== "");
+  searchNotes.classList.toggle("invalid", notesProblem(searchNotes.value) !== null);
 }
 
 function showDirectoryListing(): void {
@@ -2919,6 +2926,12 @@ async function runSearch(offset: number): Promise<void> {
     return;
   }
   searchSeq += 1;
+  // Half-typed notes ("C") wait for more instead of asking the server.
+  const problem = notesProblem(state.notes);
+  if (problem) {
+    searchInfo.textContent = `Notes: ${problem}`;
+    return;
+  }
   const seq = searchSeq;
   if (offset === 0) searchInfo.textContent = "Searching…";
   try {
@@ -3011,6 +3024,14 @@ function buildSearchHitButton(hit: SearchHit): HTMLButtonElement {
     row.append(snippet);
   }
 
+  const noteLine = hitNoteLine(hit);
+  if (noteLine) {
+    const notes = document.createElement("div");
+    notes.className = "search-hit-notes";
+    notes.textContent = noteLine;
+    row.append(notes);
+  }
+
   row.addEventListener("click", () => void openFilePath(hit.path));
   return row;
 }
@@ -3021,6 +3042,14 @@ searchInput.addEventListener("keydown", (event) => {
 });
 for (const select of SEARCH_SELECTS) select.addEventListener("change", () => onSearchChange(true));
 searchFavorites.addEventListener("change", () => onSearchChange(true));
+searchNotes.addEventListener("input", () => onSearchChange(false));
+searchNotes.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") onSearchChange(true);
+});
+// "Any key" changes nothing until notes are typed.
+searchAnyKey.addEventListener("change", () => {
+  if (searchNotes.value.trim() !== "") onSearchChange(true);
+});
 
 // ── Favorites and recent files ────────────────────────────────────────────────
 const savedLists       = document.getElementById("saved-lists")!;

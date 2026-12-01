@@ -597,3 +597,35 @@ duplicate-scan fingerprints moved to
     `GET /api/favorites/find?path=`, `GET /api/recents`,
     `POST /api/recents/{remove,clear}` — only entries under the current root
     are listed
+
+### 10.4 Search by notes ✅
+
+Goal: find the scores whose melody plays given notes in a row, e.g. `C E G`.
+
+Stored form and matching in
+[`store/index/melody.rs`](../web_server/src/store/index/melody.rs); the melody
+line of a track in
+[`service/index/melody.rs`](../web_server/src/service/index/melody.rs).
+
+- [x] Each pitched track's **melody line**: the top note of each beat, voice by
+      voice, in written order (repeats not unrolled). Rests, unpitched notes,
+      GP empty beats, grace notes and a top note tied over from before are left
+      out; drums have none
+- [x] Stored in `tracks` (schema version 2, so the index is emptied once and needs
+      a Re-index): `melody_pitches` (one letter per pitch class, `a` = C … `l` =
+      B), `melody_intervals` (semitones up from the previous note, mod 12) and
+      `melody_bars` (blob of `(u32 offset, u16 bar)` marks where the bar
+      changes). Both texts end each voice with `|`, so a match never spans two
+      voices; one character per note keeps a position the same note in both
+- [x] `GET /api/search?notes=C E G` — consecutive notes in any octave, as
+      SQL `instr` on `melody_pitches`; `&any_key=true` matches the interval
+      pattern on `melody_intervals` instead (C E G also finds D F# A, Bb D F, …).
+      Notes are A–G in either case with `#`/`♯`/`b`/`♭`; spaces, commas and dashes
+      are ignored; a lowercase `b` right after a note is a flat (`Bb`), so `AB` is
+      A then B. 2 to 32 notes, else 400 "Invalid notes". Combines with text and
+      every filter
+- [x] Each hit carries `note_matches: [{ track, bar }]` — the tracks playing the
+      notes and the 1-based bar of their first match
+- [x] Files dialog: a "Notes" field under the filters with an "Any key"
+      checkbox; half-typed notes show what's missing instead of searching; result
+      rows add "Notes: Lead (bar 12), Bass (bar 3)"

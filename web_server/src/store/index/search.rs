@@ -5,9 +5,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::types::Value;
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, params, params_from_iter};
 use serde::Serialize;
 
+use super::melody::{NotePattern, bar_marks_from_blob};
 use super::record::TrackRecord;
 use super::{IndexError, root_range};
 
@@ -34,6 +35,8 @@ pub struct SearchParams {
     pub has_lyrics: Option<bool>,
     /// Only the user's favorites.
     pub only_favorites: bool,
+    /// Consecutive notes of a track's melody line.
+    pub notes: Option<NotePattern>,
     pub limit: u32,
     pub offset: u32,
 }
@@ -52,6 +55,18 @@ pub struct SearchHit {
     pub snippet: Option<String>,
     /// One of the user's favorites.
     pub favorite: bool,
+    /// The tracks whose melody has the searched notes, in track order;
+    /// empty without a note search.
+    pub note_matches: Vec<NoteMatch>,
+}
+
+/// Where a track first plays the searched notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct NoteMatch {
+    /// Track index.
+    pub track: u8,
+    /// 1-based bar number.
+    pub bar: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -135,6 +150,14 @@ pub fn search(
         Some(false) => clauses.push(format!("NOT {TRACK_EXISTS} t.has_lyrics = 1)")),
         None => {}
     }
+    if let Some(pattern) = &params.notes {
+        // The column name is one of two constants, never user text.
+        clauses.push(format!(
+            "{TRACK_EXISTS} instr(t.{}, ?) > 0)",
+            pattern.column()
+        ));
+        values.push(Value::Text(pattern.needle.clone()));
+    }
     if params.only_favorites {
         // One parameter whatever the number of favorites: a JSON array.
         let list: Vec<&String> = favorites.iter().collect();
@@ -182,17 +205,23 @@ pub fn search(
                 tracks: Vec::new(),
                 snippet: row.get(7)?,
                 favorite: false,
+                note_matches: Vec::new(),
             },
         ))
     })?;
     let hits: Vec<(i64, SearchHit)> = rows.collect::<Result<_, _>>()?;
     let ids: Vec<i64> = hits.iter().map(|(id, _)| *id).collect();
     let mut tracks = tracks_of(conn, &ids)?;
+    let mut note_matches = match &params.notes {
+        Some(pattern) => note_matches_of(conn, &ids, pattern)?,
+        None => HashMap::new(),
+    };
     let results = hits
         .into_iter()
         .map(|(id, mut hit)| {
             hit.tracks = tracks.remove(&id).unwrap_or_default();
             hit.favorite = favorites.contains(&hit.path);
+            hit.note_matches = note_matches.remove(&id).unwrap_or_default();
             hit
         })
         .collect();
@@ -235,12 +264,52 @@ fn tracks_of(
                 has_lyrics: row.get(10)?,
                 has_chords: row.get(11)?,
                 fill_ratio: row.get::<_, f64>(12)? as f32,
+                melody: None,
             },
         ))
     })?;
     for row in rows {
         let (file_id, track) = row?;
         by_file.entry(file_id).or_default().push(track);
+    }
+    Ok(by_file)
+}
+
+/// The tracks of the files `file_ids` playing `pattern`, with the bar of
+/// their first match, by file id, in track order.
+fn note_matches_of(
+    conn: &Connection,
+    file_ids: &[i64],
+    pattern: &NotePattern,
+) -> Result<HashMap<i64, Vec<NoteMatch>>, IndexError> {
+    let mut by_file: HashMap<i64, Vec<NoteMatch>> = HashMap::new();
+    if file_ids.is_empty() {
+        return Ok(by_file);
+    }
+    let ids = serde_json::to_string(file_ids).unwrap_or_else(|_| "[]".to_owned());
+    let column = pattern.column();
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT file_id, idx, {column}, melody_bars FROM tracks
+         WHERE file_id IN (SELECT value FROM json_each(?1)) AND instr({column}, ?2) > 0
+         ORDER BY file_id, idx"
+    ))?;
+    let rows = statement.query_map(params![ids, pattern.needle], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, u8>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Option<Vec<u8>>>(3)?,
+        ))
+    })?;
+    for row in rows {
+        let (file_id, track, text, bars) = row?;
+        let marks = bar_marks_from_blob(bars.as_deref().unwrap_or_default());
+        if let Some(bar) = pattern.first_bar(&text, &marks) {
+            by_file.entry(file_id).or_default().push(NoteMatch {
+                track,
+                bar: bar.saturating_add(1),
+            });
+        }
     }
     Ok(by_file)
 }
@@ -558,6 +627,128 @@ mod tests {
         assert_eq!(
             search(&conn, Path::new("/music"), &only, &HashSet::new())?.total,
             0
+        );
+        Ok(())
+    }
+
+    /// Two files: a C major arpeggio (lead, bars 1–3, after a B) and its
+    /// bass a tone up (D F# A in bars 2–4); one F minor riff.
+    fn melodies() -> Connection {
+        use crate::store::index::store::tests::melodic;
+        let conn = memory_db();
+        let rows = [
+            entry(
+                "/music/arpeggio.gp5",
+                "Arpeggio",
+                "Band",
+                vec![
+                    melodic(0, "Lead", &[59, 60, 64, 67]),
+                    track(1, "Drums", "Drums"),
+                    melodic(2, "Bass", &[38, 38, 42, 45]),
+                ],
+            ),
+            entry(
+                "/music/riff.gp5",
+                "Riff",
+                "Band",
+                vec![melodic(0, "Guitar", &[53, 56, 60])],
+            ),
+        ];
+        for row in &rows {
+            write_entry(&conn, row, 1).expect("write");
+        }
+        conn
+    }
+
+    fn by_notes(conn: &Connection, notes: &str, any_key: bool) -> Vec<(String, Vec<NoteMatch>)> {
+        let params = SearchParams {
+            notes: Some(NotePattern::parse(notes, any_key).expect("valid notes")),
+            limit: DEFAULT_LIMIT,
+            ..SearchParams::default()
+        };
+        search(conn, Path::new("/music"), &params, &HashSet::new())
+            .expect("search")
+            .results
+            .into_iter()
+            .map(|hit| (hit.title, hit.note_matches))
+            .collect()
+    }
+
+    #[test]
+    fn notes_find_the_track_and_bar() {
+        let conn = melodies();
+        assert_eq!(
+            by_notes(&conn, "CEG", false),
+            [("Arpeggio".to_owned(), vec![NoteMatch { track: 0, bar: 2 }])]
+        );
+        // Any octave: the bass's D F# A is a tone up, found in its own key.
+        assert_eq!(
+            by_notes(&conn, "D F# A", false),
+            [("Arpeggio".to_owned(), vec![NoteMatch { track: 2, bar: 2 }])]
+        );
+        assert!(by_notes(&conn, "C D E", false).is_empty());
+    }
+
+    #[test]
+    fn any_key_finds_the_same_shape_elsewhere() {
+        let conn = melodies();
+        // +4 +3: the lead (from C, bar 2) and the bass (from D, bar 2).
+        assert_eq!(
+            by_notes(&conn, "CEG", true),
+            [(
+                "Arpeggio".to_owned(),
+                vec![
+                    NoteMatch { track: 0, bar: 2 },
+                    NoteMatch { track: 2, bar: 2 }
+                ]
+            )]
+        );
+        // +3 +4: the minor riff (F Ab C) only.
+        let minor = by_notes(&conn, "A C E", true);
+        assert_eq!(minor.len(), 1);
+        assert_eq!(minor[0].0, "Riff");
+        assert_eq!(minor[0].1, [NoteMatch { track: 0, bar: 1 }]);
+    }
+
+    #[test]
+    fn notes_combine_with_text_and_count_the_total() -> Result<(), IndexError> {
+        let conn = melodies();
+        let params = SearchParams {
+            notes: Some(NotePattern::parse("C E", false).expect("valid notes")),
+            q: Some("riff".to_owned()),
+            limit: 10,
+            ..SearchParams::default()
+        };
+        let results = search(&conn, Path::new("/music"), &params, &HashSet::new())?;
+        // Only the arpeggio plays C E, and its title isn't "riff".
+        assert_eq!(results.total, 0);
+        let without_text = SearchParams { q: None, ..params };
+        let results = search(&conn, Path::new("/music"), &without_text, &HashSet::new())?;
+        assert_eq!(results.total, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn without_a_note_search_hits_have_no_matches() -> Result<(), IndexError> {
+        let conn = melodies();
+        let params = SearchParams {
+            limit: 10,
+            ..SearchParams::default()
+        };
+        let results = search(&conn, Path::new("/music"), &params, &HashSet::new())?;
+        assert!(
+            results
+                .results
+                .iter()
+                .all(|hit| hit.note_matches.is_empty())
+        );
+        // The stored melody never comes back with the tracks.
+        assert!(
+            results
+                .results
+                .iter()
+                .flat_map(|hit| &hit.tracks)
+                .all(|track| track.melody.is_none())
         );
         Ok(())
     }
