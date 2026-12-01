@@ -127,4 +127,4 @@
   position: relative;
 }
 
-#score-container.drag-over { outline: 2px dashed #555; outline-offset: -6px; }
+#pages.drag-over { outline: 2px dashed #555; outline-offset: -6px; }

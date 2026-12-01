@@ -2,7 +2,9 @@
 
 /* ── Print ──────────────────────────────────────────────── */
 @media print {
-  #toolbar         { display: none !important; }
+  #tab-strip, #score-bar, #transport-bar, .page-nav { display: none !important; }
+  #pages, .page { position: static !important; visibility: visible !important; overflow: visible !important; }
+  #library-page, #favorites-page { display: none !important; }
   #sidebar         { display: none !important; }
   #instrument-panel { display: none !important; }
   #game-view        { display: none !important; }

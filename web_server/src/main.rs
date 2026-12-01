@@ -159,7 +159,9 @@ async fn main() -> Result<()> {
             Some(id) => format!("http://localhost:{port}/?id={id}"),
             None => format!("http://localhost:{port}"),
         };
-        if let Err(e) = open::that(&url) {
+        // Detached: `open::that` waits for the opener (xdg-open, a fresh
+        // browser) to exit, and nothing is served until it does.
+        if let Err(e) = open::that_detached(&url) {
             tracing::warn!("Failed to open browser: {e}");
         }
     }

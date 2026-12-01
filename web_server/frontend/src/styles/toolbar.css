@@ -1,7 +1,7 @@
-/* Toolbar: buttons, zoom, tempo / loop (with the lick & riff form), status bar, transport readout, SoundFont status. */
+/* Bars and their controls: the score bar and the playback bar (same look), buttons, zoom, tempo / loop (with the lick & riff form), status bar, transport readout, SoundFont status. */
 
 /* ── Toolbar ────────────────────────────────────────────── */
-#toolbar {
+#score-bar, #transport-bar {
   flex-shrink: 0;
   display: flex;
   align-items: center;

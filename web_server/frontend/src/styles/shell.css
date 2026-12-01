@@ -1,0 +1,152 @@
+/* The page shell: tab strip, the pages under it (Library, Favorites, a score), the side menus of Library and Favorites, the score bar's dropdown menus, the playback bar at the bottom. */
+
+/* ── Tab strip ──────────────────────────────────────────── */
+#tab-strip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 4px 8px 0;
+  background: #1c1c1c;
+  border-bottom: 1px solid #333;
+}
+#tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+#score-tabs { display: flex; gap: 2px; min-width: 0; }
+.tab {
+  flex-shrink: 0;
+  border: 1px solid #333;
+  border-bottom: none;
+  border-radius: 5px 5px 0 0;
+  background: #222;
+  color: #999;
+  padding: 4px 10px;
+  font-size: 0.8rem;
+}
+.tab:hover { background: #2a2a2a; color: #ddd; }
+.tab.active { background: #2b2b2b; color: #fff; border-color: #555; box-shadow: inset 0 2px 0 #7bc; }
+.score-tab { display: flex; align-items: center; padding: 0; min-width: 90px; max-width: 220px; flex-shrink: 1; }
+.score-tab-open {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  padding: 4px 4px 4px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  border-radius: 5px 0 0 0;
+}
+.score-tab-open:hover { background: none; color: inherit; }
+.score-tab-close {
+  border: none;
+  background: none;
+  color: #777;
+  padding: 2px 7px;
+  font-size: 0.72rem;
+  border-radius: 3px;
+}
+.score-tab-close:hover { background: #3a3a3a; color: #eee; }
+#tab-strip > .file-btn, #tab-strip > button { align-self: center; margin-bottom: 4px; }
+#open-file-btn input[type="file"] { display: none; }
+
+/* ── Pages: stacked; the inactive ones stay laid out but invisible ─── */
+#pages { flex: 1; position: relative; overflow: hidden; }
+.page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  visibility: hidden;
+  pointer-events: none;
+}
+.page.active { visibility: visible; pointer-events: auto; }
+#score-page { flex-direction: column; }
+
+/* ── Library and Favorites: a side menu and its panels ──────────────── */
+.page-nav {
+  width: 170px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 8px;
+  background: #1e1e1e;
+  border-right: 1px solid #2a2a2a;
+}
+.page-nav-btn { text-align: left; border-color: transparent; padding: 6px 10px; font-size: 0.84rem; }
+.page-nav-btn.active { background: #2b2b2b; border-color: #444; color: #fff; }
+.page-panels { flex: 1; min-width: 0; overflow-y: auto; }
+.page-panel { padding: 8px 0; max-width: 980px; }
+.page-panel[hidden] { display: none !important; }
+.page-panel.dup-pane { width: auto; max-width: 520px; padding: 14px 16px; }
+.panel-header { display: flex; align-items: center; gap: 8px; padding: 2px 12px 8px; }
+.panel-title { font-weight: 600; font-size: 0.85rem; color: #ccc; }
+.panel-note { padding: 12px 16px; color: #888; font-size: 0.82rem; }
+.page-panel #library-search { position: static; border-bottom: 1px solid #2a2a2a; }
+
+/* ── Score bar: wraps on narrow screens (its menus must not be clipped) ── */
+#score-bar { flex-wrap: wrap; overflow: visible; row-gap: 4px; position: relative; z-index: 20; }
+#status-bar { margin-left: auto; }
+
+/* ── Dropdown menus ─────────────────────────────────────── */
+details.menu { position: relative; }
+details.menu > summary {
+  list-style: none;
+  padding: 3px 8px;
+  border: 1px solid #444;
+  border-radius: 3px;
+  color: #ccc;
+  cursor: pointer;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  user-select: none;
+  white-space: nowrap;
+}
+details.menu > summary::-webkit-details-marker { display: none; }
+details.menu > summary:hover, details.menu[open] > summary { background: #2e2e2e; border-color: #666; color: #e0e0e0; }
+details.menu.has-active > summary { border-color: #7bc; color: #cfe8f0; }
+.menu-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 150;
+  min-width: 170px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: #262626;
+  border: 1px solid #555;
+  border-radius: 5px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+}
+.menu-right .menu-panel { left: auto; right: 0; }
+.menu-panel > button, .menu-item { text-align: left; }
+.menu-item {
+  display: block;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: #ccc;
+  font-size: 0.8rem;
+  text-decoration: none;
+  background: none;
+}
+.menu-item:hover:not(:disabled) { background: #333; border-color: #555; color: #fff; }
+.menu-item:disabled { color: #666; cursor: default; }
+.menu-sep { height: 1px; background: #3a3a3a; margin: 2px 0; }
+
+/* ── Playback bar at the bottom ─────────────────────────── */
+#transport-bar { border-bottom: none; border-top: 1px solid #333; }
+#transport-bar[hidden] { display: none; }
+
+/* Dialogs anchored at the bottom sit above the playback bar. */
+#jump-dialog, #lick-dialog, #extract-dialog { bottom: 52px; }

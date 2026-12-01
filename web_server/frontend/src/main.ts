@@ -85,10 +85,32 @@ import {
   snippetSegments,
 } from "./search";
 import {
+  type ActiveTab,
+  EMPTY_TABS,
+  FAVORITES,
+  LIBRARY,
+  PREF_OPEN_TABS,
+  type ScoreTab,
+  type TabsState,
+  type ViewState,
+  activate,
+  activeScoreTab,
+  closeTab,
+  findByPath,
+  findBySession,
+  findTab,
+  fromSaved,
+  isActive,
+  openScoreTab,
+  tabLabel,
+  toSaved,
+  updateTab,
+} from "./tabs";
+import { closeMenus, initMenus, initPanelNav, refreshMenuBadges, renderTabStrip, showPage } from "./shell";
+import {
   type LickFilter,
   type LickKind,
   type LickView,
-  PREF_LICKS_OPEN,
   defaultLickName,
   filterLicks,
   kindLabel,
@@ -104,8 +126,6 @@ import {
   type FavoriteView,
   type FindCandidate,
   type RecentView,
-  PREF_FAVORITES_OPEN,
-  PREF_RECENTS_OPEN,
   candidateLabel,
   findBlocker,
   savedSubtitle,
@@ -973,7 +993,9 @@ async function uploadFile(file: File): Promise<void> {
     }
     const { id, name } = await res.json() as { id: string; name: string };
     showToast("success", "File loaded", name);
-    loadScore(id);
+    // An upload has no path: always a tab of its own.
+    const opened = openScoreTab(tabs, { sessionId: id, path: null, title: name });
+    void switchTo({ kind: "score", key: opened.tab.key }, opened.state);
   } catch (e) {
     showToast("error", "Upload failed", e instanceof Error ? e.message : String(e));
   } finally {
@@ -1376,17 +1398,19 @@ fileInput.addEventListener("change", () => {
   fileInput.value = ""; // allow re-selecting the same file
 });
 
-// ── Drag and drop ─────────────────────────────────────────────────────────────
-scoreContainer.addEventListener("dragover", (e) => {
+// ── Drag and drop: a file dropped on any page opens in a new tab ─────────────
+const dropZone = document.getElementById("pages")!;
+dropZone.addEventListener("dragover", (e) => {
   e.preventDefault();
-  scoreContainer.classList.add("drag-over");
+  dropZone.classList.add("drag-over");
 });
-scoreContainer.addEventListener("dragleave", () =>
-  scoreContainer.classList.remove("drag-over")
-);
-scoreContainer.addEventListener("drop", (e) => {
+dropZone.addEventListener("dragleave", (e) => {
+  // Leaving for a child isn't leaving the zone.
+  if (!dropZone.contains(e.relatedTarget as Node | null)) dropZone.classList.remove("drag-over");
+});
+dropZone.addEventListener("drop", (e) => {
   e.preventDefault();
-  scoreContainer.classList.remove("drag-over");
+  dropZone.classList.remove("drag-over");
   const file = e.dataTransfer?.files[0];
   if (file) void uploadFile(file);
 });
@@ -1550,6 +1574,7 @@ async function fetchScoreInfo(id: string): Promise<void> {
     currentFileName = info.file_name ?? null;
     currentScorePath = info.path ?? null;
     if (currentScorePath) favoritePaths = withFavorite(favoritePaths, currentScorePath, info.favorite === true);
+    if (currentScorePath) onScorePathKnown(id, currentScorePath);
     updateScoreStar();
     trackInfos = info.tracks ?? [];
     decorateTrackList();
@@ -1804,7 +1829,6 @@ function beatAtTick(tick: number): BeatLike | null {
 api.playerStateChanged.on((e) => {
   playerPlaying = e.state === alphaTab.synth.PlayerState.Playing;
   updateTransportButtons();
-  setGameClockPlaying(playerPlaying);
 });
 
 // Fires only while playing; bar = written bar (repeats replay bar numbers).
@@ -2166,6 +2190,12 @@ function setGameClockPlaying(playing: boolean): void {
   requestGameFrame();
 }
 
+// Registered here, after the game state above: alphaTab may call a
+// `playerStateChanged` handler as soon as it's registered, and one
+// registered earlier reached `gameClock` before it existed, which stopped
+// the whole page at startup.
+api.playerStateChanged.on((e) => setGameClockPlaying(e.state === alphaTab.synth.PlayerState.Playing));
+
 function setGameLookahead(seconds: number): void {
   gameLookahead = parseLookahead(String(seconds));
   writePref(PREF_GAME_LOOKAHEAD, String(gameLookahead));
@@ -2501,8 +2531,7 @@ function dismissTopOverlay(): boolean {
   if (extractDialog.classList.contains("visible")) { closeExtractDialog(); return true; }
   if (settingsModal.classList.contains("visible")) { closeSettings(); return true; }
   if (shortcutsModal.classList.contains("visible")) { closeShortcuts(); return true; }
-  if (filesModal.classList.contains("visible")) { closeFilesModal(); return true; }
-  if (saveasPopover.classList.contains("visible")) { closeSaveasPopover(); return true; }
+  if (closeMenus()) return true;
   return false;
 }
 
@@ -2593,11 +2622,8 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// ── Files modal ───────────────────────────────────────────────────────────────
+// ── Library page: folder browser and duplicate scan ──────────────────────────
 
-const filesBtn         = document.getElementById("files-btn") as HTMLButtonElement;
-const filesModal       = document.getElementById("files-modal")!;
-const filesModalClose  = document.getElementById("files-modal-close") as HTMLButtonElement;
 const breadcrumbs      = document.getElementById("breadcrumbs")!;
 const fileList         = document.getElementById("file-list")!;
 const dupDirInput      = document.getElementById("dup-dir-input") as HTMLInputElement;
@@ -2612,20 +2638,14 @@ const dupResults       = document.getElementById("dup-results")!;
 // `duplicates.ts`; this renders them.
 
 let dupAbortController: AbortController | null = null;
+/** The folder the Library shows (the root until one is opened). */
+let currentDir = "";
 
-function openFilesModal(): void {
-  filesModal.classList.add("visible");
-  void browseDir("");
+/** Bring the Library and Favorites up to date (when either is shown). */
+function refreshLibrary(): void {
+  void browseDir(currentDir);
   void refreshLibrarySearch();
   void refreshSavedLists();
-}
-
-function closeFilesModal(): void {
-  filesModal.classList.remove("visible");
-  if (dupAbortController) {
-    dupAbortController.abort();
-    dupAbortController = null;
-  }
 }
 
 async function browseDir(path: string): Promise<void> {
@@ -2638,6 +2658,7 @@ async function browseDir(path: string): Promise<void> {
       return;
     }
     const data = await res.json() as Listing;
+    currentDir = data.current;
     renderBreadcrumbs(data.current);
     renderFileList(data.entries);
     dupDirInput.value = data.current;
@@ -2715,8 +2736,9 @@ function renderFileList(entries: FileEntry[]): void {
   }
 }
 
-/** Open a score from disk; whether its loading started. */
-async function openFilePath(path: string): Promise<boolean> {
+/** Open the score at `path` on the server: its new session, `null` (with a
+ * toast) when it can't be. */
+async function openPathSession(path: string): Promise<{ id: string; name: string } | null> {
   showLoading("Opening file…");
   try {
     const res = await fetch("/api/score/open", {
@@ -2727,19 +2749,31 @@ async function openFilePath(path: string): Promise<boolean> {
     if (!res.ok) {
       const err = await parseApiError(res);
       showToast("error", `Open failed: ${err.error}`, err.detail);
-      return false;
+      return null;
     }
-    const { id, name } = await res.json() as { id: string; name: string };
-    showToast("success", "File loaded", name);
-    loadScore(id);
-    closeFilesModal();
-    return true;
+    return await res.json() as { id: string; name: string };
   } catch (e) {
     showToast("error", "Open failed", e instanceof Error ? e.message : String(e));
-    return false;
+    return null;
   } finally {
     hideLoading();
   }
+}
+
+/** Show the score at `path`: its tab when one is open, else in a new tab;
+ * whether it's being shown. */
+async function openFilePath(path: string): Promise<boolean> {
+  const existing = findByPath(tabs, path);
+  if (existing) {
+    await switchTo({ kind: "score", key: existing.key });
+    return true;
+  }
+  const session = await openPathSession(path);
+  if (!session) return false;
+  showToast("success", "File loaded", session.name);
+  const opened = openScoreTab(tabs, { sessionId: session.id, path, title: session.name });
+  await switchTo({ kind: "score", key: opened.tab.key }, opened.state);
+  return true;
 }
 
 async function runDupScan(): Promise<void> {
@@ -2837,14 +2871,7 @@ function renderDupResults(groups: DupGroup[]): void {
   }
 }
 
-// ── Files modal event wiring ──────────────────────────────────────────────────
-filesBtn.addEventListener("click", openFilesModal);
-filesModalClose.addEventListener("click", closeFilesModal);
-
-filesModal.addEventListener("mousedown", (e) => {
-  if (e.target === filesModal) closeFilesModal();
-});
-
+// ── Duplicate scan wiring ─────────────────────────────────────────────────────
 dupThresholdInput.addEventListener("input", () => {
   const pct = Math.round(parseFloat(dupThresholdInput.value) * 100);
   dupThresholdVal.textContent = `${pct}%`;
@@ -2918,6 +2945,7 @@ function searchIdleHint(): string {
 async function refreshLibrarySearch(): Promise<void> {
   indexStatus = await fetchIndexStatus();
   librarySearch.hidden = !indexStatus?.enabled;
+  document.getElementById("search-unavailable")!.hidden = indexStatus?.enabled === true;
   if (!indexStatus?.enabled) {
     showDirectoryListing();
     return;
@@ -2953,11 +2981,11 @@ function markActiveFilters(): void {
   searchNotes.classList.toggle("invalid", notesProblem(searchNotes.value) !== null);
 }
 
+/** No search active: an empty result list and the idle hint. (The name is
+ * from when results replaced the folder listing in one dialog.) */
 function showDirectoryListing(): void {
   searchResults.hidden = true;
   searchResults.innerHTML = "";
-  fileList.hidden = false;
-  savedLists.hidden = !userdataAvailable;
   searchInfo.textContent = searchIdleHint();
 }
 
@@ -3015,8 +3043,6 @@ async function runSearch(offset: number): Promise<void> {
 }
 
 function renderSearchResults(data: SearchResults, offset: number): void {
-  fileList.hidden = true;
-  savedLists.hidden = true;
   searchResults.hidden = false;
   if (offset === 0) searchResults.innerHTML = "";
   searchResults.querySelector(".search-more")?.remove();
@@ -3103,11 +3129,9 @@ searchAnyKey.addEventListener("change", () => {
 });
 
 // ── Favorites and recent files ────────────────────────────────────────────────
-const savedLists       = document.getElementById("saved-lists")!;
-const favoritesSection = document.getElementById("favorites-section") as HTMLDetailsElement;
+const userdataUnavailable = document.getElementById("userdata-unavailable")!;
 const favoritesList    = document.getElementById("favorites-list")!;
 const favoritesCount   = document.getElementById("favorites-count")!;
-const recentsSection   = document.getElementById("recents-section") as HTMLDetailsElement;
 const recentsList      = document.getElementById("recents-list")!;
 const recentsCount     = document.getElementById("recents-count")!;
 const recentsClear     = document.getElementById("recents-clear") as HTMLButtonElement;
@@ -3185,7 +3209,7 @@ async function toggleFavorite(path: string): Promise<void> {
     }
     favoritePaths = withFavorite(favoritePaths, path, starring);
     refreshStars();
-    if (filesModal.classList.contains("visible")) void loadFavorites();
+    void loadFavorites();
   } catch (e) {
     showToast("error", "Favorites failed", e instanceof Error ? e.message : String(e));
   }
@@ -3313,7 +3337,7 @@ async function loadFavorites(): Promise<void> {
     const res = await fetch("/api/favorites");
     userdataAvailable = res.ok;
     if (!res.ok) {
-      savedLists.hidden = true;
+      userdataUnavailable.hidden = false;
       searchFavoritesLabel.hidden = true;
       updateScoreStar();
       return;
@@ -3323,6 +3347,7 @@ async function loadFavorites(): Promise<void> {
     return;
   }
   searchFavoritesLabel.hidden = false;
+  userdataUnavailable.hidden = true;
   favoritePaths = new Set(favorites.map((favorite) => favorite.path));
   refreshStars();
   favoritesCount.textContent = sectionCount(favorites.length);
@@ -3379,25 +3404,16 @@ async function loadRecents(): Promise<void> {
   }
 }
 
-/** Refresh both lists (when Files opens). */
+/** Refresh the favorites, recent files and licks (when Library or Favorites is shown). */
 async function refreshSavedLists(): Promise<void> {
   await loadFavorites();
   if (!userdataAvailable) return;
   await loadRecents();
   await loadLicks();
-  if (!isSearchActive(readSearchState())) savedLists.hidden = false;
 }
 
-favoritesSection.open = loadFlag(browserStorage(), PREF_FAVORITES_OPEN, true);
-recentsSection.open = loadFlag(browserStorage(), PREF_RECENTS_OPEN, true);
-favoritesSection.addEventListener("toggle", () => {
-  saveFlag(browserStorage(), PREF_FAVORITES_OPEN, favoritesSection.open);
-});
-recentsSection.addEventListener("toggle", () => {
-  saveFlag(browserStorage(), PREF_RECENTS_OPEN, recentsSection.open);
-});
 recentsClear.addEventListener("click", (event) => {
-  // Inside the <summary>: don't fold the section.
+  // Its own click only (it sits in the panel header).
   event.preventDefault();
   event.stopPropagation();
   void (async () => {
@@ -3428,7 +3444,6 @@ const lickDialog     = document.getElementById("lick-dialog") as HTMLFormElement
 const lickPlace      = document.getElementById("lick-place")!;
 const lickNameInput  = document.getElementById("lick-name") as HTMLInputElement;
 const lickCancel     = document.getElementById("lick-cancel") as HTMLButtonElement;
-const licksSection   = document.getElementById("licks-section") as HTMLDetailsElement;
 const licksList      = document.getElementById("licks-list")!;
 const licksCountEl   = document.getElementById("licks-count")!;
 const licksFilterButtons = Array.from(
@@ -3513,7 +3528,7 @@ async function saveLick(): Promise<void> {
     const saved = await res.json() as LickView;
     closeLickDialog();
     showToast("success", `${kindLabel(kind)} saved`, lickTitle(saved));
-    if (filesModal.classList.contains("visible")) void loadLicks();
+    void loadLicks();
   } catch (e) {
     showToast("error", "Saving failed", e instanceof Error ? e.message : String(e));
   }
@@ -3588,11 +3603,15 @@ api.postRenderFinished.on(tryLoopLick);
 api.midiLoaded.on(tryLoopLick);
 
 async function openLick(lick: LickView): Promise<void> {
-  if (scoreReady && currentScorePath === lick.path) {
-    closeFilesModal();
+  const tab = findByPath(tabs, lick.path);
+  if (tab && scoreReady && tab.sessionId === currentScoreId) {
+    // Already loaded: show its tab, then the lick.
+    await switchTo({ kind: "score", key: tab.key });
     showLick(lick);
     return;
   }
+  // Loaded by its tab (or a new one); the lick wins over what the tab
+  // remembered.
   pendingLick = lick;
   if (!(await openFilePath(lick.path))) pendingLick = null;
 }
@@ -3727,19 +3746,14 @@ async function moveLicks(id: number, to: string): Promise<void> {
 
 for (const button of licksFilterButtons) {
   button.addEventListener("click", (event) => {
-    // Inside the <summary>: don't fold the section.
+    // Their own click only (they sit in the panel header).
     event.preventDefault();
     event.stopPropagation();
     const filter = button.dataset.filter;
     lickFilter = filter === "lick" || filter === "riff" ? filter : "all";
-    if (!licksSection.open) licksSection.open = true;
     renderLicks();
   });
 }
-licksSection.open = loadFlag(browserStorage(), PREF_LICKS_OPEN, true);
-licksSection.addEventListener("toggle", () => {
-  saveFlag(browserStorage(), PREF_LICKS_OPEN, licksSection.open);
-});
 
 // ── Analysis JSON export (Part 8.3) ──────────────────────────────────────────
 const repeatsJsonBtn = document.getElementById("repeats-json-btn") as HTMLButtonElement;
@@ -3848,14 +3862,12 @@ function downloadSvg(): void {
   a.remove();
   URL.revokeObjectURL(url);
   showToast("success", "SVG saved", `${stem}.svg`);
-  closeSaveasPopover();
 }
 
 saveasSvgBtn.addEventListener("click", downloadSvg);
 
 // ── Format conversion download (Part 8.2) ────────────────────────────────────
-const saveasBtn      = document.getElementById("saveas-btn")!;
-const saveasPopover  = document.getElementById("saveas-popover")!;
+// Links in the score bar's ⋯ menu, pointed at the open score.
 const saveasGp5      = document.getElementById("saveas-gp5") as HTMLAnchorElement;
 const saveasGpx      = document.getElementById("saveas-gpx") as HTMLAnchorElement;
 
@@ -3864,41 +3876,6 @@ function updateSaveasLinks(): void {
   saveasGp5.href = `/api/score/${currentScoreId}/download?format=gp5`;
   saveasGpx.href = `/api/score/${currentScoreId}/download?format=gpx`;
 }
-
-function openSaveasPopover(): void {
-  if (!currentScoreId) return;
-  updateSaveasLinks();
-  const rect = saveasBtn.getBoundingClientRect();
-  saveasPopover.style.top = `${rect.bottom + 4}px`;
-  saveasPopover.style.left = `${rect.left}px`;
-  saveasPopover.classList.add("visible");
-}
-
-function closeSaveasPopover(): void {
-  saveasPopover.classList.remove("visible");
-}
-
-saveasBtn.addEventListener("click", (e) => {
-  e.stopPropagation();
-  if (saveasPopover.classList.contains("visible")) {
-    closeSaveasPopover();
-  } else {
-    openSaveasPopover();
-  }
-});
-
-saveasGp5.addEventListener("click", () => closeSaveasPopover());
-saveasGpx.addEventListener("click", () => closeSaveasPopover());
-
-document.addEventListener("click", (e) => {
-  if (!saveasPopover.contains(e.target as Node) && e.target !== saveasBtn) {
-    closeSaveasPopover();
-  }
-});
-
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") closeSaveasPopover();
-}, { capture: false });
 
 // ── Track extraction (Part 8.1) ───────────────────────────────────────────────
 const extractBtn      = document.getElementById("extract-btn")!;
@@ -4268,7 +4245,273 @@ shortcutsClose.addEventListener("click", closeShortcuts);
 shortcutsModal.addEventListener("mousedown", (e) => {
   if (e.target === shortcutsModal) closeShortcuts();
 });
+// ── Tabs: Library, Favorites, one per open score ─────────────────────────────
+// Only the active score tab is loaded in alphaTab. Leaving a score tab
+// snapshots what it shows (tracks, loop, position, view); coming back loads
+// its session again (reopened by path if the server dropped it) and puts
+// the snapshot back. Disk tabs survive a reload (`tabs.ts`).
+const transportBar = document.getElementById("transport-bar")!;
+const libraryPage = document.getElementById("library-page")!;
+const favoritesPage = document.getElementById("favorites-page")!;
 
-// ── URL ?id= auto-load ────────────────────────────────────────────────────────
+let tabs: TabsState = loadSavedTabs();
+/** The tab being loaded: what to restore once its score is in. */
+let pendingRestore: ScoreTab | null = null;
+/** Its loop and position wait for the render and the MIDI timing. */
+let restoreToLoop: ScoreTab | null = null;
+
+function loadSavedTabs(): TabsState {
+  try {
+    return fromSaved(JSON.parse(browserStorage()?.getItem(PREF_OPEN_TABS) ?? "null"));
+  } catch {
+    return EMPTY_TABS;
+  }
+}
+
+function persistTabs(): void {
+  try {
+    browserStorage()?.setItem(PREF_OPEN_TABS, JSON.stringify(toSaved(tabs)));
+  } catch {
+    // Remembering tabs is a convenience.
+  }
+}
+
+function renderTabs(): void {
+  renderTabStrip(tabs, {
+    activate: (tab) => void switchTo(tab),
+    close: closeScoreTab,
+  });
+  showPage(tabs.active);
+  // Playback stays reachable from every tab while a score is loaded.
+  transportBar.hidden = currentScoreId === null;
+}
+
+/** How the score shows now: the active tab's view. */
+function currentView(): ViewState {
+  const mode = document.querySelector<HTMLButtonElement>(".mode-btn.active")?.dataset.mode ?? DEFAULT_MODE;
+  const layout = document.querySelector<HTMLButtonElement>(".layout-btn.active")?.dataset.layout ?? DEFAULT_LAYOUT;
+  return { mode, layout, zoomPct: currentZoomPct(), instrument: instrumentPref };
+}
+
+/** Put a tab's view back, before its score loads (the load renders it). */
+function applyView(view: ViewState): void {
+  document.querySelectorAll<HTMLButtonElement>(".mode-btn").forEach((button) =>
+    button.classList.toggle("active", button.dataset.mode === view.mode)
+  );
+  document.querySelectorAll<HTMLButtonElement>(".layout-btn").forEach((button) =>
+    button.classList.toggle("active", button.dataset.layout === view.layout)
+  );
+  api.settings.display.staveProfile = staveProfileMap[view.mode] ?? alphaTab.StaveProfile.ScoreTab;
+  api.settings.display.layoutMode = layoutModeMap[view.layout] ?? alphaTab.LayoutMode.Page;
+  const zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(view.zoomPct)));
+  zoomSlider.value = String(zoom);
+  zoomValue.textContent = `${zoom}%`;
+  api.settings.display.scale = zoom / 100;
+  api.updateSettings();
+  setInstrumentPref(parseInstrumentPref(view.instrument));
+}
+
+/** What the active score tab shows now, to put back when it's shown again;
+ * `null` when it isn't the loaded score. */
+function snapshotOf(tab: ScoreTab | null): Partial<ScoreTab> | null {
+  if (!tab || !scoreReady || tab.sessionId !== currentScoreId) return null;
+  return {
+    view: currentView(),
+    tracks: api.tracks.map((track) => track.index),
+    loop: loopBars ? { ...loopBars, looping: api.isLooping } : null,
+    position: {
+      tick: api.tickPosition,
+      scrollTop: scoreContainer.scrollTop,
+      scrollLeft: scoreContainer.scrollLeft,
+    },
+  };
+}
+
+/** Show a tab. `next` may be a state with the tab just added. */
+async function switchTo(active: ActiveTab, next: TabsState = tabs): Promise<void> {
+  const leaving = activeScoreTab(tabs);
+  const snapshot = snapshotOf(leaving);
+  tabs = next;
+  if (leaving && snapshot) tabs = updateTab(tabs, leaving.key, snapshot);
+  tabs = activate(tabs, active);
+  persistTabs();
+  renderTabs();
+  closeMenus();
+
+  if (active.kind !== "score") {
+    refreshLibrary();
+    return;
+  }
+  const tab = findTab(tabs, active.key);
+  // Already the loaded score (back from Library): it kept its state.
+  if (!tab || (tab.sessionId !== null && tab.sessionId === currentScoreId)) return;
+  await loadTab(tab);
+}
+
+/** Whether the server still has the session (it drops idle ones). */
+async function sessionAlive(id: string): Promise<boolean> {
+  try {
+    return (await fetch(`/api/score/${id}/info`)).ok;
+  } catch {
+    return false;
+  }
+}
+
+async function loadTab(tab: ScoreTab): Promise<void> {
+  let sessionId = tab.sessionId;
+  if (sessionId !== null && !(await sessionAlive(sessionId))) sessionId = null;
+  if (sessionId === null) {
+    if (!tab.path) {
+      showToast("error", "This upload is gone", "The server forgot it after an hour idle: open the file again");
+      closeScoreTab(tab.key);
+      return;
+    }
+    const session = await openPathSession(tab.path);
+    if (!session) return;
+    sessionId = session.id;
+    tabs = updateTab(tabs, tab.key, { sessionId });
+    persistTabs();
+  }
+  // Another tab may have been picked while this one was reopening.
+  if (!isActive(tabs, { kind: "score", key: tab.key })) return;
+  if (tab.view) applyView(tab.view);
+  // A lick being opened decides the tracks and the loop itself.
+  pendingRestore = pendingLick ? null : findTab(tabs, tab.key) ?? null;
+  loadScore(sessionId);
+  renderTabs();
+}
+
+function closeScoreTab(key: string): void {
+  const tab = findTab(tabs, key);
+  if (!tab) return;
+  const wasActive = isActive(tabs, { kind: "score", key });
+  if (tab.sessionId !== null && tab.sessionId === currentScoreId) {
+    // The viewer keeps the old drawing until another score loads, hidden.
+    api.stop();
+    currentScoreId = null;
+    scoreReady = false;
+    updateTransportButtons();
+  }
+  tabs = closeTab(tabs, key);
+  persistTabs();
+  if (wasActive) void switchTo(tabs.active);
+  else renderTabs();
+}
+
+/** The path of the loaded score is known (from `/info`): its tab gets it,
+ * so it can be found again and restored. A restored tab of the same file
+ * that wasn't opened yet gives way to this one. */
+function onScorePathKnown(sessionId: string, path: string): void {
+  const tab = findBySession(tabs, sessionId);
+  if (!tab || tab.path === path) return;
+  const twin = findByPath(tabs, path);
+  if (twin && twin.key !== tab.key && twin.sessionId === null) tabs = closeTab(tabs, twin.key);
+  tabs = updateTab(tabs, tab.key, { path });
+  persistTabs();
+  renderTabs();
+}
+
+/** Show `indices` (the sidebar's checkboxes follow). */
+function showTracks(indices: number[]): void {
+  const score = api.score;
+  if (!score) return;
+  const wanted = indices.filter((index) => index >= 0 && index < score.tracks.length);
+  if (wanted.length === 0 || wanted.length === score.tracks.length) return;
+  trackList.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((checkbox) => {
+    checkbox.checked = wanted.includes(parseInt(checkbox.dataset.index ?? "-1", 10));
+  });
+  api.renderTracks(wanted.map((index) => score.tracks[index]));
+}
+
+function sameTracks(left: number[], right: number[]): boolean {
+  return left.length === right.length && left.every((index, position) => index === right[position]);
+}
+
+function tryRestoreTab(): void {
+  const tab = restoreToLoop;
+  if (!tab || tickCacheStale || !api.tickCache || !api.score) return;
+  const total = api.score.tracks.length;
+  const wanted = (tab.tracks ?? []).filter((index) => index < total);
+  if (wanted.length > 0 && wanted.length < total && !sameTracks(api.tracks.map((track) => track.index), wanted)) {
+    return; // Its tracks are still being rendered.
+  }
+  restoreToLoop = null;
+  const barCount = api.score.masterBars.length;
+  if (tab.loop && tab.loop.lastBar < barCount) {
+    applyLoopBars({ firstBar: tab.loop.firstBar, lastBar: tab.loop.lastBar });
+    setLooping(tab.loop.looping);
+  }
+  if (tab.position) {
+    (api as unknown as { tickPosition: number }).tickPosition = tab.position.tick;
+    scoreContainer.scrollTop = tab.position.scrollTop;
+    scoreContainer.scrollLeft = tab.position.scrollLeft;
+  }
+}
+
+api.scoreLoaded.on((score) => {
+  const loaded = currentScoreId ? findBySession(tabs, currentScoreId) : undefined;
+  if (loaded && score.title.trim()) {
+    tabs = updateTab(tabs, loaded.key, { title: score.title.trim() });
+    persistTabs();
+  } else if (loaded) {
+    // No title in the file: the bar names it like its tab (the file name).
+    scoreTitle.textContent = tabLabel(loaded);
+    document.title = tabLabel(loaded);
+  }
+  renderTabs();
+  const restore = pendingRestore;
+  pendingRestore = null;
+  if (!restore || restore.key !== loaded?.key) return;
+  if (restore.tracks) showTracks(restore.tracks);
+  restoreToLoop = restore;
+  tryRestoreTab();
+});
+api.postRenderFinished.on(tryRestoreTab);
+api.midiLoaded.on(tryRestoreTab);
+
+// Leaving or reloading the page: remember what the active tab shows.
+window.addEventListener("pagehide", () => {
+  const tab = activeScoreTab(tabs);
+  const snapshot = snapshotOf(tab);
+  if (tab && snapshot) {
+    tabs = updateTab(tabs, tab.key, snapshot);
+    persistTabs();
+  }
+});
+
+document.querySelectorAll<HTMLButtonElement>(".tab-page").forEach((button) => {
+  button.addEventListener("click", () => void switchTo(button.dataset.page === "favorites" ? FAVORITES : LIBRARY));
+});
+initPanelNav(libraryPage, (panel) => {
+  if (panel === "search") searchInput.focus();
+});
+initPanelNav(favoritesPage);
+initMenus();
+refreshMenuBadges();
+document.getElementById("jump-btn")!.addEventListener("click", openJumpDialog);
+
+/** A session handed in the URL (`?id=`, e.g. a file passed on the command
+ * line): the tab of that file when one is restored, else a new tab. */
+async function adoptUrlSession(id: string): Promise<void> {
+  let path: string | null = null;
+  try {
+    const res = await fetch(`/api/score/${id}/info`);
+    if (!res.ok) {
+      // A stale link (the server restarted): the restored tabs still are.
+      await switchTo(tabs.active);
+      return;
+    }
+    path = ((await res.json()) as { path?: string | null }).path ?? null;
+  } catch {
+    await switchTo(tabs.active);
+    return;
+  }
+  const opened = openScoreTab(tabs, { sessionId: id, path, title: path?.split("/").pop() ?? "" });
+  await switchTo({ kind: "score", key: opened.tab.key }, opened.state);
+}
+
+// ── Start: restored tabs, a session from the URL ─────────────────────────────
+renderTabs();
 const urlId = new URLSearchParams(location.search).get("id");
-if (urlId) loadScore(urlId);
+if (urlId) void adoptUrlSession(urlId);
+else void switchTo(tabs.active);

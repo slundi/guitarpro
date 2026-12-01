@@ -7,108 +7,187 @@
     <link rel="stylesheet" href="/src/styles/main.css" />
   </head>
   <body>
-    <!-- Toolbar -->
-    <div id="toolbar">
-      <button id="sidebar-toggle">Tracks ›</button>
-
-      <label class="file-btn" title="Open a Guitar Pro file">
-        Open file
-        <input type="file" id="file-input" accept=".gp3,.gp4,.gp5,.gp,.gpx">
+    <!-- Tab strip: Library, Favorites, one tab per open score -->
+    <nav id="tab-strip" aria-label="Tabs">
+      <div id="tabs" role="tablist">
+        <button role="tab" class="tab tab-page" id="tab-library" data-page="library" aria-selected="true">📚 Library</button>
+        <button role="tab" class="tab tab-page" id="tab-favorites" data-page="favorites" aria-selected="false">★ Favorites</button>
+        <div id="score-tabs"></div>
+      </div>
+      <label class="file-btn" id="open-file-btn" title="Open a score file from this computer (or drop one on the page)">
+        ＋ Open file
+        <input type="file" id="file-input" accept=".gp3,.gp4,.gp5,.gp,.gpx,.mscz">
       </label>
-
-      <button id="files-btn" title="Browse files and scan for duplicates">Files</button>
-
-      <span id="score-title">Guitar Score Viewer</span>
-      <button id="favorite-btn" class="star-btn" hidden aria-pressed="false" title="Add to favorites">☆</button>
-
-      <div class="sep"></div>
-
-      <button id="play-btn" title="Play / pause (Space)" disabled>▶ Play</button>
-      <button id="stop-btn" title="Stop and rewind (Escape)" aria-label="Stop" disabled>■</button>
-      <span id="transport-readout" role="timer" aria-live="off">
-        <span id="transport-pos" title="Bar : beat">– : –</span>
-        <span id="transport-time" title="Elapsed / total"></span>
-      </span>
-
-      <label class="zoom-wrap" title="Playback speed (, / .) — double-click to reset to 100%">
-        Tempo
-        <input type="range" id="tempo-slider" min="20" max="200" step="5" value="100">
-        <output id="tempo-value">100%</output>
-        <span id="tempo-bpm"></span>
-      </label>
-
-      <div class="btn-group">
-        <button id="loop-btn" title="Toggle looping (l)" aria-pressed="false">⟲ Loop</button>
-        <button id="loop-set-btn" title="Set loop range: click the first and last bar (Shift+L)" aria-pressed="false" disabled>Set loop</button>
-      </div>
-      <span id="loop-range" hidden>
-        <span id="loop-range-label"></span>
-        <button id="loop-save-btn" title="Save these bars of the track as a lick or riff" hidden>★ Save…</button>
-        <button id="loop-clear-btn" title="Clear loop range" aria-label="Clear loop range">✕</button>
-      </span>
-
-      <div class="btn-group">
-        <button id="count-in-btn" title="One-bar metronome count-in before playback" aria-pressed="false">Count-in</button>
-        <button id="metronome-btn" title="Metronome click on every beat during playback (m)" aria-pressed="false">Metronome</button>
-      </div>
-      <span id="soundfont-status" role="status" aria-live="polite" hidden>
-        <progress id="soundfont-progress" max="100"></progress>
-        <span id="soundfont-label"></span>
-      </span>
-
-      <div class="btn-group">
-        <button class="mode-btn active" data-mode="notation-tab" title="Notation + Tab">N+T</button>
-        <button class="mode-btn"        data-mode="notation"     title="Notation only">Notation</button>
-        <button class="mode-btn"        data-mode="tab"          title="Tab only">Tab</button>
-      </div>
-
-      <div class="btn-group">
-        <button class="layout-btn active" data-layout="page"       title="Page layout">Page</button>
-        <button class="layout-btn"        data-layout="horizontal" title="Horizontal layout">Horiz</button>
-      </div>
-
-      <div class="zoom-wrap" title="Instrument view at the bottom: the notes being played on a fretboard or a piano (i)">
-        View
-        <div class="btn-group" role="group" aria-label="Instrument view">
-          <button class="instrument-btn active" data-instrument="off"     aria-pressed="true"  title="No instrument view">Off</button>
-          <button class="instrument-btn"        data-instrument="auto"    aria-pressed="false" title="Fretboard for stringed tracks, piano otherwise">Auto</button>
-          <button class="instrument-btn"        data-instrument="strings" aria-pressed="false" title="Fretboard">Strings</button>
-          <button class="instrument-btn"        data-instrument="piano"   aria-pressed="false" title="Piano keyboard">Piano</button>
-        </div>
-        <button id="game-btn" aria-pressed="false" disabled title="Game mode: the score makes way for notes sliding onto the fretboard or keyboard (Shift+G, Esc leaves)">Game</button>
-      </div>
-
-      <div class="zoom-wrap">
-        Zoom
-        <input type="range" id="zoom-slider" min="50" max="200" value="100" step="10">
-        <output id="zoom-value">100%</output>
-      </div>
-
-      <button id="repeats-btn" title="Toggle repeat structure overlay">Repeats</button>
-      <button id="form-btn"    title="Toggle form sections overlay">Form</button>
-
-      <div id="section-nav" title="Section navigation ([ / ])">
-        <button id="prev-section-btn" title="Previous section ([)">‹</button>
-        <span   id="section-indicator">–</span>
-        <button id="next-section-btn" title="Next section (])">›</button>
-      </div>
-
-      <button id="find-btn"    title="Toggle fingering annotations">Fingering</button>
-
-      <button id="saveas-btn" title="Save score as a different format">Save as</button>
-
-      <button id="extract-btn" title="Extract selected tracks">Extract</button>
-
-      <button id="print-btn" title="Print score">Print</button>
-
       <button id="shortcuts-btn" title="Keyboard shortcuts (?)">?</button>
-
       <button id="settings-btn" title="Settings">⚙</button>
+    </nav>
 
-      <span id="status-bar"></span>
-    </div>
+    <main id="pages">
+    <!-- Library: browse the root, search the index, recent files, duplicates -->
+    <section id="library-page" class="page active" aria-label="Library">
+      <nav class="page-nav" aria-label="Library sections">
+        <button class="page-nav-btn active" data-panel="browse" aria-pressed="true">📁 Browse</button>
+        <button class="page-nav-btn" data-panel="search" aria-pressed="false">🔍 Search</button>
+        <button class="page-nav-btn" data-panel="recent" aria-pressed="false">🕘 Recent</button>
+        <button class="page-nav-btn" data-panel="duplicates" aria-pressed="false">⧉ Duplicates</button>
+      </nav>
+      <div class="page-panels">
+        <div class="page-panel" data-panel="browse">
+          <div class="panel-header"><div id="breadcrumbs"></div></div>
+          <div id="file-list"></div>
+        </div>
+        <div class="page-panel" data-panel="search" hidden>
+            <!-- Library search (10.3); hidden when the server has no index -->
+            <div id="library-search" hidden>
+              <input type="search" id="search-input" placeholder="Search title, artist, album, track, instrument…" autocomplete="off" aria-label="Search the library">
+              <div class="search-filters">
+                <select id="search-artist" aria-label="Artist"><option value="">Artist</option></select>
+                <select id="search-album" aria-label="Album"><option value="">Album</option></select>
+                <select id="search-tuning" aria-label="Tuning"><option value="">Tuning</option></select>
+                <select id="search-family" aria-label="Instrument"><option value="">Instrument</option></select>
+                <select id="search-lyrics" aria-label="Lyrics">
+                  <option value="">Lyrics</option>
+                  <option value="true">With lyrics</option>
+                  <option value="false">Without lyrics</option>
+                </select>
+                <label class="search-favorites" id="search-favorites-label" hidden>
+                  <input type="checkbox" id="search-favorites"> ★ only
+                </label>
+              </div>
+              <div class="search-notes-row">
+                <input type="search" id="search-notes" placeholder="Notes, e.g. C E G or F# A C#" autocomplete="off" spellcheck="false" aria-label="Search by notes" title="Consecutive melody notes (the top note of each beat), in any octave. A lowercase b after a note is a flat: Bb, Eb.">
+                <label class="search-any-key" title="Also find the same melody transposed to any key">
+                  <input type="checkbox" id="search-any-key"> Any key
+                </label>
+              </div>
+              <div id="search-info" class="search-info"></div>
+            </div>
+          <p id="search-unavailable" class="panel-note" hidden>Search needs the library index, which is disabled on this server (--no-index).</p>
+          <div id="search-results" hidden></div>
+        </div>
+        <div class="page-panel" data-panel="recent" hidden>
+          <div class="panel-header">
+            <span class="panel-title">🕘 Recent <span id="recents-count" class="saved-count"></span></span>
+            <button id="recents-clear" class="saved-clear" title="Forget the recent files">Clear</button>
+          </div>
+          <div id="recents-list" class="saved-list"></div>
+        </div>
+        <div class="page-panel dup-pane" data-panel="duplicates" hidden>
+            <div class="dup-pane-label">Duplicate scanner</div>
+            <label>
+              Directory
+              <input type="text" id="dup-dir-input" placeholder="Directory path…" autocomplete="off">
+            </label>
+            <label>
+              Threshold
+              <div class="dup-threshold-row">
+                <input type="range" id="dup-threshold-input" min="0" max="1" step="0.01" value="0.85">
+                <span id="dup-threshold-val">85%</span>
+              </div>
+            </label>
+            <label class="dup-checkbox-label">
+              <input type="checkbox" id="dup-recursive-input">
+              Recursive
+            </label>
+            <button id="dup-scan-btn">Scan for duplicates</button>
+            <div id="dup-progress"></div>
+            <div id="dup-results"></div>
+        </div>
+      </div>
+    </section>
 
-    <!-- Main -->
+    <!-- Favorites: starred files, licks & riffs -->
+    <section id="favorites-page" class="page" aria-label="Favorites">
+      <nav class="page-nav" aria-label="Favorites sections">
+        <button class="page-nav-btn active" data-panel="files" aria-pressed="true">★ Files <span id="favorites-count" class="saved-count"></span></button>
+        <button class="page-nav-btn" data-panel="licks" aria-pressed="false">🎸 Licks &amp; riffs <span id="licks-count" class="saved-count"></span></button>
+      </nav>
+      <div class="page-panels">
+        <p id="userdata-unavailable" class="panel-note" hidden>Favorites are unavailable: their database couldn't be opened on the server.</p>
+        <div class="page-panel" data-panel="files">
+          <div id="favorites-list" class="saved-list"></div>
+        </div>
+        <div class="page-panel" data-panel="licks" hidden>
+          <div class="panel-header">
+            <span class="licks-filter" role="radiogroup" aria-label="Show">
+              <button type="button" data-filter="all" aria-pressed="true">All</button>
+              <button type="button" data-filter="lick" aria-pressed="false">Licks</button>
+              <button type="button" data-filter="riff" aria-pressed="false">Riffs</button>
+            </span>
+          </div>
+          <div id="licks-list" class="saved-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- A score tab: its bar, tracks, score and instrument view -->
+    <section id="score-page" class="page" aria-label="Score">
+      <div id="score-bar">
+        <button id="sidebar-toggle" title="Show or hide the track list">Tracks ›</button>
+        <button id="favorite-btn" class="star-btn" hidden aria-pressed="false" title="Add to favorites">☆</button>
+        <span id="score-title">Guitar Score Viewer</span>
+
+        <div class="btn-group" role="group" aria-label="Notation">
+          <button class="mode-btn active" data-mode="notation-tab" title="Notation + Tab (t cycles)">N+T</button>
+          <button class="mode-btn"        data-mode="notation"     title="Notation only">Notation</button>
+          <button class="mode-btn"        data-mode="tab"          title="Tab only">Tab</button>
+        </div>
+
+        <div class="btn-group" role="group" aria-label="Layout">
+          <button class="layout-btn active" data-layout="page"       title="Page layout">Page</button>
+          <button class="layout-btn"        data-layout="horizontal" title="Horizontal layout">Horiz</button>
+        </div>
+
+        <label class="zoom-wrap" title="Zoom (+ / −)">
+          🔍
+          <input type="range" id="zoom-slider" min="50" max="200" value="100" step="10">
+          <output id="zoom-value">100%</output>
+        </label>
+
+        <details class="menu" id="overlays-menu">
+          <summary title="Analysis overlays on the score">Overlays ▾</summary>
+          <div class="menu-panel" role="menu">
+            <button id="repeats-btn" role="menuitemcheckbox" title="Toggle repeat structure overlay (r)">Repeats</button>
+            <button id="form-btn"    role="menuitemcheckbox" title="Toggle form sections overlay">Form</button>
+            <button id="find-btn"    role="menuitemcheckbox" title="Toggle fingering annotations (f)">Fingering</button>
+          </div>
+        </details>
+
+        <details class="menu" id="instrument-menu">
+          <summary title="Instrument view at the bottom: the notes being played on a fretboard or a piano (i)">Instrument ▾</summary>
+          <div class="menu-panel" role="menu">
+            <div class="btn-group" role="group" aria-label="Instrument view">
+              <button class="instrument-btn active" data-instrument="off"     aria-pressed="true"  title="No instrument view">Off</button>
+              <button class="instrument-btn"        data-instrument="auto"    aria-pressed="false" title="Fretboard for stringed tracks, piano otherwise">Auto</button>
+              <button class="instrument-btn"        data-instrument="strings" aria-pressed="false" title="Fretboard">Strings</button>
+              <button class="instrument-btn"        data-instrument="piano"   aria-pressed="false" title="Piano keyboard">Piano</button>
+            </div>
+            <button id="game-btn" aria-pressed="false" disabled title="Game mode: the score makes way for notes sliding onto the fretboard or keyboard (Shift+G, Esc leaves)">🎮 Game mode</button>
+          </div>
+        </details>
+
+        <div id="section-nav" title="Section navigation ([ / ])">
+          <button id="prev-section-btn" title="Previous section ([)">‹</button>
+          <span   id="section-indicator">–</span>
+          <button id="next-section-btn" title="Next section (])">›</button>
+        </div>
+        <button id="jump-btn" title="Go to a bar (g)">Go to bar</button>
+
+        <span id="status-bar"></span>
+
+        <details class="menu menu-right" id="actions-menu">
+          <summary title="Download, extract, print" aria-label="More actions">⋯</summary>
+          <div class="menu-panel" role="menu">
+            <a id="saveas-gp5" class="menu-item" role="menuitem" href="#" download>Download as GP5</a>
+            <a id="saveas-gpx" class="menu-item" role="menuitem" href="#" download>Download as GPX</a>
+            <button id="saveas-svg" class="menu-item" role="menuitem" disabled title="Render must complete before export">Download as SVG</button>
+            <div class="menu-sep"></div>
+            <button id="extract-btn" class="menu-item" role="menuitem" title="Extract selected tracks">Extract tracks…</button>
+            <button id="print-btn" class="menu-item" role="menuitem" title="Print score">Print</button>
+          </div>
+        </details>
+      </div>
+
     <div id="main">
       <aside id="sidebar">
         <div class="sidebar-label">Tracks</div>
@@ -197,100 +276,50 @@
         </svg>
       </div>
     </section>
+    </section>
 
-    <!-- Files modal -->
-    <div id="files-modal" class="files-modal-overlay" role="dialog" aria-label="File browser">
-      <div class="files-modal-box">
-        <div class="files-modal-header">
-          <span class="files-modal-title">Files</span>
-          <div id="breadcrumbs"></div>
-          <button id="files-modal-close">✕</button>
-        </div>
-        <div class="files-modal-body">
-          <div class="files-pane">
-            <!-- Library search (10.3); hidden when the server has no index -->
-            <div id="library-search" hidden>
-              <input type="search" id="search-input" placeholder="Search title, artist, album, track, instrument…" autocomplete="off" aria-label="Search the library">
-              <div class="search-filters">
-                <select id="search-artist" aria-label="Artist"><option value="">Artist</option></select>
-                <select id="search-album" aria-label="Album"><option value="">Album</option></select>
-                <select id="search-tuning" aria-label="Tuning"><option value="">Tuning</option></select>
-                <select id="search-family" aria-label="Instrument"><option value="">Instrument</option></select>
-                <select id="search-lyrics" aria-label="Lyrics">
-                  <option value="">Lyrics</option>
-                  <option value="true">With lyrics</option>
-                  <option value="false">Without lyrics</option>
-                </select>
-                <label class="search-favorites" id="search-favorites-label" hidden>
-                  <input type="checkbox" id="search-favorites"> ★ only
-                </label>
-              </div>
-              <div class="search-notes-row">
-                <input type="search" id="search-notes" placeholder="Notes, e.g. C E G or F# A C#" autocomplete="off" spellcheck="false" aria-label="Search by notes" title="Consecutive melody notes (the top note of each beat), in any octave. A lowercase b after a note is a flat: Bb, Eb.">
-                <label class="search-any-key" title="Also find the same melody transposed to any key">
-                  <input type="checkbox" id="search-any-key"> Any key
-                </label>
-              </div>
-              <div id="search-info" class="search-info"></div>
-            </div>
-            <!-- Favorites and recent files; shown while no search is active -->
-            <div id="saved-lists" hidden>
-              <details id="favorites-section" class="saved-section">
-                <summary>★ Favorites <span id="favorites-count" class="saved-count"></span></summary>
-                <div id="favorites-list" class="saved-list"></div>
-              </details>
-              <details id="recents-section" class="saved-section">
-                <summary>🕘 Recent <span id="recents-count" class="saved-count"></span>
-                  <button id="recents-clear" class="saved-clear" title="Forget the recent files">Clear</button>
-                </summary>
-                <div id="recents-list" class="saved-list"></div>
-              </details>
-              <details id="licks-section" class="saved-section">
-                <summary>🎸 Licks &amp; riffs <span id="licks-count" class="saved-count"></span>
-                  <span class="licks-filter" role="radiogroup" aria-label="Show">
-                    <button type="button" data-filter="all" aria-pressed="true">All</button>
-                    <button type="button" data-filter="lick" aria-pressed="false">Licks</button>
-                    <button type="button" data-filter="riff" aria-pressed="false">Riffs</button>
-                  </span>
-                </summary>
-                <div id="licks-list" class="saved-list"></div>
-              </details>
-            </div>
-            <div id="search-results" hidden></div>
-            <div id="file-list"></div>
-          </div>
-          <div class="dup-pane">
-            <div class="dup-pane-label">Duplicate scanner</div>
-            <label>
-              Directory
-              <input type="text" id="dup-dir-input" placeholder="Directory path…" autocomplete="off">
-            </label>
-            <label>
-              Threshold
-              <div class="dup-threshold-row">
-                <input type="range" id="dup-threshold-input" min="0" max="1" step="0.01" value="0.85">
-                <span id="dup-threshold-val">85%</span>
-              </div>
-            </label>
-            <label class="dup-checkbox-label">
-              <input type="checkbox" id="dup-recursive-input">
-              Recursive
-            </label>
-            <button id="dup-scan-btn">Scan for duplicates</button>
-            <div id="dup-progress"></div>
-            <div id="dup-results"></div>
-          </div>
-        </div>
+    </main>
+
+    <!-- Playback: at the bottom, shown while a score is loaded -->
+    <footer id="transport-bar" hidden>
+      <button id="play-btn" title="Play / pause (Space)" disabled>▶ Play</button>
+      <button id="stop-btn" title="Stop and rewind (Escape)" aria-label="Stop" disabled>■</button>
+      <span id="transport-readout" role="timer" aria-live="off">
+        <span id="transport-pos" title="Bar : beat">– : –</span>
+        <span id="transport-time" title="Elapsed / total"></span>
+      </span>
+
+      <div class="sep"></div>
+
+      <label class="zoom-wrap" title="Playback speed (, / .) — double-click to reset to 100%">
+        ♩
+        <input type="range" id="tempo-slider" min="20" max="200" step="5" value="100">
+        <output id="tempo-value">100%</output>
+        <span id="tempo-bpm"></span>
+      </label>
+
+      <div class="btn-group">
+        <button id="loop-btn" title="Toggle looping (l)" aria-pressed="false">⟲ Loop</button>
+        <button id="loop-set-btn" title="Set loop range: click the first and last bar (Shift+L)" aria-pressed="false" disabled>Set loop</button>
       </div>
-    </div>
+      <span id="loop-range" hidden>
+        <span id="loop-range-label"></span>
+        <button id="loop-save-btn" title="Save these bars of the track as a lick or riff" hidden>★ Save…</button>
+        <button id="loop-clear-btn" title="Clear loop range" aria-label="Clear loop range">✕</button>
+      </span>
 
-    <!-- Save-as popover -->
-    <div id="saveas-popover" role="menu" aria-label="Save score as">
-      <a id="saveas-gp5" class="saveas-item" href="#" download>Download as GP5</a>
-      <a id="saveas-gpx" class="saveas-item" href="#" download>Download as GPX</a>
-      <div class="saveas-sep"></div>
-      <button id="saveas-svg" class="saveas-item" disabled title="Render must complete before export">Download as SVG</button>
-    </div>
+      <div class="btn-group">
+        <button id="count-in-btn" title="One-bar metronome count-in before playback" aria-pressed="false">Count-in</button>
+        <button id="metronome-btn" title="Metronome click on every beat during playback (m)" aria-pressed="false">Metronome</button>
+      </div>
+
+      <div class="sep"></div>
+
+      <span id="soundfont-status" role="status" aria-live="polite" hidden>
+        <progress id="soundfont-progress" max="100"></progress>
+        <span id="soundfont-label"></span>
+      </span>
+    </footer>
 
     <!-- Extract dialog -->
     <div id="extract-dialog" role="dialog" aria-label="Extract tracks">

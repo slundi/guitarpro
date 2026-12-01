@@ -698,3 +698,38 @@ icons in [`src/tracks.ts`](../web_server/frontend/src/tracks.ts) (vitest).
       The 10.1 🎸 tooltip now says "Chord symbols"
 - [x] Settings: "Show from N % of a track" (1–100, default 10), kept in
       `localStorage`
+
+## Part 11 — UI redesign ✅
+
+Goal: a top bar of ~35 controls split by what they're for.
+
+Tab model in [`src/tabs.ts`](../web_server/frontend/src/tabs.ts) (vitest), shell DOM
+in [`src/shell.ts`](../web_server/frontend/src/shell.ts), styles in
+[`src/styles/shell.css`](../web_server/frontend/src/styles/shell.css).
+
+- [x] **Tab strip**: 📚 Library, ★ Favorites, then one tab per open score (✕ or
+      middle-click closes; the strip scrolls when full); "＋ Open file" (upload),
+      ? and ⚙ at the right. A file dropped on any page opens in a new tab
+- [x] **Library** (was the Files dialog): side menu Browse / Search / Recent /
+      Duplicates; the folder shown is kept between visits
+- [x] **Favorites**: ★ Files and 🎸 Licks & riffs; a lick opens (or switches to)
+      its score tab, shows its track and loops its bars
+- [x] **Score tabs**: one alphaTab instance; switching loads the tab's session
+      (reopened by path when the server dropped it after an hour idle; an expired
+      upload's tab closes with a notice). Opening a file already open switches to
+      its tab. Each tab keeps its tracks shown, loop range and looping, cursor and
+      scroll, and view (notation/tab, layout, zoom, instrument view). Disk tabs
+      and the active tab come back after a reload (`localStorage`); a `?id=`
+      session (a file passed on the command line) joins the restored tab of the
+      same file, else opens a new one
+- [x] **Score bar**: ☆, title, notation, layout, zoom, Overlays ▾ (repeats,
+      form, fingering; outlined while one is on), Instrument ▾ (view + 🎮 game
+      mode), sections ‹ ›, Go to bar, ⋯ (download GP5 / GPX / SVG, extract,
+      print); wraps on narrow screens
+- [x] **Playback bar** at the bottom, shown while a score is loaded (on every
+      tab): play / stop, position, speed, loop group with ★ Save, count-in,
+      metronome, SoundFont status
+- [x] Fixed on the way: a `playerStateChanged` handler reached the game-mode
+      clock before it was declared, which stopped the page at startup (since the
+      game mode commit); the Vite dev server served alphaTab's font as
+      `index.html` (alphaTab is now kept out of dependency pre-bundling)
