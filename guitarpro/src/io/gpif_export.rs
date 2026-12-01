@@ -214,17 +214,15 @@ fn drum_kit_notes() -> Vec<i32> {
 
 /// `drum_kit`: for a drum note in a GP7 file, the kit's articulation
 /// notes (see [`drum_kit_notes`]); the note (its fret is the MIDI note)
-/// names the articulation playing it, or -1 if the kit has none.
+/// names the articulation playing it, or omits the element if the kit has none.
 fn build_note_xml(note: &Note, note_id: i32, drum_kit: Option<&[i32]>) -> String {
     let mut s = format!("<Note id=\"{note_id}\">");
     if let Some(kit) = drum_kit {
-        let articulation = kit
-            .iter()
-            .position(|&midi| midi == i32::from(note.value))
-            .map_or(-1, |index| index as i64);
-        s.push_str(&format!(
-            "<InstrumentArticulation>{articulation}</InstrumentArticulation>"
-        ));
+        if let Some(articulation) = kit.iter().position(|&midi| midi == i32::from(note.value)) {
+            s.push_str(&format!(
+                "<InstrumentArticulation>{articulation}</InstrumentArticulation>"
+            ));
+        }
     }
     s.push_str("<Properties>");
     if drum_kit.is_some() {
@@ -560,356 +558,348 @@ impl SongGpifExportOps for Song {
 }
 
 fn write_gpif(song: &Song, gp7: bool) -> String {
-    {
-        let mut xml = String::new();
-        xml.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?><GPIF>");
+    let mut xml = String::new();
+    xml.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?><GPIF>");
 
-        // Score
-        xml.push_str("<Score>");
-        xml.push_str(&format!("<Title>{}</Title>", escape_xml(&song.name)));
-        xml.push_str(&format!(
-            "<SubTitle>{}</SubTitle>",
-            escape_xml(&song.subtitle)
-        ));
-        xml.push_str(&format!("<Artist>{}</Artist>", escape_xml(&song.artist)));
-        xml.push_str(&format!("<Album>{}</Album>", escape_xml(&song.album)));
-        xml.push_str(&format!("<Words>{}</Words>", escape_xml(&song.words)));
-        xml.push_str(&format!("<Music>{}</Music>", escape_xml(&song.author)));
-        xml.push_str(&format!(
-            "<Copyright>{}</Copyright>",
-            escape_xml(&song.copyright)
-        ));
-        xml.push_str(&format!(
-            "<Tabber>{}</Tabber>",
-            escape_xml(&song.transcriber)
-        ));
-        xml.push_str(&format!(
-            "<Instructions>{}</Instructions>",
-            escape_xml(&song.comments)
-        ));
-        let notices = song.notice.join("\n");
-        xml.push_str(&format!("<Notices>{}</Notices>", escape_xml(&notices)));
-        xml.push_str("</Score>");
+    // Score
+    xml.push_str("<Score>");
+    xml.push_str(&format!("<Title>{}</Title>", escape_xml(&song.name)));
+    xml.push_str(&format!(
+        "<SubTitle>{}</SubTitle>",
+        escape_xml(&song.subtitle)
+    ));
+    xml.push_str(&format!("<Artist>{}</Artist>", escape_xml(&song.artist)));
+    xml.push_str(&format!("<Album>{}</Album>", escape_xml(&song.album)));
+    xml.push_str(&format!("<Words>{}</Words>", escape_xml(&song.words)));
+    xml.push_str(&format!("<Music>{}</Music>", escape_xml(&song.author)));
+    xml.push_str(&format!(
+        "<Copyright>{}</Copyright>",
+        escape_xml(&song.copyright)
+    ));
+    xml.push_str(&format!(
+        "<Tabber>{}</Tabber>",
+        escape_xml(&song.transcriber)
+    ));
+    xml.push_str(&format!(
+        "<Instructions>{}</Instructions>",
+        escape_xml(&song.comments)
+    ));
+    let notices = song.notice.join("\n");
+    xml.push_str(&format!("<Notices>{}</Notices>", escape_xml(&notices)));
+    xml.push_str("</Score>");
 
-        // MasterTrack
-        let num_tracks = song.tracks.len();
-        let track_ids: Vec<String> = (0..num_tracks).map(|i| i.to_string()).collect();
-        xml.push_str("<MasterTrack>");
-        xml.push_str(&format!("<Tracks>{}</Tracks>", track_ids.join(" ")));
-        xml.push_str("<Automations>");
-        // Bar-0 tempo (always)
-        xml.push_str(&format!(
-            "<Automation><Type>Tempo</Type><Value>{} 2</Value><Bar>0</Bar><Position>0</Position></Automation>",
-            song.tempo
-        ));
-        // Per-measure tempo changes
-        for (i, mh) in song.measure_headers.iter().enumerate() {
-            if i == 0 {
-                continue;
-            }
-            if mh.tempo > 0 {
-                xml.push_str(&format!(
-                    "<Automation><Type>Tempo</Type><Value>{} 2</Value><Bar>{i}</Bar><Position>0</Position></Automation>",
-                    mh.tempo
-                ));
-            }
+    // MasterTrack
+    let num_tracks = song.tracks.len();
+    let track_ids: Vec<String> = (0..num_tracks).map(|i| i.to_string()).collect();
+    xml.push_str("<MasterTrack>");
+    xml.push_str(&format!("<Tracks>{}</Tracks>", track_ids.join(" ")));
+    xml.push_str("<Automations>");
+    // Bar-0 tempo (always)
+    xml.push_str(&format!(
+        "<Automation><Type>Tempo</Type><Value>{} 2</Value><Bar>0</Bar><Position>0</Position></Automation>",
+        song.tempo
+    ));
+    // Per-measure tempo changes
+    for (i, mh) in song.measure_headers.iter().enumerate() {
+        if i == 0 {
+            continue;
         }
-        xml.push_str("</Automations>");
-        xml.push_str("</MasterTrack>");
-
-        // Chord diagrams per track (written in the track, referenced by beats)
-        let track_diagrams: Vec<TrackDiagrams> =
-            song.tracks.iter().map(TrackDiagrams::new).collect();
-
-        // Tracks
-        xml.push_str("<Tracks>");
-        for (t_idx, track) in song.tracks.iter().enumerate() {
-            xml.push_str(&format!("<Track id=\"{t_idx}\">"));
-            xml.push_str(&format!("<Name>{}</Name>", escape_xml(&track.name)));
+        if mh.tempo > 0 {
             xml.push_str(&format!(
-                "<ShortName>{}</ShortName>",
-                escape_xml(&track.short_name)
+                "<Automation><Type>Tempo</Type><Value>{} 2</Value><Bar>{i}</Bar><Position>0</Position></Automation>",
+                mh.tempo
             ));
-            let r = (track.color >> 16) & 0xFF;
-            let g = (track.color >> 8) & 0xFF;
-            let b = track.color & 0xFF;
-            xml.push_str(&format!("<Color>{r} {g} {b}</Color>"));
-            // GP7 knows a drum kit by its instrument set; a pitched track
-            // needs none (Guitar Pro defaults to a pitched one).
-            if gp7 && track.percussion_track {
-                xml.push_str(GP7_DRUM_KIT.trim());
-            }
-            xml.push_str("<Properties>");
-            let pitches: Vec<String> = track.strings.iter().map(|(_, p)| p.to_string()).collect();
-            xml.push_str(&format!(
-                "<Property name=\"Tuning\"><Pitches>{}</Pitches></Property>",
-                pitches.join(" ")
-            ));
-            // Capo (legacy `Track.offset`); absent reads back as 0.
-            if track.offset > 0 {
-                xml.push_str(&format!(
-                    "<Property name=\"CapoFret\"><Fret>{}</Fret></Property>",
-                    track.offset
-                ));
-            }
-            xml.push_str(&track_diagrams[t_idx].property_xml());
-            xml.push_str("</Properties>");
-            xml.push_str(&track_lyrics_xml(&track_lyric_lines(song, t_idx)));
-            xml.push_str("<GeneralMidi>");
-            // `channel_index` is the track's slot among the 64 legacy
-            // channels (4 ports × 16); GPIF numbers the port and the
-            // channel on it from 0.
-            let slot = track.channel_index;
-            let channel = song.channels.get(slot);
-            // The track's own program (GPX/GP7 keep one per track), else
-            // its channel's, as stored: for a drum channel that picks the
-            // kit (25 is the TR-808 there). Guitar Pro always writes one; a
-            // pitched channel nobody set holds the default of a new Guitar
-            // Pro track (25), and the importers put drum channels nobody set
-            // on the standard kit (0).
-            let program = track.midi_program_gpif.or(channel.map(|c| c.instrument));
-            if let Some(prog) = program {
-                xml.push_str(&format!("<Program>{prog}</Program>"));
-            }
-            // GPIF knows a drum track by channel 10, so a drum track goes
-            // there (on its port) whatever channel it has.
-            let primary_channel = if track.percussion_track {
-                usize::from(crate::audio::midi::DEFAULT_PERCUSSION_CHANNEL)
-            } else {
-                slot % 16
-            };
-            // GPIF has no port for the effect channel: one on another port
-            // can't be written, so the track plays its effects on its own
-            // channel rather than on a channel of another track.
-            let secondary_channel = if track.percussion_track {
-                primary_channel
-            } else {
-                channel
-                    .map(|c| usize::from(c.effect_channel))
-                    .filter(|&effect| effect / 16 == slot / 16)
-                    .map_or(primary_channel, |effect| effect % 16)
-            };
-            xml.push_str(&format!("<Port>{}</Port>", (slot / 16).min(3)));
-            xml.push_str(&format!(
-                "<PrimaryChannel>{primary_channel}</PrimaryChannel>"
-            ));
-            xml.push_str(&format!(
-                "<SecondaryChannel>{secondary_channel}</SecondaryChannel>"
-            ));
-            xml.push_str("</GeneralMidi>");
-            if gp7 {
-                write_gp7_midi(
-                    &mut xml,
-                    track.percussion_track,
-                    program,
-                    (slot / 16).min(3),
-                    primary_channel,
-                    secondary_channel,
-                );
-            }
-            if track.transpose_chromatic != 0 || track.transpose_octave != 0 {
-                xml.push_str("<Transpose>");
-                xml.push_str(&format!(
-                    "<Chromatic>{}</Chromatic>",
-                    track.transpose_chromatic
-                ));
-                xml.push_str(&format!("<Octave>{}</Octave>", track.transpose_octave));
-                xml.push_str("</Transpose>");
-            }
-            xml.push_str("</Track>");
         }
-        xml.push_str("</Tracks>");
+    }
+    xml.push_str("</Automations>");
+    xml.push_str("</MasterTrack>");
 
-        // Build all bars/voices/beats/notes/rhythms with sequential IDs
-        let num_measures = song.measure_headers.len();
+    // Chord diagrams per track (written in the track, referenced by beats)
+    let track_diagrams: Vec<TrackDiagrams> = song.tracks.iter().map(TrackDiagrams::new).collect();
 
-        // (bar_id, voice_ids_string)
-        let mut bars: Vec<(i32, String)> = Vec::new();
-        let mut voices_xml: Vec<String> = Vec::new();
-        let mut beats_xml: Vec<String> = Vec::new();
-        let mut notes_xml: Vec<String> = Vec::new();
-        let mut rhythms_xml: Vec<String> = Vec::new();
+    // Tracks
+    xml.push_str("<Tracks>");
+    for (t_idx, track) in song.tracks.iter().enumerate() {
+        xml.push_str(&format!("<Track id=\"{t_idx}\">"));
+        xml.push_str(&format!("<Name>{}</Name>", escape_xml(&track.name)));
+        xml.push_str(&format!(
+            "<ShortName>{}</ShortName>",
+            escape_xml(&track.short_name)
+        ));
+        let r = (track.color >> 16) & 0xFF;
+        let g = (track.color >> 8) & 0xFF;
+        let b = track.color & 0xFF;
+        xml.push_str(&format!("<Color>{r} {g} {b}</Color>"));
+        // GP7 knows a drum kit by its instrument set; a pitched track
+        // needs none (Guitar Pro defaults to a pitched one).
+        if gp7 && track.percussion_track {
+            xml.push_str(GP7_DRUM_KIT.trim());
+        }
+        xml.push_str("<Properties>");
+        let pitches: Vec<String> = track.strings.iter().map(|(_, p)| p.to_string()).collect();
+        xml.push_str(&format!(
+            "<Property name=\"Tuning\"><Pitches>{}</Pitches></Property>",
+            pitches.join(" ")
+        ));
+        // Capo (legacy `Track.offset`); absent reads back as 0.
+        if track.offset > 0 {
+            xml.push_str(&format!(
+                "<Property name=\"CapoFret\"><Fret>{}</Fret></Property>",
+                track.offset
+            ));
+        }
+        xml.push_str(&track_diagrams[t_idx].property_xml());
+        xml.push_str("</Properties>");
+        xml.push_str(&track_lyrics_xml(&track_lyric_lines(song, t_idx)));
+        xml.push_str("<GeneralMidi>");
+        // `channel_index` is the track's slot among the 64 legacy
+        // channels (4 ports × 16); GPIF numbers the port and the
+        // channel on it from 0.
+        let slot = track.channel_index;
+        let channel = song.channels.get(slot);
+        // The track's own program (GPX/GP7 keep one per track), else
+        // its channel's, as stored: for a drum channel that picks the
+        // kit (25 is the TR-808 there). Guitar Pro always writes one; a
+        // pitched channel nobody set holds the default of a new Guitar
+        // Pro track (25), and the importers put drum channels nobody set
+        // on the standard kit (0).
+        let program = track.midi_program_gpif.or(channel.map(|c| c.instrument));
+        if let Some(prog) = program {
+            xml.push_str(&format!("<Program>{prog}</Program>"));
+        }
+        // GPIF knows a drum track by channel 10, so a drum track goes
+        // there (on its port) whatever channel it has.
+        let primary_channel = if track.percussion_track {
+            usize::from(crate::audio::midi::DEFAULT_PERCUSSION_CHANNEL)
+        } else {
+            slot % 16
+        };
+        // GPIF has no port for the effect channel: one on another port
+        // can't be written, so the track plays its effects on its own
+        // channel rather than on a channel of another track.
+        let secondary_channel = if track.percussion_track {
+            primary_channel
+        } else {
+            channel
+                .map(|c| usize::from(c.effect_channel))
+                .filter(|&effect| effect / 16 == slot / 16)
+                .map_or(primary_channel, |effect| effect % 16)
+        };
+        xml.push_str(&format!("<Port>{}</Port>", (slot / 16).min(3)));
+        xml.push_str(&format!(
+            "<PrimaryChannel>{primary_channel}</PrimaryChannel>"
+        ));
+        xml.push_str(&format!(
+            "<SecondaryChannel>{secondary_channel}</SecondaryChannel>"
+        ));
+        xml.push_str("</GeneralMidi>");
+        if gp7 {
+            write_gp7_midi(
+                &mut xml,
+                track.percussion_track,
+                program,
+                (slot / 16).min(3),
+                primary_channel,
+                secondary_channel,
+            );
+        }
+        if track.transpose_chromatic != 0 || track.transpose_octave != 0 {
+            xml.push_str("<Transpose>");
+            xml.push_str(&format!(
+                "<Chromatic>{}</Chromatic>",
+                track.transpose_chromatic
+            ));
+            xml.push_str(&format!("<Octave>{}</Octave>", track.transpose_octave));
+            xml.push_str("</Transpose>");
+        }
+        xml.push_str("</Track>");
+    }
+    xml.push_str("</Tracks>");
 
-        let mut next_voice_id: i32 = 0;
-        let mut next_beat_id: i32 = 0;
-        let mut next_note_id: i32 = 0;
-        let mut next_rhythm_id: i32 = 0;
+    // Build all bars/voices/beats/notes/rhythms with sequential IDs
+    let num_measures = song.measure_headers.len();
 
-        // bar_id = t_idx * num_measures + m_idx
-        let kit_notes = drum_kit_notes();
-        for (t_idx, (track, diagrams)) in song.tracks.iter().zip(&track_diagrams).enumerate() {
-            // A GP7 drum note names the kit articulation that plays it.
-            let drum_kit = (gp7 && track.percussion_track).then_some(kit_notes.as_slice());
-            // Velocity persists across all measures/voices for a given track
-            let mut prev_velocity: i16 = FORTE;
+    // (bar_id, voice_ids_string)
+    let mut bars: Vec<(i32, String)> = Vec::new();
+    let mut voices_xml: Vec<String> = Vec::new();
+    let mut beats_xml: Vec<String> = Vec::new();
+    let mut notes_xml: Vec<String> = Vec::new();
+    let mut rhythms_xml: Vec<String> = Vec::new();
 
-            for m_idx in 0..num_measures {
-                let bar_id = (t_idx * num_measures + m_idx) as i32;
-                let measure = &track.measures[m_idx];
-                let mut voice_ids: Vec<String> = Vec::new();
+    let mut next_voice_id: i32 = 0;
+    let mut next_beat_id: i32 = 0;
+    let mut next_note_id: i32 = 0;
+    let mut next_rhythm_id: i32 = 0;
 
-                for voice in &measure.voices {
-                    if voice.beats.is_empty() {
-                        voice_ids.push("-1".to_string());
-                        continue;
-                    }
+    // bar_id = t_idx * num_measures + m_idx
+    let kit_notes = drum_kit_notes();
+    for (t_idx, (track, diagrams)) in song.tracks.iter().zip(&track_diagrams).enumerate() {
+        // A GP7 drum note names the kit articulation that plays it.
+        let drum_kit = (gp7 && track.percussion_track).then_some(kit_notes.as_slice());
+        // Velocity persists across all measures/voices for a given track
+        let mut prev_velocity: i16 = FORTE;
 
-                    let voice_id = next_voice_id;
-                    next_voice_id += 1;
-                    let mut beat_ids: Vec<i32> = Vec::new();
+        for m_idx in 0..num_measures {
+            let bar_id = (t_idx * num_measures + m_idx) as i32;
+            let measure = &track.measures[m_idx];
+            let mut voice_ids: Vec<String> = Vec::new();
 
-                    for beat in &voice.beats {
-                        let beat_id = next_beat_id;
-                        next_beat_id += 1;
-                        let rhythm_id = next_rhythm_id;
-                        next_rhythm_id += 1;
-                        beat_ids.push(beat_id);
-
-                        let chord_id = beat
-                            .effect
-                            .chord
-                            .as_ref()
-                            .and_then(|chord| diagrams.id_for(chord));
-                        let export = build_beat_xml(
-                            beat,
-                            beat_id,
-                            rhythm_id,
-                            chord_id,
-                            &mut next_note_id,
-                            &mut prev_velocity,
-                            drum_kit,
-                        );
-                        beats_xml.push(export.beat_xml);
-                        rhythms_xml.push(export.rhythm_xml);
-                        notes_xml.extend(export.note_xmls);
-                    }
-
-                    let beat_ids_str: Vec<String> =
-                        beat_ids.iter().map(|id| id.to_string()).collect();
-                    voices_xml.push(format!(
-                        "<Voice id=\"{voice_id}\"><Beats>{}</Beats></Voice>",
-                        beat_ids_str.join(" ")
-                    ));
-                    voice_ids.push(voice_id.to_string());
+            for voice in &measure.voices {
+                if voice.beats.is_empty() {
+                    voice_ids.push("-1".to_string());
+                    continue;
                 }
 
-                if let Some(sm) = &measure.simile_mark {
-                    bars.push((
-                        bar_id,
-                        format!("voices=\"{}\" simile=\"{}\"", voice_ids.join(" "), sm),
+                let voice_id = next_voice_id;
+                next_voice_id += 1;
+                let mut beat_ids: Vec<i32> = Vec::new();
+
+                for beat in &voice.beats {
+                    let beat_id = next_beat_id;
+                    next_beat_id += 1;
+                    let rhythm_id = next_rhythm_id;
+                    next_rhythm_id += 1;
+                    beat_ids.push(beat_id);
+
+                    let chord_id = beat
+                        .effect
+                        .chord
+                        .as_ref()
+                        .and_then(|chord| diagrams.id_for(chord));
+                    let export = build_beat_xml(
+                        beat,
+                        beat_id,
+                        rhythm_id,
+                        chord_id,
+                        &mut next_note_id,
+                        &mut prev_velocity,
+                        drum_kit,
+                    );
+                    beats_xml.push(export.beat_xml);
+                    rhythms_xml.push(export.rhythm_xml);
+                    notes_xml.extend(export.note_xmls);
+                }
+
+                let beat_ids_str: Vec<String> = beat_ids.iter().map(|id| id.to_string()).collect();
+                voices_xml.push(format!(
+                    "<Voice id=\"{voice_id}\"><Beats>{}</Beats></Voice>",
+                    beat_ids_str.join(" ")
+                ));
+                voice_ids.push(voice_id.to_string());
+            }
+
+            if let Some(sm) = &measure.simile_mark {
+                bars.push((
+                    bar_id,
+                    format!("voices=\"{}\" simile=\"{}\"", voice_ids.join(" "), sm),
+                ));
+            } else {
+                bars.push((bar_id, voice_ids.join(" ")));
+            }
+        }
+    }
+
+    // MasterBars
+    xml.push_str("<MasterBars>");
+    for (m_idx, mh) in song.measure_headers.iter().enumerate() {
+        xml.push_str("<MasterBar>");
+        xml.push_str(&format!(
+            "<Time>{}/{}</Time>",
+            mh.time_signature.numerator, mh.time_signature.denominator.value
+        ));
+        let mode = if mh.key_signature.is_minor {
+            "Minor"
+        } else {
+            "Major"
+        };
+        xml.push_str(&format!(
+            "<Key><AccidentalCount>{}</AccidentalCount><Mode>{mode}</Mode></Key>",
+            mh.key_signature.key
+        ));
+        let bar_ids: Vec<String> = (0..song.tracks.len())
+            .map(|t| (t * num_measures + m_idx).to_string())
+            .collect();
+        xml.push_str(&format!("<Bars>{}</Bars>", bar_ids.join(" ")));
+
+        if mh.repeat_open || mh.repeat_close > 0 {
+            let start = if mh.repeat_open { "true" } else { "false" };
+            let end = if mh.repeat_close > 0 { "true" } else { "false" };
+            xml.push_str(&format!(
+                "<Repeat start=\"{start}\" end=\"{end}\" count=\"{}\"/>",
+                mh.repeat_close
+            ));
+        }
+        if mh.repeat_alternative > 0 {
+            let mut endings: Vec<String> = Vec::new();
+            for i in 0..8u8 {
+                if (mh.repeat_alternative >> i) & 1 != 0 {
+                    endings.push((i + 1).to_string());
+                }
+            }
+            xml.push_str(&format!(
+                "<AlternateEndings>{}</AlternateEndings>",
+                endings.join(" ")
+            ));
+        }
+        if mh.double_bar {
+            xml.push_str("<DoubleBar/>");
+        }
+        if let Some(marker) = &mh.marker {
+            xml.push_str(&format!(
+                "<Section><Text>{}</Text></Section>",
+                escape_xml(&marker.title)
+            ));
+        }
+        if !mh.fermatas.is_empty() {
+            xml.push_str("<Fermatas>");
+            for (ftype, offset) in &mh.fermatas {
+                xml.push_str(&format!(
+                    "<Fermata><Type>{ftype}</Type><Offset>{offset}</Offset></Fermata>"
+                ));
+            }
+            xml.push_str("</Fermatas>");
+        }
+        if mh.free_time {
+            xml.push_str("<FreeTime/>");
+        }
+        if !mh.directions.is_empty() {
+            xml.push_str("<Directions>");
+            let (targets, jumps): (Vec<DirectionSign>, Vec<DirectionSign>) =
+                mh.directions.iter().partition(|sign| sign.is_target());
+            for sign in targets {
+                xml.push_str(&format!("<Target>{}</Target>", sign.name()));
+            }
+            for sign in jumps {
+                xml.push_str(&format!("<Jump>{}</Jump>", sign.name()));
+            }
+            xml.push_str("</Directions>");
+        }
+        xml.push_str("</MasterBar>");
+    }
+    xml.push_str("</MasterBars>");
+
+    // Bars
+    xml.push_str("<Bars>");
+    for (bar_id, meta) in &bars {
+        // meta is either "voice_ids_string" or "voices=... simile=..." (for simile marks)
+        if meta.starts_with("voices=") {
+            // parse out voices and simile
+            // format: voices="v1 v2" simile="X"
+            if let (Some(vi_start), Some(vi_end), Some(sm_start)) = (
+                meta.find("voices=\"").map(|p| p + 8),
+                meta.find("\" simile=\""),
+                meta.find("simile=\"").map(|p| p + 8),
+            ) {
+                let voices_str = &meta[vi_start..vi_end];
+                let simile_end = meta[sm_start..].find('"').map(|p| sm_start + p);
+                if let Some(se) = simile_end {
+                    let simile_val = &meta[sm_start..se];
+                    xml.push_str(&format!(
+                        "<Bar id=\"{bar_id}\"><Voices>{voices_str}</Voices><SimileMark>{simile_val}</SimileMark></Bar>"
                     ));
                 } else {
-                    bars.push((bar_id, voice_ids.join(" ")));
-                }
-            }
-        }
-
-        // MasterBars
-        xml.push_str("<MasterBars>");
-        for (m_idx, mh) in song.measure_headers.iter().enumerate() {
-            xml.push_str("<MasterBar>");
-            xml.push_str(&format!(
-                "<Time>{}/{}</Time>",
-                mh.time_signature.numerator, mh.time_signature.denominator.value
-            ));
-            let mode = if mh.key_signature.is_minor {
-                "Minor"
-            } else {
-                "Major"
-            };
-            xml.push_str(&format!(
-                "<Key><AccidentalCount>{}</AccidentalCount><Mode>{mode}</Mode></Key>",
-                mh.key_signature.key
-            ));
-            let bar_ids: Vec<String> = (0..song.tracks.len())
-                .map(|t| (t * num_measures + m_idx).to_string())
-                .collect();
-            xml.push_str(&format!("<Bars>{}</Bars>", bar_ids.join(" ")));
-
-            if mh.repeat_open || mh.repeat_close > 0 {
-                let start = if mh.repeat_open { "true" } else { "false" };
-                let end = if mh.repeat_close > 0 { "true" } else { "false" };
-                xml.push_str(&format!(
-                    "<Repeat start=\"{start}\" end=\"{end}\" count=\"{}\"/>",
-                    mh.repeat_close
-                ));
-            }
-            if mh.repeat_alternative > 0 {
-                let mut endings: Vec<String> = Vec::new();
-                for i in 0..8u8 {
-                    if (mh.repeat_alternative >> i) & 1 != 0 {
-                        endings.push((i + 1).to_string());
-                    }
-                }
-                xml.push_str(&format!(
-                    "<AlternateEndings>{}</AlternateEndings>",
-                    endings.join(" ")
-                ));
-            }
-            if mh.double_bar {
-                xml.push_str("<DoubleBar/>");
-            }
-            if let Some(marker) = &mh.marker {
-                xml.push_str(&format!(
-                    "<Section><Text>{}</Text></Section>",
-                    escape_xml(&marker.title)
-                ));
-            }
-            if !mh.fermatas.is_empty() {
-                xml.push_str("<Fermatas>");
-                for (ftype, offset) in &mh.fermatas {
                     xml.push_str(&format!(
-                        "<Fermata><Type>{ftype}</Type><Offset>{offset}</Offset></Fermata>"
-                    ));
-                }
-                xml.push_str("</Fermatas>");
-            }
-            if mh.free_time {
-                xml.push_str("<FreeTime/>");
-            }
-            if !mh.directions.is_empty() {
-                xml.push_str("<Directions>");
-                let (targets, jumps): (Vec<DirectionSign>, Vec<DirectionSign>) =
-                    mh.directions.iter().partition(|sign| sign.is_target());
-                for sign in targets {
-                    xml.push_str(&format!("<Target>{}</Target>", sign.name()));
-                }
-                for sign in jumps {
-                    xml.push_str(&format!("<Jump>{}</Jump>", sign.name()));
-                }
-                xml.push_str("</Directions>");
-            }
-            xml.push_str("</MasterBar>");
-        }
-        xml.push_str("</MasterBars>");
-
-        // Bars
-        xml.push_str("<Bars>");
-        for (bar_id, meta) in &bars {
-            // meta is either "voice_ids_string" or "voices=... simile=..." (for simile marks)
-            if meta.starts_with("voices=") {
-                // parse out voices and simile
-                // format: voices="v1 v2" simile="X"
-                if let (Some(vi_start), Some(vi_end), Some(sm_start)) = (
-                    meta.find("voices=\"").map(|p| p + 8),
-                    meta.find("\" simile=\""),
-                    meta.find("simile=\"").map(|p| p + 8),
-                ) {
-                    let voices_str = &meta[vi_start..vi_end];
-                    let simile_end = meta[sm_start..].find('"').map(|p| sm_start + p);
-                    if let Some(se) = simile_end {
-                        let simile_val = &meta[sm_start..se];
-                        xml.push_str(&format!(
-                            "<Bar id=\"{bar_id}\"><Voices>{voices_str}</Voices><SimileMark>{simile_val}</SimileMark></Bar>"
-                        ));
-                    } else {
-                        xml.push_str(&format!(
-                            "<Bar id=\"{bar_id}\"><Voices>{voices_str}</Voices></Bar>"
-                        ));
-                    }
-                } else {
-                    xml.push_str(&format!(
-                        "<Bar id=\"{bar_id}\"><Voices>{meta}</Voices></Bar>"
+                        "<Bar id=\"{bar_id}\"><Voices>{voices_str}</Voices></Bar>"
                     ));
                 }
             } else {
@@ -917,38 +907,42 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
                     "<Bar id=\"{bar_id}\"><Voices>{meta}</Voices></Bar>"
                 ));
             }
+        } else {
+            xml.push_str(&format!(
+                "<Bar id=\"{bar_id}\"><Voices>{meta}</Voices></Bar>"
+            ));
         }
-        xml.push_str("</Bars>");
-
-        // Voices
-        xml.push_str("<Voices>");
-        for v in &voices_xml {
-            xml.push_str(v);
-        }
-        xml.push_str("</Voices>");
-
-        // Beats
-        xml.push_str("<Beats>");
-        for b in &beats_xml {
-            xml.push_str(b);
-        }
-        xml.push_str("</Beats>");
-
-        // Notes
-        xml.push_str("<Notes>");
-        for n in &notes_xml {
-            xml.push_str(n);
-        }
-        xml.push_str("</Notes>");
-
-        // Rhythms
-        xml.push_str("<Rhythms>");
-        for r in &rhythms_xml {
-            xml.push_str(r);
-        }
-        xml.push_str("</Rhythms>");
-
-        xml.push_str("</GPIF>");
-        xml
     }
+    xml.push_str("</Bars>");
+
+    // Voices
+    xml.push_str("<Voices>");
+    for v in &voices_xml {
+        xml.push_str(v);
+    }
+    xml.push_str("</Voices>");
+
+    // Beats
+    xml.push_str("<Beats>");
+    for b in &beats_xml {
+        xml.push_str(b);
+    }
+    xml.push_str("</Beats>");
+
+    // Notes
+    xml.push_str("<Notes>");
+    for n in &notes_xml {
+        xml.push_str(n);
+    }
+    xml.push_str("</Notes>");
+
+    // Rhythms
+    xml.push_str("<Rhythms>");
+    for r in &rhythms_xml {
+        xml.push_str(r);
+    }
+    xml.push_str("</Rhythms>");
+
+    xml.push_str("</GPIF>");
+    xml
 }
