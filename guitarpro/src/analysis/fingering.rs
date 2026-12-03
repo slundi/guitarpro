@@ -357,6 +357,7 @@ mod tests {
             gp_mix_table: None,
             gp_tremolo_bar: None,
             gp_chord: None,
+            staff_texts: Vec::new(),
         }
     }
 

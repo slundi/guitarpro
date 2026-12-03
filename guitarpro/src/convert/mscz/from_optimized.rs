@@ -92,6 +92,7 @@ fn write_meta_tags(out: &mut String, metadata: &Metadata) {
     let pairs = std::iter::once(("workTitle", metadata.title.clone()))
         .chain(metadata.composer.clone().map(|value| ("composer", value)))
         .chain(metadata.copyright.clone().map(|value| ("copyright", value)))
+        .chain(metadata.lyricist.clone().map(|value| ("lyricist", value)))
         .chain(
             metadata
                 .movement_number
@@ -756,6 +757,19 @@ fn write_beat(
             .ok();
         }
         writeln!(out, "            </Dynamic>").ok();
+    }
+    for staff_text in &beat.staff_texts {
+        writeln!(out, "          <StaffText>").ok();
+        if staff_text.below {
+            writeln!(out, "            <placement>below</placement>").ok();
+        }
+        writeln!(
+            out,
+            "            <text>{}</text>",
+            xml_escape(&staff_text.text)
+        )
+        .ok();
+        writeln!(out, "            </StaffText>").ok();
     }
     let fermata = beat.fermata
         || beat

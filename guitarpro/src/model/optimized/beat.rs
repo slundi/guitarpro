@@ -111,6 +111,18 @@ pub struct Beat {
     /// GP4/5 chord diagram on this beat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gp_chord: Option<GpChord>,
+    /// Text directions ("dolce", "rit.", "Solo") at this beat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub staff_texts: Vec<StaffText>,
+}
+
+/// A text direction attached to a beat.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct StaffText {
+    pub text: String,
+    /// Place the text below the staff instead of above.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub below: bool,
 }
 
 impl Beat {

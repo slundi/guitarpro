@@ -356,6 +356,7 @@ fn build_metadata(
         artist: non_empty(song.artist.clone()),
         album: non_empty(song.album.clone()),
         composer: non_empty(song.author.clone()),
+        lyricist: None,
         year: None,
         copyright: non_empty(song.copyright.clone()),
         identification,
@@ -880,6 +881,7 @@ fn build_beat(legacy_beat: &LBeat, measure_start: i64, strings: &[(i8, i8)]) -> 
                 gpif_id: c.gpif_id,
             }
         }),
+        staff_texts: Vec::new(),
         beam_group: None,
         tuplet: None,
         beams: Vec::new(),

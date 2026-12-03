@@ -193,6 +193,7 @@ fn build_metadata(mscx: &Mscx) -> Metadata {
         artist: meta("artist").filter(|s| !s.is_empty()),
         album: meta("album").filter(|s| !s.is_empty()),
         composer,
+        lyricist: meta("lyricist").filter(|s| !s.is_empty()),
         year: encoding_year_from_meta(&mscx.meta_tags),
         copyright,
         identification,
@@ -1546,6 +1547,7 @@ fn convert_beat(
         gp_mix_table: None,
         gp_tremolo_bar: None,
         gp_chord: None,
+        staff_texts: Vec::new(),
     };
     if fermata {
         set_fermata(&mut out);

@@ -389,6 +389,7 @@ pub struct Metadata {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub composer: Option<String>,
+    pub lyricist: Option<String>,
     pub year: Option<u16>,
     pub copyright: Option<String>,
 

@@ -64,6 +64,7 @@ pub fn build_metadata(src: &ScorePartwise, tl: &TimelineData) -> Metadata {
         artist,
         album,
         composer,
+        lyricist: None,
         year: None,
         copyright,
         identification,
