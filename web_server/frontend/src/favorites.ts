@@ -102,9 +102,29 @@ export function findBlocker(favorite: FavoriteView): string | null {
   return null;
 }
 
-/** A section heading's count: "(3)", or "" for none. */
-export function sectionCount(count: number): string {
-  return count > 0 ? `(${count})` : "";
+/** A section heading's count: "(3)", "(1 of 3)" when filtered, "" for none. */
+export function sectionCount(shown: number, total = shown): string {
+  if (total === 0) return "";
+  return shown === total ? `(${total})` : `(${shown} of ${total})`;
+}
+
+/** Lower case without accents, so "telephone" finds "Téléphone". */
+function plainText(text: string): string {
+  return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+}
+
+/** Whether `text` has every word of `query`, in any order. */
+export function matchesText(query: string, text: string): boolean {
+  const plain = plainText(text);
+  return plainText(query).split(/\s+/).every((word) => plain.includes(word));
+}
+
+/** The saved files whose title, artist or path match `query` (all for ""). */
+export function searchSaved<Item extends { title: string; artist: string | null; path: string }>(
+  items: Item[],
+  query: string,
+): Item[] {
+  return items.filter((item) => matchesText(query, [item.title, item.artist ?? "", item.path].join(" ")));
 }
 
 /** The set with `path` added or removed. */

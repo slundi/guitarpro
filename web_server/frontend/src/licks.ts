@@ -4,7 +4,7 @@
 // Pure functions only — no DOM, no fetch — so they can be unit tested with
 // vitest. `main.ts` renders them.
 
-import { fileName } from "./favorites";
+import { fileName, matchesText } from "./favorites";
 
 export type LickKind = "lick" | "riff";
 export type LickFilter = "all" | LickKind;
@@ -85,10 +85,9 @@ export function filterLicks(licks: LickView[], filter: LickFilter): LickView[] {
   return filter === "all" ? licks : licks.filter((lick) => lick.kind === filter);
 }
 
-/** "(3)", or "(1 of 3)" when filtered; "" for none. */
-export function licksCount(shown: number, total: number): string {
-  if (total === 0) return "";
-  return shown === total ? `(${total})` : `(${shown} of ${total})`;
+/** The licks and riffs matching `query` in what their row says, or by path. */
+export function searchLicks(licks: LickView[], query: string): LickView[] {
+  return licks.filter((lick) => matchesText(query, [lickTitle(lick), lickSubtitle(lick), lick.path].join(" ")));
 }
 
 /** What the empty list says. */

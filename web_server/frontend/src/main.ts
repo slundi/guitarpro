@@ -125,8 +125,8 @@ import {
   filterLicks,
   kindLabel,
   lickFindBlocker,
-  licksCount,
   licksEmptyText,
+  searchLicks,
   lickSubtitle,
   lickTitle,
   newLick,
@@ -141,6 +141,7 @@ import {
   savedSubtitle,
   savedTitle,
   scoreStar,
+  searchSaved,
   sectionCount,
   starLook,
   withFavorite,
@@ -3258,11 +3259,14 @@ searchAnyKey.addEventListener("change", () => {
 const userdataUnavailable = document.getElementById("userdata-unavailable")!;
 const favoritesList    = document.getElementById("favorites-list")!;
 const favoritesCount   = document.getElementById("favorites-count")!;
+const favoritesSearch  = document.getElementById("favorites-search")!;
+const favoritesSearchInput = document.getElementById("favorites-search-input") as HTMLInputElement;
 const recentsList      = document.getElementById("recents-list")!;
 const recentsCount     = document.getElementById("recents-count")!;
 const recentsClear     = document.getElementById("recents-clear") as HTMLButtonElement;
 const favoriteBtn      = document.getElementById("favorite-btn") as HTMLButtonElement;
 
+let favorites: FavoriteView[] = [];
 /** The favorite paths known to the page, for every ☆/★ toggle. */
 let favoritePaths = new Set<string>();
 /** The server has the favorites database (`false` until it answered). */
@@ -3458,12 +3462,12 @@ async function removeSaved(url: string, path: string, reload: () => Promise<void
 /** Fetch the favorites: fills the list and the known paths; tells whether
  * the server has the favorites database at all. */
 async function loadFavorites(): Promise<void> {
-  let favorites: FavoriteView[];
   try {
     const res = await fetch("/api/favorites");
     userdataAvailable = res.ok;
     if (!res.ok) {
       userdataUnavailable.hidden = false;
+      favoritesSearch.hidden = true;
       searchFavoritesLabel.hidden = true;
       updateScoreStar();
       return;
@@ -3474,12 +3478,21 @@ async function loadFavorites(): Promise<void> {
   }
   searchFavoritesLabel.hidden = false;
   userdataUnavailable.hidden = true;
+  favoritesSearch.hidden = false;
   favoritePaths = new Set(favorites.map((favorite) => favorite.path));
   refreshStars();
-  favoritesCount.textContent = sectionCount(favorites.length);
+  renderFavorites();
+}
+
+/** The favorites matching the search field. */
+function renderFavorites(): void {
+  const shown = searchSaved(favorites, favoritesSearchInput.value);
+  favoritesCount.textContent = sectionCount(shown.length, favorites.length);
   favoritesList.innerHTML = "";
-  if (favorites.length === 0) renderSavedEmpty(favoritesList, "Star a score with ☆ to keep it here");
-  for (const favorite of favorites) {
+  if (shown.length === 0) {
+    renderSavedEmpty(favoritesList, favorites.length === 0 ? "Star a score with ☆ to keep it here" : "No match");
+  }
+  for (const favorite of shown) {
     const row = buildSavedRow(favorite);
     if (favorite.exists) {
       row.append(buildStarButton(favorite.path));
@@ -3757,13 +3770,14 @@ async function loadLicks(): Promise<void> {
 }
 
 function renderLicks(): void {
-  const shown = filterLicks(licks, lickFilter);
-  licksCountEl.textContent = licksCount(shown.length, licks.length);
+  const ofKind = filterLicks(licks, lickFilter);
+  const shown = searchLicks(ofKind, favoritesSearchInput.value);
+  licksCountEl.textContent = sectionCount(shown.length, licks.length);
   for (const button of licksFilterButtons) {
     button.setAttribute("aria-pressed", String(button.dataset.filter === lickFilter));
   }
   licksList.innerHTML = "";
-  if (shown.length === 0) renderSavedEmpty(licksList, licksEmptyText(lickFilter));
+  if (shown.length === 0) renderSavedEmpty(licksList, ofKind.length === 0 ? licksEmptyText(lickFilter) : "No match");
   for (const lick of shown) licksList.append(buildLickRow(lick));
 }
 
@@ -3872,6 +3886,13 @@ async function moveLicks(id: number, to: string): Promise<void> {
     showToast("error", "Moving failed", e instanceof Error ? e.message : String(e));
   }
 }
+
+favoritesSearchInput.addEventListener("input", () => {
+  renderFavorites();
+  renderLicks();
+  favoritesList.scrollTop = 0;
+  licksList.scrollTop = 0;
+});
 
 for (const button of licksFilterButtons) {
   button.addEventListener("click", (event) => {

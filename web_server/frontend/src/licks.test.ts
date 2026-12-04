@@ -7,11 +7,11 @@ import {
   filterLicks,
   kindLabel,
   lickFindBlocker,
-  licksCount,
   licksEmptyText,
   lickSubtitle,
   lickTitle,
   newLick,
+  searchLicks,
   showsOnlyTrack,
   trackLabel,
 } from "./licks";
@@ -59,19 +59,13 @@ describe("labels", () => {
   });
 });
 
-describe("filterLicks / licksCount / licksEmptyText", () => {
+describe("filterLicks / licksEmptyText", () => {
   const all = [lick({ id: 1, kind: "lick" }), lick({ id: 2 }), lick({ id: 3 })];
 
   it("keeps the asked kind", () => {
     expect(filterLicks(all, "all")).toHaveLength(3);
     expect(filterLicks(all, "riff").map((item) => item.id)).toEqual([2, 3]);
     expect(filterLicks(all, "lick").map((item) => item.id)).toEqual([1]);
-  });
-
-  it("counts shown of total", () => {
-    expect(licksCount(0, 0)).toBe("");
-    expect(licksCount(3, 3)).toBe("(3)");
-    expect(licksCount(1, 3)).toBe("(1 of 3)");
   });
 
   it("says why the list is empty", () => {
@@ -108,5 +102,21 @@ describe("showsOnlyTrack", () => {
     expect(showsOnlyTrack([0, 2], 2)).toBe(false);
     expect(showsOnlyTrack([1], 2)).toBe(false);
     expect(showsOnlyTrack([], 2)).toBe(false);
+  });
+});
+
+describe("searchLicks", () => {
+  const all = [
+    lick({ id: 1, name: "Sweep intro" }),
+    lick({ id: 2, kind: "lick", title: "Autre chanson", artist: "Téléphone" }),
+  ];
+  const found = (query: string): number[] => searchLicks(all, query).map((item) => item.id);
+
+  it("looks at the name, kind, track and song", () => {
+    expect(found("")).toEqual([1, 2]);
+    expect(found("sweep")).toEqual([1]);
+    expect(found("telephone lick")).toEqual([2]);
+    expect(found("lead")).toEqual([1, 2]);
+    expect(found("bass")).toEqual([]);
   });
 });

@@ -9,6 +9,7 @@ import {
   savedSubtitle,
   savedTitle,
   scoreStar,
+  searchSaved,
   sectionCount,
   starLook,
   withFavorite,
@@ -81,5 +82,28 @@ describe("stars", () => {
   it("counts sections", () => {
     expect(sectionCount(0)).toBe("");
     expect(sectionCount(3)).toBe("(3)");
+    expect(sectionCount(1, 3)).toBe("(1 of 3)");
+    expect(sectionCount(0, 3)).toBe("(0 of 3)");
+  });
+});
+
+describe("searchSaved", () => {
+  const all = [
+    favorite(),
+    favorite({ path: "/music/fr/cendrillon.gp4", title: "Cendrillon", artist: "Téléphone" }),
+    favorite({ path: "/music/untitled.gpx", title: "", artist: null }),
+  ];
+  const found = (query: string): string[] => searchSaved(all, query).map((item) => item.path);
+
+  it("keeps everything for a blank search", () => {
+    expect(found("")).toHaveLength(3);
+    expect(found("  ")).toHaveLength(3);
+  });
+
+  it("finds every word in the title, artist or path, ignoring case and accents", () => {
+    expect(found("TELEPHONE")).toEqual(["/music/fr/cendrillon.gp4"]);
+    expect(found("one metallica")).toEqual(["/music/metallica/one.gp5"]);
+    expect(found("untitled")).toEqual(["/music/untitled.gpx"]);
+    expect(found("cendrillon metallica")).toEqual([]);
   });
 });

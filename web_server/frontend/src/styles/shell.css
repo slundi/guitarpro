@@ -96,6 +96,14 @@
 #library-search { flex-shrink: 0; padding: 14px max(12px, 100% - 968px) 6px 12px; }
 #search-results { flex: 1; min-height: 0; overflow-y: auto; padding-right: max(0px, 100% - 980px); }
 
+/* Favorites: the search field (and the licks' filter) stay on top, the list scrolls. */
+#favorites-page .page-panels, #favorites-page .page-panel { display: flex; flex-direction: column; overflow: hidden; }
+#favorites-page .page-panel { flex: 1; min-height: 0; max-width: none; padding: 0; }
+#favorites-page .panel-header { flex-shrink: 0; max-width: 980px; }
+#favorites-page .saved-list { border-top: 1px solid var(--border-soft); flex: 1; min-height: 0; overflow-y: auto; padding: 0 max(0px, 100% - 980px) 8px 0; }
+#favorites-search { flex-shrink: 0; max-width: 980px; padding: 14px 12px 8px; }
+#favorites-search-input { width: 100%; }
+
 /* ── Score bar: wraps on narrow screens (its menus must not be clipped) ── */
 #score-bar { flex-wrap: wrap; overflow: visible; row-gap: 4px; position: relative; z-index: 20; }
 #status-bar { margin-left: auto; }
