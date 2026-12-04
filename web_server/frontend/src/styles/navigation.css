@@ -8,16 +8,16 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 100;
-  background: #2a2a2a;
-  border: 1px solid #555;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 8px 12px;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+  box-shadow: 0 4px 16px var(--shadow);
   display: none;
   align-items: center;
   gap: 8px;
   font-size: 0.82rem;
-  color: #ccc;
+  color: var(--text-soft);
   white-space: nowrap;
 }
 
@@ -25,18 +25,18 @@
 
 #jump-input {
   width: 6ch;
-  background: #1a1a1a;
-  border: 1px solid #555;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
   border-radius: 3px;
-  color: #e0e0e0;
+  color: var(--text);
   font-size: 0.82rem;
   padding: 2px 5px;
   text-align: right;
 }
 
-#jump-input:focus { outline: 1px solid #888; border-color: #888; }
+#jump-input:focus { outline: 1px solid var(--border-active); border-color: var(--border-active); }
 
-#jump-hint { color: #666; font-size: 0.74rem; }
+#jump-hint { color: var(--text-faint); font-size: 0.74rem; }
 
 /* ── Markers sidebar section ────────────────────────────── */
 #markers-search-wrap {
@@ -46,15 +46,15 @@
 
 #markers-search {
   width: 100%;
-  background: #1a1a1a;
-  color: #ccc;
-  border: 1px solid #444;
+  background: var(--bg-input);
+  color: var(--text-soft);
+  border: 1px solid var(--border);
   border-radius: 3px;
   padding: 2px 6px;
   font-size: 0.78rem;
 }
 
-#markers-search:focus { outline: 1px solid #666; border-color: #666; }
+#markers-search:focus { outline: 1px solid var(--border-focus); border-color: var(--border-focus); }
 
 #markers-list { flex-shrink: 0; }
 
@@ -67,7 +67,7 @@
   border: none;
   border-radius: 0;
   background: transparent;
-  color: #bbb;
+  color: var(--text-soft);
   font-size: 0.78rem;
   cursor: pointer;
   text-align: left;
@@ -75,11 +75,11 @@
   line-height: 1.4;
 }
 
-.marker-item:hover { background: #252525; color: #e0e0e0; }
+.marker-item:hover { background: var(--bg-hover); color: var(--text); }
 
 .marker-bar {
   font-size: 0.7rem;
-  color: #666;
+  color: var(--text-faint);
   min-width: 3ch;
   text-align: right;
   flex-shrink: 0;
@@ -108,10 +108,10 @@
 #section-indicator {
   display: inline-block;
   padding: 2px 7px;
-  border: 1px solid #444;
+  border: 1px solid var(--border);
   border-left: none;
-  background: #2a2a2a;
-  color: #ddd;
+  background: var(--bg-raised);
+  color: var(--text);
   font-size: 0.82rem;
   font-weight: 600;
   min-width: 3.2ch;

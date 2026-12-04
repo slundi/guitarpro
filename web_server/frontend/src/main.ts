@@ -9,6 +9,16 @@ import {
   transportView,
 } from "./transport";
 import {
+  PREF_SCORE_THEME,
+  PREF_UI_THEME,
+  SCORE_THEMES,
+  type ScoreTheme,
+  type UiTheme,
+  parseScoreTheme,
+  parseUiTheme,
+  printColorRules,
+} from "./theme";
+import {
   type BarRange,
   type LoopSelection,
   DEFAULT_SPEED_PCT,
@@ -388,6 +398,7 @@ const layoutModeMap: Record<string, alphaTab.LayoutMode> = {
 
 const initStaveProfile = staveProfileMap[localStorage.getItem(PREF_MODE) ?? ""] ?? alphaTab.StaveProfile.ScoreTab;
 const initLayoutMode   = layoutModeMap[localStorage.getItem(PREF_LAYOUT) ?? ""] ?? alphaTab.LayoutMode.Page;
+const initScoreTheme   = parseScoreTheme(readPref(PREF_SCORE_THEME));
 const initScale        = parseFloat(localStorage.getItem(PREF_SCALE) ?? "1");
 
 // ── alphaTab initialisation ───────────────────────────────────────────────────
@@ -405,8 +416,10 @@ const api = new alphaTab.AlphaTabApi(atContainer, {
     scale:        initScale,
     staveProfile: initStaveProfile,
     layoutMode:   initLayoutMode,
+    resources:    { ...SCORE_THEMES[initScoreTheme].colors },
   },
 });
+showScorePage(initScoreTheme);
 (window as unknown as Record<string, unknown>).__api = api; // debug hook
 
 // ── Sync toolbar state from localStorage ──────────────────────────────────────
@@ -475,12 +488,12 @@ function renderRepeatsSidebar(): void {
 
   if (blocks.length === 0) {
     const p = document.createElement("p");
-    p.style.cssText = "padding:0 10px 6px;font-size:0.78rem;color:#666;";
+    p.style.cssText = "padding:0 10px 6px;font-size:0.78rem;color:var(--text-faint);";
     p.textContent = "(no repeat barlines)";
     repeatsInfo.appendChild(p);
   } else {
     const summary = document.createElement("p");
-    summary.style.cssText = "padding:0 10px 4px;font-size:0.74rem;color:#777;";
+    summary.style.cssText = "padding:0 10px 4px;font-size:0.74rem;color:var(--text-faint);";
     summary.textContent = repeatsSummary(repeatsData);
     repeatsInfo.appendChild(summary);
 
@@ -505,7 +518,7 @@ function renderRepeatsSidebar(): void {
   // Simile runs
   if (repeatsData.simile_runs.length > 0) {
     const simHeading = document.createElement("p");
-    simHeading.style.cssText = "padding:4px 10px 2px;font-size:0.74rem;color:#777;";
+    simHeading.style.cssText = "padding:4px 10px 2px;font-size:0.74rem;color:var(--text-faint);";
     simHeading.textContent = simileHeading(repeatsData.simile_runs);
     repeatsInfo.appendChild(simHeading);
 
@@ -514,7 +527,7 @@ function renderRepeatsSidebar(): void {
       item.className = "repeat-block-item";
 
       const glyph = document.createElement("span");
-      glyph.style.cssText = "color:#c8a000;font-weight:bold;font-size:0.88rem;flex-shrink:0;";
+      glyph.style.cssText = "color:var(--note-text);font-weight:bold;font-size:0.88rem;flex-shrink:0;";
       glyph.textContent = "%";
 
       const label = document.createElement("span");
@@ -607,7 +620,7 @@ function drawRepeatsOverlay(): void {
     const simText = document.createElementNS(svgNS, "text");
     simText.setAttribute("x", String(rb.x + rb.w / 2));
     simText.setAttribute("y", String(rb.y - 3));
-    simText.setAttribute("fill", "#c8a000");
+    simText.setAttribute("fill", "#b08800");
     simText.setAttribute("font-size", "12");
     simText.setAttribute("font-weight", "bold");
     simText.setAttribute("text-anchor", "middle");
@@ -722,7 +735,7 @@ function renderFormInfo(): void {
   if (!track) return;
 
   const summary = document.createElement("p");
-  summary.style.cssText = "padding:0 10px 4px;font-size:0.74rem;color:#777;";
+  summary.style.cssText = "padding:0 10px 4px;font-size:0.74rem;color:var(--text-faint);";
   summary.textContent = track.form;
   formInfo.appendChild(summary);
 
@@ -1696,7 +1709,7 @@ function renderMarkersList(filter: string): void {
 
   if (!visible.length) {
     const p = document.createElement("p");
-    p.style.cssText = "padding:4px 10px;font-size:0.74rem;color:#666;";
+    p.style.cssText = "padding:4px 10px;font-size:0.74rem;color:var(--text-faint);";
     p.textContent = "No match";
     markersList.appendChild(p);
     return;
@@ -2784,7 +2797,7 @@ function renderBreadcrumbs(current: string): void {
     btn.className = "breadcrumb-btn";
     btn.textContent = crumb.label;
     if (crumb.current) {
-      btn.style.color = "#ccc";
+      btn.style.color = "var(--text-soft)";
       btn.style.cursor = "default";
     } else {
       btn.addEventListener("click", () => void browseDir(crumb.path));
@@ -2797,7 +2810,7 @@ function renderFileList(entries: FileEntry[]): void {
   fileList.innerHTML = "";
   if (entries.length === 0) {
     const p = document.createElement("p");
-    p.style.cssText = "padding: 12px 14px; color: #555; font-size: 0.8rem;";
+    p.style.cssText = "padding: 12px 14px; color: var(--text-faint); font-size: 0.8rem;";
     p.textContent = "(empty directory)";
     fileList.appendChild(p);
     return;
@@ -4107,6 +4120,8 @@ extractFmtGpx.addEventListener("click", () => {
 const settingsBtn      = document.getElementById("settings-btn") as HTMLButtonElement;
 const settingsModal    = document.getElementById("settings-modal")!;
 const settingsClose    = document.getElementById("settings-close") as HTMLButtonElement;
+const settingsUiTheme    = document.getElementById("settings-ui-theme") as HTMLSelectElement;
+const settingsScoreTheme = document.getElementById("settings-score-theme") as HTMLSelectElement;
 const settingsMode     = document.getElementById("settings-mode") as HTMLSelectElement;
 const settingsLayout   = document.getElementById("settings-layout") as HTMLSelectElement;
 const settingsZoom     = document.getElementById("settings-zoom") as HTMLInputElement;
@@ -4127,6 +4142,8 @@ function loadSettingsFromStorage(): void {
   const soundfont = localStorage.getItem(PREF_SOUNDFONT) ?? "";
   const zoomPct   = Math.round((isNaN(scale) ? 1 : scale) * 100);
 
+  settingsUiTheme.value    = parseUiTheme(readPref(PREF_UI_THEME));
+  settingsScoreTheme.value = parseScoreTheme(readPref(PREF_SCORE_THEME));
   settingsMode.value     = mode in staveProfileMap ? mode : DEFAULT_MODE;
   settingsLayout.value   = layout in layoutModeMap ? layout : DEFAULT_LAYOUT;
   settingsZoom.value     = String(zoomPct);
@@ -4242,6 +4259,30 @@ async function startIndexRun(full: boolean): Promise<void> {
 indexReindexBtn.addEventListener("click", () => void startIndexRun(false));
 indexRebuildBtn.addEventListener("click", () => void startIndexRun(true));
 
+/** Show the UI in `theme` (the colors: styles/theme.css). */
+function applyUiTheme(theme: UiTheme): void {
+  document.documentElement.dataset.theme = theme;
+}
+
+/** Push the score's theme into alphaTab and its page. The caller updates
+ * alphaTab's settings and renders. */
+function applyScoreTheme(theme: ScoreTheme): void {
+  api.settings.fillFromJson({ display: { resources: { ...SCORE_THEMES[theme].colors } } });
+  showScorePage(theme);
+}
+
+/** The page behind the score, and how the score's colors print. */
+function showScorePage(theme: ScoreTheme): void {
+  document.documentElement.style.setProperty("--score-page", SCORE_THEMES[theme].background);
+  let printStyle = document.getElementById("score-print-colors");
+  if (!printStyle) {
+    printStyle = document.createElement("style");
+    printStyle.id = "score-print-colors";
+    document.head.appendChild(printStyle);
+  }
+  printStyle.textContent = printColorRules(theme);
+}
+
 /** Apply a saved rendering mode: toggle toolbar button + push into alphaTab. */
 function applyRenderingMode(mode: string): void {
   document.querySelectorAll<HTMLButtonElement>(".mode-btn").forEach((btn) =>
@@ -4285,11 +4326,18 @@ function saveSettings(): void {
     localStorage.removeItem(PREF_SOUNDFONT);
   }
 
+  const uiTheme = parseUiTheme(settingsUiTheme.value);
+  const scoreTheme = parseScoreTheme(settingsScoreTheme.value);
+  writePref(PREF_UI_THEME, uiTheme);
+  writePref(PREF_SCORE_THEME, scoreTheme);
+
   setGameColoring(parseNoteColoring(settingsGameColors.value));
   localStorage.setItem(PREF_STYLE_THRESHOLD, String(clampStyleThreshold(settingsStyleThreshold.value)));
   // The Files lists are fetched again when opened; the sidebar is redrawn now.
   decorateTrackList();
 
+  applyUiTheme(uiTheme);
+  applyScoreTheme(scoreTheme);
   applyRenderingMode(mode);
   applyLayoutMode(layout);
   applyZoomScale(scale);
@@ -4307,6 +4355,8 @@ function resetSettings(): void {
   localStorage.removeItem(PREF_LAYOUT);
   localStorage.removeItem(PREF_SCALE);
   localStorage.removeItem(PREF_SOUNDFONT);
+  localStorage.removeItem(PREF_UI_THEME);
+  localStorage.removeItem(PREF_SCORE_THEME);
   localStorage.removeItem(PREF_GAME_COLORS);
   localStorage.removeItem(PREF_STYLE_THRESHOLD);
   decorateTrackList();
@@ -4314,6 +4364,8 @@ function resetSettings(): void {
   requestGameFrame();
   loadSettingsFromStorage();
 
+  applyUiTheme(parseUiTheme(null));
+  applyScoreTheme(parseScoreTheme(null));
   applyRenderingMode(DEFAULT_MODE);
   applyLayoutMode(DEFAULT_LAYOUT);
   applyZoomScale(parseFloat(DEFAULT_SCALE));

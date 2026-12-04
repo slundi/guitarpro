@@ -5,8 +5,8 @@
 body {
   font-family: system-ui, sans-serif;
   font-size: 14px;
-  background: #1a1a1a;
-  color: #e0e0e0;
+  background: var(--bg-page);
+  color: var(--text);
   height: 100dvh;
   display: flex;
   flex-direction: column;

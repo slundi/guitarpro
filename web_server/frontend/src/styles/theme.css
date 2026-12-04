@@ -1,0 +1,120 @@
+/* The UI's colors by role, for the dark theme (default) and the light one.
+ * `data-theme` is set on <html> (index.html, then Settings). The score has its
+ * own themes: src/theme.ts. */
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-page: #1a1a1a;
+  --bg-input: #1a1a1a;
+  --bg-panel: #1e1e1e;
+  --bg-bar: #242424;
+  --bg-raised: #2a2a2a;
+  --bg-hover: #2e2e2e;
+  --bg-active: #3a3a3a;
+  --bg-translucent: #1a1a1acc;
+  --backdrop: rgba(0, 0, 0, 0.7);
+  --scrim: rgba(15, 15, 15, 0.65);
+  --shadow: rgba(0, 0, 0, 0.6);
+
+  /* Lines */
+  --border-soft: #333;
+  --border: #444;
+  --border-strong: #555;
+  --border-focus: #666;
+  --border-active: #888;
+  --control: #888;
+
+  /* Text, strongest first */
+  --text-strong: #fff;
+  --text: #e0e0e0;
+  --text-soft: #ccc;
+  --text-dim: #aaa;
+  --text-muted: #888;
+  --text-faint: #777;
+
+  /* Accents and states */
+  --accent: #7bc;
+  --accent-text: #cfe8f0;
+  --star: #e8c547;
+  --strip: #5c8f6c;
+  --strip-hover: #72ad84;
+  --style-text: #8fb39a;
+  --mark-bg: #3a4a2a;
+  --mark-text: #dfe8c8;
+  --success-text: #7c7;
+  --success-bg: #2a3a2a;
+  --success-border: #2a5f3a;
+  --error-text: #e77;
+  --error-bg: #3a1e1e;
+  --error-border: #8f3c3c;
+  --warning-text: #b07a5a;
+  --info-border: #2a4f6f;
+
+  /* Instrument view */
+  --note: #e8c46a;
+  --note-text: #e8c46a;
+  --note-dead: #555;
+  --string: #b9b2a3;
+  --fret: #6b6b6b;
+  --nut: #e6e0d0;
+  --inlay: #3a3a3a;
+  --capo: #8a6d3b;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-page: #f4f4f6;
+  --bg-input: #fff;
+  --bg-panel: #f9f9fa;
+  --bg-bar: #ececef;
+  --bg-raised: #fff;
+  --bg-hover: #e1e1e6;
+  --bg-active: #d2d2d9;
+  --bg-translucent: #f4f4f6cc;
+  --backdrop: rgba(30, 30, 35, 0.45);
+  --scrim: rgba(244, 244, 246, 0.75);
+  --shadow: rgba(0, 0, 0, 0.25);
+
+  --border-soft: #d9d9df;
+  --border: #c2c2ca;
+  --border-strong: #a9a9b3;
+  --border-focus: #85858f;
+  --border-active: #70707a;
+  --control: #5f5f69;
+
+  --text-strong: #000;
+  --text: #1e1e22;
+  --text-soft: #36363c;
+  --text-dim: #4d4d55;
+  --text-muted: #5c5c65;
+  --text-faint: #686871;
+
+  --accent: #1a6f8a;
+  --accent-text: #0f4f64;
+  --star: #a87400;
+  --strip: #5c9a70;
+  --strip-hover: #43805a;
+  --style-text: #3a6b4a;
+  --mark-bg: #dcebc4;
+  --mark-text: #2c3d14;
+  --success-text: #25702f;
+  --success-bg: #dff0df;
+  --success-border: #8cc49a;
+  --error-text: #b3261e;
+  --error-bg: #fdeaea;
+  --error-border: #d98a8a;
+  --warning-text: #8f4f2a;
+  --info-border: #8ab4d4;
+
+  --note: #f0b429;
+  --note-text: #8a5a00;
+  --note-dead: #77777f;
+  --string: #8a8272;
+  --fret: #a3a3a3;
+  --nut: #4a4438;
+  --inlay: #d4d4da;
+  --capo: #b08d52;
+}

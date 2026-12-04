@@ -2,6 +2,9 @@
 
 /* ── Print ──────────────────────────────────────────────── */
 @media print {
+  /* Paper is white whatever the themes; the score's own colors: theme.ts. */
+  :root { color-scheme: light; }
+  body, #score-container { background: #fff; }
   #tab-strip, #score-bar, #transport-bar, .page-nav { display: none !important; }
   #pages, .page { position: static !important; visibility: visible !important; overflow: visible !important; }
   #library-page, #favorites-page { display: none !important; }

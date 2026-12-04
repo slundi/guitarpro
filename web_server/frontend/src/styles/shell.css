@@ -7,8 +7,8 @@
   align-items: stretch;
   gap: 6px;
   padding: 4px 8px 0;
-  background: #1c1c1c;
-  border-bottom: 1px solid #333;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-soft);
 }
 #tabs {
   flex: 1;
@@ -22,16 +22,16 @@
 #score-tabs { display: flex; gap: 2px; min-width: 0; }
 .tab {
   flex-shrink: 0;
-  border: 1px solid #333;
+  border: 1px solid var(--border-soft);
   border-bottom: none;
   border-radius: 5px 5px 0 0;
-  background: #222;
-  color: #999;
+  background: var(--bg-bar);
+  color: var(--text-dim);
   padding: 4px 10px;
   font-size: 0.8rem;
 }
-.tab:hover { background: #2a2a2a; color: #ddd; }
-.tab.active { background: #2b2b2b; color: #fff; border-color: #555; box-shadow: inset 0 2px 0 #7bc; }
+.tab:hover { background: var(--bg-hover); color: var(--text); }
+.tab.active { background: var(--bg-raised); color: var(--text-strong); border-color: var(--border-strong); box-shadow: inset 0 2px 0 var(--accent); }
 .score-tab { display: flex; align-items: center; padding: 0; min-width: 90px; max-width: 220px; flex-shrink: 1; }
 .score-tab-open {
   flex: 1;
@@ -49,12 +49,12 @@
 .score-tab-close {
   border: none;
   background: none;
-  color: #777;
+  color: var(--text-muted);
   padding: 2px 7px;
   font-size: 0.72rem;
   border-radius: 3px;
 }
-.score-tab-close:hover { background: #3a3a3a; color: #eee; }
+.score-tab-close:hover { background: var(--bg-active); color: var(--text); }
 #tab-strip > .file-btn, #tab-strip > button { align-self: center; margin-bottom: 4px; }
 #open-file-btn input[type="file"] { display: none; }
 
@@ -78,19 +78,19 @@
   flex-direction: column;
   gap: 2px;
   padding: 10px 8px;
-  background: #1e1e1e;
-  border-right: 1px solid #2a2a2a;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border-soft);
 }
 .page-nav-btn { text-align: left; border-color: transparent; padding: 6px 10px; font-size: 0.84rem; }
-.page-nav-btn.active { background: #2b2b2b; border-color: #444; color: #fff; }
+.page-nav-btn.active { background: var(--bg-raised); border-color: var(--border); color: var(--text-strong); }
 .page-panels { flex: 1; min-width: 0; overflow-y: auto; }
 .page-panel { padding: 8px 0; max-width: 980px; }
 .page-panel[hidden] { display: none !important; }
 .page-panel.dup-pane { width: auto; max-width: 520px; padding: 14px 16px; }
 .panel-header { display: flex; align-items: center; gap: 8px; padding: 2px 12px 8px; }
-.panel-title { font-weight: 600; font-size: 0.85rem; color: #ccc; }
-.panel-note { padding: 12px 16px; color: #888; font-size: 0.82rem; }
-.page-panel #library-search { position: static; border-bottom: 1px solid #2a2a2a; }
+.panel-title { font-weight: 600; font-size: 0.85rem; color: var(--text-soft); }
+.panel-note { padding: 12px 16px; color: var(--text-muted); font-size: 0.82rem; }
+.page-panel #library-search { position: static; border-bottom: 1px solid var(--border-soft); }
 
 /* ── Score bar: wraps on narrow screens (its menus must not be clipped) ── */
 #score-bar { flex-wrap: wrap; overflow: visible; row-gap: 4px; position: relative; z-index: 20; }
@@ -101,9 +101,9 @@ details.menu { position: relative; }
 details.menu > summary {
   list-style: none;
   padding: 3px 8px;
-  border: 1px solid #444;
+  border: 1px solid var(--border);
   border-radius: 3px;
-  color: #ccc;
+  color: var(--text-soft);
   cursor: pointer;
   font-size: 0.8rem;
   line-height: 1.5;
@@ -111,8 +111,8 @@ details.menu > summary {
   white-space: nowrap;
 }
 details.menu > summary::-webkit-details-marker { display: none; }
-details.menu > summary:hover, details.menu[open] > summary { background: #2e2e2e; border-color: #666; color: #e0e0e0; }
-details.menu.has-active > summary { border-color: #7bc; color: #cfe8f0; }
+details.menu > summary:hover, details.menu[open] > summary { background: var(--bg-hover); border-color: var(--border-focus); color: var(--text); }
+details.menu.has-active > summary { border-color: var(--accent); color: var(--accent-text); }
 .menu-panel {
   position: absolute;
   top: calc(100% + 4px);
@@ -123,10 +123,10 @@ details.menu.has-active > summary { border-color: #7bc; color: #cfe8f0; }
   flex-direction: column;
   gap: 4px;
   padding: 6px;
-  background: #262626;
-  border: 1px solid #555;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
   border-radius: 5px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 6px 20px var(--shadow);
 }
 .menu-right .menu-panel { left: auto; right: 0; }
 .menu-panel > button, .menu-item { text-align: left; }
@@ -135,17 +135,17 @@ details.menu.has-active > summary { border-color: #7bc; color: #cfe8f0; }
   padding: 4px 8px;
   border: 1px solid transparent;
   border-radius: 3px;
-  color: #ccc;
+  color: var(--text-soft);
   font-size: 0.8rem;
   text-decoration: none;
   background: none;
 }
-.menu-item:hover:not(:disabled) { background: #333; border-color: #555; color: #fff; }
-.menu-item:disabled { color: #666; cursor: default; }
-.menu-sep { height: 1px; background: #3a3a3a; margin: 2px 0; }
+.menu-item:hover:not(:disabled) { background: var(--bg-active); border-color: var(--border-strong); color: var(--text-strong); }
+.menu-item:disabled { color: var(--text-faint); cursor: default; }
+.menu-sep { height: 1px; background: var(--border-soft); margin: 2px 0; }
 
 /* ── Playback bar at the bottom ─────────────────────────── */
-#transport-bar { border-bottom: none; border-top: 1px solid #333; }
+#transport-bar { border-bottom: none; border-top: 1px solid var(--border-soft); }
 #transport-bar[hidden] { display: none; }
 
 /* Dialogs anchored at the bottom sit above the playback bar. */
@@ -153,4 +153,4 @@ details.menu.has-active > summary { border-color: #7bc; color: #cfe8f0; }
 
 /* A labelled choice inside a menu (Overlays › Fingering). */
 .menu-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
-.menu-label { font-size: 0.8rem; color: #ccc; min-width: 5.5em; }
+.menu-label { font-size: 0.8rem; color: var(--text-soft); min-width: 5.5em; }

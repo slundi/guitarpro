@@ -345,6 +345,10 @@ and rendered as visual overlays on top of alphaTab output.
 ### 9.2 Settings panel ✅
 
 - Configurable defaults: default rendering mode, zoom level, SoundFont path
+- Themes: UI (dark, light) and score (white, light gray, warm paper, dark), dark
+  by default; game mode stays dark and the score always prints black on white.
+  UI colors are the variables of `styles/theme.css`, the score's are in
+  `src/theme.ts`
 - Persisted in `localStorage`
 - Server-side: `--root`, `--port`, `--no-open`, `--soundfont` flags; optionally
   read from a `score_server.toml` config file

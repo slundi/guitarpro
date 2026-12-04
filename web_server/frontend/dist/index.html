@@ -4,8 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Guitar Score Viewer</title>
-    <script type="module" crossorigin src="/assets/index-sj70KPH7.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-IFP87w-7.css">
+    <!-- The saved UI theme before the first paint (key and values: src/theme.ts) -->
+    <script>
+      try {
+        if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
+      } catch { /* storage unavailable: dark */ }
+    </script>
+    <script type="module" crossorigin src="/assets/index-CcUIswWF.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/alphaTab.core-Dfl4pw9b.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-CC_hVyMn.css">
   </head>
   <body>
     <!-- Tab strip: Library, Favorites, one tab per open score -->
@@ -344,7 +351,7 @@
       <div id="extract-summary"></div>
       <div class="extract-row">
         <button id="extract-download-btn" style="flex:1">Download</button>
-        <button id="extract-close-btn" style="color:#888">✕</button>
+        <button id="extract-close-btn" style="color:var(--text-muted)">✕</button>
       </div>
     </div>
 
@@ -408,6 +415,25 @@
           <button id="settings-close">✕</button>
         </div>
         <div class="settings-body">
+          <label class="settings-field">
+            <span>UI theme</span>
+            <select id="settings-ui-theme">
+              <option value="dark">Dark</option>
+              <option value="light">Light</option>
+            </select>
+          </label>
+
+          <label class="settings-field">
+            <span>Score / tab theme</span>
+            <select id="settings-score-theme">
+              <option value="white">White</option>
+              <option value="light">Light gray</option>
+              <option value="warm">Warm paper</option>
+              <option value="dark">Dark</option>
+            </select>
+            <span class="settings-hint">Always printed black on white.</span>
+          </label>
+
           <label class="settings-field">
             <span>Default rendering mode</span>
             <select id="settings-mode">

@@ -5,23 +5,23 @@
   display: block;
   margin: 2px 10px 6px;
   font-size: 0.74rem;
-  color: #666;
-  border-color: #383838;
+  color: var(--text-faint);
+  border-color: var(--border-soft);
   padding: 2px 6px;
 }
 
-.json-dl-btn:hover { color: #aaa; border-color: #555; }
+.json-dl-btn:hover { color: var(--text-dim); border-color: var(--border-strong); }
 
 /* ── Save-as popover ────────────────────────────────────── */
 #saveas-popover {
   display: none;
   position: fixed;
   z-index: 100;
-  background: #2a2a2a;
-  border: 1px solid #555;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 6px 8px;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+  box-shadow: 0 4px 16px var(--shadow);
   flex-direction: column;
   gap: 4px;
   min-width: 120px;
@@ -34,18 +34,18 @@
   border-radius: 3px;
   cursor: pointer;
   font-size: 0.82rem;
-  color: #ccc;
+  color: var(--text-soft);
   text-decoration: none;
   white-space: nowrap;
 }
 
-.saveas-item:hover { background: #3a3a3a; color: #e0e0e0; }
-.saveas-item:disabled { color: #555; cursor: not-allowed; }
-.saveas-item:disabled:hover { background: transparent; color: #555; }
+.saveas-item:hover { background: var(--bg-active); color: var(--text); }
+.saveas-item:disabled { color: var(--text-faint); cursor: not-allowed; }
+.saveas-item:disabled:hover { background: transparent; color: var(--text-faint); }
 
 .saveas-sep {
   height: 1px;
-  background: #3a3a3a;
+  background: var(--border-soft);
   margin: 2px 0;
 }
 
@@ -57,15 +57,15 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 100;
-  background: #2a2a2a;
-  border: 1px solid #555;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 10px 14px;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+  box-shadow: 0 4px 16px var(--shadow);
   flex-direction: column;
   gap: 8px;
   font-size: 0.82rem;
-  color: #ccc;
+  color: var(--text-soft);
   min-width: 220px;
 }
 
@@ -82,15 +82,15 @@
   align-items: center;
   gap: 6px;
   font-size: 0.82rem;
-  color: #ccc;
+  color: var(--text-soft);
   cursor: pointer;
 }
 
-.extract-label { color: #888; min-width: 5ch; }
+.extract-label { color: var(--text-muted); min-width: 5ch; }
 
 #extract-summary {
   font-size: 0.74rem;
-  color: #666;
+  color: var(--text-faint);
   padding: 2px 0;
 }
 
@@ -104,12 +104,12 @@
   width: 100%;
   border-collapse: collapse;
   font-size: 0.82rem;
-  color: #ccc;
+  color: var(--text-soft);
 }
 
 .shortcuts-table td {
   padding: 5px 6px;
-  border-bottom: 1px solid #2a2a2a;
+  border-bottom: 1px solid var(--border-soft);
 }
 .shortcuts-table tr:last-child td { border-bottom: none; }
 .shortcuts-table td:first-child {
@@ -121,11 +121,11 @@ kbd {
   display: inline-block;
   padding: 1px 6px;
   margin: 0 1px;
-  border: 1px solid #444;
+  border: 1px solid var(--border);
   border-bottom-width: 2px;
   border-radius: 3px;
-  background: #1a1a1a;
-  color: #ddd;
+  background: var(--bg-input);
+  color: var(--text);
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.78rem;
   line-height: 1.2;
@@ -145,14 +145,14 @@ kbd {
   flex-direction: column;
   gap: 4px;
   font-size: 0.78rem;
-  color: #aaa;
+  color: var(--text-dim);
 }
 
 .settings-field select,
 .settings-field input[type="text"] {
-  background: #1a1a1a;
-  color: #ccc;
-  border: 1px solid #444;
+  background: var(--bg-input);
+  color: var(--text-soft);
+  border: 1px solid var(--border);
   border-radius: 3px;
   padding: 4px 6px;
   font-size: 0.82rem;
@@ -160,11 +160,11 @@ kbd {
 
 .settings-field select:focus,
 .settings-field input[type="text"]:focus {
-  outline: 1px solid #666;
-  border-color: #666;
+  outline: 1px solid var(--border-focus);
+  border-color: var(--border-focus);
 }
 
-.settings-hint { font-size: 0.72rem; color: #777; }
+.settings-hint { font-size: 0.72rem; color: var(--text-muted); }
 
 .settings-zoom-row {
   display: flex;
@@ -174,12 +174,12 @@ kbd {
 
 #settings-zoom {
   flex: 1;
-  accent-color: #888;
+  accent-color: var(--control);
   cursor: pointer;
 }
 
 #settings-zoom-val {
-  color: #ccc;
+  color: var(--text-soft);
   font-size: 0.82rem;
   min-width: 3.2ch;
 }
@@ -192,4 +192,4 @@ kbd {
 }
 
 .settings-index-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.settings-index-actions .secondary { font-size: 0.76rem; color: #999; }
+.settings-index-actions .secondary { font-size: 0.76rem; color: var(--text-dim); }

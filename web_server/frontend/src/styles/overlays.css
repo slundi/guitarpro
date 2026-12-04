@@ -8,12 +8,12 @@
   justify-content: center;
   min-height: 100%;
   gap: 8px;
-  color: #555;
+  color: #808080; /* on the score's page, whichever its theme */
   pointer-events: none;
 }
 
 #placeholder p     { font-size: 1rem; }
-#placeholder small { font-size: 0.78rem; color: #444; }
+#placeholder small { font-size: 0.78rem; }
 
 /* ── Repeats overlay ────────────────────────────────────── */
 #repeats-overlay {
@@ -40,13 +40,13 @@
   position: sticky;
   top: 0;
   z-index: 20;
-  background: #1a1a1acc;
+  background: var(--bg-translucent);
   backdrop-filter: blur(4px);
   padding: 4px 8px;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .form-badge {
@@ -82,7 +82,7 @@
 #form-info {
   padding: 0 10px 4px;
   font-size: 0.78rem;
-  color: #999;
+  color: var(--text-dim);
   flex-shrink: 0;
 }
 
@@ -92,7 +92,7 @@
   gap: 6px;
   padding: 2px 0;
   font-size: 0.78rem;
-  color: #bbb;
+  color: var(--text-soft);
 }
 
 .form-swatch {
@@ -109,9 +109,9 @@
 
 #form-track-select {
   width: 100%;
-  background: #242424;
-  color: #ccc;
-  border: 1px solid #444;
+  background: var(--bg-bar);
+  color: var(--text-soft);
+  border: 1px solid var(--border);
   border-radius: 3px;
   padding: 2px 4px;
   font-size: 0.78rem;
@@ -121,7 +121,7 @@
 #repeats-info {
   padding: 0 10px 6px;
   font-size: 0.78rem;
-  color: #999;
+  color: var(--text-dim);
   flex-shrink: 0;
 }
 
@@ -131,7 +131,7 @@
   gap: 6px;
   padding: 2px 0;
   font-size: 0.78rem;
-  color: #bbb;
+  color: var(--text-soft);
 }
 
 .repeat-swatch {
@@ -152,7 +152,7 @@
   display: none;
   padding: 4px 10px 8px;
   font-size: 0.74rem;
-  color: #888;
+  color: var(--text-muted);
   line-height: 1.6;
   word-break: break-all;
   flex-shrink: 0;

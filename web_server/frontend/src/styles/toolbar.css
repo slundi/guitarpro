@@ -7,8 +7,8 @@
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
-  background: #242424;
-  border-bottom: 1px solid #333;
+  background: var(--bg-bar);
+  border-bottom: 1px solid var(--border-soft);
   overflow-x: auto;
   white-space: nowrap;
 }
@@ -26,10 +26,10 @@
 /* ── Buttons ────────────────────────────────────────────── */
 button, .file-btn {
   padding: 3px 8px;
-  border: 1px solid #444;
+  border: 1px solid var(--border);
   border-radius: 3px;
   background: transparent;
-  color: #ccc;
+  color: var(--text-soft);
   cursor: pointer;
   font-size: 0.8rem;
   line-height: 1.5;
@@ -38,12 +38,12 @@ button, .file-btn {
 }
 
 button:hover, .file-btn:hover {
-  background: #2e2e2e;
-  border-color: #666;
-  color: #e0e0e0;
+  background: var(--bg-hover);
+  border-color: var(--border-focus);
+  color: var(--text);
 }
 
-button.active { background: #3a3a3a; border-color: #888; color: #fff; }
+button.active { background: var(--bg-active); border-color: var(--border-active); color: var(--text-strong); }
 
 .btn-group { display: flex; }
 .btn-group button { border-radius: 0; margin-left: -1px; }
@@ -56,21 +56,21 @@ button.active { background: #3a3a3a; border-color: #888; color: #fff; }
   align-items: center;
   gap: 4px;
   font-size: 0.78rem;
-  color: #999;
+  color: var(--text-dim);
 }
 
-#zoom-slider { width: 72px; accent-color: #888; cursor: pointer; }
+#zoom-slider { width: 72px; accent-color: var(--control); cursor: pointer; }
 
 /* ── Tempo / loop / count-in (Part 4.3) ─────────────────── */
-#tempo-slider { width: 72px; accent-color: #7bc; cursor: pointer; }
-#tempo-value  { min-width: 4.2ch; color: #ccc; font-variant-numeric: tabular-nums; }
-#tempo-bpm    { color: #777; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#tempo-slider { width: 72px; accent-color: var(--accent); cursor: pointer; }
+#tempo-value  { min-width: 4.2ch; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+#tempo-bpm    { color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #loop-range {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   font-size: 0.74rem;
-  color: #7bc;
+  color: var(--accent);
   white-space: nowrap;
 }
 #loop-range[hidden] { display: none; }
@@ -85,38 +85,38 @@ button.active { background: #3a3a3a; border-color: #888; color: #fff; }
   left: 50%;
   transform: translateX(-50%);
   z-index: 100;
-  background: #2a2a2a;
-  border: 1px solid #555;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 8px 12px;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+  box-shadow: 0 4px 16px var(--shadow);
   display: none;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   max-width: calc(100vw - 32px);
   font-size: 0.82rem;
-  color: #ccc;
+  color: var(--text-soft);
 }
 #lick-dialog.visible { display: flex; }
-#lick-place { color: #7bc; white-space: nowrap; }
+#lick-place { color: var(--accent); white-space: nowrap; }
 .lick-kinds { display: inline-flex; gap: 8px; }
 .lick-kinds label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
 #lick-name {
-  width: 22ch; max-width: 100%; background: #1a1a1a; border: 1px solid #555; border-radius: 3px;
-  color: #e0e0e0; font-size: 0.82rem; padding: 2px 5px;
+  width: 22ch; max-width: 100%; background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: 3px;
+  color: var(--text); font-size: 0.82rem; padding: 2px 5px;
 }
-#lick-name:focus { outline: 1px solid #888; border-color: #888; }
+#lick-name:focus { outline: 1px solid var(--border-active); border-color: var(--border-active); }
 .licks-filter { margin-left: auto; display: inline-flex; gap: 2px; }
 .licks-filter button { font-size: 0.68rem; padding: 0 5px; line-height: 1.5; }
-.licks-filter button[aria-pressed="true"] { border-color: #7bc; color: #e0e0e0; }
-.lick-kind-badge { font-size: 0.66rem; color: #7bc; margin-right: 4px; }
+.licks-filter button[aria-pressed="true"] { border-color: var(--accent); color: var(--text); }
+.lick-kind-badge { font-size: 0.66rem; color: var(--accent); margin-right: 4px; }
 #score-container.selecting-loop,
 #score-container.selecting-loop * { cursor: crosshair; }
-#zoom-value  { min-width: 3.2ch; color: #ccc; }
+#zoom-value  { min-width: 3.2ch; color: var(--text-soft); }
 
 /* ── Status bar ─────────────────────────────────────────── */
-#status-bar { font-size: 0.74rem; color: #666; min-width: 7ch; }
+#status-bar { font-size: 0.74rem; color: var(--text-faint); min-width: 7ch; }
 
 /* ── Transport readout (Part 4.2) ───────────────────────── */
 #transport-readout {
@@ -127,8 +127,8 @@ button.active { background: #3a3a3a; border-color: #888; color: #fff; }
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-#transport-pos  { color: #ccc; min-width: 7ch; text-align: center; }
-#transport-time { color: #777; }
+#transport-pos  { color: var(--text-soft); min-width: 7ch; text-align: center; }
+#transport-time { color: var(--text-muted); }
 
 /* ── SoundFont load status (Part 4.1) ───────────────────── */
 #soundfont-status {
@@ -136,16 +136,16 @@ button.active { background: #3a3a3a; border-color: #888; color: #fff; }
   align-items: center;
   gap: 4px;
   font-size: 0.72rem;
-  color: #888;
+  color: var(--text-muted);
   white-space: nowrap;
   max-width: 22ch;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 #soundfont-status[hidden] { display: none; }
-#soundfont-status progress { width: 56px; height: 6px; accent-color: #7bc; }
+#soundfont-status progress { width: 56px; height: 6px; accent-color: var(--accent); }
 #soundfont-status:not(.loading) progress { display: none; }
-#soundfont-status.error { color: #e57373; }
+#soundfont-status.error { color: var(--error-text); }
 
 /* ── File input ─────────────────────────────────────────── */
 #file-input { display: none; }

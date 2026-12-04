@@ -20,12 +20,12 @@
   gap: 8px;
   padding: 8px 12px;
   border-radius: 5px;
-  border: 1px solid #444;
-  background: #2a2a2a;
-  color: #e0e0e0;
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
+  color: var(--text);
   font-size: 0.82rem;
   line-height: 1.35;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 4px 12px var(--shadow);
   opacity: 0;
   transform: translateY(-6px);
   transition: opacity 0.15s ease, transform 0.15s ease;
@@ -33,18 +33,18 @@
 
 .toast.visible { opacity: 1; transform: translateY(0); }
 
-.toast.success { border-color: #2a5f3a; }
-.toast.error   { border-color: #7a2a2a; background: #3a1e1e; }
-.toast.info    { border-color: #2a4f6f; }
+.toast.success { border-color: var(--success-border); }
+.toast.error   { border-color: var(--error-border); background: var(--error-bg); }
+.toast.info    { border-color: var(--info-border); }
 
 .toast-icon {
   flex-shrink: 0;
   font-weight: 700;
   line-height: 1.35;
 }
-.toast.success .toast-icon { color: #7c7; }
-.toast.error   .toast-icon { color: #e77; }
-.toast.info    .toast-icon { color: #7bc; }
+.toast.success .toast-icon { color: var(--success-text); }
+.toast.error   .toast-icon { color: var(--error-text); }
+.toast.info    .toast-icon { color: var(--accent); }
 
 .toast-body {
   flex: 1;
@@ -58,20 +58,20 @@
 
 .toast-detail {
   font-size: 0.74rem;
-  color: #aaa;
+  color: var(--text-dim);
 }
 
 .toast-close {
   flex-shrink: 0;
   border: none;
   background: transparent;
-  color: #888;
+  color: var(--text-muted);
   font-size: 0.9rem;
   line-height: 1;
   padding: 0 2px;
   cursor: pointer;
 }
-.toast-close:hover { color: #ddd; background: transparent; }
+.toast-close:hover { color: var(--text); background: transparent; }
 
 /* ── Loading spinners ───────────────────────────────────── */
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -80,8 +80,8 @@
   display: inline-block;
   width: 12px;
   height: 12px;
-  border: 2px solid #444;
-  border-top-color: #aaa;
+  border: 2px solid var(--border);
+  border-top-color: var(--text-dim);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
   vertical-align: -2px;
@@ -92,12 +92,12 @@
   position: fixed;
   inset: 0;
   z-index: 400;
-  background: rgba(15, 15, 15, 0.65);
+  background: var(--scrim);
   align-items: center;
   justify-content: center;
   flex-direction: column;
   gap: 12px;
-  color: #ddd;
+  color: var(--text);
   font-size: 0.9rem;
 }
 #global-loading.visible { display: flex; }
@@ -114,5 +114,5 @@
   gap: 6px;
   padding: 4px 10px 6px;
   font-size: 0.74rem;
-  color: #777;
+  color: var(--text-muted);
 }
