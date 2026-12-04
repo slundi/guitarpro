@@ -3124,6 +3124,9 @@ function onSearchChange(immediate: boolean): void {
   }
 }
 
+/** The search whose results are listed. */
+let shownSearch = "";
+
 async function runSearch(offset: number): Promise<void> {
   const state = readSearchState();
   if (!isSearchActive(state)) {
@@ -3151,6 +3154,13 @@ async function runSearch(offset: number): Promise<void> {
     const data = await res.json() as SearchResults;
     if (seq !== searchSeq) return;
     renderSearchResults(data, offset);
+    if (offset === 0) {
+      // A new search starts at the top; the same one run again (back on the
+      // Library tab) keeps its place.
+      const query = searchQueryString(state);
+      if (query !== shownSearch) searchResults.scrollTop = 0;
+      shownSearch = query;
+    }
   } catch (e) {
     if (seq !== searchSeq) return;
     searchInfo.textContent = "Search failed";
