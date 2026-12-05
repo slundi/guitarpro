@@ -21,6 +21,7 @@ pub mod error;
 mod extract;
 mod files;
 mod library;
+mod musicbrainz;
 mod open;
 mod score;
 mod soundfont;
@@ -118,6 +119,7 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/search", get(library::search))
         .route("/api/search/facets", get(library::facets))
         .route("/api/search/suggest", get(library::suggest))
+        .route("/api/musicbrainz/status", get(musicbrainz::status))
         .route("/api/favorites", get(userdata::list_favorites))
         .route("/api/favorites/add", post(userdata::add_favorite))
         .route("/api/favorites/remove", post(userdata::remove_favorite))

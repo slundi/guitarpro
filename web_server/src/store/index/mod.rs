@@ -36,44 +36,6 @@ pub enum IndexError {
     Io(#[from] std::io::Error),
 }
 
-/// `index` in `score_server.toml`: `false`, or a database path (`true`
-/// means the default location, so it reads as no setting).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum IndexSetting {
-    Disabled,
-    Path(PathBuf),
-}
-
-/// Where the index lives, from the CLI flags and the config file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum IndexLocation {
-    Disabled,
-    /// Asked for by path: failing to open it is a startup error.
-    Explicit(PathBuf),
-    /// The user cache folder: failing to open it only disables the index.
-    Default,
-}
-
-/// `--no-index` wins, then `--index <path>`, then the config file, then the
-/// default location.
-pub fn choose_location(
-    no_index: bool,
-    cli_path: Option<PathBuf>,
-    config: Option<IndexSetting>,
-) -> IndexLocation {
-    if no_index {
-        return IndexLocation::Disabled;
-    }
-    if let Some(path) = cli_path {
-        return IndexLocation::Explicit(path);
-    }
-    match config {
-        Some(IndexSetting::Disabled) => IndexLocation::Disabled,
-        Some(IndexSetting::Path(path)) => IndexLocation::Explicit(path),
-        None => IndexLocation::Default,
-    }
-}
-
 /// `guitar-io/index.db` in the user cache folder (`$XDG_CACHE_HOME` or
 /// `~/.cache`; `%LOCALAPPDATA%` on Windows, see [`crate::app_dirs`]);
 /// `None` when there's no home to put it in.
@@ -223,47 +185,6 @@ pub fn unix_now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn no_index_wins_over_everything() {
-        let location = choose_location(
-            true,
-            Some(PathBuf::from("/cli.db")),
-            Some(IndexSetting::Path(PathBuf::from("/config.db"))),
-        );
-        assert_eq!(location, IndexLocation::Disabled);
-    }
-
-    #[test]
-    fn the_cli_path_wins_over_the_config() {
-        for config in [
-            None,
-            Some(IndexSetting::Disabled),
-            Some(IndexSetting::Path(PathBuf::from("/config.db"))),
-        ] {
-            assert_eq!(
-                choose_location(false, Some(PathBuf::from("/cli.db")), config),
-                IndexLocation::Explicit(PathBuf::from("/cli.db"))
-            );
-        }
-    }
-
-    #[test]
-    fn the_config_decides_without_flags() {
-        assert_eq!(
-            choose_location(false, None, Some(IndexSetting::Disabled)),
-            IndexLocation::Disabled
-        );
-        assert_eq!(
-            choose_location(
-                false,
-                None,
-                Some(IndexSetting::Path(PathBuf::from("/c.db")))
-            ),
-            IndexLocation::Explicit(PathBuf::from("/c.db"))
-        );
-        assert_eq!(choose_location(false, None, None), IndexLocation::Default);
-    }
 
     #[test]
     fn the_default_path_is_in_the_guitar_io_cache() {

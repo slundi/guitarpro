@@ -16,7 +16,7 @@ use thiserror::Error;
 use toml_span::Span;
 
 use crate::app_dirs::{Kind, app_dirs};
-pub use crate::store::index::IndexSetting;
+pub use crate::store::DbSetting;
 
 const CONFIG_FILE: &str = "score_server.toml";
 use toml_span::value::{Table, ValueInner};
@@ -57,9 +57,12 @@ pub struct ServerConfig {
     pub soundfont: Option<PathBuf>,
     /// Library index database: `index = "path"`, or `index = false` to
     /// disable it (`true` is the default location, so no setting).
-    pub index: Option<IndexSetting>,
+    pub index: Option<DbSetting>,
     /// Favorites / recent files database (user data, not a cache).
     pub favorites: Option<PathBuf>,
+    /// MusicBrainz metadata database (user data): `musicbrainz = "path"`,
+    /// or `musicbrainz = false` to disable it.
+    pub musicbrainz: Option<DbSetting>,
 }
 
 impl ServerConfig {
@@ -90,7 +93,8 @@ impl ServerConfig {
             open: get_bool(root_table, "open")?,
             soundfont: get_str(root_table, "soundfont")?.map(PathBuf::from),
             favorites: get_str(root_table, "favorites")?.map(PathBuf::from),
-            index: get_index(root_table, "index")?,
+            index: get_db_setting(root_table, "index")?,
+            musicbrainz: get_db_setting(root_table, "musicbrainz")?,
         })
     }
 
@@ -121,15 +125,12 @@ impl ServerConfig {
         // config file's directory so `root = "scores"` next to the config
         // does what the operator meant.
         if let Some(parent) = path.parent() {
-            let index = match cfg.index.as_mut() {
-                Some(IndexSetting::Path(index)) => Some(index),
-                _ => None,
-            };
             for relative in [
                 cfg.root.as_mut(),
                 cfg.soundfont.as_mut(),
-                index,
+                database_path(cfg.index.as_mut()),
                 cfg.favorites.as_mut(),
+                database_path(cfg.musicbrainz.as_mut()),
             ]
             .into_iter()
             .flatten()
@@ -139,6 +140,14 @@ impl ServerConfig {
             }
         }
         Ok(cfg)
+    }
+}
+
+/// The path of a database setting, when it has one.
+fn database_path(setting: Option<&mut DbSetting>) -> Option<&mut PathBuf> {
+    match setting {
+        Some(DbSetting::Path(path)) => Some(path),
+        _ => None,
     }
 }
 
@@ -154,8 +163,9 @@ fn default_search_paths() -> Vec<PathBuf> {
 
 // ── Typed extractors (toml-span manual style) ────────────────────────────────
 
-/// `index`: a path, or a boolean (`false` disables, `true` is the default).
-fn get_index(t: &Table<'_>, key: &str) -> Result<Option<IndexSetting>, ConfigError> {
+/// A database (`index`, `musicbrainz`): a path, or a boolean (`false`
+/// disables, `true` is the default).
+fn get_db_setting(t: &Table<'_>, key: &str) -> Result<Option<DbSetting>, ConfigError> {
     match t.get(key) {
         Some(v) => match v.as_ref() {
             ValueInner::String(s) if s.trim().is_empty() => Err(ConfigError::InvalidValue {
@@ -163,8 +173,8 @@ fn get_index(t: &Table<'_>, key: &str) -> Result<Option<IndexSetting>, ConfigErr
                 message: "empty path".into(),
                 span: v.span,
             }),
-            ValueInner::String(s) => Ok(Some(IndexSetting::Path(PathBuf::from(s.as_ref())))),
-            ValueInner::Boolean(false) => Ok(Some(IndexSetting::Disabled)),
+            ValueInner::String(s) => Ok(Some(DbSetting::Path(PathBuf::from(s.as_ref())))),
+            ValueInner::Boolean(false) => Ok(Some(DbSetting::Disabled)),
             ValueInner::Boolean(true) => Ok(None),
             _ => Err(ConfigError::InvalidType {
                 key: key.to_string(),
@@ -338,10 +348,10 @@ mod tests {
         let path = ServerConfig::parse(r#"index = "/var/cache/scores.db""#).unwrap();
         assert_eq!(
             path.index,
-            Some(IndexSetting::Path(PathBuf::from("/var/cache/scores.db")))
+            Some(DbSetting::Path(PathBuf::from("/var/cache/scores.db")))
         );
         let off = ServerConfig::parse("index = false").unwrap();
-        assert_eq!(off.index, Some(IndexSetting::Disabled));
+        assert_eq!(off.index, Some(DbSetting::Disabled));
         let on = ServerConfig::parse("index = true").unwrap();
         assert_eq!(on.index, None);
         assert_eq!(ServerConfig::parse("port = 1").unwrap().index, None);
@@ -382,6 +392,28 @@ mod tests {
     }
 
     #[test]
+    fn musicbrainz_takes_a_path_or_false_and_resolves_relative_paths() {
+        let off = ServerConfig::parse("musicbrainz = false").unwrap();
+        assert_eq!(off.musicbrainz, Some(DbSetting::Disabled));
+        assert_eq!(
+            ServerConfig::parse("musicbrainz = true")
+                .unwrap()
+                .musicbrainz,
+            None
+        );
+        assert!(ServerConfig::parse("musicbrainz = 2").is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("score_server.toml");
+        std::fs::write(&cfg_path, r#"musicbrainz = "data/musicbrainz.db""#).unwrap();
+        let cfg = ServerConfig::load_from(&cfg_path).unwrap();
+        assert_eq!(
+            cfg.musicbrainz,
+            Some(DbSetting::Path(dir.path().join("data/musicbrainz.db")))
+        );
+    }
+
+    #[test]
     fn load_from_resolves_a_relative_index_path() {
         let dir = tempfile::tempdir().unwrap();
         let cfg_path = dir.path().join("score_server.toml");
@@ -389,7 +421,7 @@ mod tests {
         let cfg = ServerConfig::load_from(&cfg_path).unwrap();
         assert_eq!(
             cfg.index,
-            Some(IndexSetting::Path(dir.path().join("cache/index.db")))
+            Some(DbSetting::Path(dir.path().join("cache/index.db")))
         );
     }
 

@@ -10,8 +10,10 @@ use web_server::config::ServerConfig;
 use web_server::http;
 use web_server::service::soundfont;
 use web_server::state::AppState;
-use web_server::store::index::{IndexLocation, LibraryIndex, choose_location, default_db_path};
+use web_server::store::index::{LibraryIndex, default_db_path};
+use web_server::store::musicbrainz::{self, MusicBrainzDb};
 use web_server::store::userdata::{self, UserLibrary};
+use web_server::store::{DbLocation, choose_location};
 
 const DEFAULT_PORT: u16 = 3000;
 const DEFAULT_HOST: &str = "127.0.0.1";
@@ -59,6 +61,15 @@ struct Args {
     /// the user data folder, e.g. ~/.local/share or %APPDATA%)
     #[argh(option)]
     favorites: Option<std::path::PathBuf>,
+
+    /// metadata database for MusicBrainz (default: guitar-io/musicbrainz.db in
+    /// the user data folder, e.g. ~/.local/share or %APPDATA%)
+    #[argh(option)]
+    musicbrainz: Option<std::path::PathBuf>,
+
+    /// disable MusicBrainz metadata (covers, artist and song details)
+    #[argh(switch)]
+    no_musicbrainz: bool,
 
     /// optional GP file to load and display on launch
     #[argh(positional)]
@@ -139,10 +150,18 @@ async fn main() -> Result<()> {
 
     let userdata = open_userdata(args.favorites.or(file_config.favorites))?;
 
+    let musicbrainz_location = choose_location(
+        args.no_musicbrainz,
+        args.musicbrainz,
+        file_config.musicbrainz,
+    );
+    let musicbrainz = open_musicbrainz(musicbrainz_location)?;
+
     let state = AppState::new(root)
         .with_soundfont(soundfont)
         .with_index(index)
-        .with_userdata(userdata);
+        .with_userdata(userdata)
+        .with_musicbrainz(musicbrainz);
     state.spawn_sweep();
 
     let preloaded_id = match args.file.as_deref() {
@@ -189,14 +208,14 @@ async fn preload_file(state: &AppState, path: &std::path::Path) -> Result<uuid::
 /// Open the library index. One asked for by path must open (a typo is a
 /// startup error); the default one only warns and stays off. It's never
 /// filled automatically: "Re-index" (`POST /api/index/rebuild`) does.
-fn open_index(location: IndexLocation) -> Result<Option<LibraryIndex>> {
+fn open_index(location: DbLocation) -> Result<Option<LibraryIndex>> {
     let (path, explicit) = match location {
-        IndexLocation::Disabled => {
+        DbLocation::Disabled => {
             tracing::info!("library index disabled");
             return Ok(None);
         }
-        IndexLocation::Explicit(path) => (path, true),
-        IndexLocation::Default => match default_db_path() {
+        DbLocation::Explicit(path) => (path, true),
+        DbLocation::Default => match default_db_path() {
             Some(path) => (path, false),
             None => {
                 tracing::warn!("no cache directory for the library index — search is off");
@@ -235,6 +254,37 @@ fn open_userdata(explicit: Option<std::path::PathBuf>) -> Result<Option<UserLibr
             .with_context(|| format!("Cannot open the favorites database '{}'", path.display())),
         Err(err) => {
             tracing::warn!(path = %path.display(), "favorites and recent files are off: {err}");
+            Ok(None)
+        }
+    }
+}
+
+/// Open the MusicBrainz database. One asked for by path must open; the
+/// default one only warns (MusicBrainz metadata is then off).
+fn open_musicbrainz(location: DbLocation) -> Result<Option<MusicBrainzDb>> {
+    let (path, explicit) = match location {
+        DbLocation::Disabled => {
+            tracing::info!("MusicBrainz metadata disabled");
+            return Ok(None);
+        }
+        DbLocation::Explicit(path) => (path, true),
+        DbLocation::Default => match musicbrainz::default_db_path() {
+            Some(path) => (path, false),
+            None => {
+                tracing::warn!("no data directory for MusicBrainz metadata — it's off");
+                return Ok(None);
+            }
+        },
+    };
+    match MusicBrainzDb::open(&path) {
+        Ok(db) => {
+            tracing::info!(path = %path.display(), "MusicBrainz metadata");
+            Ok(Some(db))
+        }
+        Err(err) if explicit => Err(anyhow::Error::new(err))
+            .with_context(|| format!("Cannot open the MusicBrainz database '{}'", path.display())),
+        Err(err) => {
+            tracing::warn!(path = %path.display(), "MusicBrainz metadata is off: {err}");
             Ok(None)
         }
     }

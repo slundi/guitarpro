@@ -35,6 +35,7 @@ impl From<ServiceError> for ApiError {
             ServiceError::Encode(_)
             | ServiceError::Index(_)
             | ServiceError::UserData(_)
+            | ServiceError::MusicBrainz(_)
             | ServiceError::Internal(_) => Self::internal(err.to_string()),
         }
     }

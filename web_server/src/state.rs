@@ -1,14 +1,17 @@
 //! Server state: the services every handler calls, and the resources they
-//! share (the open sessions, the optional SoundFont, index and favorites).
+//! share (the open sessions, the optional SoundFont, index, favorites and
+//! MusicBrainz metadata).
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::service::soundfont::SoundFont;
 use crate::service::{
-    AnalysisService, FavoritesService, FileService, LibraryService, ScoreService, SessionStore,
+    AnalysisService, FavoritesService, FileService, LibraryService, MusicBrainzService,
+    ScoreService, SessionStore,
 };
 use crate::store::index::LibraryIndex;
+use crate::store::musicbrainz::MusicBrainzDb;
 use crate::store::userdata::UserLibrary;
 
 #[derive(Clone)]
@@ -24,11 +27,15 @@ pub struct AppState {
     /// Favorites and recent files; `None` when their database couldn't be
     /// opened.
     pub userdata: Option<Arc<UserLibrary>>,
+    /// MusicBrainz metadata; `None` when disabled (`--no-musicbrainz`) or
+    /// its database couldn't be opened.
+    pub musicbrainz_db: Option<Arc<MusicBrainzDb>>,
     pub scores: Arc<ScoreService>,
     pub analysis: AnalysisService,
     pub files: Arc<FileService>,
     pub library: Arc<LibraryService>,
     pub favorites: Arc<FavoritesService>,
+    pub musicbrainz: Arc<MusicBrainzService>,
 }
 
 impl AppState {
@@ -40,11 +47,13 @@ impl AppState {
             files: Arc::new(FileService::new(root.clone(), None)),
             library: Arc::new(LibraryService::new(None, None, root.clone())),
             favorites: Arc::new(FavoritesService::new(None, None, root.clone())),
+            musicbrainz: Arc::new(MusicBrainzService::new(None, root.clone())),
             root,
             sessions,
             soundfont: None,
             index: None,
             userdata: None,
+            musicbrainz_db: None,
         }
     }
 
@@ -66,8 +75,9 @@ impl AppState {
         self.favorites = Arc::new(FavoritesService::new(
             self.userdata.clone(),
             self.index.clone(),
-            root,
+            root.clone(),
         ));
+        self.musicbrainz = Arc::new(MusicBrainzService::new(self.musicbrainz_db.clone(), root));
         self
     }
 
@@ -75,6 +85,13 @@ impl AppState {
     #[must_use]
     pub fn with_userdata(mut self, userdata: Option<UserLibrary>) -> Self {
         self.userdata = userdata.map(Arc::new);
+        self.rewire()
+    }
+
+    /// Attach the MusicBrainz database opened at startup.
+    #[must_use]
+    pub fn with_musicbrainz(mut self, db: Option<MusicBrainzDb>) -> Self {
+        self.musicbrainz_db = db.map(Arc::new);
         self.rewire()
     }
 

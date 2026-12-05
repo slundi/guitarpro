@@ -40,6 +40,7 @@ let
   databases = lib.filter builtins.isString [
     cfg.settings.favorites
     cfg.settings.index
+    cfg.settings.musicbrainz
   ];
   ownDir = path: lib.hasPrefix "${stateDir}/" path || lib.hasPrefix "${cacheDir}/" path;
   extraWritableDirs = map dirOf (lib.filter (path: !ownDir path) databases);
@@ -130,6 +131,16 @@ in
             default = "${stateDir}/library.db";
             description = "Favorites and recent files database.";
           };
+
+          musicbrainz = lib.mkOption {
+            type = lib.types.either (lib.types.enum [ false ]) lib.types.str;
+            default = "${stateDir}/musicbrainz.db";
+            description = ''
+              MusicBrainz metadata database (covers, artist and song
+              details), or `false` to disable it. User data: filling it
+              takes hours, so it lives with the favorites, not in the cache.
+            '';
+          };
         };
       };
     };
@@ -182,7 +193,7 @@ in
       }
       {
         assertion = lib.all isAbsolute databases;
-        message = "services.guitar-io.settings.index and .favorites must be absolute paths.";
+        message = "services.guitar-io.settings.index, .favorites and .musicbrainz must be absolute paths.";
       }
     ];
 

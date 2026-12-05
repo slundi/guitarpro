@@ -94,6 +94,7 @@ let
         root = "/var/lib/guitar-io/scores";
         index = "/var/cache/guitar-io/index.db";
         favorites = "/var/lib/guitar-io/library.db";
+        musicbrainz = "/var/lib/guitar-io/musicbrainz.db";
       };
     };
 
@@ -124,6 +125,31 @@ let
           settings.index = false;
         })).index;
       expected = false;
+    };
+
+    testMusicbrainzCanBeDisabled = {
+      expr =
+        (writtenSettings (withService {
+          settings.musicbrainz = false;
+        })).musicbrainz;
+      expected = false;
+    };
+
+    testMusicbrainzOutsideTheServiceFoldersIsWritable = {
+      expr =
+        (serviceConfig (withService {
+          settings.musicbrainz = "/srv/guitar/musicbrainz.db";
+        })).ReadWritePaths;
+      expected = [ "-/srv/guitar" ];
+    };
+
+    testRelativeMusicbrainzIsRejected = {
+      expr = failedAssertions (withService {
+        settings.musicbrainz = "musicbrainz.db";
+      });
+      expected = [
+        "services.guitar-io.settings.index, .favorites and .musicbrainz must be absolute paths."
+      ];
     };
 
     testIndexTrueIsRejected = {
@@ -308,7 +334,9 @@ let
       expr = failedAssertions (withService {
         settings.favorites = "library.db";
       });
-      expected = [ "services.guitar-io.settings.index and .favorites must be absolute paths." ];
+      expected = [
+        "services.guitar-io.settings.index, .favorites and .musicbrainz must be absolute paths."
+      ];
     };
 
     testDefaultPackageIsScoreServer = {

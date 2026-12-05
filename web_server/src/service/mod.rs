@@ -17,6 +17,7 @@ pub mod files;
 pub mod fingerprint;
 pub mod index;
 pub mod licks;
+pub mod musicbrainz;
 pub mod paths;
 pub mod score_file;
 pub mod score_info;
@@ -30,6 +31,7 @@ pub use analysis::AnalysisService;
 pub use favorites::FavoritesService;
 pub use files::FileService;
 pub use index::LibraryService;
+pub use musicbrainz::MusicBrainzService;
 pub use scores::ScoreService;
 pub use sessions::SessionStore;
 

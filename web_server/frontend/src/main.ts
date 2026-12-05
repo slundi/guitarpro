@@ -118,6 +118,7 @@ import {
   updateTab,
 } from "./tabs";
 import { attachSuggest } from "./suggest";
+import { type MusicBrainzStatus, formatMusicBrainzStatus } from "./musicbrainz";
 import {
   type GroupBy,
   PREF_FAVORITES_GROUP,
@@ -4304,6 +4305,24 @@ function openSettings(): void {
   loadSettingsFromStorage();
   settingsModal.classList.add("visible");
   void refreshIndexStatus();
+  void refreshMusicBrainzStatus();
+}
+
+const musicBrainzStatusText = document.getElementById("musicbrainz-status")!;
+
+/** Settings › MusicBrainz metadata: what the server's database holds. */
+async function refreshMusicBrainzStatus(): Promise<void> {
+  try {
+    const res = await fetch("/api/musicbrainz/status");
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      musicBrainzStatusText.textContent = `Unavailable: ${err.error}`;
+      return;
+    }
+    musicBrainzStatusText.textContent = formatMusicBrainzStatus(await res.json() as MusicBrainzStatus);
+  } catch {
+    musicBrainzStatusText.textContent = "Unavailable";
+  }
 }
 
 function closeSettings(): void {

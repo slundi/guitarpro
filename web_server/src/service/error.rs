@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use crate::store::index::IndexError;
+use crate::store::musicbrainz::MusicBrainzError;
 use crate::store::userdata::UserDataError;
 
 /// What the domain code (score loading and export, client paths, scans)
@@ -47,6 +48,8 @@ pub enum ServiceError {
     Index(#[from] IndexError),
     #[error(transparent)]
     UserData(#[from] UserDataError),
+    #[error(transparent)]
+    MusicBrainz(#[from] MusicBrainzError),
     /// What was asked for doesn't exist (a session, a favorite, a thumbnail).
     #[error("{0}")]
     NotFound(String),
