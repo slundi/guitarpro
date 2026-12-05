@@ -53,6 +53,13 @@ describe.each(THEMES)("score theme %s", (theme) => {
     expect(contrast(colors.staffLineColor, background)).toBeGreaterThan(2);
   });
 
+  it("shows the playback cursor apart from the notes", () => {
+    const { cursor, barTint } = SCORE_THEMES[theme];
+    expect(contrast(cursor, background)).toBeGreaterThan(3);
+    expect(cursor).not.toBe(colors.mainGlyphColor);
+    expect(barTint).toMatch(/^rgba\(\d+, \d+, \d+, 0\.\d+\)$/);
+  });
+
   it("is written by alphaTab exactly as listed, so the print rules match", () => {
     const settings = new alphaTab.Settings();
     settings.fillFromJson({ display: { resources: { ...colors } } });

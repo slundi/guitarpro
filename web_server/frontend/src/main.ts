@@ -412,6 +412,14 @@ const api = new alphaTab.AlphaTabApi(atContainer, {
   player: {
     playerMode: alphaTab.PlayerMode.EnabledAutomatic,
     soundFont: null,
+    // A vertical bar glides along what is played, over a tint of its bar
+    // (styles/layout.css); the score scrolls when it leaves the view. The
+    // score scrolls in its container, not the page (alphaTab's default).
+    enableCursor: true,
+    enableAnimatedBeatCursor: true,
+    enableElementHighlighting: false,
+    scrollElement: scoreContainer,
+    scrollMode: alphaTab.ScrollMode.OffScreen,
   },
   display: {
     scale:        initScale,
@@ -4302,9 +4310,14 @@ function applyScoreTheme(theme: ScoreTheme): void {
   showScorePage(theme);
 }
 
-/** The page behind the score, and how the score's colors print. */
+/** The page behind the score, the playback cursor's colors, and how the
+ * score's colors print. */
 function showScorePage(theme: ScoreTheme): void {
-  document.documentElement.style.setProperty("--score-page", SCORE_THEMES[theme].background);
+  const { background, cursor, barTint } = SCORE_THEMES[theme];
+  const root = document.documentElement.style;
+  root.setProperty("--score-page", background);
+  root.setProperty("--score-cursor", cursor);
+  root.setProperty("--score-bar-tint", barTint);
   let printStyle = document.getElementById("score-print-colors");
   if (!printStyle) {
     printStyle = document.createElement("style");

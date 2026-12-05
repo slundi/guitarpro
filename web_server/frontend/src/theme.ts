@@ -37,12 +37,18 @@ export interface ScoreColors {
 export interface ScorePalette {
   /** The page behind the score. */
   background: string;
+  /** The vertical bar following playback. */
+  cursor: string;
+  /** The tint over the bar being played. */
+  barTint: string;
   colors: ScoreColors;
 }
 
 export const SCORE_THEMES: Record<ScoreTheme, ScorePalette> = {
   white: {
     background: "#FFFFFF",
+    cursor: "#0A72B8",
+    barTint: "rgba(10, 114, 184, 0.09)",
     colors: {
       mainGlyphColor: "#000000",
       secondaryGlyphColor: "#767676",
@@ -54,6 +60,8 @@ export const SCORE_THEMES: Record<ScoreTheme, ScorePalette> = {
   },
   light: {
     background: "#E6E6E6",
+    cursor: "#08629E",
+    barTint: "rgba(8, 98, 158, 0.10)",
     colors: {
       mainGlyphColor: "#1A1A1A",
       secondaryGlyphColor: "#666666",
@@ -65,6 +73,8 @@ export const SCORE_THEMES: Record<ScoreTheme, ScorePalette> = {
   },
   warm: {
     background: "#F6F0E0",
+    cursor: "#B04A12",
+    barTint: "rgba(176, 74, 18, 0.09)",
     colors: {
       mainGlyphColor: "#2B2118",
       secondaryGlyphColor: "#786C5A",
@@ -76,6 +86,8 @@ export const SCORE_THEMES: Record<ScoreTheme, ScorePalette> = {
   },
   dark: {
     background: "#1A1A1A",
+    cursor: "#4FC3F7",
+    barTint: "rgba(79, 195, 247, 0.12)",
     colors: {
       mainGlyphColor: "#E6E6E6",
       secondaryGlyphColor: "#999999",

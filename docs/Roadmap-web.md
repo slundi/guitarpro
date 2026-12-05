@@ -190,6 +190,9 @@ from disk and the frontend falls back to alphaTab's bundled `sonivox.sf3`
   6/8); bar numbers are written bars, so repeats replay them. The section
   navigator follows playback.
 - Elapsed / total time (`0:12 / 3:45`) from `api.playerPositionChanged`
+- Playback cursor: a vertical bar glides along what is played over a tint of
+  its bar (colors per score theme, `src/theme.ts`); the score scrolls in its
+  container when the bar leaves the view (`scrollMode: OffScreen`)
 - Play / Stop disabled until the score is loaded and the SoundFont is
   ready (or the score has a backing track)
 - Pure logic in `frontend/src/transport.ts`, unit-tested with vitest

@@ -128,4 +128,8 @@
   background: var(--score-page); /* set with the score's theme (main.ts) */
 }
 
+/* Playback: alphaTab places these; their colors follow the score's theme. */
+.at-cursor-beat { background: var(--score-cursor); }
+.at-cursor-bar { background: var(--score-bar-tint); }
+
 #pages.drag-over { outline: 2px dashed var(--border-strong); outline-offset: -6px; }
