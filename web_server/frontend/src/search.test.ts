@@ -13,6 +13,10 @@ import {
   formatCount,
   formatLength,
   parseSavedTunings,
+  NO_INSTRUMENT_FILTER,
+  parseSavedInstrument,
+  rangeChoiceLabel,
+  rangeLabel,
   tempoBounds,
   tempoFilter,
   tempoLabel,
@@ -459,5 +463,63 @@ describe("tunings and tempo filters", () => {
     expect(tempoLabel(80, 140)).toBe("Tempo: 80–140 BPM");
     expect(tempoLabel(80, null)).toBe("Tempo: from 80 BPM");
     expect(tempoLabel(null, 140)).toBe("Tempo: up to 140 BPM");
+  });
+});
+
+describe("instrument filters", () => {
+  it("send the strings and range, the octave shift only with a bound", () => {
+    const state = { ...EMPTY_SEARCH, family: "Keys", range_low: 48, range_high: 96, octave_shift: true };
+    expect(searchQueryString(state)).toBe("family=Keys&range_low=48&range_high=96&octave_shift=true&limit=50");
+    expect(searchQueryString({ ...EMPTY_SEARCH, max_strings: 6 })).toBe("strings=6&limit=50");
+    expect(searchQueryString({ ...EMPTY_SEARCH, q: "x", octave_shift: true })).toBe("q=x&limit=50");
+    expect(isSearchActive({ ...EMPTY_SEARCH, max_strings: 6 })).toBe(true);
+    expect(isSearchActive({ ...EMPTY_SEARCH, range_high: 84 })).toBe(true);
+    expect(isSearchActive({ ...EMPTY_SEARCH, octave_shift: true })).toBe(false);
+  });
+
+  it("reads the remembered instrument, dropping what doesn't fit", () => {
+    expect(parseSavedInstrument('{"max_strings":6,"range_low":48,"range_high":96,"octave_shift":true}')).toEqual({
+      max_strings: 6,
+      range_low: 48,
+      range_high: 96,
+      octave_shift: true,
+    });
+    expect(parseSavedInstrument('{"max_strings":0,"range_low":5,"range_high":200,"octave_shift":"yes"}')).toEqual(
+      NO_INSTRUMENT_FILTER,
+    );
+    expect(parseSavedInstrument('{"range_low":72,"range_high":60}')).toEqual({
+      ...NO_INSTRUMENT_FILTER,
+      range_low: 72,
+    });
+    expect(parseSavedInstrument('{"max_strings":6.5}')).toEqual(NO_INSTRUMENT_FILTER);
+    expect(parseSavedInstrument("[")).toEqual(NO_INSTRUMENT_FILTER);
+    expect(parseSavedInstrument("4")).toEqual(NO_INSTRUMENT_FILTER);
+    expect(parseSavedInstrument(null)).toEqual(NO_INSTRUMENT_FILTER);
+  });
+
+  it("labels the range and its choices", () => {
+    expect(rangeLabel(null, null)).toBe("Range: any");
+    expect(rangeLabel(48, 96)).toBe("Range: C3–C7 (49 keys)");
+    expect(rangeLabel(40, null)).toBe("Range: from E2");
+    expect(rangeLabel(null, 84)).toBe("Range: up to C6");
+    expect(rangeChoiceLabel(60)).toBe("C4 (middle C)");
+    expect(rangeChoiceLabel(61)).toBe("C♯4");
+  });
+
+  it("shows what each track needs in the tooltip", () => {
+    const tooltip = hitTooltip(
+      hit({
+        tracks: [
+          track({ string_count: 7, strings_used: 6, pitch_low: 40, pitch_high: 76 }),
+          track({ index: 1, name: "Rhythm", strings_used: 6, pitch_low: 40, pitch_high: 64 }),
+          track({ index: 2, name: "Piano", instrument: "Acoustic Grand Piano", has_tab: false, pitch_low: 36, pitch_high: 84 }),
+        ],
+      }),
+    );
+    expect(tooltip.split("\n").slice(1)).toEqual([
+      "Lead – Distortion Guitar – Standard – 6 of 7 strings · E2–E5",
+      "Rhythm – Distortion Guitar – Standard – E2–E4",
+      "Piano – Acoustic Grand Piano – C2–C6",
+    ]);
   });
 });

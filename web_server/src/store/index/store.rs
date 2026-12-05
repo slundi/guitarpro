@@ -89,9 +89,10 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
         "INSERT INTO tracks (file_id, idx, name, instrument, family, tuning_name, string_count,
                              capo, is_percussion, has_tab, has_lyrics, has_chords, fill_ratio,
                              melody_pitches, melody_intervals, melody_bars,
-                             single_ratio, chord_ratio, arpeggio_ratio, thumb_bass_ratio)
+                             single_ratio, chord_ratio, arpeggio_ratio, thumb_bass_ratio,
+                             strings_used, pitch_low, pitch_high)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                 ?17, ?18, ?19, ?20)",
+                 ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
     )?;
     for track in &record.tracks {
         let melody = track.melody.as_ref();
@@ -117,6 +118,9 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
             style.map(|style| f64::from(style.chords)),
             style.map(|style| f64::from(style.arpeggios)),
             style.map(|style| f64::from(style.thumb_bass)),
+            track.strings_used,
+            track.pitch_low,
+            track.pitch_high,
         ])?;
     }
 
@@ -504,6 +508,9 @@ pub(crate) mod tests {
             has_lyrics: Some(false),
             has_chords: Some(false),
             fill_ratio: 1.0,
+            strings_used: Some(6),
+            pitch_low: Some(40),
+            pitch_high: Some(76),
             style: None,
             melody: None,
         }

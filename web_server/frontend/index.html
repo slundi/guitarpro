@@ -63,7 +63,9 @@
                     <button type="button" id="search-tuning-clear" class="link-button">Clear</button>
                   </div>
                 </details>
-                <select id="search-family" aria-label="Instrument"><option value="">Instrument</option></select>
+                <select id="search-family" aria-label="Instrument" title="A track of this instrument; with the tuning, strings and range, all on that same track"><option value="">Instrument</option></select>
+                <!-- Filled by main.ts (STRING_CHOICES); remembered with the range -->
+                <select id="search-strings" aria-label="Strings" title="A track playable on this many strings: counts the strings its notes use, so a 7-string part never on its low B fits a 6-string (remembered)"><option value="">Strings</option></select>
                 <select id="search-lyrics" aria-label="Lyrics">
                   <option value="">Lyrics</option>
                   <option value="true">With lyrics</option>
@@ -89,6 +91,16 @@
                   <input type="range" id="search-tempo-min" aria-label="Slowest tempo (BPM)" step="1">
                   <input type="range" id="search-tempo-max" aria-label="Fastest tempo (BPM)" step="1">
                 </div>
+              </div>
+              <!-- A track whose notes fit an instrument (a keyboard's keys); remembered -->
+              <div class="search-range-row" id="search-range-row">
+                <span class="search-range-label" id="search-range-label">Range: any</span>
+                <select id="search-range-low" aria-label="Lowest note" title="The instrument's lowest note (C4 is middle C)"><option value="">Lowest</option></select>
+                <span aria-hidden="true">–</span>
+                <select id="search-range-high" aria-label="Highest note" title="The instrument's highest note (C4 is middle C)"><option value="">Highest</option></select>
+                <label class="search-octave-shift" title="Also find tracks that fit once played whole octaves up or down">
+                  <input type="checkbox" id="search-octave-shift"> Octave shift
+                </label>
               </div>
               <div class="search-notes-row">
                 <input type="search" id="search-notes" placeholder="Notes, e.g. C E G or F# A C#" autocomplete="off" spellcheck="false" aria-label="Search by notes" title="Consecutive melody notes (the top note of each beat), in any octave. A lowercase b after a note is a flat: Bb, Eb.">

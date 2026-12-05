@@ -566,6 +566,20 @@ duplicate-scan fingerprints moved to
       `tempo_max=` (BPM, the file's starting tempo; an unknown tempo, 0, is
       left out once either is set); `facets.tempo` gives the library's
       `{ min, max }` for two sliders whose ends mean no bound (not remembered)
+- [x] "Can I play it on mine": `strings=N` — a track on at most N
+      neighbouring strings, counting those its notes use (a 7-string part never
+      on its low B fits a 6-string; a 5-string bass part without it a
+      4-string); a note's string is told by its pitch minus its fret against
+      the tuning, as string numbers count from either end by format; a note
+      on no string of the tuning counts all of them. `range_low=` /
+      `range_high=` (MIDI, 60 = C4) — a track whose lowest and highest notes
+      (grace notes too) fit, as written or, with `octave_shift=true`, moved by
+      whole octaves. `family`, `tuning`, `strings` and the range hold for one
+      same track (before, Guitar + Drop D could match a file whose Drop D
+      track was the bass). Tracks gain `strings_used`, `pitch_low`,
+      `pitch_high` (schema v4: a re-index is needed); the hit tooltip shows
+      "6 of 7 strings · E2–E5". UI: a Strings select and a Range row (A0–C8
+      choices, Octave shift), remembered in local storage (`searchInstrument`)
 - [x] Artist / album by text: `artist_contains=` / `album_contains=` on
       `/api/search` find the text anywhere, case and accents ignored (a
       `fold()` SQL function: NFKD, no combining marks, lower case; each

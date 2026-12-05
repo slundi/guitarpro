@@ -108,6 +108,14 @@ import {
   hitSubtitle,
   PREF_SEARCH_TUNINGS,
   parseSavedTunings,
+  type InstrumentFilter,
+  PREF_SEARCH_INSTRUMENT,
+  RANGE_HIGHEST,
+  RANGE_LOWEST,
+  STRING_CHOICES,
+  parseSavedInstrument,
+  rangeChoiceLabel,
+  rangeLabel,
   tempoBounds,
   tempoFilter,
   tempoLabel,
@@ -3578,6 +3586,12 @@ const searchTempoLabel = document.getElementById("search-tempo-label")!;
 const searchTempoMin = document.getElementById("search-tempo-min") as HTMLInputElement;
 const searchTempoMax = document.getElementById("search-tempo-max") as HTMLInputElement;
 const searchFamily  = document.getElementById("search-family") as HTMLSelectElement;
+const searchStrings = document.getElementById("search-strings") as HTMLSelectElement;
+const searchRangeRow = document.getElementById("search-range-row")!;
+const searchRangeLabel = document.getElementById("search-range-label")!;
+const searchRangeLow = document.getElementById("search-range-low") as HTMLSelectElement;
+const searchRangeHigh = document.getElementById("search-range-high") as HTMLSelectElement;
+const searchOctaveShift = document.getElementById("search-octave-shift") as HTMLInputElement;
 const searchLyrics  = document.getElementById("search-lyrics") as HTMLSelectElement;
 const searchGenre   = document.getElementById("search-genre") as HTMLSelectElement;
 const searchArtistType = document.getElementById("search-artist-type") as HTMLSelectElement;
@@ -3698,6 +3712,67 @@ document.getElementById("search-tuning-clear")!.addEventListener("click", () => 
 });
 showTunings();
 
+/** A select's value as a number; null when unset. */
+function selectedNumber(select: HTMLSelectElement): number | null {
+  return select.value === "" ? null : Number(select.value);
+}
+
+/** The instrument filters as set: strings, range, octave shift. */
+function currentInstrument(): InstrumentFilter {
+  return {
+    max_strings: selectedNumber(searchStrings),
+    range_low: selectedNumber(searchRangeLow),
+    range_high: selectedNumber(searchRangeHigh),
+    octave_shift: searchOctaveShift.checked,
+  };
+}
+
+function showRange(): void {
+  const { range_low, range_high } = currentInstrument();
+  searchRangeLabel.textContent = rangeLabel(range_low, range_high);
+  searchRangeRow.classList.toggle("active", range_low !== null || range_high !== null);
+}
+
+/** The strings and range choices, set to the remembered instrument. */
+function initInstrumentFilters(): void {
+  for (const count of STRING_CHOICES) searchStrings.append(new Option(`≤ ${count} strings`, String(count)));
+  for (let midi = RANGE_LOWEST; midi <= RANGE_HIGHEST; midi++) {
+    searchRangeLow.append(new Option(rangeChoiceLabel(midi), String(midi)));
+    searchRangeHigh.append(new Option(rangeChoiceLabel(midi), String(midi)));
+  }
+  const saved = parseSavedInstrument(readPref(PREF_SEARCH_INSTRUMENT));
+  // A remembered count no longer offered is added, so it shows.
+  if (saved.max_strings !== null && !STRING_CHOICES.some((count) => count === saved.max_strings)) {
+    searchStrings.append(new Option(`≤ ${saved.max_strings} strings`, String(saved.max_strings)));
+  }
+  searchStrings.value = saved.max_strings === null ? "" : String(saved.max_strings);
+  searchRangeLow.value = saved.range_low === null ? "" : String(saved.range_low);
+  searchRangeHigh.value = saved.range_high === null ? "" : String(saved.range_high);
+  searchOctaveShift.checked = saved.octave_shift;
+  showRange();
+}
+
+function onInstrumentChange(changed: HTMLElement): void {
+  // The bounds don't cross: the other one follows the one changed.
+  const low = selectedNumber(searchRangeLow);
+  const high = selectedNumber(searchRangeHigh);
+  if (low !== null && high !== null && low > high) {
+    if (changed === searchRangeLow) searchRangeHigh.value = searchRangeLow.value;
+    else searchRangeLow.value = searchRangeHigh.value;
+  }
+  const instrument = currentInstrument();
+  writePref(PREF_SEARCH_INSTRUMENT, JSON.stringify(instrument));
+  showRange();
+  // The octave shift changes nothing without a bound.
+  if (changed === searchOctaveShift && instrument.range_low === null && instrument.range_high === null) return;
+  onSearchChange(true);
+}
+
+initInstrumentFilters();
+for (const field of [searchStrings, searchRangeLow, searchRangeHigh, searchOctaveShift]) {
+  field.addEventListener("change", () => onInstrumentChange(field));
+}
+
 /** Artist and album suggestions; albums of the artist, when one is set. */
 async function loadSuggestions(field: "artist" | "album", text: string): Promise<FacetCount[]> {
   const res = await fetch(`/api/search/suggest?${suggestQueryString(field, text, readSearchState())}`);
@@ -3733,6 +3808,7 @@ function readSearchState(): SearchState {
     tunings: checkedTunings,
     ...currentTempo(),
     family: searchFamily.value,
+    ...currentInstrument(),
     has_lyrics: lyrics === "true" || lyrics === "false" ? lyrics : "",
     genre: searchGenre.value,
     artist_type: searchArtistType.value,
@@ -3810,7 +3886,7 @@ async function loadFacets(): Promise<void> {
 }
 
 function markActiveFilters(): void {
-  for (const field of [...SEARCH_SELECTS, searchArtist, searchAlbum]) {
+  for (const field of [...SEARCH_SELECTS, searchStrings, searchRangeLow, searchRangeHigh, searchArtist, searchAlbum]) {
     field.classList.toggle("active", field.value.trim() !== "");
   }
   searchNotes.classList.toggle("invalid", notesProblem(searchNotes.value) !== null);

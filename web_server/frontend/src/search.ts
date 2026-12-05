@@ -4,6 +4,7 @@
 // Pure functions only — no DOM, no fetch — so they can be unit tested with
 // vitest. `main.ts` renders them.
 
+import { pitchName } from "./instrument";
 import {
   DEFAULT_STYLE_THRESHOLD_PCT,
   type PlayingStyle,
@@ -31,6 +32,12 @@ export interface IndexedTrack {
   has_lyrics: boolean | null;
   has_chords: boolean | null;
   fill_ratio: number;
+  /** Neighbouring strings its notes are on (6 for a 7-string part never on
+   * its low string); `null` without tab or notes. */
+  strings_used?: number | null;
+  /** Its lowest and highest notes (MIDI); `null` for drums and silent tracks. */
+  pitch_low?: number | null;
+  pitch_high?: number | null;
   /** How it's played; `null` for drums and silent tracks. */
   style?: PlayingStyle | null;
 }
@@ -124,6 +131,13 @@ export interface SearchState {
   tempo_min: number | null;
   tempo_max: number | null;
   family: string;
+  /** "Can I play it on mine": a track (the same one as the family and
+   * tunings) on at most this many strings, fitting this range (MIDI),
+   * as written or moved by whole octaves; null: open. */
+  max_strings: number | null;
+  range_low: number | null;
+  range_high: number | null;
+  octave_shift: boolean;
   has_lyrics: "" | "true" | "false";
   /** Of the file's sure MusicBrainz match: a genre (the song's, else the
    * album's, else the artist's), the artist's type and country code. */
@@ -150,6 +164,10 @@ export const EMPTY_SEARCH: SearchState = {
   tempo_min: null,
   tempo_max: null,
   family: "",
+  max_strings: null,
+  range_low: null,
+  range_high: null,
+  octave_shift: false,
   has_lyrics: "",
   genre: "",
   artist_type: "",
@@ -232,8 +250,76 @@ export function isSearchActive(state: SearchState): boolean {
     FILTER_KEYS.some((key) => state[key] !== "") ||
     state.tunings.length > 0 ||
     state.tempo_min !== null ||
-    state.tempo_max !== null
+    state.tempo_max !== null ||
+    state.max_strings !== null ||
+    state.range_low !== null ||
+    state.range_high !== null
   );
+}
+
+/** Where the instrument filters (strings, range, octave shift) are
+ * remembered (local storage): the user's own instrument. */
+export const PREF_SEARCH_INSTRUMENT = "searchInstrument";
+
+/** The strings choices: at most this many. */
+export const STRING_CHOICES = [4, 5, 6, 7, 8] as const;
+
+/** The range choices (MIDI): A0 to C8, a full piano. */
+export const RANGE_LOWEST = 21;
+export const RANGE_HIGHEST = 108;
+
+export interface InstrumentFilter {
+  max_strings: number | null;
+  range_low: number | null;
+  range_high: number | null;
+  octave_shift: boolean;
+}
+
+export const NO_INSTRUMENT_FILTER: InstrumentFilter = {
+  max_strings: null,
+  range_low: null,
+  range_high: null,
+  octave_shift: false,
+};
+
+/** A whole number from `low` to `high`, else null. */
+function within(value: unknown, low: number, high: number): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= low && value <= high ? value : null;
+}
+
+/** The remembered instrument filters (JSON); none when unreadable. A range
+ * upside down loses its high bound. */
+export function parseSavedInstrument(text: string | null): InstrumentFilter {
+  try {
+    const value: unknown = JSON.parse(text ?? "null");
+    if (typeof value !== "object" || value === null) return { ...NO_INSTRUMENT_FILTER };
+    const saved = value as Record<string, unknown>;
+    const low = within(saved.range_low, RANGE_LOWEST, RANGE_HIGHEST);
+    const high = within(saved.range_high, RANGE_LOWEST, RANGE_HIGHEST);
+    return {
+      max_strings: within(saved.max_strings, 1, 12),
+      range_low: low,
+      range_high: low !== null && high !== null && high < low ? null : high,
+      octave_shift: saved.octave_shift === true,
+    };
+  } catch {
+    return { ...NO_INSTRUMENT_FILTER };
+  }
+}
+
+/** A range bound's choice: "E2", "C4 (middle C)". */
+export function rangeChoiceLabel(midi: number): string {
+  return midi === 60 ? `${pitchName(midi)} (middle C)` : pitchName(midi);
+}
+
+/** "Range: C3–C7 (49 keys)", "Range: from E2", "Range: up to C6", "Range: any". */
+export function rangeLabel(low: number | null, high: number | null): string {
+  if (low !== null && high !== null) {
+    return `Range: ${pitchName(low)}–${pitchName(high)} (${high - low + 1} keys)`;
+  }
+  if (low !== null) return `Range: from ${pitchName(low)}`;
+  if (high !== null) return `Range: up to ${pitchName(high)}`;
+  return "Range: any";
 }
 
 /** Where the checked tunings are remembered (local storage). */
@@ -296,6 +382,12 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   if (state.tunings.length > 0) params.set("tuning", state.tunings.join("\n"));
   if (state.tempo_min !== null) params.set("tempo_min", String(state.tempo_min));
   if (state.tempo_max !== null) params.set("tempo_max", String(state.tempo_max));
+  if (state.max_strings !== null) params.set("strings", String(state.max_strings));
+  if (state.range_low !== null) params.set("range_low", String(state.range_low));
+  if (state.range_high !== null) params.set("range_high", String(state.range_high));
+  if (state.octave_shift && (state.range_low !== null || state.range_high !== null)) {
+    params.set("octave_shift", "true");
+  }
   if (state.favorite) params.set("favorite", "true");
   const notes = state.notes.trim();
   if (notes) {
@@ -429,7 +521,8 @@ export function hitIcons(tracks: IndexedTrack[], thresholdPct = DEFAULT_STYLE_TH
   return [...content, ...fileStyleIcons(tracks, thresholdPct)];
 }
 
-/** One line per track: "Lead – Distortion Guitar – Drop D · Capo 2". */
+/** One line per track: "Lead – Distortion Guitar – Drop D · Capo 2 – 6 of
+ * 7 strings · E2–E5". */
 export function hitTooltip(hit: SearchHit): string {
   const lines = hit.tracks.map((track) => {
     const parts = [track.name || `Track ${track.index + 1}`, track.instrument];
@@ -438,6 +531,13 @@ export function hitTooltip(hit: SearchHit): string {
     if (track.has_tab && !track.tuning_name) setup.push("Custom tuning");
     if (track.capo > 0) setup.push(`Capo ${track.capo}`);
     if (setup.length > 0) parts.push(setup.join(" · "));
+    const needs: string[] = [];
+    const used = track.strings_used;
+    if (used != null && used < track.string_count) needs.push(`${used} of ${track.string_count} strings`);
+    if (track.pitch_low != null && track.pitch_high != null) {
+      needs.push(`${pitchName(track.pitch_low)}–${pitchName(track.pitch_high)}`);
+    }
+    if (needs.length > 0) parts.push(needs.join(" · "));
     return parts.join(" – ");
   });
   return [hit.path, ...lines].join("\n");

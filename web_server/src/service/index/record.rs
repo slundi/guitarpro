@@ -77,6 +77,7 @@ pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRec
                 .instruments
                 .get(usize::from(track.instrument.0))
                 .map_or(0, |instrument| instrument.midi_program);
+            let span = track_info::note_span(track, &facts);
             TrackRecord {
                 index: u8::try_from(index).unwrap_or(u8::MAX),
                 name: track.name.clone(),
@@ -90,6 +91,9 @@ pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRec
                 has_lyrics: lyrics_detected.then(|| track_info::track_has_lyrics(score, index)),
                 has_chords: Some(track_info::track_has_chords(track)),
                 fill_ratio: track_info::occupancy(track, measure_count).fill_ratio,
+                strings_used: span.strings_used,
+                pitch_low: span.lowest,
+                pitch_high: span.highest,
                 style: track_style::track_style(score, track),
                 melody: melody::track_melody(track, facts.is_percussion),
             }
@@ -180,6 +184,22 @@ mod tests {
         assert_eq!(rhythm.family, "Guitar");
         assert_eq!(rhythm.tuning_name.as_deref(), Some("Standard"));
         assert_eq!(record.tracks[3].family, "Bass");
+        // What the tracks need of an instrument: within its strings and
+        // the guitar's range; the drums nothing.
+        assert!(
+            rhythm
+                .strings_used
+                .is_some_and(|used| (1..=rhythm.string_count).contains(&used)),
+            "{rhythm:?}"
+        );
+        let (Some(low), Some(high)) = (rhythm.pitch_low, rhythm.pitch_high) else {
+            panic!("a range: {rhythm:?}");
+        };
+        assert!((40..=high).contains(&low) && high <= 100, "{low}–{high}");
+        assert_eq!(
+            (drums.strings_used, drums.pitch_low, drums.pitch_high),
+            (None, None, None)
+        );
         assert!(record.fingerprint.note_hist.iter().any(|count| *count > 0));
         // Pitched tracks get a melody line, the drums none.
         assert!(

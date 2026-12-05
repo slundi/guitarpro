@@ -471,6 +471,23 @@ img.row-cover { background: var(--bg-hover); }
 .search-tuning-item { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 3px; cursor: pointer; }
 .search-tuning-item:hover { background: var(--bg-hover); }
 
+/* Range: an instrument's lowest and highest notes, as the tempo row. */
+.search-range-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 0.74rem; color: var(--text-dim); }
+.search-range-label { flex-shrink: 0; min-width: 12em; color: var(--text-soft); }
+.search-range-row.active .search-range-label { color: var(--accent-text); }
+.search-range-row select {
+  flex: 0 1 auto;
+  min-width: 0;
+  background: var(--bg-bar);
+  color: var(--text-soft);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 4px;
+  font-size: 0.74rem;
+}
+.search-range-row select.active { border-color: var(--strip); color: var(--text); }
+.search-octave-shift { display: flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap; }
+
 /* Tempo: two range inputs over one track, one thumb each. */
 .search-tempo-row { display: flex; align-items: center; gap: 10px; font-size: 0.74rem; }
 .search-tempo-row[hidden] { display: none; }

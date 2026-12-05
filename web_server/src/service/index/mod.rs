@@ -20,8 +20,8 @@ use crate::service::index::run::{RunSummary, run_index};
 pub use crate::store::index::melody::NotePattern;
 use crate::store::index::search;
 pub use crate::store::index::search::{
-    DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, GroupBy, SearchParams, SearchResults,
-    SuggestField, SuggestParams, clean,
+    DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, GroupBy, NoteRange, SearchParams,
+    SearchResults, SuggestField, SuggestParams, clean,
 };
 use crate::store::index::store::{counts_under, last_run};
 use crate::store::index::{LibraryIndex, RunProgress};

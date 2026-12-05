@@ -57,6 +57,13 @@ pub struct TrackRecord {
     pub has_lyrics: Option<bool>,
     pub has_chords: Option<bool>,
     pub fill_ratio: f32,
+    /// Neighbouring strings its notes are on (see
+    /// `track_info::NoteSpan`); `None` without tab or without a note.
+    pub strings_used: Option<u8>,
+    /// Its lowest and highest notes (MIDI); `None` for drums and tracks
+    /// without a note.
+    pub pitch_low: Option<u8>,
+    pub pitch_high: Option<u8>,
     /// `None` for drums and tracks without a note.
     pub style: Option<PlayingStyle>,
     /// What a search by notes looks in; written, never read back.

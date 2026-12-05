@@ -11,7 +11,7 @@ use crate::http::error::ApiError;
 use crate::http::musicbrainz::{queue_in_background, row_covers};
 use crate::service::index::{
     DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, GroupBy, IndexStatus, NotePattern,
-    SearchParams, SearchResults, SuggestField, SuggestParams, clean,
+    NoteRange, SearchParams, SearchResults, SuggestField, SuggestParams, clean,
 };
 use crate::service::musicbrainz::{FileToLookUp, PRIORITY_SEARCH};
 use crate::state::AppState;
@@ -52,6 +52,14 @@ pub struct SearchQuery {
     tempo_min: Option<String>,
     tempo_max: Option<String>,
     family: Option<String>,
+    /// A track on at most this many strings (those its notes use).
+    strings: Option<String>,
+    /// A track whose notes fit these bounds (MIDI note numbers, 60 =
+    /// middle C), either or both…
+    range_low: Option<String>,
+    range_high: Option<String>,
+    /// …as written, or (`true`) once moved by whole octaves.
+    octave_shift: Option<String>,
     /// `true` / `false`; empty means either.
     has_lyrics: Option<String>,
     /// `true`: only favorites; empty or `false`: all.
@@ -98,6 +106,52 @@ fn parse_tempo(name: &str, value: Option<String>) -> Result<Option<f64>, ApiErro
     }
 }
 
+/// An optional whole number in `bounds`, `what` saying what it is.
+fn parse_number(
+    name: &str,
+    value: Option<String>,
+    bounds: std::ops::RangeInclusive<u8>,
+    what: &str,
+) -> Result<Option<u8>, ApiError> {
+    match clean(value) {
+        None => Ok(None),
+        Some(text) => match text.parse::<u8>() {
+            Ok(number) if bounds.contains(&number) => Ok(Some(number)),
+            _ => Err(ApiError::bad_request(
+                format!("Invalid {name}"),
+                format!(
+                    "expected {what} from {} to {}, got '{text}'",
+                    bounds.start(),
+                    bounds.end()
+                ),
+            )),
+        },
+    }
+}
+
+/// The range filter: either bound or both (MIDI), the low one not above
+/// the high one.
+fn parse_range(
+    low: Option<String>,
+    high: Option<String>,
+    octave_shift: Option<String>,
+) -> Result<NoteRange, ApiError> {
+    let range = NoteRange {
+        low: parse_number("range_low", low, 0..=127, "a MIDI note")?,
+        high: parse_number("range_high", high, 0..=127, "a MIDI note")?,
+        octave_shift: parse_flag("octave_shift", octave_shift)?.unwrap_or(false),
+    };
+    if let (Some(low), Some(high)) = (range.low, range.high)
+        && low > high
+    {
+        return Err(ApiError::bad_request(
+            "Invalid range",
+            format!("the low note ({low}) is above the high one ({high})"),
+        ));
+    }
+    Ok(range)
+}
+
 /// The grouping asked for; `None` when empty.
 fn parse_group(value: Option<String>) -> Result<Option<GroupBy>, ApiError> {
     match clean(value).as_deref() {
@@ -138,6 +192,8 @@ impl SearchQuery {
             tempo_min: parse_tempo("tempo_min", self.tempo_min)?,
             tempo_max: parse_tempo("tempo_max", self.tempo_max)?,
             family: clean(self.family),
+            max_strings: parse_number("strings", self.strings, 1..=12, "a string count")?,
+            range: parse_range(self.range_low, self.range_high, self.octave_shift)?,
             group: parse_group(self.group)?,
             has_lyrics: parse_flag("has_lyrics", self.has_lyrics)?,
             only_favorites: parse_flag("favorite", self.favorite)?.unwrap_or(false),
@@ -269,6 +325,71 @@ mod tests {
             };
             assert!(query.into_params().is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn strings_and_range_are_numbers_in_bounds() {
+        let query = SearchQuery {
+            strings: Some(" 6 ".into()),
+            range_low: Some("53".into()),
+            range_high: Some("101".into()),
+            octave_shift: Some("true".into()),
+            ..SearchQuery::default()
+        };
+        let params = query.into_params().unwrap_or_default();
+        assert_eq!(params.max_strings, Some(6));
+        assert_eq!(
+            params.range,
+            NoteRange {
+                low: Some(53),
+                high: Some(101),
+                octave_shift: true
+            }
+        );
+        let only_high = SearchQuery {
+            range_high: Some("72".into()),
+            ..SearchQuery::default()
+        };
+        assert_eq!(
+            only_high.into_params().map(|params| params.range).ok(),
+            Some(NoteRange {
+                low: None,
+                high: Some(72),
+                octave_shift: false
+            })
+        );
+        let bad_queries = [
+            ("strings", "0"),
+            ("strings", "13"),
+            ("strings", "six"),
+            ("range_low", "128"),
+            ("range_low", "-1"),
+            ("octave_shift", "yes"),
+        ];
+        for (name, bad) in bad_queries {
+            let value = Some(bad.to_owned());
+            let query = match name {
+                "strings" => SearchQuery {
+                    strings: value,
+                    ..SearchQuery::default()
+                },
+                "range_low" => SearchQuery {
+                    range_low: value,
+                    ..SearchQuery::default()
+                },
+                _ => SearchQuery {
+                    octave_shift: value,
+                    ..SearchQuery::default()
+                },
+            };
+            assert!(query.into_params().is_err(), "{name}={bad}");
+        }
+        let upside_down = SearchQuery {
+            range_low: Some("80".into()),
+            range_high: Some("60".into()),
+            ..SearchQuery::default()
+        };
+        assert!(upside_down.into_params().is_err());
     }
 
     #[test]

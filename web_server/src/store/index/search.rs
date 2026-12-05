@@ -46,8 +46,14 @@ pub struct SearchParams {
     /// known tempo is left out once either is set.
     pub tempo_min: Option<f64>,
     pub tempo_max: Option<f64>,
-    /// A track of this instrument family.
+    /// A track of this instrument family. The family, tunings, strings and
+    /// range all hold for one same track.
     pub family: Option<String>,
+    /// A track on at most this many neighbouring strings (those its notes
+    /// use: a 7-string part never on its low string needs 6).
+    pub max_strings: Option<u8>,
+    /// A track whose notes fit this range.
+    pub range: NoteRange,
     /// `true`: a track has lyrics; `false`: none has.
     pub has_lyrics: Option<bool>,
     /// Only the user's favorites.
@@ -64,6 +70,42 @@ pub struct SearchParams {
     pub group: Option<GroupBy>,
     pub limit: u32,
     pub offset: u32,
+}
+
+/// The notes an instrument can play (MIDI), either bound or both: a
+/// keyboard's lowest and highest keys.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NoteRange {
+    pub low: Option<u8>,
+    pub high: Option<u8>,
+    /// A track fits once moved by whole octaves (played an octave up or
+    /// down), not only as written.
+    pub octave_shift: bool,
+}
+
+impl NoteRange {
+    /// The range as an SQL condition on the track `t`, with its values;
+    /// `None` without a bound.
+    fn condition(self) -> Option<(&'static str, Vec<Value>)> {
+        let midi = |note: u8| Value::Integer(i64::from(note));
+        match (self.low, self.high, self.octave_shift) {
+            (None, None, _) => None,
+            // Some multiple of 12 lies between `low − pitch_low` and
+            // `high − pitch_high`: the largest one not above the latter
+            // (rounded down, kept positive for SQLite's division) reaches
+            // the former.
+            (low, high, true) => Some((
+                "((? - t.pitch_high + 1200) / 12 - 100) * 12 >= ? - t.pitch_low",
+                vec![midi(high.unwrap_or(127)), midi(low.unwrap_or(0))],
+            )),
+            (Some(low), Some(high), false) => Some((
+                "t.pitch_low >= ? AND t.pitch_high <= ?",
+                vec![midi(low), midi(high)],
+            )),
+            (Some(low), None, false) => Some(("t.pitch_low >= ?", vec![midi(low)])),
+            (None, Some(high), false) => Some(("t.pitch_high <= ?", vec![midi(high)])),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -493,6 +535,39 @@ fn contains_clause(column: &str) -> String {
 
 const TRACK_EXISTS: &str = "EXISTS (SELECT 1 FROM tracks t WHERE t.file_id = f.id AND";
 
+/// "A track of this family, in one of these tunings, on at most this many
+/// strings, fitting this range": every given one on one same track, with
+/// its values; `None` when none is given.
+fn instrument_condition(params: &SearchParams) -> Option<(String, Vec<Value>)> {
+    let mut conditions: Vec<&str> = Vec::new();
+    let mut values = Vec::new();
+    if let Some(family) = &params.family {
+        conditions.push("t.family = ?");
+        values.push(Value::Text(family.clone()));
+    }
+    if !params.tunings.is_empty() {
+        // One parameter whatever the number of tunings: a JSON array.
+        conditions.push("t.tuning_name IN (SELECT value FROM json_each(?))");
+        values.push(Value::Text(
+            serde_json::to_string(&params.tunings).unwrap_or_else(|_| "[]".to_owned()),
+        ));
+    }
+    if let Some(strings) = params.max_strings {
+        conditions.push("t.strings_used <= ?");
+        values.push(Value::Integer(i64::from(strings)));
+    }
+    if let Some((condition, range_values)) = params.range.condition() {
+        conditions.push(condition);
+        values.extend(range_values);
+    }
+    (!conditions.is_empty()).then(|| {
+        (
+            format!("{TRACK_EXISTS} {})", conditions.join(" AND ")),
+            values,
+        )
+    })
+}
+
 /// Search the index; `favorites` (the user's favorite paths) marks the hits
 /// and, with `only_favorites`, limits them. MusicBrainz must be attached
 /// ([`attach_musicbrainz`]).
@@ -536,14 +611,6 @@ pub fn search(
     };
     filter("f.artist = ?".to_owned(), &params.artist);
     filter("f.album = ?".to_owned(), &params.album);
-    // One parameter whatever the number of tunings: a JSON array.
-    let tunings = (!params.tunings.is_empty())
-        .then(|| serde_json::to_string(&params.tunings).unwrap_or_else(|_| "[]".to_owned()));
-    filter(
-        format!("{TRACK_EXISTS} t.tuning_name IN (SELECT value FROM json_each(?)))"),
-        &tunings,
-    );
-    filter(format!("{TRACK_EXISTS} t.family = ?)"), &params.family);
     filter(
         format!("EXISTS (SELECT 1 FROM json_each({GENRES_SQL}) WHERE value = ?)"),
         &params.genre,
@@ -568,6 +635,10 @@ pub fn search(
             clauses.push(format!("f.tempo > 0 AND {clause}"));
             values.push(Value::Real(bound));
         }
+    }
+    if let Some((clause, track_values)) = instrument_condition(params) {
+        clauses.push(clause);
+        values.extend(track_values);
     }
     match params.has_lyrics {
         Some(true) => clauses.push(format!("{TRACK_EXISTS} t.has_lyrics = 1)")),
@@ -817,7 +888,8 @@ fn tracks_of(
     let mut statement = conn.prepare_cached(
         "SELECT file_id, idx, name, instrument, family, tuning_name, string_count, capo,
                 is_percussion, has_tab, has_lyrics, has_chords, fill_ratio,
-                single_ratio, chord_ratio, arpeggio_ratio, thumb_bass_ratio
+                single_ratio, chord_ratio, arpeggio_ratio, thumb_bass_ratio,
+                strings_used, pitch_low, pitch_high
          FROM tracks WHERE file_id IN (SELECT value FROM json_each(?1))
          ORDER BY file_id, idx",
     )?;
@@ -837,6 +909,9 @@ fn tracks_of(
                 has_lyrics: row.get(10)?,
                 has_chords: row.get(11)?,
                 fill_ratio: row.get::<_, f64>(12)? as f32,
+                strings_used: row.get(17)?,
+                pitch_low: row.get(18)?,
+                pitch_high: row.get(19)?,
                 style: style_from_row(row, 13)?,
                 melody: None,
             },
@@ -1727,6 +1802,167 @@ mod tests {
             ..SearchParams::default()
         };
         assert_eq!(find(&conn, album), ["Halo"]);
+    }
+
+    /// A library of instruments: a 7-string part off its low string, one
+    /// on it, a 5-string bass part without the low B, a vocal-and-guitar
+    /// song whose Drop D guitar plays 6 strings, a keyboard part.
+    fn instruments() -> Connection {
+        let conn = searchable_db();
+        let stringed = |name: &str, family: &str, tuning: &str, strings: u8, used: u8| {
+            let mut record = track(0, name, family);
+            record.tuning_name = Some(tuning.to_owned());
+            record.string_count = strings;
+            record.strings_used = Some(used);
+            record
+        };
+        let keys = |low: u8, high: u8| {
+            let mut record = track(0, "Piano", "Keys");
+            (record.tuning_name, record.string_count, record.has_tab) = (None, 0, false);
+            (record.strings_used, record.pitch_low, record.pitch_high) =
+                (None, Some(low), Some(high));
+            record
+        };
+        let mut lead = stringed("Lead", "Guitar", "Standard", 6, 6);
+        lead.index = 1;
+        let mut bass_drop_d = stringed("Bass", "Bass", "Drop D", 4, 4);
+        bass_drop_d.index = 2;
+        let rows = [
+            entry(
+                "/music/a/off-low.gp",
+                "Off low B",
+                "A",
+                vec![stringed("Seven", "Guitar", "Standard", 7, 6)],
+            ),
+            entry(
+                "/music/a/on-low.gp",
+                "On low B",
+                "A",
+                vec![stringed("Seven", "Guitar", "Standard", 7, 7)],
+            ),
+            entry(
+                "/music/b/five.gp",
+                "Five-string bass",
+                "B",
+                vec![stringed("Bass", "Bass", "Standard", 5, 4)],
+            ),
+            entry(
+                "/music/b/mixed.gp",
+                "Mixed",
+                "B",
+                vec![
+                    stringed("Rhythm", "Guitar", "Drop D", 6, 5),
+                    lead,
+                    bass_drop_d,
+                ],
+            ),
+            // C3–C6 as written: fits a C3–C7 keyboard, or a C2–C5 one an
+            // octave down.
+            entry("/music/c/ballad.gp", "Ballad", "C", vec![keys(48, 84)]),
+            // A0–C8: a full piano.
+            entry("/music/c/etude.gp", "Etude", "C", vec![keys(21, 108)]),
+        ];
+        for row in &rows {
+            write_entry(&conn, row, 1).expect("write");
+        }
+        conn
+    }
+
+    #[test]
+    fn strings_count_those_the_notes_use() {
+        let conn = instruments();
+        let strings = |count: u8, family: &str| SearchParams {
+            max_strings: Some(count),
+            family: Some(family.to_owned()),
+            ..SearchParams::default()
+        };
+        assert_eq!(
+            find(&conn, strings(6, "Guitar")),
+            ["Off low B", "Mixed"],
+            "a 7-string part never on its low B fits a 6-string"
+        );
+        assert_eq!(
+            find(&conn, strings(4, "Bass")),
+            ["Five-string bass", "Mixed"]
+        );
+        assert_eq!(
+            find(&conn, strings(5, "Guitar")),
+            ["Mixed"],
+            "its Drop D rhythm part uses 5"
+        );
+        // Without a family, keyboard tracks (no strings) never match.
+        let any_family = SearchParams {
+            max_strings: Some(12),
+            ..SearchParams::default()
+        };
+        assert!(!find(&conn, any_family).contains(&"Ballad".to_owned()));
+    }
+
+    #[test]
+    fn family_tuning_and_strings_hold_for_one_track() {
+        let conn = instruments();
+        // "Mixed" has a Drop D track (the rhythm guitar, the bass) and a
+        // 6-string guitar (the lead, in Standard), never a Drop D bass on
+        // 3 strings nor a Standard guitar on 5.
+        let guitar_drop_d = SearchParams {
+            family: Some("Guitar".to_owned()),
+            tunings: vec!["Drop D".to_owned()],
+            ..SearchParams::default()
+        };
+        assert_eq!(find(&conn, guitar_drop_d), ["Mixed"]);
+        let bass_drop_d_on_three = SearchParams {
+            family: Some("Bass".to_owned()),
+            tunings: vec!["Drop D".to_owned()],
+            max_strings: Some(3),
+            ..SearchParams::default()
+        };
+        assert!(find(&conn, bass_drop_d_on_three).is_empty());
+        let standard_on_five = SearchParams {
+            family: Some("Guitar".to_owned()),
+            tunings: vec!["Standard".to_owned()],
+            max_strings: Some(5),
+            ..SearchParams::default()
+        };
+        assert!(find(&conn, standard_on_five).is_empty());
+    }
+
+    #[test]
+    fn a_range_fits_as_written_or_moved_by_octaves() {
+        let conn = instruments();
+        let range = |low: Option<u8>, high: Option<u8>, octave_shift: bool| SearchParams {
+            range: NoteRange {
+                low,
+                high,
+                octave_shift,
+            },
+            family: Some("Keys".to_owned()),
+            ..SearchParams::default()
+        };
+        // A 49-key keyboard, C3–C7.
+        assert_eq!(find(&conn, range(Some(48), Some(96), false)), ["Ballad"]);
+        // C2–C5: the ballad (C3–C6) only an octave down.
+        assert!(find(&conn, range(Some(36), Some(72), false)).is_empty());
+        assert_eq!(find(&conn, range(Some(36), Some(72), true)), ["Ballad"]);
+        // Wide enough but not by whole octaves: C#3–C#6 needs a shift by
+        // one semitone.
+        assert!(find(&conn, range(Some(49), Some(85), true)).is_empty());
+        // One bound: as written, the other side open.
+        assert_eq!(
+            find(&conn, range(Some(21), None, false)),
+            ["Ballad", "Etude"]
+        );
+        assert_eq!(find(&conn, range(None, Some(100), false)), ["Ballad"]);
+        // The full piano fits only a full piano.
+        assert_eq!(
+            find(&conn, range(Some(21), Some(108), true)),
+            ["Ballad", "Etude"]
+        );
+        // Guitars have a range too (the helper's E2–E5).
+        let guitar = SearchParams {
+            family: Some("Guitar".to_owned()),
+            ..range(Some(40), Some(76), false)
+        };
+        assert_eq!(find(&conn, guitar).len(), 3);
     }
 
     #[test]

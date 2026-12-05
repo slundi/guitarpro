@@ -179,6 +179,78 @@ pub fn instrument_facts(score: &Score, track: &Track) -> InstrumentFacts {
     }
 }
 
+/// What a track needs of the instrument playing it: for the search by
+/// strings and by range ("can I play it on mine").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NoteSpan {
+    /// Neighbouring strings its notes are on, from the lowest string used
+    /// to the highest: 6 for a 7-string part never on its low string. The
+    /// instrument's string count when a note's string can't be told; `None`
+    /// without tab or without a note.
+    pub strings_used: Option<u8>,
+    /// Its lowest and highest notes (MIDI); `None` for drums and a track
+    /// without a note.
+    pub lowest: Option<u8>,
+    pub highest: Option<u8>,
+}
+
+/// What `track` (of an instrument with `facts`) needs. Grace notes count;
+/// rests, unpitched notes and Guitar Pro's empty filler beats don't. A
+/// note's string is told by its open pitch (its pitch without the fret)
+/// against the tuning: string numbers count from the top in GP3–5 and from
+/// the bottom in GP6–7.
+pub fn note_span(track: &Track, facts: &InstrumentFacts) -> NoteSpan {
+    if facts.is_percussion {
+        return NoteSpan::default();
+    }
+    let notes = track
+        .measures
+        .values()
+        .flat_map(|measure| measure.voices.values())
+        .flat_map(|voice| &voice.beats)
+        .filter(|beat| !beat.gp_empty)
+        .flat_map(|beat| {
+            beat.notes
+                .iter()
+                .chain(beat.grace_notes.iter().map(|grace| &grace.note))
+        })
+        .filter(|note| !note.gp_is_rest);
+    let mut span = NoteSpan::default();
+    // Positions in `facts.tuning` (lowest string first).
+    let mut strings: Option<(usize, usize)> = None;
+    let mut unknown_string = false;
+    for note in notes {
+        let Some(pitch) = note.pitch else { continue };
+        let midi = pitch.midi();
+        let clamped = u8::try_from(midi.clamp(0, 127)).unwrap_or(0);
+        span.lowest = Some(span.lowest.map_or(clamped, |low| low.min(clamped)));
+        span.highest = Some(span.highest.map_or(clamped, |high| high.max(clamped)));
+        if !facts.has_tab {
+            continue;
+        }
+        let open = midi - note.fret.map_or(0, i32::from);
+        match facts
+            .tuning
+            .iter()
+            .position(|string| i32::from(*string) == open)
+        {
+            Some(position) => {
+                strings = Some(strings.map_or((position, position), |(low, high)| {
+                    (low.min(position), high.max(position))
+                }));
+            }
+            None => unknown_string = true,
+        }
+    }
+    if facts.has_tab && span.lowest.is_some() {
+        span.strings_used = match strings {
+            Some((low, high)) if !unknown_string => u8::try_from(high - low + 1).ok(),
+            _ => Some(facts.string_count),
+        };
+    }
+    span
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,5 +423,134 @@ mod measure_tests {
         let result = occupancy(&track(&[0, 3], 4), 2);
         assert_eq!(result.ranges, vec![[1, 1]]);
         assert!((result.fill_ratio - 0.5).abs() < 1e-6);
+    }
+
+    /// A note of MIDI pitch `midi` on `string` (as numbered in the file) at
+    /// `fret`.
+    fn played(midi: i32, string: u8, fret: Option<u8>) -> Value {
+        let mut value = note(None, false);
+        value["pitch"] = json!({"step": "C", "alter": midi % 12, "octave": midi / 12 - 1});
+        value["string"] = json!(string);
+        value["fret"] = json!(fret);
+        value
+    }
+
+    /// A track of one measure of `beats` (each a list of notes).
+    fn played_track(beats: Vec<Vec<Value>>) -> Track {
+        let beats = beats.into_iter().map(|notes| beat(notes, false)).collect();
+        Track {
+            id: TrackId(0),
+            name: String::new(),
+            instrument: InstrumentId(0),
+            staves: Vec::new(),
+            measures: [(MeasureIndex(0), measure(0, beats, false))].into(),
+            gp_diagrams: Vec::new(),
+        }
+    }
+
+    fn stringed(tuning: &[i16]) -> InstrumentFacts {
+        InstrumentFacts {
+            string_count: u8::try_from(tuning.len()).unwrap_or(0),
+            tuning: tuning.to_vec(),
+            tuning_name: tuning_name(tuning),
+            capo: 0,
+            is_percussion: false,
+            has_tab: true,
+        }
+    }
+
+    const SEVEN_STRING: [i16; 7] = [35, 40, 45, 50, 55, 59, 64];
+
+    #[test]
+    fn the_strings_used_run_from_the_lowest_to_the_highest() {
+        // Low E (string 6 of 7, open) and the high E (string 1, fret 5):
+        // never the low B.
+        let track = played_track(vec![
+            vec![played(40, 6, Some(0))],
+            vec![played(69, 1, Some(5))],
+        ]);
+        let span = note_span(&track, &stringed(&SEVEN_STRING));
+        assert_eq!(span.strings_used, Some(6));
+        assert_eq!((span.lowest, span.highest), (Some(40), Some(69)));
+        // With the low B: all seven.
+        let track = played_track(vec![
+            vec![played(35, 7, Some(0))],
+            vec![played(64, 1, Some(0))],
+        ]);
+        assert_eq!(
+            note_span(&track, &stringed(&SEVEN_STRING)).strings_used,
+            Some(7)
+        );
+    }
+
+    #[test]
+    fn strings_are_told_by_pitch_whatever_their_numbering() {
+        // GP6–7 number from the bottom: string 1 is the low B here, yet
+        // the note (E2 open) is on the low E string.
+        let bottom_up = played_track(vec![vec![played(40, 1, Some(0)), played(64, 7, Some(0))]]);
+        assert_eq!(
+            note_span(&bottom_up, &stringed(&SEVEN_STRING)).strings_used,
+            Some(6)
+        );
+    }
+
+    #[test]
+    fn an_unknown_string_counts_all_strings() {
+        // An open pitch matching no string (a fret missing, a retuning).
+        let track = played_track(vec![
+            vec![played(64, 1, Some(0))],
+            vec![played(66, 1, None)],
+        ]);
+        assert_eq!(
+            note_span(&track, &stringed(&SEVEN_STRING)).strings_used,
+            Some(7)
+        );
+    }
+
+    #[test]
+    fn grace_notes_count_rests_and_unpitched_notes_dont() {
+        let mut with_grace = beat(vec![played(60, 2, Some(1))], false);
+        with_grace["grace_notes"] =
+            json!([{"note": played(57, 3, Some(2)), "slash": true, "steal_time": null}]);
+        let mut rest = played(30, 1, Some(0));
+        rest["gp_is_rest"] = json!(true);
+        let mut track = played_track(vec![vec![rest], vec![note(None, false)]]);
+        let first = MeasureIndex(0);
+        if let Some(measure) = track.measures.get_mut(&first)
+            && let Some(voice) = measure.voices.get_mut(&0)
+        {
+            voice
+                .beats
+                .push(serde_json::from_value(with_grace).expect("a beat"));
+        }
+        let span = note_span(&track, &stringed(&[40, 45, 50, 55, 59, 64]));
+        assert_eq!((span.lowest, span.highest), (Some(57), Some(60)));
+        assert_eq!(span.strings_used, Some(2));
+    }
+
+    #[test]
+    fn keys_have_a_range_but_no_strings_and_drums_neither() {
+        let track = played_track(vec![vec![played(36, 0, None), played(84, 0, None)]]);
+        let keys = InstrumentFacts {
+            string_count: 0,
+            tuning: Vec::new(),
+            tuning_name: None,
+            capo: 0,
+            is_percussion: false,
+            has_tab: false,
+        };
+        let span = note_span(&track, &keys);
+        assert_eq!(span.strings_used, None);
+        assert_eq!((span.lowest, span.highest), (Some(36), Some(84)));
+        let drums = InstrumentFacts {
+            is_percussion: true,
+            ..keys
+        };
+        assert_eq!(note_span(&track, &drums), NoteSpan::default());
+        // A stringed track without a note: nothing either.
+        assert_eq!(
+            note_span(&played_track(vec![vec![]]), &stringed(&SEVEN_STRING)),
+            NoteSpan::default()
+        );
     }
 }
