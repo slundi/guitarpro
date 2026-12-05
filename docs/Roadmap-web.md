@@ -136,6 +136,12 @@ fingering suggestions, etc.
 - Zoom slider → `api.settings.display.scale`
 - Layout toggle: **Page** (vertical scroll) vs **Horizontal** (single line)
 - Print view: hide toolbar, trigger `window.print()`
+- Print (⋯ › Print) uses alphaTab's `api.print()`: a popup renders the shown
+  tracks again at A4 width (portrait for Page, landscape for Horizontal), every
+  system (no lazy loading), at 80 %, black on white whatever the score theme,
+  then opens the print dialog (a blocked popup says so). The page's own print
+  (Ctrl+P) flows over several sheets (print.css undoes the fixed-height,
+  `overflow: hidden` layout) but keeps the screen layout's width
 
 ### 3.5 Measure numbers and cursor
 

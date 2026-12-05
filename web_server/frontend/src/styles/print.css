@@ -5,6 +5,13 @@
   /* Paper is white whatever the themes; the score's own colors: theme.ts. */
   :root { color-scheme: light; }
   body, #score-container { background: #fff; }
+  /* On screen everything fits the window (the score scrolls in its
+     container); on paper the page flows over as many sheets as it needs. */
+  html, body { height: auto !important; overflow: visible !important; }
+  body, #pages, #score-page, #main { display: block !important; }
+  #pages, #score-page, #main { overflow: visible !important; height: auto !important; }
+  #score-container { flex: none !important; height: auto !important; }
+  .at-surface > div { break-inside: avoid; }
   #tab-strip, #score-bar, #transport-bar, .page-nav { display: none !important; }
   #pages, .page { position: static !important; visibility: visible !important; overflow: visible !important; }
   #library-page, #favorites-page { display: none !important; }

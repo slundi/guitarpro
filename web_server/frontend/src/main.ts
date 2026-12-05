@@ -2180,7 +2180,22 @@ function currentZoomPct(): number {
 zoomSlider.addEventListener("input", () => setZoomPct(parseInt(zoomSlider.value, 10)));
 
 // ── Print ─────────────────────────────────────────────────────────────────────
-document.getElementById("print-btn")!.addEventListener("click", () => window.print());
+// alphaTab's print: a popup renders the shown tracks again at A4 width
+// (portrait for the page layout, landscape for horizontal), every system
+// (no lazy loading), at 80 %, black on white whatever the score's theme,
+// then opens the print dialog. The page itself only shows what fits the
+// window, laid out at its width (Ctrl+P still prints it, see print.css).
+document.getElementById("print-btn")!.addEventListener("click", () => {
+  if (!api.score) return;
+  try {
+    api.print(undefined, { display: { resources: { ...SCORE_THEMES.white.colors } } });
+  } catch (e) {
+    // `window.open` refused (a popup blocker): alphaTab can't fill it.
+    showToast("error", "Printing failed", e instanceof Error && /null/.test(e.message)
+      ? "The browser blocked the print window: allow popups for this page"
+      : e instanceof Error ? e.message : String(e));
+  }
+});
 
 // ── Measure cursor (status bar) ───────────────────────────────────────────────
 let currentMeasure = 1;
