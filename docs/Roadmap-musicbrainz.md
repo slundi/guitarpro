@@ -5,7 +5,7 @@ open score, artist details (links, country, type, genres), album and song
 details (year, length, genres), and a better search (canonical names, genres,
 years) — from MusicBrainz, through its API and its JSON dumps.
 
-Status (2026-12-05): phases 1–5 done; phase 6 planned.
+Status (2026-12-05): phases 1–6 done.
 
 ## Decisions
 
@@ -415,12 +415,68 @@ Each typed word costs a scan of the MusicBrainz names (~19 ms for 8k
 artists and 20k albums), whether it matches or not. If it shows, cache the
 folded names
 
-### 6. Corrections
+### 6. Corrections ✅
 
-- On the score popover: "Not this?" lists the other candidates (artist,
-  album, song) with their confidence, and a search box; a choice is
-  `chosen_by = user`
-- "Unsure" matches listed in Settings to review
+Choices (2026-12-05): candidates from the database first, MusicBrainz on
+demand; one choice is a song (its artist and album with it), the album
+adjustable; a choice applies to every file with the same artist and title;
+the unsure matches get a Library page of their own.
+
+- [x] `GET /api/musicbrainz/candidates?path=&artist=&title=&album=` (the
+      file's metadata) `&search_artist=&search_title=` (what to look for
+      instead) `&remote=true` ([`correct.rs`](../web_server/src/service/musicbrainz/correct.rs)):
+  - the database's songs with the title's key, any artist (migration 6:
+    `mb_song(title_key)`), rated as the crawler would: the file's artist
+    (name or alias) 90, another 55; the file's album ±
+  - with `remote`, MusicBrainz's recording search through the crawler's
+    client and throttle: recordings of one artist with one title are one
+    song (`pick::song_candidates`, the year and album chosen as
+    `pick_song` does, which now shares `pick_group`), with the albums its
+    releases are on; the songs are kept (`source = api`) so a choice finds
+    them
+  - one row per song as shown: a recording known and searched is one, and
+    rows that look the same (same artist, same title once folded, same album)
+    are one;
+    the current match first. Songs whose artist isn't known here (kept from
+    a search) are left out of the database's list
+  - the namesake artists (by key or alias) with their album count, for
+    "artist only"; how many other files a choice applies to
+- [x] `GET /api/musicbrainz/albums?artist=`: the artist's known albums
+      (studio albums first), after the song's own in the album list
+- [x] `POST /api/musicbrainz/choose { file, choice }`: `song` (with an
+      album, else its own), `artist`, `none` (not on MusicBrainz: an empty
+      match chosen by hand, never looked up again; the popover says "Not on
+      MusicBrainz (said by hand)", state `nomatch`) or `confirm`. The
+      artist's and album's details are fetched first when unknown (503 when
+      MusicBrainz can't be reached, nothing written). Written `chosen_by =
+      user`, confidence 100, the files' jobs dropped
+- [x] **Scope**: the file and every indexed file under the root with the
+      same artist and title keys, except those chosen by hand otherwise.
+      One chosen by hand like the file (set with it) moves with it, so
+      correcting again keeps the group together. 403 outside the root
+- [x] `GET /api/musicbrainz/unsure?offset=&limit=`: automatic matches below
+      60 under the root, least sure first, with the files' own metadata
+      (index) and covers
+- [x] Score popover: "Not this? Pick the right song…" (or "Find it on
+      MusicBrainz…" when nothing was found or after "not on MusicBrainz"):
+      the score details carry the file (`file: { path, artist, title, album }`)
+- [x] The picker: the file's line, artist and title fields with "Search
+      MusicBrainz" (after 5 s it says MusicBrainz is busy and asked again;
+      a failed search keeps the list shown), the songs (title, artist,
+      album, year, length, confidence, "(now)"), the album select, "Only
+      the artist" (namesakes with type, flag, area, albums), the scope
+      line, "Not on MusicBrainz", "Use this song"
+- [x] Library › Review (shown while some are unsure, with their count):
+      rows with the cover, the file, what it was matched to and how sure,
+      Confirm / Not this… / No match, 50 at a time. Settings shows "N unsure
+      matches to review ›", which opens it
+- [x] Tests: `song_candidates` on the saved Queen search, ranking and
+      merging, API tests against the fake MusicBrainz (local and searched
+      candidates, a song on another album for two files, none, artist,
+      refusals, review and confirm), vitest for the picker's helpers. Live
+      check: Review on a lowered match, Confirm, the popover's picker on
+      Queen ("2 other files"), none then the song again, a real MusicBrainz
+      search (1 s; another time 503 six times, said after 7 s)
 
 ## Dependencies to add
 

@@ -10,9 +10,9 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-WWz5ktIu.js"></script>
+    <script type="module" crossorigin src="/assets/index-9rUR4auj.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/alphaTab.core-DKurLwZx.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-DawjOF4q.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-edCaWSMX.css">
   </head>
   <body>
     <!-- Tab strip: Library, Favorites, one tab per open score -->
@@ -38,6 +38,7 @@
         <button class="page-nav-btn" data-panel="search" aria-pressed="false">🔍 Search</button>
         <button class="page-nav-btn" data-panel="recent" aria-pressed="false">🕘 Recent</button>
         <button class="page-nav-btn" data-panel="duplicates" aria-pressed="false">⧉ Duplicates</button>
+        <button class="page-nav-btn" data-panel="review" aria-pressed="false" id="review-nav" hidden title="MusicBrainz matches to check">✓ Review <span id="review-count" class="saved-count"></span></button>
       </nav>
       <div class="page-panels">
         <div class="page-panel" data-panel="browse">
@@ -88,6 +89,16 @@
             </div>
           <p id="search-unavailable" class="panel-note" hidden>Search needs the library index, which is disabled on this server (--no-index).</p>
           <div id="search-results" hidden></div>
+        </div>
+        <!-- MusicBrainz matches it is unsure of, to confirm or correct (phase 6) -->
+        <div class="page-panel" data-panel="review" hidden>
+          <div class="panel-header">
+            <span class="panel-title">✓ Review MusicBrainz matches</span>
+          </div>
+          <p class="panel-note">MusicBrainz is unsure of these (below 60 %): confirm the match, pick the right song, or say the score isn't on MusicBrainz. A choice also applies to the files with the same artist and title.</p>
+          <div id="review-info" class="search-info" aria-live="polite"></div>
+          <div id="review-list" class="saved-list"></div>
+          <button id="review-more" class="search-more" hidden>Show more</button>
         </div>
         <div class="page-panel" data-panel="recent" hidden>
           <div class="panel-header">
@@ -403,6 +414,39 @@
       <button type="button" id="lick-cancel">Cancel</button>
     </form>
 
+    <!-- MusicBrainz: which song a score is, chosen by hand (phase 6) -->
+    <div id="mb-picker" class="files-modal-overlay" role="dialog" aria-label="Which song is it?">
+      <div class="files-modal-box mb-picker-box">
+        <div class="files-modal-header">
+          <span class="files-modal-title">Which song is it?</span>
+          <div style="flex:1"></div>
+          <button id="mb-picker-close" aria-label="Close">✕</button>
+        </div>
+        <div class="mb-picker-body">
+          <div id="mb-picker-file" class="mb-picker-file"></div>
+          <form id="mb-picker-search" class="mb-picker-search">
+            <input id="mb-picker-artist" placeholder="Artist" aria-label="Artist" autocomplete="off" spellcheck="false">
+            <input id="mb-picker-title" placeholder="Title" aria-label="Title" autocomplete="off" spellcheck="false">
+            <button type="submit" id="mb-picker-remote" title="Ask MusicBrainz (a few seconds, longer when it's busy)">Search MusicBrainz</button>
+          </form>
+          <div id="mb-picker-info" class="settings-hint" aria-live="polite"></div>
+          <div id="mb-picker-songs" class="mb-picker-list" role="radiogroup" aria-label="Songs"></div>
+          <label id="mb-picker-album-row" class="mb-picker-album" hidden>Album <select id="mb-picker-album"></select></label>
+          <details id="mb-picker-artists" class="mb-picker-artists">
+            <summary>Only the artist (the song isn't listed)</summary>
+            <div id="mb-picker-artist-list" class="mb-picker-list"></div>
+          </details>
+          <div id="mb-picker-scope" class="settings-hint"></div>
+          <div class="mb-picker-actions">
+            <button id="mb-picker-none" class="secondary" title="Never looked up again for these files">Not on MusicBrainz</button>
+            <div style="flex:1"></div>
+            <button id="mb-picker-cancel" class="secondary">Cancel</button>
+            <button id="mb-picker-apply" disabled>Use this song</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Keyboard shortcuts modal -->
     <div id="shortcuts-modal" class="files-modal-overlay" role="dialog" aria-label="Keyboard shortcuts">
       <div class="files-modal-box" style="width:min(90vw, 420px)">
@@ -526,6 +570,7 @@
           <div class="settings-field">
             <span>MusicBrainz metadata (covers, artists, songs)</span>
             <span id="musicbrainz-status" class="settings-hint" aria-live="polite">…</span>
+            <button id="musicbrainz-review" class="link-button" hidden title="Library › Review: confirm or correct them"></button>
             <span id="musicbrainz-crawler" class="settings-hint" aria-live="polite"></span>
             <div class="settings-index-actions">
               <button id="musicbrainz-start" title="Look up every indexed score not matched yet, one request per second">Look up the whole library</button>

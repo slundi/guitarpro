@@ -165,6 +165,107 @@ pub fn pick_song(
         .filter(|(tier, _)| *tier == best)
         .map(|(_, recording)| *recording)
         .collect();
+    pick_group(&matching, best, wanted_album)
+}
+
+/// A recording found by a search the user asked for that matches neither
+/// the file's artist nor its title: offered, ranked last.
+const TIER_SEARCHED: i64 = 30;
+
+/// A song a search found, offered to correct a file's match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SongCandidate {
+    pub pick: SongPick,
+    /// The first credited artist's name.
+    pub artist_name: String,
+    /// The albums its recordings are on, earliest first, with their year.
+    pub albums: Vec<(ReleaseGroupRef, Option<i64>)>,
+    /// As [`confidence`] would rate it for the file.
+    pub confidence: i64,
+}
+
+/// Every song among `recordings` (recordings of one artist with one title
+/// are one song), best for the file first: how sure (as [`pick_song`]
+/// rates them, the ones matching neither artist nor title last), then the
+/// earliest.
+pub fn song_candidates(
+    recordings: &[Recording],
+    wanted_artist: &str,
+    wanted_title: &str,
+    wanted_album: Option<&str>,
+) -> Vec<SongCandidate> {
+    let mut groups: Vec<((String, String), Vec<&Recording>)> = Vec::new();
+    for recording in recordings {
+        let Some(credit) = recording.artist_credit.first() else {
+            continue;
+        };
+        let key = (credit.artist.id.clone(), title_key(&recording.title));
+        match groups.iter_mut().find(|(group, _)| *group == key) {
+            Some((_, members)) => members.push(recording),
+            None => groups.push((key, vec![recording])),
+        }
+    }
+    let mut candidates: Vec<SongCandidate> = groups
+        .into_iter()
+        .filter_map(|(_, members)| {
+            let best = members
+                .iter()
+                .map(|recording| {
+                    tier(recording, wanted_artist, wanted_title).unwrap_or(TIER_SEARCHED)
+                })
+                .max()?;
+            let pick = pick_group(&members, best, wanted_album)?;
+            let artist_name = members
+                .first()
+                .and_then(|recording| recording.artist_credit.first())
+                .map(|credit| credit.artist.name.clone())
+                .unwrap_or_default();
+            let outcome = match (wanted_album, pick.album_is_files) {
+                (None, _) => AlbumOutcome::NotGiven,
+                (Some(_), true) => AlbumOutcome::Exact,
+                (Some(_), false) => AlbumOutcome::NotFound,
+            };
+            Some(SongCandidate {
+                confidence: confidence(Some(best), !wanted_title.is_empty(), outcome),
+                albums: albums_of(&members),
+                artist_name,
+                pick,
+            })
+        })
+        .collect();
+    candidates.sort_by(|left, right| {
+        right.confidence.cmp(&left.confidence).then_with(|| {
+            (left.pick.year.is_none(), left.pick.year)
+                .cmp(&(right.pick.year.is_none(), right.pick.year))
+        })
+    });
+    candidates
+}
+
+/// The albums of the recordings' releases, each once, earliest first.
+fn albums_of(recordings: &[&Recording]) -> Vec<(ReleaseGroupRef, Option<i64>)> {
+    let mut albums: Vec<(ReleaseGroupRef, Option<i64>)> = Vec::new();
+    for release in recordings.iter().flat_map(|recording| &recording.releases) {
+        let Some(group) = &release.release_group else {
+            continue;
+        };
+        let year = year_of(release.date.as_deref());
+        match albums.iter_mut().find(|(known, _)| known.id == group.id) {
+            Some((_, known_year)) => {
+                if year.is_some() && (known_year.is_none() || year < *known_year) {
+                    *known_year = year;
+                }
+            }
+            None => albums.push((group.clone(), year)),
+        }
+    }
+    albums.sort_by_key(|(group, year)| (year.is_none(), *year, group.title.clone()));
+    albums
+}
+
+/// The song made of `matching` (recordings of it, all at tier `best`):
+/// its year, album and the recording on that album.
+fn pick_group(matching: &[&Recording], best: i64, wanted_album: Option<&str>) -> Option<SongPick> {
     let year = matching
         .iter()
         .filter_map(|recording| year_of(recording.first_release_date.as_deref()))
@@ -297,6 +398,56 @@ mod tests {
         let unknown =
             pick_song(&recordings(), "queen", "innuendo", Some("nosuchalbum")).expect("a song");
         assert!(!unknown.album_is_files);
+    }
+
+    #[test]
+    fn a_search_offers_each_song_once_best_first_with_its_albums() {
+        let mut found = recordings();
+        // The same title by another artist: another song.
+        let mut cover = found[0].clone();
+        cover.id = "cover".to_owned();
+        cover.artist_credit[0].artist.id = "other".to_owned();
+        cover.artist_credit[0].artist.name = "Cover Band".to_owned();
+        cover.artist_credit[0].artist.sort_name = "Cover Band".to_owned();
+        cover.artist_credit[0].name = "Cover Band".to_owned();
+        cover.artist_credit[0].artist.aliases.clear();
+        cover.score = Some(40);
+        found.push(cover);
+
+        let candidates = song_candidates(&found, "queen", "innuendo", None);
+        let names: Vec<(&str, i64)> = candidates
+            .iter()
+            .map(|candidate| (candidate.artist_name.as_str(), candidate.confidence))
+            .collect();
+        // Queen's 8 recordings are one song; the cover matches neither the
+        // artist nor (by MusicBrainz's score) well enough: last.
+        assert_eq!(names, [("Queen", 90), ("Cover Band", TIER_SEARCHED)]);
+        let queen = &candidates[0];
+        assert!(queen.pick.recording_mbid.starts_with("d51f5429"));
+        let albums: Vec<&str> = queen
+            .albums
+            .iter()
+            .map(|(group, _)| group.title.as_str())
+            .collect();
+        assert!(
+            albums.contains(&"Innuendo") && albums.contains(&"The Greatest 3"),
+            "{albums:?}"
+        );
+        assert!(
+            queen
+                .albums
+                .windows(2)
+                .all(|pair| (pair[0].1.is_none(), pair[0].1) <= (pair[1].1.is_none(), pair[1].1)),
+            "earliest first"
+        );
+
+        // The file's album found: surer.
+        let greatest = title_key("The Greatest 3");
+        let with_album = song_candidates(&found, "queen", "innuendo", Some(&greatest));
+        assert_eq!(with_album[0].confidence, 100);
+        let missing = song_candidates(&found, "queen", "innuendo", Some("nosuchalbum"));
+        assert_eq!(missing[0].confidence, 85);
+        assert!(song_candidates(&[], "queen", "innuendo", None).is_empty());
     }
 
     #[test]

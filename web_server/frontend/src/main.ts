@@ -1,6 +1,26 @@
 import * as alphaTab from "@coderline/alphatab";
 
 import {
+  type AlbumBrief,
+  type ArtistBrief,
+  type Candidates,
+  type Choice,
+  REVIEW_PAGE_SIZE,
+  type SongCandidate,
+  type UnsurePage,
+  type UnsureRow,
+  albumChoices,
+  albumLabel,
+  artistFacts,
+  candidatesQuery,
+  confidenceLabel,
+  reviewCountLabel,
+  scopeLabel,
+  songFacts,
+  unsureFileLine,
+  unsureMatchLine,
+} from "./correct";
+import {
   EMPTY_POSITION_TEXT,
   type BeatLike,
   formatElapsed,
@@ -121,8 +141,10 @@ import { attachSuggest } from "./suggest";
 import {
   type DetailsView,
   type FacetOption,
+  type FileRef,
   type FileDetails,
   type MusicBrainzStatus,
+  countryFlag,
   countryOptions,
   coverUrl,
   crawlerActive,
@@ -141,7 +163,7 @@ import {
   groupItems,
   parseGroupBy,
 } from "./grouping";
-import { buildGroupSection, closeMenus, initMenus, initPanelNav, refreshMenuBadges, renderTabStrip, showPage } from "./shell";
+import { buildGroupSection, closeMenus, initMenus, initPanelNav, refreshMenuBadges, renderTabStrip, showPage, showPanel } from "./shell";
 import {
   type LickFilter,
   type LickKind,
@@ -162,6 +184,7 @@ import {
   type FindCandidate,
   type RecentView,
   candidateLabel,
+  fileName,
   findBlocker,
   savedSubtitle,
   savedTitle,
@@ -1228,6 +1251,7 @@ async function refreshScoreMusicBrainz(id: string, polls: number): Promise<void>
     return;
   }
   if (id !== currentScoreId) return;
+  currentScoreFile = details.file ?? null;
   showMusicBrainz(detailsView(details));
   if (lookupPending(details) && polls < MB_POLL_LIMIT) {
     setTimeout(() => {
@@ -1268,7 +1292,7 @@ function buildMusicBrainzPanel(view: DetailsView): HTMLElement[] {
     element.textContent = content;
     return element;
   };
-  if (view.sections.length === 0) return [text("mb-notice", view.notice ?? "")];
+  if (view.sections.length === 0) return [text("mb-notice", view.notice ?? ""), ...correctButton(view)];
   const blocks: HTMLElement[] = [];
   const sections = view.sections.map((section) => {
     const block = document.createElement("div");
@@ -1311,12 +1335,383 @@ function buildMusicBrainzPanel(view: DetailsView): HTMLElement[] {
   if (first) head.append(first);
   blocks.push(head, ...rest);
   if (view.unsure) blocks.push(text("mb-unsure", "Unsure match: MusicBrainz may mean another song."));
+  blocks.push(...correctButton(view));
   return blocks;
+}
+
+/** "Not this?" (or "Find it…" when nothing was found), when the score's
+ * match can be corrected. */
+function correctButton(view: DetailsView): HTMLElement[] {
+  if (!view.correctable) return [];
+  const button = document.createElement("button");
+  button.className = "link-button mb-correct";
+  button.textContent = view.sections.length > 0 ? "Not this? Pick the right song…" : "Find it on MusicBrainz…";
+  button.addEventListener("click", correctScoreMatch);
+  return [button];
 }
 
 scoreTitle.addEventListener("click", () => {
   if (!mbMenu.hidden) mbMenu.open = !mbMenu.open;
 });
+
+// ── MusicBrainz: correcting a match by hand (phase 6) ─────────────────────────
+const mbPicker = document.getElementById("mb-picker")!;
+const mbPickerFile = document.getElementById("mb-picker-file")!;
+const mbPickerSearch = document.getElementById("mb-picker-search") as HTMLFormElement;
+const mbPickerArtist = document.getElementById("mb-picker-artist") as HTMLInputElement;
+const mbPickerTitle = document.getElementById("mb-picker-title") as HTMLInputElement;
+const mbPickerRemote = document.getElementById("mb-picker-remote") as HTMLButtonElement;
+const mbPickerInfo = document.getElementById("mb-picker-info")!;
+const mbPickerSongs = document.getElementById("mb-picker-songs")!;
+const mbPickerAlbumRow = document.getElementById("mb-picker-album-row")!;
+const mbPickerAlbum = document.getElementById("mb-picker-album") as HTMLSelectElement;
+const mbPickerArtists = document.getElementById("mb-picker-artists") as HTMLDetailsElement;
+const mbPickerArtistList = document.getElementById("mb-picker-artist-list")!;
+const mbPickerScope = document.getElementById("mb-picker-scope")!;
+const mbPickerNone = document.getElementById("mb-picker-none") as HTMLButtonElement;
+const mbPickerApply = document.getElementById("mb-picker-apply") as HTMLButtonElement;
+
+/** The open score's file (from its details), for "Not this?". */
+let currentScoreFile: FileRef | null = null;
+/** A MusicBrainz search slower than this is likely retrying. */
+const MB_SLOW_SEARCH_MS = 5000;
+
+interface PickerState {
+  file: FileRef;
+  /** Called once a choice is written. */
+  done: () => void;
+  chosen: SongCandidate | null;
+  /** The album picked by hand for the chosen song (else its own). */
+  album: string | null;
+  /** Bumped by each load: a slow answer to an older one is dropped. */
+  seq: number;
+}
+let picker: PickerState | null = null;
+
+function openPicker(file: FileRef, done: () => void): void {
+  picker = { file, done, chosen: null, album: null, seq: 0 };
+  mbPickerFile.textContent = [file.title?.trim() || fileName(file.path), file.artist?.trim(), file.album?.trim()]
+    .filter(Boolean)
+    .join(" — ");
+  mbPickerFile.title = file.path;
+  mbPickerArtist.value = file.artist ?? "";
+  mbPickerTitle.value = file.title ?? "";
+  mbPickerArtists.open = false;
+  mbPickerSongs.replaceChildren();
+  mbPickerArtistList.replaceChildren();
+  mbPickerScope.textContent = "";
+  mbPicker.classList.add("visible");
+  void loadCandidates(false);
+}
+
+function closePicker(): void {
+  mbPicker.classList.remove("visible");
+  picker = null;
+}
+
+/** The candidates: the database's, and MusicBrainz's with `remote`. */
+async function loadCandidates(remote: boolean): Promise<void> {
+  if (!picker) return;
+  const state = picker;
+  const seq = ++state.seq;
+  mbPickerInfo.textContent = remote ? "Asking MusicBrainz…" : "Looking in the database…";
+  mbPickerRemote.disabled = true;
+  // A busy MusicBrainz is asked again for up to two minutes: say so.
+  const slow = remote
+    ? setTimeout(() => {
+      if (seq === state.seq) mbPickerInfo.textContent = "Still asking: MusicBrainz is busy and asked again (up to two minutes)…";
+    }, MB_SLOW_SEARCH_MS)
+    : null;
+  try {
+    const query = candidatesQuery(state.file, { artist: mbPickerArtist.value, title: mbPickerTitle.value }, remote);
+    const res = await fetch(`/api/musicbrainz/candidates?${query}`);
+    if (seq !== state.seq || picker !== state) return;
+    if (!res.ok) {
+      // The list shown (and the song chosen in it) stays.
+      const err = await parseApiError(res);
+      mbPickerInfo.textContent = err.detail || err.error;
+      return;
+    }
+    const found = await res.json() as Candidates;
+    state.chosen = null;
+    renderChosen();
+    renderCandidates(found);
+  } catch (e) {
+    if (seq === state.seq) mbPickerInfo.textContent = e instanceof Error ? e.message : String(e);
+  } finally {
+    if (slow !== null) clearTimeout(slow);
+    if (seq === state.seq) mbPickerRemote.disabled = false;
+  }
+}
+
+function renderCandidates(found: Candidates): void {
+  const { songs } = found;
+  if (songs.length === 0) {
+    mbPickerInfo.textContent = found.searched
+      ? "MusicBrainz found no such song."
+      : "No song with this title in the database: search MusicBrainz.";
+  } else {
+    mbPickerInfo.textContent = found.searched ? "" : "From the database; search MusicBrainz for more.";
+  }
+  mbPickerSongs.replaceChildren(...songs.map(buildSongChoice));
+  mbPickerArtistList.replaceChildren(...found.artists.map((artist) => buildArtistChoice(artist, found.current_artist)));
+  mbPickerArtists.hidden = found.artists.length === 0;
+  mbPickerScope.textContent = scopeLabel(found.same_files);
+  const current = songs.find((song) => song.current);
+  if (current) chooseSong(current);
+}
+
+function buildSongChoice(song: SongCandidate): HTMLLabelElement {
+  const label = document.createElement("label");
+  label.className = "mb-choice";
+  label.classList.toggle("current", song.current);
+  const radio = document.createElement("input");
+  radio.type = "radio";
+  radio.name = "mb-song";
+  radio.value = song.mbid;
+  radio.addEventListener("change", () => chooseSong(song));
+  const text = document.createElement("span");
+  text.className = "mb-choice-text";
+  const title = document.createElement("span");
+  title.className = "mb-choice-title";
+  title.textContent = song.current ? `${song.title} (now)` : song.title;
+  const facts = document.createElement("span");
+  facts.className = "mb-choice-facts";
+  facts.textContent = songFacts(song);
+  text.append(title, facts);
+  const sure = document.createElement("span");
+  sure.className = "mb-choice-confidence";
+  sure.textContent = confidenceLabel(song.confidence);
+  sure.title = "How sure it is this file's song";
+  label.append(radio, text, sure);
+  return label;
+}
+
+function buildArtistChoice(artist: ArtistBrief, current: string | null): HTMLDivElement {
+  const row = document.createElement("div");
+  row.className = "mb-choice";
+  const text = document.createElement("span");
+  text.className = "mb-choice-text";
+  const name = document.createElement("span");
+  name.className = "mb-choice-title";
+  name.textContent = artist.mbid === current ? `${artist.name} (now)` : artist.name;
+  const facts = document.createElement("span");
+  facts.className = "mb-choice-facts";
+  facts.textContent = artistFacts(artist, countryFlag);
+  text.append(name, facts);
+  const use = document.createElement("button");
+  use.className = "secondary";
+  use.textContent = "Use this artist";
+  use.addEventListener("click", () => void applyPicker({ kind: "artist", artist: artist.mbid }));
+  row.append(text, use);
+  return row;
+}
+
+function chooseSong(song: SongCandidate): void {
+  if (!picker) return;
+  picker.chosen = song;
+  picker.album = null;
+  for (const radio of mbPickerSongs.querySelectorAll<HTMLInputElement>("input[type=radio]")) {
+    radio.checked = radio.value === song.mbid;
+  }
+  renderChosen();
+  void loadArtistAlbums(song);
+}
+
+function renderChosen(): void {
+  const song = picker?.chosen ?? null;
+  mbPickerApply.disabled = !song;
+  if (song) fillAlbums(song, []);
+  else mbPickerAlbumRow.hidden = true;
+}
+
+/** The albums the chosen song can be put on (its own first). */
+function fillAlbums(song: SongCandidate, artistAlbums: AlbumBrief[]): void {
+  const choices = albumChoices(song, artistAlbums);
+  mbPickerAlbumRow.hidden = choices.length === 0;
+  mbPickerAlbum.replaceChildren(...choices.map((album) => new Option(albumLabel(album), album.mbid)));
+  const wanted = picker?.album ?? song.album?.mbid ?? "";
+  mbPickerAlbum.value = choices.some((album) => album.mbid === wanted) ? wanted : (choices[0]?.mbid ?? "");
+}
+
+async function loadArtistAlbums(song: SongCandidate): Promise<void> {
+  try {
+    const res = await fetch(`/api/musicbrainz/albums?${new URLSearchParams({ artist: song.artist_mbid })}`);
+    if (!res.ok || picker?.chosen !== song) return;
+    fillAlbums(song, await res.json() as AlbumBrief[]);
+  } catch {
+    // The song's own albums are still offered.
+  }
+}
+
+/** Write a choice for `file` (and the files with its metadata); how many
+ * files it was written for, `null` when it failed (said in a toast). */
+async function submitChoice(file: FileRef, choice: Choice): Promise<number | null> {
+  try {
+    const res = await fetch("/api/musicbrainz/choose", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file, choice }),
+    });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", err.error, err.detail);
+      return null;
+    }
+    const { files } = await res.json() as { files: number };
+    showToast("info", files === 1 ? "Match saved" : `Match saved for ${formatCount(files)} files`);
+    return files;
+  } catch (e) {
+    showToast("error", "MusicBrainz", e instanceof Error ? e.message : String(e));
+    return null;
+  }
+}
+
+async function applyPicker(choice: Choice): Promise<void> {
+  if (!picker) return;
+  const state = picker;
+  mbPickerApply.disabled = true;
+  mbPickerNone.disabled = true;
+  mbPickerInfo.textContent = choice.kind === "none" ? "Saving…" : "Saving (fetching the details MusicBrainz has)…";
+  const files = await submitChoice(state.file, choice);
+  mbPickerNone.disabled = false;
+  if (files === null) {
+    mbPickerInfo.textContent = "";
+    renderChosen();
+    return;
+  }
+  if (picker === state) closePicker();
+  state.done();
+}
+
+mbPickerSearch.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void loadCandidates(true);
+});
+mbPickerAlbum.addEventListener("change", () => {
+  if (picker) picker.album = mbPickerAlbum.value || null;
+});
+mbPickerApply.addEventListener("click", () => {
+  const song = picker?.chosen;
+  if (song) void applyPicker({ kind: "song", song: song.mbid, album: mbPickerAlbum.value || null });
+});
+mbPickerNone.addEventListener("click", () => void applyPicker({ kind: "none" }));
+document.getElementById("mb-picker-close")!.addEventListener("click", closePicker);
+document.getElementById("mb-picker-cancel")!.addEventListener("click", closePicker);
+mbPicker.addEventListener("mousedown", (event) => {
+  if (event.target === mbPicker) closePicker();
+});
+
+/** "Not this?" on the open score's popover. */
+function correctScoreMatch(): void {
+  if (!currentScoreFile) return;
+  mbMenu.open = false;
+  const scoreId = currentScoreId;
+  openPicker(currentScoreFile, () => {
+    if (scoreId && scoreId === currentScoreId) void refreshScoreMusicBrainz(scoreId, 0);
+    void refreshReviewCount();
+  });
+}
+
+// The Review page: unsure matches, least sure first.
+const reviewNav = document.getElementById("review-nav")!;
+const reviewCount = document.getElementById("review-count")!;
+const reviewInfo = document.getElementById("review-info")!;
+const reviewList = document.getElementById("review-list")!;
+const reviewMore = document.getElementById("review-more") as HTMLButtonElement;
+const musicBrainzReview = document.getElementById("musicbrainz-review") as HTMLButtonElement;
+let reviewRows: UnsureRow[] = [];
+let reviewTotal = 0;
+let reviewSeq = 0;
+
+function showReviewCount(total: number): void {
+  // Kept while shown, so a page emptied by the last choice stays.
+  reviewNav.hidden = total === 0 && !reviewNav.classList.contains("active");
+  reviewCount.textContent = total > 0 ? formatCount(total) : "";
+  musicBrainzReview.hidden = total === 0;
+  musicBrainzReview.textContent = `${reviewCountLabel(total)} ›`;
+}
+
+async function refreshReviewCount(): Promise<void> {
+  try {
+    const res = await fetch("/api/musicbrainz/status");
+    if (!res.ok) return;
+    const status = await res.json() as MusicBrainzStatus;
+    showReviewCount(status.enabled ? status.unsure : 0);
+  } catch {
+    // The count is a convenience.
+  }
+}
+
+async function loadReview(append: boolean): Promise<void> {
+  const seq = ++reviewSeq;
+  const offset = append ? reviewRows.length : 0;
+  if (!append) reviewInfo.textContent = "Loading…";
+  try {
+    const res = await fetch(`/api/musicbrainz/unsure?${new URLSearchParams({ offset: String(offset), limit: String(REVIEW_PAGE_SIZE) })}`);
+    if (seq !== reviewSeq) return;
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      reviewInfo.textContent = err.error;
+      reviewList.replaceChildren();
+      reviewMore.hidden = true;
+      return;
+    }
+    const page = await res.json() as UnsurePage;
+    reviewRows = append ? [...reviewRows, ...page.rows] : page.rows;
+    reviewTotal = page.total;
+    renderReview();
+    showReviewCount(page.total);
+  } catch (e) {
+    if (seq === reviewSeq) reviewInfo.textContent = e instanceof Error ? e.message : String(e);
+  }
+}
+
+function renderReview(): void {
+  reviewList.replaceChildren(...reviewRows.map(buildReviewRow));
+  if (reviewRows.length === 0) renderSavedEmpty(reviewList, "Nothing to review: every match is sure or was chosen by hand.");
+  reviewInfo.textContent = reviewTotal > 0 ? reviewCountLabel(reviewTotal) : "";
+  reviewMore.hidden = reviewRows.length >= reviewTotal;
+}
+
+function buildReviewRow(row: UnsureRow): HTMLDivElement {
+  const wrapper = document.createElement("div");
+  wrapper.className = "saved-row review-row";
+  wrapper.append(rowCover(row.cover));
+  const open = document.createElement("button");
+  open.className = "saved-open";
+  open.title = row.file.path;
+  const title = document.createElement("span");
+  title.textContent = row.file_title;
+  const matched = document.createElement("span");
+  matched.className = "saved-sub review-match";
+  matched.textContent = `→ ${unsureMatchLine(row)} · ${confidenceLabel(row.confidence)}`;
+  const where = document.createElement("span");
+  where.className = "saved-sub";
+  where.textContent = unsureFileLine(row);
+  open.append(title, matched, where);
+  open.addEventListener("click", () => void openFilePath(row.file.path));
+  wrapper.append(
+    open,
+    savedAction("Confirm", "The match is right", () => void reviewChoice(row, { kind: "confirm" })),
+    savedAction("Not this…", "Pick the right song", () => openPicker(row.file, () => void loadReview(false))),
+    savedAction("No match", "Not on MusicBrainz: never looked up again", () => void reviewChoice(row, { kind: "none" })),
+  );
+  return wrapper;
+}
+
+async function reviewChoice(row: UnsureRow, choice: Choice): Promise<void> {
+  if ((await submitChoice(row.file, choice)) !== null) await loadReview(false);
+}
+
+reviewMore.addEventListener("click", () => void loadReview(true));
+musicBrainzReview.addEventListener("click", () => {
+  closeSettings();
+  void switchTo(LIBRARY);
+  showPanel(libraryPage, "review");
+  void loadReview(false);
+});
+void refreshReviewCount();
 
 /** A row's cover thumbnail, or an empty box of the same size. */
 function rowCover(cover: string | undefined): HTMLElement {
@@ -2813,6 +3208,7 @@ function dismissTopOverlay(): boolean {
   if (jumpDialog.classList.contains("visible")) { closeJumpDialog(); return true; }
   if (lickDialog.classList.contains("visible")) { closeLickDialog(); return true; }
   if (extractDialog.classList.contains("visible")) { closeExtractDialog(); return true; }
+  if (mbPicker.classList.contains("visible")) { closePicker(); return true; }
   if (settingsModal.classList.contains("visible")) { closeSettings(); return true; }
   if (shortcutsModal.classList.contains("visible")) { closeShortcuts(); return true; }
   if (closeMenus()) return true;
@@ -4515,6 +4911,7 @@ async function refreshMusicBrainzStatus(): Promise<void> {
   musicBrainzImportText.textContent = [importLine, newer ? `A newer dump is out: ${newer}` : ""].filter(Boolean).join(" — ");
   musicBrainzImportBtn.disabled = !status?.enabled || status.import.running;
   if (status) musicBrainzStatusText.textContent = formatMusicBrainzStatus(status);
+  if (status) showReviewCount(status.enabled ? status.unsure : 0);
   if (status && crawlerActive(status) && settingsModal.classList.contains("visible") && musicBrainzPoll === null) {
     musicBrainzPoll = setTimeout(() => {
       musicBrainzPoll = null;
@@ -4954,7 +5351,7 @@ function closeScoreTab(key: string): void {
     api.stop();
     currentScoreId = null;
     scoreReady = false;
-    showMusicBrainz({ cover: null, notice: null, unsure: false, sections: [] });
+    showMusicBrainz({ cover: null, notice: null, unsure: false, sections: [], correctable: false });
     updateTransportButtons();
   }
   tabs = closeTab(tabs, key);
@@ -5049,6 +5446,7 @@ document.querySelectorAll<HTMLButtonElement>(".tab-page").forEach((button) => {
 });
 initPanelNav(libraryPage, (panel) => {
   if (panel === "search") searchInput.focus();
+  if (panel === "review") void loadReview(false);
 });
 initPanelNav(favoritesPage);
 initMenus();

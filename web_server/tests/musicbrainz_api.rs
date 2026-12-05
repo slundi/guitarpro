@@ -130,6 +130,8 @@ mod fake {
         include_str!("../src/service/musicbrainz/fixtures/release_group.json");
     const RELEASE_GROUP_SEARCH: &str =
         include_str!("../src/service/musicbrainz/fixtures/release_group_search.json");
+    const RECORDING_SEARCH: &str =
+        include_str!("../src/service/musicbrainz/fixtures/recording_search.json");
     pub const QUEEN: &str = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
 
     pub type Requests = Arc<AtomicUsize>;
@@ -146,6 +148,8 @@ mod fake {
         requests.fetch_add(1, Ordering::SeqCst);
         let text = query.get("query").cloned().unwrap_or_default();
         match entity.as_str() {
+            // Queen's "Innuendo" (a correction's search, the saved answer).
+            "recording" if text.contains("\"Innuendo\"") => json(RECORDING_SEARCH.to_owned()),
             // No song known: the artist and album are found on their own.
             "recording" => json(r#"{"recordings": []}"#.to_owned()),
             "artist" if text.contains("Queen") => json(format!(
@@ -654,4 +658,259 @@ async fn search_and_rows_read_the_sure_matches() {
             "{list}"
         );
     }
+}
+
+const INNUENDO_SONG: &str = "d51f5429-daee-4e7f-9717-4e47bf929552";
+const GREATEST_3: &str = "dc45aad9-3770-4859-818c-e51c49722bf0";
+
+/// The matched setup with an index (a copy of Queen's file in it too) and
+/// a fake MusicBrainz to search.
+async fn correctable() -> (Matched, AppState, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::time::Duration;
+    use web_server::service::musicbrainz::client::ClientConfig;
+    use web_server::store::index::LibraryIndex;
+
+    let setup = matched().await;
+    std::fs::copy(
+        setup.root.join("queen.gp3"),
+        setup.root.join("queen-copy.gp3"),
+    )
+    .expect("copy");
+    let (base, requests) = fake::start().await;
+    let state = setup
+        .state
+        .clone()
+        .with_index(Some(
+            LibraryIndex::open(&setup.root.with_file_name("index.db")).expect("index"),
+        ))
+        .with_musicbrainz_api(ClientConfig {
+            base,
+            interval: Duration::ZERO,
+            busy_tries: 2,
+            busy_pause: Duration::from_millis(1),
+            timeout: Duration::from_secs(5),
+        })
+        .with_dump(offline_dump());
+    send_json(&state, "/api/index/rebuild", json!({ "full": false })).await;
+    (setup, state, requests)
+}
+
+fn query(pairs: &[(&str, &str)]) -> String {
+    serde_urlencoded::to_string(pairs).expect("query string")
+}
+
+use std::sync::Arc;
+
+#[tokio::test]
+async fn a_match_is_corrected_by_hand_for_the_files_with_its_metadata() {
+    let (setup, state, requests) = correctable().await;
+    let id = open(&state, &setup.root.join("queen.gp3")).await;
+    let (_, details) = get_json(&state, &format!("/api/score/{id}/musicbrainz")).await;
+    let file = details["file"].clone();
+    let path = file["path"].as_str().unwrap_or_default().to_owned();
+    assert!(path.ends_with("queen.gp3"), "{details}");
+    let file_query = |extra: &[(&str, &str)]| {
+        let mut pairs = vec![
+            ("path", path.as_str()),
+            ("artist", file["artist"].as_str().unwrap_or_default()),
+            ("title", file["title"].as_str().unwrap_or_default()),
+            ("album", file["album"].as_str().unwrap_or_default()),
+        ];
+        pairs.extend_from_slice(extra);
+        query(&pairs)
+    };
+
+    // What the database knows: its song (current, sure: the album too), its
+    // artist, and the copy a choice would also be for.
+    let (status, local) = get_json(
+        &state,
+        &format!("/api/musicbrainz/candidates?{}", file_query(&[])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{local}");
+    assert_eq!(local["songs"][0]["mbid"], SONG);
+    assert_eq!(
+        (
+            &local["songs"][0]["current"],
+            &local["songs"][0]["confidence"],
+            &local["songs"][0]["searched"]
+        ),
+        (&json!(true), &json!(100), &json!(false))
+    );
+    assert_eq!(local["artists"][0]["name"], "Queen");
+    assert_eq!(local["same_files"], 1);
+    assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // Asking MusicBrainz for another title: its songs, kept to be chosen.
+    let (status, searched) = get_json(
+        &state,
+        &format!(
+            "/api/musicbrainz/candidates?{}",
+            file_query(&[
+                ("search_artist", "Queen"),
+                ("search_title", "Innuendo"),
+                ("remote", "true")
+            ])
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{searched}");
+    let innuendo = searched["songs"]
+        .as_array()
+        .and_then(|songs| songs.iter().find(|song| song["mbid"] == INNUENDO_SONG))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(
+        (&innuendo["searched"], &innuendo["artist"]),
+        (&json!(true), &json!("Queen")),
+        "{searched}"
+    );
+    assert!(
+        innuendo["albums"]
+            .as_array()
+            .is_some_and(|albums| albums.iter().any(|album| album["mbid"] == GREATEST_3))
+    );
+
+    // Chosen on another of its albums: written for both files, the album
+    // fetched.
+    let (status, chosen) = send_json(
+        &state,
+        "/api/musicbrainz/choose",
+        json!({ "file": file, "choice": { "kind": "song", "song": INNUENDO_SONG, "album": GREATEST_3 } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{chosen}");
+    assert_eq!(chosen["files"], 2);
+    let (_, details) = get_json(&state, &format!("/api/score/{id}/musicbrainz")).await;
+    assert_eq!(
+        (
+            &details["song"]["title"],
+            &details["chosen_by_hand"],
+            &details["unsure"]
+        ),
+        (&json!("Innuendo"), &json!(true), &json!(false))
+    );
+    assert_eq!(details["album"]["mbid"], GREATEST_3);
+    let (_, albums) = get_json(
+        &state,
+        &format!("/api/musicbrainz/albums?artist={}", fake::QUEEN),
+    )
+    .await;
+    assert!(
+        albums.as_array().is_some_and(|albums| albums.len() == 2),
+        "{albums}"
+    );
+
+    // Not on MusicBrainz: said so, never looked up again.
+    let (_, chosen) = send_json(
+        &state,
+        "/api/musicbrainz/choose",
+        json!({ "file": file, "choice": { "kind": "none" } }),
+    )
+    .await;
+    assert_eq!(chosen["files"], 2);
+    let (_, details) = get_json(&state, &format!("/api/score/{id}/musicbrainz")).await;
+    assert_eq!(details["state"], "nomatch");
+
+    // The artist alone.
+    let (status, _) = send_json(
+        &state,
+        "/api/musicbrainz/choose",
+        json!({ "file": file, "choice": { "kind": "artist", "artist": fake::QUEEN } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, details) = get_json(&state, &format!("/api/score/{id}/musicbrainz")).await;
+    assert_eq!(
+        (&details["artist"]["name"], &details["song"]),
+        (&json!("Queen"), &Value::Null)
+    );
+
+    // Refused: outside the root, an unknown song, a bad id, nothing to
+    // search.
+    let outside = json!({ "path": "/etc/passwd" });
+    for (body, expected) in [
+        (
+            json!({ "file": outside, "choice": { "kind": "none" } }),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            json!({ "file": file, "choice": { "kind": "song", "song": "00000000-0000-0000-0000-000000000000" } }),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            json!({ "file": file, "choice": { "kind": "artist", "artist": "queen" } }),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, answer) = send_json(&state, "/api/musicbrainz/choose", body).await;
+        assert_eq!(status, expected, "{answer}");
+    }
+    let (status, _) = get_json(
+        &state,
+        &format!(
+            "/api/musicbrainz/candidates?{}",
+            query(&[("path", &path), ("remote", "true")])
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn unsure_matches_are_listed_to_review_and_confirmed() {
+    let (setup, state, _) = correctable().await;
+    let unsure = setup.root.join("demo.gp5").to_string_lossy().into_owned();
+    let db = MusicBrainzDb::open(&setup.root.with_file_name("musicbrainz.db")).expect("database");
+    db.connect()
+        .expect("connection")
+        .execute(
+            "INSERT INTO file_match (path, artist_mbid, album_mbid, song_mbid, confidence,
+                                     chosen_by, matched_at)
+             VALUES (?1, ?2, ?3, ?4, 55, 'auto', 1)",
+            rusqlite::params![unsure, fake::QUEEN, INNUENDO, SONG],
+        )
+        .expect("an unsure match");
+    let (status, page) = get_json(&state, "/api/musicbrainz/unsure").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["total"], 1);
+    let row = &page["rows"][0];
+    assert_eq!(
+        (
+            &row["confidence"],
+            &row["artist"],
+            &row["album"],
+            &row["cover"]
+        ),
+        (
+            &json!(55),
+            &json!("Queen"),
+            &json!("Innuendo"),
+            &json!(INNUENDO)
+        )
+    );
+    assert_eq!(row["file"]["path"], unsure);
+    assert!(
+        row["file_title"]
+            .as_str()
+            .is_some_and(|title| !title.is_empty())
+    );
+
+    let (status, chosen) = send_json(
+        &state,
+        "/api/musicbrainz/choose",
+        json!({ "file": row["file"], "choice": { "kind": "confirm" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{chosen}");
+    let (_, page) = get_json(&state, "/api/musicbrainz/unsure").await;
+    assert_eq!(page["total"], 0);
+    // A file without a match has nothing to confirm.
+    let (status, _) = send_json(
+        &state,
+        "/api/musicbrainz/choose",
+        json!({ "file": { "path": setup.root.join("nothing.gp5").to_string_lossy() }, "choice": { "kind": "confirm" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

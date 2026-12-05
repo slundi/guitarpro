@@ -433,8 +433,26 @@ impl Crawler {
         })
     }
 
+    /// The recordings of `title` by `artist` (official releases, else any):
+    /// a search asked for by hand, through the same throttle.
+    pub async fn search_songs(
+        &self,
+        artist: &str,
+        title: &str,
+    ) -> Result<Vec<super::api::Recording>, CrawlError> {
+        let found = self.client.search_recordings(artist, title, true).await?;
+        if !found.recordings.is_empty() {
+            return Ok(found.recordings);
+        }
+        Ok(self
+            .client
+            .search_recordings(artist, title, false)
+            .await?
+            .recordings)
+    }
+
     /// Fetch the artist's details unless they're known.
-    async fn ensure_artist(&self, mbid: &str) -> Result<(), CrawlError> {
+    pub async fn ensure_artist(&self, mbid: &str) -> Result<(), CrawlError> {
         let id = mbid.to_owned();
         if self.db(move |conn| data::has_artist(conn, &id)).await? {
             return Ok(());
@@ -461,7 +479,7 @@ impl Crawler {
     }
 
     /// Fetch the album's details unless they're known.
-    async fn ensure_album(&self, mbid: &str, artist_mbid: &str) -> Result<(), CrawlError> {
+    pub async fn ensure_album(&self, mbid: &str, artist_mbid: &str) -> Result<(), CrawlError> {
         let id = mbid.to_owned();
         if self.db(move |conn| data::has_album(conn, &id)).await? {
             return Ok(());

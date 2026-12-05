@@ -137,7 +137,7 @@ export function formatMusicBrainzStatus(status: MusicBrainzStatus): string {
 
 // ── What the open score is (phase 3) ─────────────────────────────────────────
 
-export type LookupState = "off" | "none" | "queued" | "looking" | "matched";
+export type LookupState = "off" | "none" | "queued" | "looking" | "matched" | "nomatch";
 
 export interface MbLink {
   type: string;
@@ -175,6 +175,17 @@ export interface FileDetails {
     /** `null`: not fetched. */
     genres: string[] | null;
   } | null;
+  /** The score's file and metadata, to correct its match (none for an
+   * upload). */
+  file?: FileRef | null;
+}
+
+/** A file whose match is corrected: where it is, what its metadata says. */
+export interface FileRef {
+  path: string;
+  artist?: string | null;
+  title?: string | null;
+  album?: string | null;
 }
 
 /** An album's cover, served (and fetched on first ask) by the server. */
@@ -253,6 +264,13 @@ export interface DetailsView {
   notice: string | null;
   unsure: boolean;
   sections: DetailsSection[];
+  /** "Not this?" can be offered (a file from disk, looked up). */
+  correctable: boolean;
+}
+
+/** Whether the match of the score can be corrected from its popover. */
+function canCorrect(details: FileDetails): boolean {
+  return !!details.file && ["matched", "nomatch", "none"].includes(details.state);
 }
 
 const NOTICES: Record<Exclude<LookupState, "matched">, string | null> = {
@@ -260,12 +278,13 @@ const NOTICES: Record<Exclude<LookupState, "matched">, string | null> = {
   none: "Not found on MusicBrainz",
   queued: "Waiting to be looked up on MusicBrainz…",
   looking: "Looking up on MusicBrainz…",
+  nomatch: "Not on MusicBrainz (said by hand)",
 };
 
 /** What the score bar's popover shows. */
 export function detailsView(details: FileDetails): DetailsView {
   if (details.state !== "matched") {
-    return { cover: null, notice: NOTICES[details.state], unsure: false, sections: [] };
+    return { cover: null, notice: NOTICES[details.state], unsure: false, sections: [], correctable: canCorrect(details) };
   }
   const { artist, album, song } = details;
   const sections: DetailsSection[] = [];
@@ -311,6 +330,7 @@ export function detailsView(details: FileDetails): DetailsView {
     cover: album ? coverUrl(album.mbid) : null,
     notice: null,
     unsure: details.unsure,
+    correctable: canCorrect(details),
     sections,
   };
 }

@@ -205,6 +205,10 @@ CREATE TABLE stage_song (
 CREATE INDEX file_match_artist ON file_match(artist_mbid);
 CREATE INDEX file_match_album ON file_match(album_mbid);
 ",
+    "
+-- Correcting a match lists the songs with the file's title, any artist.
+CREATE INDEX mb_song_title ON mb_song(title_key);
+",
 ];
 
 #[derive(Error, Debug)]

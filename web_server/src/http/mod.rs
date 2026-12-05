@@ -122,6 +122,10 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/musicbrainz/status", get(musicbrainz::status))
         .route("/api/musicbrainz/crawl", post(musicbrainz::crawl))
         .route("/api/musicbrainz/import", post(musicbrainz::import))
+        .route("/api/musicbrainz/candidates", get(musicbrainz::candidates))
+        .route("/api/musicbrainz/albums", get(musicbrainz::artist_albums))
+        .route("/api/musicbrainz/choose", post(musicbrainz::choose))
+        .route("/api/musicbrainz/unsure", get(musicbrainz::unsure))
         .route(
             "/api/musicbrainz/cover/{album_mbid}",
             get(musicbrainz::cover),

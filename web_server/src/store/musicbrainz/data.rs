@@ -753,6 +753,231 @@ pub fn file_match(conn: &Connection, path: &str) -> Result<Option<(Match, bool)>
         .optional()?)
 }
 
+// ── Corrections ──────────────────────────────────────────────────────────────
+
+/// An album as a correction offers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AlbumBrief {
+    pub mbid: String,
+    pub title: String,
+    #[serde(rename = "type")]
+    pub primary_type: Option<String>,
+    pub year: Option<i64>,
+}
+
+/// A known song with its artist's name and its album.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SongRow {
+    pub song: Song,
+    pub artist_name: Option<String>,
+    pub album: Option<AlbumBrief>,
+}
+
+/// The known songs called `title_key` (any artist), the earliest first.
+pub fn songs_titled(conn: &Connection, title_key: &str, limit: u32) -> Result<Vec<SongRow>> {
+    let mut statement = conn.prepare(
+        "SELECT s.mbid, s.artist_mbid, s.title, s.length_ms, s.year, s.album_mbid, a.name,
+                al.title, al.primary_type, al.year
+         FROM mb_song s
+         LEFT JOIN mb_artist a ON a.mbid = s.artist_mbid
+         LEFT JOIN mb_album al ON al.mbid = s.album_mbid
+         WHERE s.title_key = ?1
+         ORDER BY s.year IS NULL, s.year, s.mbid LIMIT ?2",
+    )?;
+    let rows = statement.query_map(params![title_key, limit], |row| {
+        let album_mbid: Option<String> = row.get(5)?;
+        let album_title: Option<String> = row.get(7)?;
+        Ok(SongRow {
+            song: Song {
+                mbid: row.get(0)?,
+                artist_mbid: row.get(1)?,
+                title: row.get(2)?,
+                length_ms: row.get(3)?,
+                year: row.get(4)?,
+                album_mbid: album_mbid.clone(),
+                genres: None,
+            },
+            artist_name: row.get(6)?,
+            album: match (album_mbid, album_title) {
+                (Some(mbid), Some(title)) => Some(AlbumBrief {
+                    mbid,
+                    title,
+                    primary_type: row.get(8)?,
+                    year: row.get(9)?,
+                }),
+                _ => None,
+            },
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// An artist as a correction offers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtistBrief {
+    pub mbid: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub artist_type: Option<String>,
+    pub country: Option<String>,
+    pub area: Option<String>,
+    /// Its albums known here.
+    pub albums: u64,
+}
+
+/// The known artists among `mbids`, with the most albums first.
+pub fn artist_briefs(conn: &Connection, mbids: &[String]) -> Result<Vec<ArtistBrief>> {
+    let mut statement = conn.prepare(
+        "SELECT a.mbid, a.name, a.type, a.country, a.area,
+                (SELECT count(*) FROM mb_album al WHERE al.artist_mbid = a.mbid)
+         FROM mb_artist a WHERE a.mbid IN (SELECT value FROM json_each(?1))
+         ORDER BY 6 DESC, a.name, a.mbid",
+    )?;
+    let rows = statement.query_map([json_array(mbids)], |row| {
+        Ok(ArtistBrief {
+            mbid: row.get(0)?,
+            name: row.get(1)?,
+            artist_type: row.get(2)?,
+            country: row.get(3)?,
+            area: row.get(4)?,
+            albums: u64::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The artist's known albums: studio albums first, then by year.
+pub fn artist_albums(conn: &Connection, artist_mbid: &str) -> Result<Vec<AlbumBrief>> {
+    let mut statement = conn.prepare(
+        "SELECT mbid, title, primary_type, year FROM mb_album WHERE artist_mbid = ?1
+         ORDER BY primary_type IS NOT 'Album', year IS NULL, year, title, mbid",
+    )?;
+    let rows = statement.query_map([artist_mbid], |row| {
+        Ok(AlbumBrief {
+            mbid: row.get(0)?,
+            title: row.get(1)?,
+            primary_type: row.get(2)?,
+            year: row.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Of `paths`, those whose match was chosen by hand, with it.
+pub fn chosen_by_hand(
+    conn: &Connection,
+    paths: &[&str],
+) -> Result<std::collections::HashMap<String, Match>> {
+    let mut statement = conn.prepare(
+        "SELECT path, artist_mbid, album_mbid, song_mbid, confidence FROM file_match
+         WHERE chosen_by = 'user' AND path IN (SELECT value FROM json_each(?1))",
+    )?;
+    let rows = statement.query_map([to_json(&paths)], |row| {
+        Ok((
+            row.get(0)?,
+            Match {
+                artist_mbid: row.get(1)?,
+                album_mbid: row.get(2)?,
+                song_mbid: row.get(3)?,
+                confidence: row.get(4)?,
+            },
+        ))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Write a match chosen by hand for each of `paths` (one transaction): it
+/// replaces any other and is never overwritten by the crawler. All its
+/// parts `None`: the file isn't on MusicBrainz. How many were written.
+pub fn put_user_match(
+    conn: &mut Connection,
+    paths: &[String],
+    found: &Match,
+    now: i64,
+) -> Result<usize> {
+    let tx = conn.transaction()?;
+    {
+        let mut statement = tx.prepare(
+            "INSERT INTO file_match (path, artist_mbid, album_mbid, song_mbid, confidence,
+                                     chosen_by, matched_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'user', ?6)
+             ON CONFLICT(path) DO UPDATE SET artist_mbid = excluded.artist_mbid,
+                album_mbid = excluded.album_mbid, song_mbid = excluded.song_mbid,
+                confidence = excluded.confidence, chosen_by = 'user',
+                matched_at = excluded.matched_at",
+        )?;
+        for path in paths {
+            statement.execute(params![
+                path,
+                found.artist_mbid,
+                found.album_mbid,
+                found.song_mbid,
+                found.confidence.clamp(0, 100),
+                now
+            ])?;
+            tx.execute("DELETE FROM job WHERE path = ?1", [path])?;
+        }
+    }
+    tx.commit()?;
+    Ok(paths.len())
+}
+
+/// An unsure automatic match, with what it says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsureMatch {
+    pub path: String,
+    pub confidence: i64,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_mbid: Option<String>,
+    pub song: Option<String>,
+    pub year: Option<i64>,
+}
+
+/// A page of the unsure automatic matches of files in [lower, upper) (the
+/// root's range), least sure first; and how many there are.
+pub fn unsure_page(
+    conn: &Connection,
+    (lower, upper): (&str, &str),
+    limit: u32,
+    offset: u32,
+) -> Result<(u64, Vec<UnsureMatch>)> {
+    const UNSURE: &str = "fm.chosen_by = 'auto' AND fm.confidence < ?3
+                          AND fm.path >= ?1 AND fm.path < ?2";
+    let total: i64 = conn.query_row(
+        &format!("SELECT count(*) FROM file_match fm WHERE {UNSURE}"),
+        params![lower, upper, super::UNSURE_BELOW],
+        |row| row.get(0),
+    )?;
+    let mut statement = conn.prepare(&format!(
+        "SELECT fm.path, fm.confidence, a.name, al.title, fm.album_mbid, s.title, s.year
+         FROM file_match fm
+         LEFT JOIN mb_artist a ON a.mbid = fm.artist_mbid
+         LEFT JOIN mb_album al ON al.mbid = fm.album_mbid
+         LEFT JOIN mb_song s ON s.mbid = fm.song_mbid
+         WHERE {UNSURE}
+         ORDER BY fm.confidence, fm.path LIMIT ?4 OFFSET ?5"
+    ))?;
+    let rows = statement.query_map(
+        params![lower, upper, super::UNSURE_BELOW, limit, offset],
+        |row| {
+            Ok(UnsureMatch {
+                path: row.get(0)?,
+                confidence: row.get(1)?,
+                artist: row.get(2)?,
+                album: row.get(3)?,
+                album_mbid: row.get(4)?,
+                song: row.get(5)?,
+                year: row.get(6)?,
+            })
+        },
+    )?;
+    Ok((
+        u64::try_from(total).unwrap_or(0),
+        rows.collect::<rusqlite::Result<_>>()?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -10,6 +10,7 @@ use serde::Serialize;
 
 pub mod api;
 pub mod client;
+pub mod correct;
 pub mod covers;
 pub mod crawler;
 pub mod dump;
@@ -343,6 +344,9 @@ pub enum LookupState {
     /// The crawler works on it now.
     Looking,
     Matched,
+    /// Not on MusicBrainz, said by hand: never looked up again.
+    #[serde(rename = "nomatch")]
+    NoMatch,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -392,6 +396,9 @@ pub struct FileDetails {
     pub artist: Option<ArtistView>,
     pub album: Option<AlbumView>,
     pub song: Option<SongView>,
+    /// The open score's file and metadata, to correct its match (set by
+    /// the HTTP layer; `None` for an upload).
+    pub file: Option<correct::FileRef>,
 }
 
 impl FileDetails {
@@ -404,6 +411,7 @@ impl FileDetails {
             artist: None,
             album: None,
             song: None,
+            file: None,
         }
     }
 }
@@ -433,6 +441,12 @@ impl MusicBrainzService {
                 };
                 return Ok(FileDetails::empty(state));
             };
+            if chosen_by_hand && found.artist_mbid.is_none() {
+                return Ok(FileDetails {
+                    chosen_by_hand,
+                    ..FileDetails::empty(LookupState::NoMatch)
+                });
+            }
             let artist = match &found.artist_mbid {
                 Some(mbid) => data::artist(&conn, mbid)?.map(|artist| ArtistView {
                     mbid: artist.mbid,
@@ -474,6 +488,7 @@ impl MusicBrainzService {
                 artist,
                 album,
                 song,
+                file: None,
             })
         })
         .await

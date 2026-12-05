@@ -183,6 +183,37 @@ pub fn library_entries(conn: &Connection, root: &Path) -> Result<Vec<LibraryEntr
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// What a file's metadata says (the index's).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FileMetadata {
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+}
+
+/// The metadata of the readable indexed files among `paths`, by path.
+pub fn file_metadata(
+    conn: &Connection,
+    paths: &[&str],
+) -> Result<HashMap<String, FileMetadata>, IndexError> {
+    let list = serde_json::to_string(paths).unwrap_or_else(|_| "[]".to_owned());
+    let mut statement = conn.prepare(
+        "SELECT path, title, artist, album FROM files
+         WHERE error IS NULL AND path IN (SELECT value FROM json_each(?1))",
+    )?;
+    let rows = statement.query_map([list], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            FileMetadata {
+                title: row.get(1)?,
+                artist: row.get(2)?,
+                album: row.get(3)?,
+            },
+        ))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// The album and year of the readable indexed files among `paths`, by
 /// path (one query, the paths as a JSON array).
 pub fn album_and_year(

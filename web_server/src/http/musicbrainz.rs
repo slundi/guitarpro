@@ -2,15 +2,124 @@
 //! crawler's triggers the other handlers call.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::header;
 use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 
 use crate::http::error::ApiError;
 use crate::http::extract::Session;
+use crate::service::index::clean;
+use crate::service::musicbrainz::correct::{
+    Candidates, Choice, DEFAULT_REVIEW_LIMIT, FileRef, UnsurePage,
+};
 use crate::service::musicbrainz::{FileDetails, FileToLookUp, MusicBrainzStatus};
 use crate::state::AppState;
+use crate::store::musicbrainz::data::AlbumBrief;
+
+#[derive(Deserialize)]
+pub struct CandidatesQuery {
+    path: String,
+    artist: Option<String>,
+    title: Option<String>,
+    album: Option<String>,
+    /// What to look for instead of the file's artist and title.
+    search_artist: Option<String>,
+    search_title: Option<String>,
+    /// `true`: ask MusicBrainz too.
+    remote: Option<bool>,
+}
+
+/// `GET /api/musicbrainz/candidates?path=&artist=&title=&album=&search_artist=&search_title=&remote=`:
+/// what a file could be (the database's songs, MusicBrainz's with `remote`).
+pub async fn candidates(
+    State(state): State<AppState>,
+    Query(query): Query<CandidatesQuery>,
+) -> Result<Json<Candidates>, ApiError> {
+    let search = match (clean(query.search_artist), clean(query.search_title)) {
+        (None, None) => None,
+        (artist, title) => Some((artist.unwrap_or_default(), title.unwrap_or_default())),
+    };
+    let file = FileRef {
+        path: query.path,
+        artist: clean(query.artist),
+        title: clean(query.title),
+        album: clean(query.album),
+    };
+    Ok(Json(
+        state
+            .musicbrainz
+            .candidates(file, search, query.remote.unwrap_or(false))
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct AlbumsQuery {
+    artist: String,
+}
+
+/// `GET /api/musicbrainz/albums?artist=<mbid>`: the artist's albums known.
+pub async fn artist_albums(
+    State(state): State<AppState>,
+    Query(query): Query<AlbumsQuery>,
+) -> Result<Json<Vec<AlbumBrief>>, ApiError> {
+    Ok(Json(state.musicbrainz.artist_albums(query.artist).await?))
+}
+
+#[derive(Deserialize)]
+pub struct ChooseRequest {
+    file: FileRef,
+    choice: Choice,
+}
+
+#[derive(Serialize)]
+pub struct Chosen {
+    /// The files it was written for (the file and those with its artist
+    /// and title).
+    files: usize,
+}
+
+/// `POST /api/musicbrainz/choose { file: { path, artist, title, album },
+/// choice: { kind: "song", song, album? } | { kind: "artist", artist } |
+/// { kind: "none" } | { kind: "confirm" } }`: a match chosen by hand.
+pub async fn choose(
+    State(state): State<AppState>,
+    Json(req): Json<ChooseRequest>,
+) -> Result<Json<Chosen>, ApiError> {
+    let files = state.musicbrainz.choose(req.file, req.choice).await?;
+    Ok(Json(Chosen { files }))
+}
+
+#[derive(Deserialize)]
+pub struct UnsureQuery {
+    offset: Option<u32>,
+    limit: Option<u32>,
+}
+
+/// `GET /api/musicbrainz/unsure?offset=&limit=`: unsure matches to review,
+/// least sure first, with their covers.
+pub async fn unsure(
+    State(state): State<AppState>,
+    Query(query): Query<UnsureQuery>,
+) -> Result<Json<UnsurePage>, ApiError> {
+    let mut page = state
+        .musicbrainz
+        .unsure(
+            query.offset.unwrap_or(0),
+            query.limit.unwrap_or(DEFAULT_REVIEW_LIMIT),
+        )
+        .await?;
+    let covers = row_covers(
+        &state,
+        page.rows.iter().map(|row| row.file.path.clone()).collect(),
+    )
+    .await;
+    for row in &mut page.rows {
+        row.cover = covers.get(&row.file.path).cloned();
+    }
+    Ok(Json(page))
+}
 
 /// `GET /api/score/{id}/musicbrainz`: what the open score is (artist,
 /// album, song), or where its lookup is.
@@ -19,12 +128,25 @@ pub async fn score_details(
     session: Session,
 ) -> Result<Json<FileDetails>, ApiError> {
     let file = session.into_inner();
-    Ok(Json(
-        state
-            .musicbrainz
-            .details(file.source_path.as_deref())
-            .await?,
-    ))
+    let mut details = state
+        .musicbrainz
+        .details(file.source_path.as_deref())
+        .await?;
+    let meta = &file.score.score.metadata;
+    details.file = file
+        .source_path
+        .as_deref()
+        .and_then(std::path::Path::to_str)
+        .map(|path| FileRef {
+            path: path.to_owned(),
+            artist: meta
+                .artist
+                .clone()
+                .filter(|artist| !artist.trim().is_empty()),
+            title: Some(meta.title.clone()).filter(|title| !title.trim().is_empty()),
+            album: meta.album.clone().filter(|album| !album.trim().is_empty()),
+        });
+    Ok(Json(details))
 }
 
 /// `GET /api/musicbrainz/cover/{album_mbid}`: an album's 250 px cover,
