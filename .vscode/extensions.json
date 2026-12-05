@@ -5,7 +5,6 @@
     "jnoortheen.nix-ide", // Nix language support
     "vadimcn.vscode-lldb", // Debugging support
     "redhat.vscode-yaml",
-    "rust-lang.rust-analyzer",
-    "swellaby.vscode-rust-test-adapter"
+    "rust-lang.rust-analyzer"
   ]
 }

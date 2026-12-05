@@ -716,7 +716,8 @@ in [`src/shell.ts`](../web_server/frontend/src/shell.ts), styles in
       ? and ⚙ at the right. A file dropped on any page opens in a new tab
 - [x] **Library** (was the Files dialog): side menu Browse / Search / Recent /
       Duplicates; the folder shown is kept between visits
-- [x] **Favorites**: ★ Files and 🎸 Licks & riffs; a lick opens (or switches to)
+- [x] **Favorites**: ★ Files and 🎸 Licks & riffs, with a search field above
+      both that stays on top while the list scrolls; a lick opens (or switches to)
       its score tab, shows its track and loops its bars
 - [x] **Score tabs**: one alphaTab instance; switching loads the tab's session
       (reopened by path when the server dropped it after an hour idle; an expired
