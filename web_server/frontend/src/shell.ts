@@ -126,8 +126,8 @@ export function closeMenus(except?: HTMLDetailsElement): boolean {
 /** Mark a menu whose toggles are on (its summary gets `has-active`). */
 export function refreshMenuBadges(): void {
   for (const menu of menus()) {
-    // "Off" choices (fingering) and the instrument view aren't toggles that are on.
-    const toggle = ":not(.instrument-btn):not([data-fingering=\"off\"])";
+    // "Off" choices (fingering, chords) and the instrument view aren't toggles that are on.
+    const toggle = ":not(.instrument-btn):not([data-fingering=\"off\"]):not([data-chords=\"off\"])";
     const on = menu.querySelector(
       `.menu-panel button.active${toggle}, .menu-panel button[aria-pressed="true"]${toggle}, .menu-panel input[type="checkbox"]:checked`,
     );

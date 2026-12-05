@@ -10,9 +10,9 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-WDRYOluI.js"></script>
+    <script type="module" crossorigin src="/assets/index-B2QL0Yy8.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/alphaTab.core-DKurLwZx.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-lgn0iuoG.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-C2jORVcz.css">
   </head>
   <body>
     <!-- Tab strip: Library, Favorites, one tab per open score -->
@@ -65,7 +65,9 @@
                     <button type="button" id="search-tuning-clear" class="link-button">Clear</button>
                   </div>
                 </details>
-                <select id="search-family" aria-label="Instrument"><option value="">Instrument</option></select>
+                <select id="search-family" aria-label="Instrument" title="A track of this instrument; with the tuning, strings and range, all on that same track"><option value="">Instrument</option></select>
+                <!-- Filled by main.ts (STRING_CHOICES); remembered with the range -->
+                <select id="search-strings" aria-label="Strings" title="A track playable on this many strings: counts the strings its notes use, so a 7-string part never on its low B fits a 6-string (remembered)"><option value="">Strings</option></select>
                 <select id="search-lyrics" aria-label="Lyrics">
                   <option value="">Lyrics</option>
                   <option value="true">With lyrics</option>
@@ -91,6 +93,16 @@
                   <input type="range" id="search-tempo-min" aria-label="Slowest tempo (BPM)" step="1">
                   <input type="range" id="search-tempo-max" aria-label="Fastest tempo (BPM)" step="1">
                 </div>
+              </div>
+              <!-- A track whose notes fit an instrument (a keyboard's keys); remembered -->
+              <div class="search-range-row" id="search-range-row">
+                <span class="search-range-label" id="search-range-label">Range: any</span>
+                <select id="search-range-low" aria-label="Lowest note" title="The instrument's lowest note (C4 is middle C)"><option value="">Lowest</option></select>
+                <span aria-hidden="true">–</span>
+                <select id="search-range-high" aria-label="Highest note" title="The instrument's highest note (C4 is middle C)"><option value="">Highest</option></select>
+                <label class="search-octave-shift" title="Also find tracks that fit once played whole octaves up or down">
+                  <input type="checkbox" id="search-octave-shift"> Octave shift
+                </label>
               </div>
               <div class="search-notes-row">
                 <input type="search" id="search-notes" placeholder="Notes, e.g. C E G or F# A C#" autocomplete="off" spellcheck="false" aria-label="Search by notes" title="Consecutive melody notes (the top note of each beat), in any octave. A lowercase b after a note is a flat: Bb, Eb.">
@@ -149,6 +161,7 @@
       <nav class="page-nav" aria-label="Favorites sections">
         <button class="page-nav-btn active" data-panel="files" aria-pressed="true">★ Files <span id="favorites-count" class="saved-count"></span></button>
         <button class="page-nav-btn" data-panel="licks" aria-pressed="false">🎸 Licks &amp; riffs <span id="licks-count" class="saved-count"></span></button>
+        <button class="page-nav-btn" data-panel="artists" aria-pressed="false">🎤 Artists <span id="artists-count" class="saved-count"></span></button>
       </nav>
       <div class="page-panels">
         <p id="userdata-unavailable" class="panel-note" hidden>Favorites are unavailable: their database couldn't be opened on the server.</p>
@@ -173,6 +186,28 @@
             </span>
           </div>
           <div id="licks-list" class="saved-list"></div>
+        </div>
+        <!-- Pinned artists; opening one moves the library search here, scoped to them -->
+        <div class="page-panel" data-panel="artists" hidden>
+          <div id="artists-list-view" class="artists-view">
+            <div class="artists-add">
+              <div class="suggest">
+                <input type="search" id="artists-add-input" placeholder="Find a pinned artist, or pick one from the library to pin…" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="artists-add-list" aria-label="Find or pin an artist" title="Typing filters the pinned artists; pick a suggestion (or press Enter) to pin it">
+                <ul id="artists-add-list" class="suggest-list" role="listbox" aria-label="Library artists" hidden></ul>
+              </div>
+            </div>
+            <div id="artists-list" class="saved-list"></div>
+          </div>
+          <div id="artist-view" class="artists-view" hidden>
+            <div class="artist-view-header">
+              <button type="button" id="artist-back" class="link-button" title="Back to the pinned artists">‹ Artists</button>
+              <span id="artist-view-name" class="artist-view-name"></span>
+              <span id="artist-view-files" class="saved-sub"></span>
+              <button type="button" id="artist-view-pin" class="pin-btn" aria-pressed="true">📌</button>
+            </div>
+            <!-- #library-search and #search-results move here while an artist is open -->
+            <div id="artist-search-slot" class="artist-search-slot"></div>
+          </div>
         </div>
       </div>
     </section>
@@ -205,6 +240,14 @@
           <output id="zoom-value">100%</output>
         </label>
 
+        <!-- Transpose (view only): tab keeps its shapes, capo/tuning hint beside -->
+        <div class="btn-group transpose-group" role="group" aria-label="Transpose" id="transpose-group">
+          <button id="transpose-down" title="Transpose down a semitone">−</button>
+          <button id="transpose-value" title="Transpose the score (view only): − / + a semitone">Key 0</button>
+          <button id="transpose-up" title="Transpose up a semitone">+</button>
+        </div>
+        <span id="transpose-hint" class="transpose-hint" hidden></span>
+
         <details class="menu" id="overlays-menu">
           <summary title="Analysis overlays on the score">Overlays ▾</summary>
           <div class="menu-panel" role="menu">
@@ -216,6 +259,14 @@
                 <button class="fingering-btn active" data-fingering="off" aria-pressed="true" title="No fingering">Off</button>
                 <button class="fingering-btn" data-fingering="beside" aria-pressed="false" title="A colored finger badge beside each note">Beside</button>
                 <button class="fingering-btn" data-fingering="colored" aria-pressed="false" title="Note heads and fret numbers in the finger's color, the number beside the notation head">Colored</button>
+              </div>
+            </div>
+            <div class="menu-row" role="group" aria-label="Chords" title="Chords found in each shown track's notes, struck together or as an arpeggio (the file's own chord symbols are hidden meanwhile)">
+              <span class="menu-label">Chords</span>
+              <div class="btn-group">
+                <button class="chords-btn active" data-chords="off" aria-pressed="true" title="No chords (the file's own chord symbols show)">Off</button>
+                <button class="chords-btn" data-chords="names" aria-pressed="false" title="Chord names above the staff: F5, Am, Dm/A">Names</button>
+                <button class="chords-btn" data-chords="diagrams" aria-pressed="false" title="A chord diagram with its name above the staff (stringed tracks; names elsewhere)">Diagrams</button>
               </div>
             </div>
           </div>

@@ -165,6 +165,15 @@ import {
 } from "./tabs";
 import { attachSuggest } from "./suggest";
 import {
+  type ChordBar,
+  type ChordNote,
+  type ChordsMode,
+  beatTicks,
+  chordDiagram,
+  detectTrack,
+  parseChordsMode,
+} from "./chords";
+import {
   type StaffPitch,
   clampTranspose,
   shapeHint,
@@ -1875,6 +1884,8 @@ function setTranspose(semitones: number): void {
   const score = api.score;
   if (score && scoreReady) {
     transposeScore(score, next);
+    // Chord names are the sounding chords: named again in the new key.
+    if (chordsMode !== "off") applyChords(score);
     api.render();
     tickCacheStale = true;
     api.loadMidiForScore();
@@ -1892,6 +1903,152 @@ transposeValue.addEventListener("click", () => setTranspose(0));
 api.scoreLoaded.on((score) => {
   if (transposeSemitones !== 0) transposeScore(score, transposeSemitones);
   showTranspose();
+});
+
+// ── Chords overlay (Overlays › Chords) ────────────────────────────────────────
+// The chords each pitched track's notes make, struck together or as an
+// arpeggio (chords.ts), put on the loaded model as alphaTab chords: names
+// above the staff, or diagrams with their names ("in score"). The file's own
+// chord symbols are hidden meanwhile and come back with Off. Names are the
+// sounding chords (a transposition moves them); diagrams are the shapes.
+const PREF_CHORDS = "chordsMode";
+const chordsButtons = document.querySelectorAll<HTMLButtonElement>(".chords-btn");
+let chordsMode: ChordsMode = parseChordsMode(readPref(PREF_CHORDS));
+
+/** What the file had: each staff's chords, the beats naming one, and
+ * where alphaTab shows diagrams. */
+interface ChordsOriginal {
+  staves: Array<[alphaTab.model.Staff, Map<string, alphaTab.model.Chord> | null]>;
+  beats: Array<[alphaTab.model.Beat, string]>;
+  onTop: boolean;
+  inScore: boolean;
+}
+const chordsOriginals = new WeakMap<alphaTab.model.Score, ChordsOriginal>();
+
+function everyBeat(staff: alphaTab.model.Staff): alphaTab.model.Beat[] {
+  return staff.bars.flatMap((bar) => bar.voices.flatMap((voice) => voice.beats));
+}
+
+function chordsOriginalOf(score: alphaTab.model.Score): ChordsOriginal {
+  let original = chordsOriginals.get(score);
+  if (!original) {
+    const staves = score.tracks.flatMap((track) => track.staves);
+    original = {
+      staves: staves.map((staff) => [staff, staff.chords ? new Map(staff.chords) : null]),
+      beats: staves.flatMap((staff) =>
+        everyBeat(staff).flatMap((beat): Array<[alphaTab.model.Beat, string]> => (beat.chordId ? [[beat, beat.chordId]] : [])),
+      ),
+      onTop: score.stylesheet.globalDisplayChordDiagramsOnTop,
+      inScore: score.stylesheet.globalDisplayChordDiagramsInScore,
+    };
+    chordsOriginals.set(score, original);
+  }
+  return original;
+}
+
+/** Bar `index` of `track` for the detection (all its staves), and the beat
+ * starting at each onset (the first staff's first), to hang a chord on. */
+function chordBarOf(
+  track: alphaTab.model.Track,
+  index: number,
+): { bar: ChordBar; beats: Map<number, alphaTab.model.Beat> } {
+  const masterBar = track.score.masterBars[index];
+  const notes: ChordNote[] = [];
+  const beats = new Map<number, alphaTab.model.Beat>();
+  for (const staff of track.staves) {
+    const tab = staff.tuning.length > 0;
+    for (const voice of staff.bars[index]?.voices ?? []) {
+      for (const beat of voice.beats) {
+        if (beat.isRest || beat.graceType !== alphaTab.model.GraceType.None) continue;
+        for (const note of beat.notes) {
+          // A tied note was struck before; a dead note has no pitch.
+          if (note.isDead || note.isTieDestination) continue;
+          notes.push({ pitch: note.realValue, onset: beat.playbackStart, string: tab ? note.string : null, fret: tab ? note.fret : null });
+          if (!beats.has(beat.playbackStart)) beats.set(beat.playbackStart, beat);
+        }
+      }
+    }
+  }
+  const key = track.staves[0]?.bars[index]?.keySignature ?? 0;
+  return {
+    bar: {
+      length: masterBar.calculateDuration(),
+      beat: beatTicks(masterBar.timeSignatureNumerator, masterBar.timeSignatureDenominator),
+      notes,
+      flats: key < 0,
+    },
+    beats,
+  };
+}
+
+/** Put the file's chords back, then (unless Off) the detected ones instead. */
+function applyChords(score: alphaTab.model.Score): void {
+  const original = chordsOriginalOf(score);
+  for (const [staff, chords] of original.staves) {
+    staff.chords = chords ? new Map(chords) : null;
+    for (const beat of everyBeat(staff)) beat.chordId = null;
+  }
+  for (const [beat, chordId] of original.beats) beat.chordId = chordId;
+  score.stylesheet.globalDisplayChordDiagramsOnTop = original.onTop;
+  score.stylesheet.globalDisplayChordDiagramsInScore = original.inScore;
+  if (chordsMode === "off") return;
+
+  // Detected only: the file's chords stay hidden (their list on top too).
+  for (const [beat] of original.beats) beat.chordId = null;
+  score.stylesheet.globalDisplayChordDiagramsOnTop = false;
+  score.stylesheet.globalDisplayChordDiagramsInScore = chordsMode === "diagrams";
+  let next = 0;
+  for (const track of score.tracks) {
+    if (track.staves.every((staff) => staff.isPercussion)) continue;
+    const bars = score.masterBars.map((_, index) => chordBarOf(track, index));
+    detectTrack(bars.map(({ bar }) => bar)).forEach((found, index) => {
+      for (const detected of found) {
+        const beat = bars[index].beats.get(detected.onset);
+        if (!beat) continue;
+        const staff = beat.voice.bar.staff;
+        const chord = new alphaTab.model.Chord();
+        chord.name = detected.chord.name;
+        chord.showName = true;
+        chord.showFingering = false;
+        // A shape only for a track shown as tab; others show the name.
+        const diagram = staff.showTablature ? chordDiagram(detected.notes, staff.tuning.length) : null;
+        chord.showDiagram = diagram !== null;
+        chord.strings = diagram?.strings ?? [];
+        chord.firstFret = diagram?.firstFret ?? 1;
+        const chordId = `detected-${next++}`;
+        staff.addChord(chordId, chord);
+        beat.chordId = chordId;
+      }
+    });
+  }
+}
+
+function showChordsMode(): void {
+  chordsButtons.forEach((button) => {
+    const on = button.dataset.chords === chordsMode;
+    button.classList.toggle("active", on);
+    button.setAttribute("aria-pressed", String(on));
+  });
+  refreshMenuBadges();
+}
+
+chordsButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    const mode = parseChordsMode(button.dataset.chords ?? null);
+    if (mode === chordsMode) return;
+    chordsMode = mode;
+    writePref(PREF_CHORDS, mode);
+    showChordsMode();
+    if (api.score && scoreReady) {
+      applyChords(api.score);
+      api.render();
+    }
+  });
+});
+showChordsMode();
+// After the transposition (the chords are named from the sounding notes).
+api.scoreLoaded.on((score) => {
+  if (chordsMode !== "off") applyChords(score);
 });
 
 // ── scoreLoaded ───────────────────────────────────────────────────────────────

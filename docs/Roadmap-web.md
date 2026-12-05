@@ -154,6 +154,21 @@ fingering suggestions, etc.
   Each tab keeps its own (`view.transpose`, restored after a reload; a fresh
   open is as written); print follows. Chord names and diagrams stay the
   shapes'
+- Overlays › Chords (Off / Names / Diagrams, remembered): the chords each
+  pitched track's notes make (`src/chords.ts`, the library's
+  `analysis::chords` templates), struck together or as an arpeggio. Windows
+  are adaptive — the whole bar when its halves don't name another chord,
+  else halves, beats (dotted quarters in compound time), then single onsets;
+  a chord equal to the one before is named once. A tie prefers the root in
+  the bass, then the template order and the root's height above the bass
+  (the same reading in every key); a power chord needs two notes struck
+  together, a fifthless 7th all of them (a passing bass note under C5 isn't
+  "Am7"). Put on the loaded model as alphaTab chords (names above the
+  staff; diagrams of the shape played "in score" for tab tracks); the file's
+  own chord symbols are hidden meanwhile and come back with Off. Names are
+  the sounding chords (a transposition renames them), slash bass from the
+  track's lowest note. A track without tab in Diagrams mode shows its names
+  with a diagram's height of space (alphaTab's in-score setting is global)
 
 ### 3.5 Measure numbers and cursor
 
