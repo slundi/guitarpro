@@ -106,6 +106,12 @@ import {
   hitIcons,
   hitNoteLine,
   hitSubtitle,
+  PREF_SEARCH_TUNINGS,
+  parseSavedTunings,
+  tempoBounds,
+  tempoFilter,
+  tempoLabel,
+  tuningSummary,
   hitTitle,
   hitTooltip,
   isSearchActive,
@@ -3564,7 +3570,13 @@ const librarySearch = document.getElementById("library-search")!;
 const searchInput   = document.getElementById("search-input") as HTMLInputElement;
 const searchArtist  = document.getElementById("search-artist") as HTMLInputElement;
 const searchAlbum   = document.getElementById("search-album") as HTMLInputElement;
-const searchTuning  = document.getElementById("search-tuning") as HTMLSelectElement;
+const searchTuningMenu = document.getElementById("search-tuning-menu") as HTMLDetailsElement;
+const searchTuningSummary = document.getElementById("search-tuning-summary")!;
+const searchTuningList = document.getElementById("search-tuning-list")!;
+const searchTempoRow = document.getElementById("search-tempo-row")!;
+const searchTempoLabel = document.getElementById("search-tempo-label")!;
+const searchTempoMin = document.getElementById("search-tempo-min") as HTMLInputElement;
+const searchTempoMax = document.getElementById("search-tempo-max") as HTMLInputElement;
 const searchFamily  = document.getElementById("search-family") as HTMLSelectElement;
 const searchLyrics  = document.getElementById("search-lyrics") as HTMLSelectElement;
 const searchGenre   = document.getElementById("search-genre") as HTMLSelectElement;
@@ -3580,8 +3592,7 @@ const searchResults = document.getElementById("search-results")!;
 
 /** Each facet dropdown, the facet list filling it, and its placeholder.
  * (Artist and album are too many to list: suggested as typed.) */
-const FACET_SELECTS: Array<[HTMLSelectElement, keyof Facets, string]> = [
-  [searchTuning, "tunings", "Tuning"],
+const FACET_SELECTS: Array<[HTMLSelectElement, "families", string]> = [
   [searchFamily, "families", "Instrument"],
 ];
 /** The MusicBrainz filters: shown once a match brings values for them. */
@@ -3589,7 +3600,103 @@ const MATCH_SELECTS: Array<[HTMLSelectElement, "genres" | "artist_types", string
   [searchGenre, "genres", "Genre"],
   [searchArtistType, "artist_types", "Artist type"],
 ];
-const SEARCH_SELECTS = [searchTuning, searchFamily, searchLyrics, searchGenre, searchArtistType, searchCountry];
+const SEARCH_SELECTS = [searchFamily, searchLyrics, searchGenre, searchArtistType, searchCountry];
+
+/** The checked tunings (a track in any of them), remembered. */
+let checkedTunings: string[] = parseSavedTunings(readPref(PREF_SEARCH_TUNINGS));
+/** The tempo sliders' ends (the library's range); null until known. */
+let tempoRange: { min: number; max: number } | null = null;
+
+/** The tuning checklist: the library's tunings with their counts, and the
+ * checked ones it no longer has (so they can be unchecked). */
+function fillTunings(tunings: FacetCount[]): void {
+  const listed = [...tunings];
+  for (const name of checkedTunings) {
+    if (!listed.some((facet) => facet.value === name)) listed.push({ value: name, count: 0 });
+  }
+  searchTuningList.replaceChildren(...listed.map((facet) => {
+    const label = document.createElement("label");
+    label.className = "search-tuning-item";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = facet.value;
+    box.checked = checkedTunings.includes(facet.value);
+    box.addEventListener("change", () => {
+      checkedTunings = box.checked
+        ? [...checkedTunings, facet.value]
+        : checkedTunings.filter((name) => name !== facet.value);
+      onTuningsChange();
+    });
+    label.append(box, document.createTextNode(facetLabel(facet)));
+    return label;
+  }));
+  if (listed.length === 0) searchTuningList.textContent = "No tuning indexed";
+  showTunings();
+}
+
+function showTunings(): void {
+  searchTuningSummary.textContent = tuningSummary(checkedTunings);
+  searchTuningMenu.classList.toggle("has-active", checkedTunings.length > 0);
+}
+
+function onTuningsChange(): void {
+  writePref(PREF_SEARCH_TUNINGS, JSON.stringify(checkedTunings));
+  showTunings();
+  onSearchChange(true);
+}
+
+/** The tempo filter the sliders set (none until the range is known). */
+function currentTempo(): { tempo_min: number | null; tempo_max: number | null } {
+  if (!tempoRange) return { tempo_min: null, tempo_max: null };
+  return tempoFilter(Number(searchTempoMin.value), Number(searchTempoMax.value), tempoRange);
+}
+
+/** The sliders over the library's tempo range; a value kept when it still
+ * fits. Hidden without any known tempo. */
+function fillTempo(range: { min: number; max: number } | null | undefined): void {
+  if (!range) {
+    tempoRange = null;
+    searchTempoRow.hidden = true;
+    return;
+  }
+  const previous = currentTempo();
+  const bounds = tempoBounds(range);
+  tempoRange = bounds;
+  for (const slider of [searchTempoMin, searchTempoMax]) {
+    slider.min = String(bounds.min);
+    slider.max = String(bounds.max);
+  }
+  const keep = (value: number | null, fallback: number): number =>
+    value !== null && value >= bounds.min && value <= bounds.max ? value : fallback;
+  searchTempoMin.value = String(keep(previous.tempo_min, bounds.min));
+  searchTempoMax.value = String(keep(previous.tempo_max, bounds.max));
+  searchTempoRow.hidden = false;
+  showTempo();
+}
+
+function showTempo(): void {
+  const { tempo_min, tempo_max } = currentTempo();
+  searchTempoLabel.textContent = tempoLabel(tempo_min, tempo_max);
+  searchTempoRow.classList.toggle("active", tempo_min !== null || tempo_max !== null);
+}
+
+for (const slider of [searchTempoMin, searchTempoMax]) {
+  slider.addEventListener("input", () => {
+    // The thumbs don't cross: the one moved stops at the other.
+    if (Number(searchTempoMin.value) > Number(searchTempoMax.value)) {
+      if (slider === searchTempoMin) searchTempoMin.value = searchTempoMax.value;
+      else searchTempoMax.value = searchTempoMin.value;
+    }
+    showTempo();
+    onSearchChange(false);
+  });
+}
+document.getElementById("search-tuning-clear")!.addEventListener("click", () => {
+  checkedTunings = [];
+  for (const box of searchTuningList.querySelectorAll<HTMLInputElement>("input[type=checkbox]")) box.checked = false;
+  onTuningsChange();
+});
+showTunings();
 
 /** Artist and album suggestions; albums of the artist, when one is set. */
 async function loadSuggestions(field: "artist" | "album", text: string): Promise<FacetCount[]> {
@@ -3623,7 +3730,8 @@ function readSearchState(): SearchState {
     artist_exact: artistSuggest.isPicked(),
     album: searchAlbum.value,
     album_exact: albumSuggest.isPicked(),
-    tuning: searchTuning.value,
+    tunings: checkedTunings,
+    ...currentTempo(),
     family: searchFamily.value,
     has_lyrics: lyrics === "true" || lyrics === "false" ? lyrics : "",
     genre: searchGenre.value,
@@ -3687,6 +3795,8 @@ async function loadFacets(): Promise<void> {
     if (!res.ok) return;
     const facets = await res.json() as Facets;
     for (const [select, key, placeholder] of FACET_SELECTS) fillFacet(select, facets[key] ?? [], placeholder);
+    fillTunings(facets.tunings ?? []);
+    fillTempo(facets.tempo);
     for (const [select, key, placeholder] of MATCH_SELECTS) {
       fillFacet(select, facets[key] ?? [], placeholder);
       select.hidden = (facets[key] ?? []).length === 0;

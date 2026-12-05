@@ -95,6 +95,8 @@ export interface Facets {
   artist_types?: FacetCount[];
   /** ISO 3166-1 codes. */
   countries?: FacetCount[];
+  /** The slowest and fastest known starting tempo (BPM). */
+  tempo?: { min: number; max: number } | null;
 }
 
 export interface IndexStatus {
@@ -116,7 +118,11 @@ export interface SearchState {
   artist_exact: boolean;
   album: string;
   album_exact: boolean;
-  tuning: string;
+  /** Tracks in any of these tunings (none: any). */
+  tunings: string[];
+  /** The starting tempo's bounds (BPM); null: open. */
+  tempo_min: number | null;
+  tempo_max: number | null;
   family: string;
   has_lyrics: "" | "true" | "false";
   /** Of the file's sure MusicBrainz match: a genre (the song's, else the
@@ -140,7 +146,9 @@ export const EMPTY_SEARCH: SearchState = {
   artist_exact: false,
   album: "",
   album_exact: false,
-  tuning: "",
+  tunings: [],
+  tempo_min: null,
+  tempo_max: null,
   family: "",
   has_lyrics: "",
   genre: "",
@@ -203,7 +211,7 @@ export const SUGGEST_LIMIT = 20;
 export const MATCH_START = "\u0002";
 export const MATCH_END = "\u0003";
 
-const FILTER_KEYS = ["tuning", "family", "has_lyrics", "genre", "artist_type", "country"] as const;
+const FILTER_KEYS = ["family", "has_lyrics", "genre", "artist_type", "country"] as const;
 const TEXT_FILTERS = ["artist", "album"] as const;
 
 /** A text filter's parameters: exact when picked, else text anywhere. */
@@ -221,8 +229,58 @@ export function isSearchActive(state: SearchState): boolean {
     state.notes.trim() !== "" ||
     state.favorite ||
     TEXT_FILTERS.some((key) => state[key].trim() !== "") ||
-    FILTER_KEYS.some((key) => state[key] !== "")
+    FILTER_KEYS.some((key) => state[key] !== "") ||
+    state.tunings.length > 0 ||
+    state.tempo_min !== null ||
+    state.tempo_max !== null
   );
+}
+
+/** Where the checked tunings are remembered (local storage). */
+export const PREF_SEARCH_TUNINGS = "searchTunings";
+
+/** The remembered tunings (a JSON list of names); none when unreadable. */
+export function parseSavedTunings(text: string | null): string[] {
+  try {
+    const value: unknown = JSON.parse(text ?? "[]");
+    return Array.isArray(value) ? value.filter((name): name is string => typeof name === "string" && name !== "") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The tuning dropdown's label: "Tuning", "Drop D", "Tunings (3)". */
+export function tuningSummary(tunings: string[]): string {
+  if (tunings.length === 0) return "Tuning";
+  if (tunings.length === 1) return tunings[0];
+  return `Tunings (${tunings.length})`;
+}
+
+/** The tempo sliders' ends: the library's range in whole BPM. */
+export function tempoBounds(range: { min: number; max: number }): { min: number; max: number } {
+  const min = Math.floor(range.min);
+  return { min, max: Math.max(min, Math.ceil(range.max)) };
+}
+
+/** The tempo filter of the sliders: a thumb at its end is no bound. */
+export function tempoFilter(
+  low: number,
+  high: number,
+  bounds: { min: number; max: number },
+): { tempo_min: number | null; tempo_max: number | null } {
+  const [slowest, fastest] = low <= high ? [low, high] : [high, low];
+  return {
+    tempo_min: slowest > bounds.min ? slowest : null,
+    tempo_max: fastest < bounds.max ? fastest : null,
+  };
+}
+
+/** "Tempo: any", "Tempo: 80–140 BPM", "Tempo: from 80 BPM", "Tempo: up to 140 BPM". */
+export function tempoLabel(min: number | null, max: number | null): string {
+  if (min !== null && max !== null) return `Tempo: ${min}–${max} BPM`;
+  if (min !== null) return `Tempo: from ${min} BPM`;
+  if (max !== null) return `Tempo: up to ${max} BPM`;
+  return "Tempo: any";
 }
 
 /** `/api/search`'s query string for a page of results. */
@@ -234,6 +292,10 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   for (const key of FILTER_KEYS) {
     if (state[key] !== "") params.set(key, state[key]);
   }
+  // Several tunings, one per line (a name has no line break).
+  if (state.tunings.length > 0) params.set("tuning", state.tunings.join("\n"));
+  if (state.tempo_min !== null) params.set("tempo_min", String(state.tempo_min));
+  if (state.tempo_max !== null) params.set("tempo_max", String(state.tempo_max));
   if (state.favorite) params.set("favorite", "true");
   const notes = state.notes.trim();
   if (notes) {

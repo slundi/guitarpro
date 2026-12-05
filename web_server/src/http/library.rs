@@ -46,7 +46,11 @@ pub struct SearchQuery {
     /// Text anywhere in the artist / album (case and accents ignored).
     artist_contains: Option<String>,
     album_contains: Option<String>,
+    /// Tuning names, one per line: a track with any of them.
     tuning: Option<String>,
+    /// The starting tempo's bounds (BPM), either or both.
+    tempo_min: Option<String>,
+    tempo_max: Option<String>,
     family: Option<String>,
     /// `true` / `false`; empty means either.
     has_lyrics: Option<String>,
@@ -80,6 +84,20 @@ fn parse_flag(name: &str, value: Option<String>) -> Result<Option<bool>, ApiErro
     }
 }
 
+/// An optional tempo bound (BPM, a positive number).
+fn parse_tempo(name: &str, value: Option<String>) -> Result<Option<f64>, ApiError> {
+    match clean(value) {
+        None => Ok(None),
+        Some(text) => match text.parse::<f64>() {
+            Ok(tempo) if tempo.is_finite() && tempo > 0.0 => Ok(Some(tempo)),
+            _ => Err(ApiError::bad_request(
+                format!("Invalid {name}"),
+                format!("expected a tempo in BPM, got '{text}'"),
+            )),
+        },
+    }
+}
+
 /// The grouping asked for; `None` when empty.
 fn parse_group(value: Option<String>) -> Result<Option<GroupBy>, ApiError> {
     match clean(value).as_deref() {
@@ -108,7 +126,17 @@ impl SearchQuery {
             album: clean(self.album),
             artist_contains: clean(self.artist_contains),
             album_contains: clean(self.album_contains),
-            tuning: clean(self.tuning),
+            tunings: self
+                .tuning
+                .as_deref()
+                .unwrap_or_default()
+                .split('\n')
+                .map(str::trim)
+                .filter(|tuning| !tuning.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            tempo_min: parse_tempo("tempo_min", self.tempo_min)?,
+            tempo_max: parse_tempo("tempo_max", self.tempo_max)?,
             family: clean(self.family),
             group: parse_group(self.group)?,
             has_lyrics: parse_flag("has_lyrics", self.has_lyrics)?,
@@ -218,6 +246,29 @@ mod tests {
         assert_eq!(params.artist, None);
         assert_eq!(params.has_lyrics, Some(true));
         assert_eq!((params.limit, params.offset), (10, 0));
+    }
+
+    #[test]
+    fn tunings_come_one_per_line_and_tempos_as_numbers() {
+        let query = SearchQuery {
+            tuning: Some("Drop D\n Open G \n\n".into()),
+            tempo_min: Some("80".into()),
+            tempo_max: Some(" 140.5 ".into()),
+            ..SearchQuery::default()
+        };
+        let params = query.into_params().unwrap_or_default();
+        assert_eq!(params.tunings, ["Drop D", "Open G"]);
+        assert_eq!(
+            (params.tempo_min, params.tempo_max),
+            (Some(80.0), Some(140.5))
+        );
+        for bad in ["fast", "0", "-5", "NaN", "inf"] {
+            let query = SearchQuery {
+                tempo_min: Some(bad.into()),
+                ..SearchQuery::default()
+            };
+            assert!(query.into_params().is_err(), "{bad}");
+        }
     }
 
     #[test]

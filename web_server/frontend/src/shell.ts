@@ -128,7 +128,9 @@ export function refreshMenuBadges(): void {
   for (const menu of menus()) {
     // "Off" choices (fingering) and the instrument view aren't toggles that are on.
     const toggle = ":not(.instrument-btn):not([data-fingering=\"off\"])";
-    const on = menu.querySelector(`.menu-panel button.active${toggle}, .menu-panel button[aria-pressed="true"]${toggle}`);
+    const on = menu.querySelector(
+      `.menu-panel button.active${toggle}, .menu-panel button[aria-pressed="true"]${toggle}, .menu-panel input[type="checkbox"]:checked`,
+    );
     menu.classList.toggle("has-active", on !== null);
   }
 }

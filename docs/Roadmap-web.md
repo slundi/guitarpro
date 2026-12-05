@@ -559,6 +559,13 @@ duplicate-scan fingerprints moved to
   tracks: [...], snippet }] }`, matches in `snippet` between STX and ETX
 - [x] `GET /api/search/facets` — distinct tunings and instrument families
       with file counts (artists and albums: suggested, below)
+- [x] Several tunings: `tuning=` takes names one per line (a track in any of
+      them); the Tuning filter is a dropdown checklist, remembered in local
+      storage (`searchTunings`; a remembered tuning the library no longer has
+      stays listed, count 0, to be unchecked). Tempo: `tempo_min=` /
+      `tempo_max=` (BPM, the file's starting tempo; an unknown tempo, 0, is
+      left out once either is set); `facets.tempo` gives the library's
+      `{ min, max }` for two sliders whose ends mean no bound (not remembered)
 - [x] Artist / album by text: `artist_contains=` / `album_contains=` on
       `/api/search` find the text anywhere, case and accents ignored (a
       `fold()` SQL function: NFKD, no combining marks, lower case; each

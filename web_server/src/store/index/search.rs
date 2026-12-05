@@ -40,8 +40,12 @@ pub struct SearchParams {
     /// Text anywhere in the artist, case and accents ignored.
     pub artist_contains: Option<String>,
     pub album_contains: Option<String>,
-    /// A track with this tuning name.
-    pub tuning: Option<String>,
+    /// A track with one of these tuning names (none: any tuning).
+    pub tunings: Vec<String>,
+    /// The starting tempo at least / at most this (BPM); a file without a
+    /// known tempo is left out once either is set.
+    pub tempo_min: Option<f64>,
+    pub tempo_max: Option<f64>,
     /// A track of this instrument family.
     pub family: Option<String>,
     /// `true`: a track has lyrics; `false`: none has.
@@ -168,7 +172,7 @@ pub struct FacetCount {
 
 /// The small filter lists; artists and albums are too many to list, they
 /// come as [`suggest`]ions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Facets {
     pub tunings: Vec<FacetCount>,
     pub families: Vec<FacetCount>,
@@ -177,6 +181,15 @@ pub struct Facets {
     pub artist_types: Vec<FacetCount>,
     /// ISO 3166-1 codes.
     pub countries: Vec<FacetCount>,
+    /// The slowest and fastest known starting tempo (BPM); `None` without
+    /// any.
+    pub tempo: Option<TempoRange>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct TempoRange {
+    pub min: f64,
+    pub max: f64,
 }
 
 /// A column suggested as the user types.
@@ -523,7 +536,13 @@ pub fn search(
     };
     filter("f.artist = ?".to_owned(), &params.artist);
     filter("f.album = ?".to_owned(), &params.album);
-    filter(format!("{TRACK_EXISTS} t.tuning_name = ?)"), &params.tuning);
+    // One parameter whatever the number of tunings: a JSON array.
+    let tunings = (!params.tunings.is_empty())
+        .then(|| serde_json::to_string(&params.tunings).unwrap_or_else(|_| "[]".to_owned()));
+    filter(
+        format!("{TRACK_EXISTS} t.tuning_name IN (SELECT value FROM json_each(?)))"),
+        &tunings,
+    );
     filter(format!("{TRACK_EXISTS} t.family = ?)"), &params.family);
     filter(
         format!("EXISTS (SELECT 1 FROM json_each({GENRES_SQL}) WHERE value = ?)"),
@@ -539,6 +558,15 @@ pub fn search(
             let (clause, filter_values) = contains_filter(conn, field, text)?;
             clauses.push(clause);
             values.extend(filter_values);
+        }
+    }
+    for (bound, clause) in [
+        (params.tempo_min, "f.tempo >= ?"),
+        (params.tempo_max, "f.tempo <= ?"),
+    ] {
+        if let Some(bound) = bound {
+            clauses.push(format!("f.tempo > 0 AND {clause}"));
+            values.push(Value::Real(bound));
         }
     }
     match params.has_lyrics {
@@ -1021,9 +1049,22 @@ pub fn facets(conn: &Connection, root: &Path) -> Result<Facets, IndexError> {
         ),
         range,
     )?;
+    let tempo = conn
+        .query_row(
+            &format!(
+                "SELECT min(f.tempo), max(f.tempo) FROM files f WHERE {UNDER_ROOT} AND f.tempo > 0"
+            ),
+            [&lower, &upper],
+            |row| Ok((row.get::<_, Option<f64>>(0)?, row.get::<_, Option<f64>>(1)?)),
+        )
+        .map(|bounds| match bounds {
+            (Some(min), Some(max)) => Some(TempoRange { min, max }),
+            _ => None,
+        })?;
     Ok(Facets {
         tunings: track_facet("tuning_name")?,
         families: track_facet("family")?,
+        tempo,
         genres,
         artist_types: artist_facet("type")?,
         countries: artist_facet("country")?,
@@ -1616,6 +1657,46 @@ mod tests {
     }
 
     #[test]
+    fn tempo_bounds_filter_and_the_facets_give_the_range() {
+        let conn = library();
+        conn.execute_batch(
+            "UPDATE files SET tempo = 212 WHERE title = 'Master of Puppets';
+             UPDATE files SET tempo = 0 WHERE title = 'One';
+             UPDATE files SET tempo = 80 WHERE title = 'Halo';",
+        )
+        .expect("tempos");
+        let tempo = |min: Option<f64>, max: Option<f64>| {
+            find(
+                &conn,
+                SearchParams {
+                    tempo_min: min,
+                    tempo_max: max,
+                    ..SearchParams::default()
+                },
+            )
+        };
+        assert_eq!(tempo(Some(100.0), None), ["Master of Puppets"]);
+        assert_eq!(
+            tempo(None, Some(100.0)),
+            ["Halo"],
+            "an unknown tempo is left out"
+        );
+        assert_eq!(
+            tempo(Some(80.0), Some(212.0)),
+            ["Halo", "Master of Puppets"]
+        );
+        assert_eq!(tempo(None, None).len(), 3);
+        let range = facets(&conn, Path::new("/music")).expect("facets").tempo;
+        assert_eq!(
+            range,
+            Some(TempoRange {
+                min: 80.0,
+                max: 212.0
+            })
+        );
+    }
+
+    #[test]
     fn filters_combine() {
         let conn = library();
         let artist = |name: &str| SearchParams {
@@ -1630,7 +1711,7 @@ mod tests {
             find(
                 &conn,
                 SearchParams {
-                    tuning: Some("Drop D".to_owned()),
+                    tunings: vec!["Drop D".to_owned(), "Open G".to_owned()],
                     ..artist("Metallica")
                 }
             ),

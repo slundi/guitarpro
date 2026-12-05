@@ -454,3 +454,61 @@ img.row-cover { background: var(--bg-hover); }
   white-space: nowrap;
 }
 .saved-note { font-size: 0.72rem; color: var(--text-muted); }
+
+/* Tuning: a checklist in a dropdown, sized like the filter selects. */
+.search-filters .search-tuning-menu { flex: 1 1 90px; min-width: 0; }
+.search-tuning-menu > summary {
+  padding: 2px 4px;
+  font-size: 0.74rem;
+  line-height: normal;
+  background: var(--bg-bar);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search-tuning-menu > summary::after { content: " ▾"; }
+.search-tuning-panel { max-height: 50vh; overflow: auto; min-width: 200px; }
+.search-tuning-list { display: flex; flex-direction: column; gap: 2px; font-size: 0.78rem; }
+.search-tuning-item { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 3px; cursor: pointer; }
+.search-tuning-item:hover { background: var(--bg-hover); }
+
+/* Tempo: two range inputs over one track, one thumb each. */
+.search-tempo-row { display: flex; align-items: center; gap: 10px; font-size: 0.74rem; }
+.search-tempo-row[hidden] { display: none; }
+.search-tempo-label { flex-shrink: 0; min-width: 12em; color: var(--text-soft); }
+.search-tempo-row.active .search-tempo-label { color: var(--accent-text); }
+.search-tempo-sliders { position: relative; flex: 1; min-width: 120px; height: 18px; }
+.search-tempo-sliders input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  background: none;
+  pointer-events: none;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.search-tempo-sliders input[type="range"]::-webkit-slider-runnable-track { height: 3px; background: transparent; }
+.search-tempo-sliders input[type="range"]::-moz-range-track { height: 3px; background: transparent; }
+.search-tempo-sliders input[type="range"]:first-child::-webkit-slider-runnable-track { background: var(--border); }
+.search-tempo-sliders input[type="range"]:first-child::-moz-range-track { background: var(--border); }
+.search-tempo-sliders input[type="range"]::-webkit-slider-thumb {
+  pointer-events: auto;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+}
+.search-tempo-sliders input[type="range"]::-moz-range-thumb {
+  pointer-events: auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+}

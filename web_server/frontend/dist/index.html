@@ -10,9 +10,9 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-9rUR4auj.js"></script>
+    <script type="module" crossorigin src="/assets/index-WDRYOluI.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/alphaTab.core-DKurLwZx.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-edCaWSMX.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-lgn0iuoG.css">
   </head>
   <body>
     <!-- Tab strip: Library, Favorites, one tab per open score -->
@@ -58,7 +58,13 @@
                   <input type="search" id="search-album" placeholder="Album" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-album-list" aria-label="Album" title="Text anywhere in the album, or pick one (of the artist, when set)">
                   <ul id="search-album-list" class="suggest-list" role="listbox" aria-label="Albums" hidden></ul>
                 </div>
-                <select id="search-tuning" aria-label="Tuning"><option value="">Tuning</option></select>
+                <details class="menu search-tuning-menu" id="search-tuning-menu">
+                  <summary id="search-tuning-summary" title="Tracks in any of the checked tunings (remembered)">Tuning</summary>
+                  <div class="menu-panel search-tuning-panel" role="group" aria-label="Tunings">
+                    <div id="search-tuning-list" class="search-tuning-list"></div>
+                    <button type="button" id="search-tuning-clear" class="link-button">Clear</button>
+                  </div>
+                </details>
                 <select id="search-family" aria-label="Instrument"><option value="">Instrument</option></select>
                 <select id="search-lyrics" aria-label="Lyrics">
                   <option value="">Lyrics</option>
@@ -78,6 +84,13 @@
                 <label class="search-favorites" id="search-favorites-label" hidden>
                   <input type="checkbox" id="search-favorites"> ★ only
                 </label>
+              </div>
+              <div class="search-tempo-row" id="search-tempo-row" hidden>
+                <span class="search-tempo-label" id="search-tempo-label">Tempo: any</span>
+                <div class="search-tempo-sliders">
+                  <input type="range" id="search-tempo-min" aria-label="Slowest tempo (BPM)" step="1">
+                  <input type="range" id="search-tempo-max" aria-label="Fastest tempo (BPM)" step="1">
+                </div>
               </div>
               <div class="search-notes-row">
                 <input type="search" id="search-notes" placeholder="Notes, e.g. C E G or F# A C#" autocomplete="off" spellcheck="false" aria-label="Search by notes" title="Consecutive melody notes (the top note of each beat), in any octave. A lowercase b after a note is a flat: Bb, Eb.">

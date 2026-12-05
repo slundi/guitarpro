@@ -12,6 +12,11 @@ import {
   countryName,
   formatCount,
   formatLength,
+  parseSavedTunings,
+  tempoBounds,
+  tempoFilter,
+  tempoLabel,
+  tuningSummary,
   formatIndexStatus,
   formatResultCount,
   formatTimestamp,
@@ -413,5 +418,46 @@ describe("suggestions", () => {
     expect(matchRange("ﬁre", "fi")).toEqual([0, 1]);
     expect(matchRange("Metallica", "zz")).toBeNull();
     expect(matchRange("Metallica", "  ")).toBeNull();
+  });
+});
+
+describe("tunings and tempo filters", () => {
+  it("send the checked tunings one per line and the tempo bounds", () => {
+    const state = { ...EMPTY_SEARCH, tunings: ["Drop D", "Open G"], tempo_min: 80, tempo_max: null };
+    expect(searchQueryString(state)).toBe("tuning=Drop+D%0AOpen+G&tempo_min=80&limit=50");
+    expect(isSearchActive({ ...EMPTY_SEARCH, tunings: ["Drop D"] })).toBe(true);
+    expect(isSearchActive({ ...EMPTY_SEARCH, tempo_max: 120 })).toBe(true);
+    expect(isSearchActive(EMPTY_SEARCH)).toBe(false);
+  });
+
+  it("reads the remembered tunings, ignoring what isn't a list of names", () => {
+    expect(parseSavedTunings('["Drop D","Open G"]')).toEqual(["Drop D", "Open G"]);
+    expect(parseSavedTunings('["Drop D", 3, ""]')).toEqual(["Drop D"]);
+    expect(parseSavedTunings("{")).toEqual([]);
+    expect(parseSavedTunings('"Drop D"')).toEqual([]);
+    expect(parseSavedTunings(null)).toEqual([]);
+  });
+
+  it("labels the tuning dropdown", () => {
+    expect(tuningSummary([])).toBe("Tuning");
+    expect(tuningSummary(["Drop D"])).toBe("Drop D");
+    expect(tuningSummary(["Drop D", "Open G", "DADGAD"])).toBe("Tunings (3)");
+  });
+
+  it("turns the sliders into bounds, the ends meaning none", () => {
+    const bounds = tempoBounds({ min: 41.5, max: 239.2 });
+    expect(bounds).toEqual({ min: 41, max: 240 });
+    expect(tempoFilter(41, 240, bounds)).toEqual({ tempo_min: null, tempo_max: null });
+    expect(tempoFilter(80, 140, bounds)).toEqual({ tempo_min: 80, tempo_max: 140 });
+    expect(tempoFilter(140, 80, bounds)).toEqual({ tempo_min: 80, tempo_max: 140 });
+    expect(tempoFilter(41, 120, bounds)).toEqual({ tempo_min: null, tempo_max: 120 });
+    expect(tempoBounds({ min: 120, max: 120 })).toEqual({ min: 120, max: 120 });
+  });
+
+  it("labels the tempo range", () => {
+    expect(tempoLabel(null, null)).toBe("Tempo: any");
+    expect(tempoLabel(80, 140)).toBe("Tempo: 80–140 BPM");
+    expect(tempoLabel(80, null)).toBe("Tempo: from 80 BPM");
+    expect(tempoLabel(null, 140)).toBe("Tempo: up to 140 BPM");
   });
 });
