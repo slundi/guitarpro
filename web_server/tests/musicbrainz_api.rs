@@ -6,8 +6,18 @@ use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use web_server::http::api_routes;
+use web_server::service::musicbrainz::dump::import::DumpConfig;
 use web_server::state::AppState;
 use web_server::store::musicbrainz::MusicBrainzDb;
+
+/// A dump base nothing listens on: the status's background "latest dump"
+/// check never reaches data.metabrainz.org from the tests.
+fn offline_dump() -> DumpConfig {
+    DumpConfig {
+        base: "http://127.0.0.1:1/json-dumps".to_owned(),
+        ..DumpConfig::default()
+    }
+}
 
 async fn get_json(state: &AppState, uri: &str) -> (StatusCode, Value) {
     let request = Request::builder()
@@ -58,7 +68,9 @@ async fn status_counts_what_the_database_holds() {
             in_root.display()
         ))
         .expect("rows");
-    let state = AppState::new(root).with_musicbrainz(Some(db));
+    let state = AppState::new(root)
+        .with_musicbrainz(Some(db))
+        .with_dump(offline_dump());
     let (status, body) = get_json(&state, "/api/musicbrainz/status").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
@@ -79,6 +91,21 @@ async fn status_counts_what_the_database_holds() {
                 "last_error": null,
                 "library_queued": 0,
                 "requests": 0
+            },
+            "import": {
+                "running": false,
+                "folder": null,
+                "pass": null,
+                "step": 0,
+                "received": 0,
+                "size": null,
+                "decoded": 0,
+                "decoded_size": null,
+                "lines": 0,
+                "kept": 0,
+                "outcome": null,
+                "error": null,
+                "latest": null
             }
         })
     );
@@ -228,7 +255,8 @@ async fn the_library_run_and_the_triggers_look_files_up() {
             busy_tries: 2,
             busy_pause: Duration::from_millis(1),
             timeout: Duration::from_secs(5),
-        });
+        })
+        .with_dump(offline_dump());
     state.spawn_sweep();
     send_json(&state, "/api/index/rebuild", json!({ "full": false })).await;
 

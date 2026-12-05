@@ -5,7 +5,7 @@ open score, artist details (links, country, type, genres), album and song
 details (year, length, genres), and a better search (canonical names, genres,
 years) — from MusicBrainz, through its API and its JSON dumps.
 
-Status (2026-12-05): phases 1–3 done; phases 4–6 planned.
+Status (2026-12-05): phases 1–4 done; phases 5–6 planned.
 
 ## Decisions
 
@@ -108,14 +108,17 @@ reqwest body stream ─► bounded channel ─► HttpReader ─► Sha256 tee  
 
 `ChunkWriter` splits each 24 MiB write into 1 MiB chunks and blocks when the
 channel is full, which also slows the download down to the decoding speed:
-peak ≈ one xz block + the two channels + the longest line (est. under
-100 MB). `Entity` types declare only the fields kept, so `serde_json` skips
-the rest without building it.
+peak ≈ one xz block + the two channels + the longest line. `Entity` types
+declare only the fields kept, so `serde_json` skips the rest without building
+it.
 
-Estimated time with one thread (decompression alone): release ~50 min,
-artist ~4 min, release-group ~2 min; plus JSON parsing. Measured on the real
-files in phase 4. Decoding blocks in parallel is possible later (each block is
-independent), not needed at first.
+Measured in phase 4 (full import, 2026-12-05): **peak RSS 226 MB** for the
+whole server (12 MB idle), so the import adds ~215 MB: lzma-rs holds a
+24 MiB block and its 8 MiB dictionary, plus the queues and the allocator's
+arenas. The estimate was "under 100 MB". It stays flat through the 373 GB
+release file. Time: **67 min** with one decoding thread (see phase 4).
+Decoding blocks in parallel is possible later, since each block is
+independent.
 
 ## Data: `musicbrainz.db`
 
@@ -273,36 +276,83 @@ From the index's `artist`, `album`, `title`, folded:
 - [x] Live check (2026-12-05): Queen's "All God´s People" shows Innuendo's
       cover and the popover; the cover is kept in the folder
 
-### 4. Dump importer
+### 4. Dump importer ✅
 
-- **Which dump**: read `json-dumps/LATEST`; nothing to do when that dump is
-  the one imported (`meta`). Fetch its `SHA256SUMS`; the three files needed are
-  `artist.tar.xz`, `release-group.tar.xz` and `release.tar.xz` (~26 GB in all)
-- **Streamed, no disk**: each file goes from HTTP into its pass (pipeline
-  above); its SHA-256 is computed on the way and checked once the file ends.
-  A mismatch throws that pass away (its staging table emptied) and the import
-  stops with an error
-- **An interrupted transfer restarts that pass** from the start of its file
-  (the decoder can't resume mid-stream): up to ~50 min of decoding lost on
-  `release.tar.xz`, which decodes slower than it downloads. Passes already
-  finished keep their staging tables, so a retry starts at the failed pass
-- `POST /api/musicbrainz/import`: started by hand from Settings; progress
-  (pass, MB received, lines read, rows kept) as SSE; the status says when a
-  newer dump than the imported one is out
-- Pass 1 — **artists** whose folded name or alias is an artist of this
-  library (a set of folded names from the index, a few MB) → `mb_artist`
-- Pass 2 — **release groups** credited to a kept artist → `mb_album`
-- Pass 3 — **releases** credited to a kept artist → `mb_song` (title, length,
-  genres; year = earliest release-group year seen), `cover_release_mbid`
-  (a release with `cover-art-archive.front`)
-- Kept rows only: from ~280 GB of JSON down to MB or a few GB
-- Written to staging tables, swapped in once the three passes succeeded (a
-  failed import keeps the old data); `source = dump`, newer API rows kept
-- Then every file is matched locally (no request); the API is only for what
-  the dump didn't have, and covers
-- Before decoding: the xz block check from the file's last bytes (refuse
-  blocks over 256 MiB)
-- Benchmark on the real files: time, peak RSS and download rate per pass
+- [x] **Which dump** ([`dump/import.rs`](../web_server/src/service/musicbrainz/dump/import.rs)):
+      `json-dumps/LATEST`; nothing to do when that dump is the one imported
+      (`meta`). Then its `SHA256SUMS`, for `artist.tar.xz`,
+      `release-group.tar.xz` and `release.tar.xz` (27 GB in all)
+- [x] **Before decoding** ([`dump/xz_index.rs`](../web_server/src/service/musicbrainz/dump/xz_index.rs)):
+      two range requests read the xz footer and index. Blocks over 256 MiB
+      are refused, because lzma-rs holds a whole block. Real files: artist
+      715 blocks (18.0 GB unpacked), release-group 756 (19.0 GB), release
+      14,842 (373.5 GB), none over 24 MiB
+- [x] **Streamed, no disk** ([`dump/stream.rs`](../web_server/src/service/musicbrainz/dump/stream.rs)):
+      the pipeline above, SHA-256 on the way, checked once the file ends
+      (the rest of the stream after the tar's end is hashed too). On a
+      mismatch, that pass's staging rows are emptied and the import stops
+      with an error
+- [x] **An interrupted transfer restarts that pass** from the start of its
+      file: up to 3 tries, 30 s apart, for network errors only. A cut is
+      told apart from a corrupt xz even though lzma-rs wraps it as its own
+      error. Passes already finished keep their staging rows (`meta`:
+      `import_folder`, `import_passes`), so a later import of the same dump
+      starts at the failed pass
+- [x] Passes ([`dump/entities.rs`](../web_server/src/service/musicbrainz/dump/entities.rs),
+      tested on real dump lines), into staging tables (migration 4,
+      [`store/musicbrainz/stage.rs`](../web_server/src/store/musicbrainz/stage.rs)),
+      in batches of 5,000 rows per transaction:
+  - **artists** whose name, sort name or alias has the key of an artist of
+    the library → `stage_artist`, with the library keys they matched
+  - **release groups** credited to a kept artist → `stage_album`
+  - **releases** credited to a kept artist: only the **library's songs** (a
+    track's own credit first, else the release's; artist key and title key
+    must be a file of the library) → `stage_song`, where the earliest year
+    and its album win (year from the release group's first release date).
+    `cover_release` is the first release with a front cover per album.
+    Without that filter, the release pass would keep every track of every
+    kept artist.
+- [x] **Swap in** once the three passes succeeded, in one transaction (a
+      failed import keeps the old data): the old `source = dump` rows are
+      deleted, then the staged rows are inserted where no row exists, so API
+      rows win. API albums get the dump's `cover_release_mbid`
+- [x] **Then every file is matched locally** (no request), skipping files
+      chosen by hand:
+  - artist by key, else by alias; among namesakes, the one with the song,
+    else the one with most albums
+  - song by title key, the earliest year
+  - album by title, else the song's
+  - confidence as in phase 2 (`pick::confidence`)
+  - the API is left for what the dump didn't have, and for covers
+- [x] `POST /api/musicbrainz/import` (202; 409 while one runs; 503 without
+      MusicBrainz or the index); Settings: "Import the MusicBrainz dump"
+      (confirmed first, since it takes about an hour and 27 GB). Progress
+      is in `/api/musicbrainz/status`'s `import` part (pass, MB received and
+      total, GB decoded and total, lines, rows kept, outcome or error), **polled**
+      every 2 s like the crawler instead of SSE. The newest `LATEST` is checked
+      at most hourly, and "A newer dump is out" is shown when it differs from
+      the imported one
+- [x] Downloads use a client with no overall timeout (connect 30 s, read
+      120 s)
+- [x] Tests: a fake `data.metabrainz.org` (LATEST, SHA256SUMS, range
+      requests, cut downloads) runs a full import and local match, a checksum
+      mismatch then a resume at that pass, a cut download that restarts its
+      pass, refused big blocks (nothing downloaded), and one import at a time
+- [x] **Benchmark** (2026-12-05, dump `20261202-001001`, release build, one
+      decoding thread, the 251-file `test/` library):
+
+| Pass          | Time   | Compressed | Download   | Decoded  | Decoding  |
+| ------------- | ------ | ---------- | ---------- | -------- | --------- |
+| artist        | ~3.7 m | 1.76 GB    | ~8 MB/s    | 18.0 GB  | ~80 MB/s  |
+| release-group | ~3.5 m | 1.32 GB    | ~6 MB/s    | 19.0 GB  | ~90 MB/s  |
+| release       | ~60 m  | 24.2 GB    | ~6.7 MB/s  | 373.5 GB | ~104 MB/s |
+| **total**     | 67 min | 27.3 GB    | (decoding) | 410 GB   |           |
+
+The download follows decoding speed (the channels push back). Peak RSS was
+226 MB (12 MB idle). The result: 39 artists, 2,667 albums and 460 songs
+kept from ~6M releases, and `musicbrainz.db` at 2.5 MB; 10 files matched
+(most of `test/` has no artist metadata). Time grows with the dump, not
+with the library; rows kept grow with the library.
 
 ### 5. Search
 
@@ -329,8 +379,11 @@ From the index's `artist`, `album`, `title`, folded:
   `rustls` (`ring`). New license in the tree: `webpki-root-certs`
   (CDLA-Permissive-2.0, Mozilla's root certificates, via reqwest's verifier),
   not on `deny.toml`'s allow list
-- To add: `lzma-rs`, `tar`, `sha2`; licenses to check with `cargo deny` (fix
-  `deny.toml`'s obsolete `unlicensed` and `notice` keys first)
+- Added in phase 4: `lzma-rs` (0.3, MIT), `tar` (0.4, MIT/Apache-2.0, no
+  `xattr`), `sha2` (0.11, already in the tree), `futures-util` (no default
+  features, already in the tree); reqwest gains `stream`. `cargo audit` is
+  clean. Licenses were checked by hand, because `cargo deny` still stops on
+  `deny.toml`'s obsolete `unlicensed` and `notice` keys
 - Already there: `tokio`, `serde_json`, `rusqlite`, `unicode-normalization`
 
 ## Answered (2026-12-05)

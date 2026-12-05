@@ -44,6 +44,16 @@ pub async fn cover(
     ))
 }
 
+/// `POST /api/musicbrainz/import`: import the newest dump in the background
+/// (202); its progress is in the status. 409 while one runs.
+pub async fn import(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
+    state.musicbrainz.start_import()?;
+    Ok((
+        axum::http::StatusCode::ACCEPTED,
+        Json(serde_json::json!({ "started": true })),
+    ))
+}
+
 /// The albums (covers) of rows, by path.
 pub async fn row_covers(
     state: &AppState,

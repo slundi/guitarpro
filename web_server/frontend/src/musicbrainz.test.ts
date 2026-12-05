@@ -8,8 +8,10 @@ import {
   detailsView,
   formatCrawler,
   formatLength,
+  formatImport,
   formatMusicBrainzStatus,
   lookupPending,
+  newerDump,
   shownLinks,
 } from "./musicbrainz";
 import { formatCount, formatTimestamp } from "./search";
@@ -25,6 +27,10 @@ function status(overrides: Partial<MusicBrainzStatus> = {}): MusicBrainzStatus {
     queued: 0,
     dump: null,
     crawler: { busy: false, current: null, done: 0, last_error: null, library_queued: 0, requests: 0 },
+    import: {
+      running: false, folder: null, pass: null, step: 0, received: 0, size: null, decoded: 0, decoded_size: null,
+      lines: 0, kept: 0, outcome: null, error: null, latest: null,
+    },
     ...overrides,
   };
 }
@@ -150,5 +156,30 @@ describe("score details", () => {
     expect(formatLength(61_499)).toBe("1:01");
     expect(formatLength(null)).toBe("");
     expect(shownLinks([])).toEqual([]);
+  });
+});
+
+describe("the dump import's line", () => {
+  const idle = status();
+  const running = (overrides: Partial<MusicBrainzStatus["import"]>) => status({ import: { ...idle.import, running: true, ...overrides } });
+
+  it("follows the passes", () => {
+    expect(formatImport(idle)).toBe("");
+    expect(formatImport(running({}))).toBe("Importing: asking for the newest dump…");
+    expect(
+      formatImport(running({ pass: "release", step: 3, received: 12_300_000_000, size: 24_162_405_180, decoded: 186_750_000_000, decoded_size: 373_500_000_000, lines: 1_234_567, kept: 42 })),
+    ).toBe(`Importing release (3/3) · 12.3 of 24.2 GB received · 50 % decoded · ${formatCount(1_234_567)} lines · 42 kept`);
+    expect(formatImport(running({ pass: "matching", step: 4 }))).toBe("Importing: matching the library…");
+    expect(crawlerActive(running({}))).toBe(true);
+  });
+
+  it("says how the last one ended, and when a newer dump is out", () => {
+    const done = status({ dump: { folder: "20261202-001001", imported_at: 1 }, import: { ...idle.import, outcome: "dump 20261202-001001 imported: 3 artists", latest: "20261202-001001" } });
+    expect(formatImport(done)).toBe("Last import: dump 20261202-001001 imported: 3 artists");
+    expect(newerDump(done)).toBeNull();
+    expect(newerDump(status({ ...done, import: { ...done.import, latest: "20261209-001001" } }))).toBe("20261209-001001");
+    expect(newerDump(status({ import: { ...idle.import, latest: "20261209-001001" } }))).toBe("20261209-001001");
+    const failed = status({ import: { ...idle.import, error: "release.tar.xz doesn't match its SHA-256 in SHA256SUMS" } });
+    expect(formatImport(failed)).toBe("Last import failed: release.tar.xz doesn't match its SHA-256 in SHA256SUMS");
   });
 });

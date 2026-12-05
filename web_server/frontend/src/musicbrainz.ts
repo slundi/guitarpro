@@ -22,6 +22,56 @@ export interface MusicBrainzStatus {
   /** The dump imported last. */
   dump: { folder: string; imported_at: number | null } | null;
   crawler: CrawlerStatus;
+  import: ImportStatus;
+}
+
+/** A dump import (phase 4). */
+export interface ImportStatus {
+  running: boolean;
+  /** The dump being (or last) imported. */
+  folder: string | null;
+  /** "artist", "release-group", "release", then "matching". */
+  pass: string | null;
+  /** 1 to 3, 4 for matching. */
+  step: number;
+  received: number;
+  size: number | null;
+  decoded: number;
+  decoded_size: number | null;
+  lines: number;
+  kept: number;
+  outcome: string | null;
+  error: string | null;
+  /** The newest dump on data.metabrainz.org, when known. */
+  latest: string | null;
+}
+
+function gigabytes(bytes: number): string {
+  return (bytes / 1e9).toFixed(1);
+}
+
+/** The import's line: what it does now, or how it ended; "" when none ran. */
+export function formatImport(status: MusicBrainzStatus): string {
+  const job = status.import;
+  if (!status.enabled) return "";
+  if (job.running) {
+    if (job.pass === "matching") return "Importing: matching the library…";
+    if (!job.pass) return "Importing: asking for the newest dump…";
+    const parts = [`Importing ${job.pass} (${job.step}/3)`];
+    if (job.size) parts.push(`${gigabytes(job.received)} of ${gigabytes(job.size)} GB received`);
+    if (job.decoded_size) parts.push(`${Math.floor((job.decoded / job.decoded_size) * 100)} % decoded`);
+    parts.push(`${formatCount(job.lines)} lines`, `${formatCount(job.kept)} kept`);
+    return parts.join(" · ");
+  }
+  if (job.error) return `Last import failed: ${job.error}`;
+  return job.outcome ? `Last import: ${job.outcome}` : "";
+}
+
+/** "A newer dump is out" when the newest isn't the one imported. */
+export function newerDump(status: MusicBrainzStatus): string | null {
+  const latest = status.import.latest;
+  if (!status.enabled || !latest || status.import.running) return null;
+  return latest !== status.dump?.folder ? latest : null;
 }
 
 /** What the crawler does. */
@@ -40,7 +90,7 @@ export interface CrawlerStatus {
 
 /** Whether the crawler has work (Settings refreshes the line meanwhile). */
 export function crawlerActive(status: MusicBrainzStatus): boolean {
-  return status.enabled && (status.crawler.busy || status.queued > 0);
+  return status.enabled && (status.crawler.busy || status.queued > 0 || status.import.running);
 }
 
 /** The crawler's line: "Looking up Queen - Innuendo.gp5 · 1 234 queued · 56 done · 120 requests". */

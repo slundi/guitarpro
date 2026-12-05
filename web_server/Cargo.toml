@@ -24,16 +24,20 @@ argh = "0.1"
 axum = { version = "0.8", features = ["multipart"] }
 bytes = "1.9"
 etcetera = "0.11.0"
+futures-util = { version = "0.3", default-features = false }
 guitarpro = { path = "../guitarpro" }
+lzma-rs = "0.3"
 mime_guess = { version = "2", optional = true }
 open = "5"
 rayon = "1.12"
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "gzip", "query"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "gzip", "query", "stream"] }
 rusqlite = { version = "0.43", features = ["bundled", "functions"] }
 rust-embed = { version = "8", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-stream = "0.1"

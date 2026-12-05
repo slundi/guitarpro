@@ -465,6 +465,60 @@ pub fn album(conn: &Connection, mbid: &str) -> Result<Option<(Album, Option<Stri
         .optional()?)
 }
 
+// ── Matching from what the database knows (after a dump import) ──────────────
+
+fn json_array(values: &[String]) -> String {
+    serde_json::to_string(values).unwrap_or_else(|_| "[]".to_owned())
+}
+
+/// The earliest released song called `title_key` by one of `artists`: its
+/// id, artist and album.
+pub fn song_by_title(
+    conn: &Connection,
+    artists: &[String],
+    title_key: &str,
+) -> Result<Option<(String, String, Option<String>)>> {
+    Ok(conn
+        .query_row(
+            "SELECT mbid, artist_mbid, album_mbid FROM mb_song
+             WHERE title_key = ?1 AND artist_mbid IN (SELECT value FROM json_each(?2))
+             ORDER BY year IS NULL, year, mbid LIMIT 1",
+            params![title_key, json_array(artists)],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?)
+}
+
+/// Of `artists` (namesakes), the one with most albums; `None` when none has
+/// any (too unsure to choose).
+pub fn artist_with_most_albums(conn: &Connection, artists: &[String]) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT artist_mbid FROM mb_album WHERE artist_mbid IN (SELECT value FROM json_each(?1))
+             GROUP BY artist_mbid ORDER BY count(*) DESC, artist_mbid LIMIT 1",
+            [json_array(artists)],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// The artist's album called `title_key`: a studio album first, then the
+/// earliest.
+pub fn album_by_title(
+    conn: &Connection,
+    artist_mbid: &str,
+    title_key: &str,
+) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT mbid FROM mb_album WHERE artist_mbid = ?1 AND title_key = ?2
+             ORDER BY primary_type IS NOT 'Album', year IS NULL, year, mbid LIMIT 1",
+            params![artist_mbid, title_key],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 // ── Covers ───────────────────────────────────────────────────────────────────
 
 /// What is known of an album's cover.
@@ -915,6 +969,69 @@ mod tests {
         assert_eq!(covers.len(), 1);
         assert_eq!(covers.get("/m/a.gp5").map(String::as_str), Some("g1"));
         assert!(!is_queued(&conn, "/m/a.gp5")?);
+        Ok(())
+    }
+
+    #[test]
+    fn songs_albums_and_namesakes_are_found_by_key() -> Result<()> {
+        let conn = memory_db();
+        let album = |mbid: &str, artist: &str, title: &str, kind: &str, year: i64| Album {
+            mbid: mbid.to_owned(),
+            artist_mbid: artist.to_owned(),
+            title: title.to_owned(),
+            primary_type: Some(kind.to_owned()),
+            year: Some(year),
+            ..Album::default()
+        };
+        for row in [
+            album("single", "queen", "Innuendo", "Single", 1990),
+            album("studio", "queen", "Innuendo", "Album", 1991),
+            album("other", "queen", "Jazz", "Album", 1978),
+            album("namesake", "other-queen", "Demo", "EP", 2001),
+        ] {
+            put_album(&conn, &row, Source::Dump, 1)?;
+        }
+        assert_eq!(
+            album_by_title(&conn, "queen", "innuendo")?.as_deref(),
+            Some("studio")
+        );
+        assert_eq!(album_by_title(&conn, "queen", "hotspace")?, None);
+        let namesakes = ["other-queen".to_owned(), "queen".to_owned()];
+        assert_eq!(
+            artist_with_most_albums(&conn, &namesakes)?.as_deref(),
+            Some("queen")
+        );
+        assert_eq!(
+            artist_with_most_albums(&conn, &["nobody".to_owned()])?,
+            None
+        );
+        for (mbid, year) in [("late", 2011), ("early", 1991)] {
+            put_song(
+                &conn,
+                &Song {
+                    mbid: mbid.to_owned(),
+                    artist_mbid: "queen".to_owned(),
+                    title: "Innuendo".to_owned(),
+                    year: Some(year),
+                    album_mbid: Some("studio".to_owned()),
+                    ..Song::default()
+                },
+                Source::Dump,
+                1,
+            )?;
+        }
+        assert_eq!(
+            song_by_title(&conn, &namesakes, "innuendo")?,
+            Some((
+                "early".to_owned(),
+                "queen".to_owned(),
+                Some("studio".to_owned())
+            ))
+        );
+        assert_eq!(
+            song_by_title(&conn, &["other-queen".to_owned()], "innuendo")?,
+            None
+        );
         Ok(())
     }
 

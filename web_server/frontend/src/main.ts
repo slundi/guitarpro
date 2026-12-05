@@ -126,8 +126,10 @@ import {
   crawlerActive,
   detailsView,
   formatCrawler,
+  formatImport,
   formatMusicBrainzStatus,
   lookupPending,
+  newerDump,
 } from "./musicbrainz";
 import {
   type GroupBy,
@@ -4462,6 +4464,8 @@ const musicBrainzStatusText = document.getElementById("musicbrainz-status")!;
 const musicBrainzCrawlerText = document.getElementById("musicbrainz-crawler")!;
 const musicBrainzStart = document.getElementById("musicbrainz-start") as HTMLButtonElement;
 const musicBrainzStop = document.getElementById("musicbrainz-stop") as HTMLButtonElement;
+const musicBrainzImportText = document.getElementById("musicbrainz-import")!;
+const musicBrainzImportBtn = document.getElementById("musicbrainz-import-btn") as HTMLButtonElement;
 const MUSICBRAINZ_POLL_MS = 2000;
 let musicBrainzPoll: ReturnType<typeof setTimeout> | null = null;
 
@@ -4483,6 +4487,10 @@ async function refreshMusicBrainzStatus(): Promise<void> {
   musicBrainzStart.disabled = !status?.enabled;
   musicBrainzStop.disabled = !status?.enabled || status.crawler.library_queued === 0;
   musicBrainzCrawlerText.textContent = status ? formatCrawler(status) : "";
+  const newer = status ? newerDump(status) : null;
+  const importLine = status ? formatImport(status) : "";
+  musicBrainzImportText.textContent = [importLine, newer ? `A newer dump is out: ${newer}` : ""].filter(Boolean).join(" — ");
+  musicBrainzImportBtn.disabled = !status?.enabled || status.import.running;
   if (status) musicBrainzStatusText.textContent = formatMusicBrainzStatus(status);
   if (status && crawlerActive(status) && settingsModal.classList.contains("visible") && musicBrainzPoll === null) {
     musicBrainzPoll = setTimeout(() => {
@@ -4515,6 +4523,26 @@ async function crawlLibrary(action: "start" | "stop"): Promise<void> {
   await refreshMusicBrainzStatus();
 }
 
+async function importDump(): Promise<void> {
+  const sure = confirm(
+    "Import MusicBrainz's newest dump?\n\nIt streams about 27 GB from data.metabrainz.org (nothing is saved but what this library needs) and takes an hour or more. The server stays usable meanwhile.",
+  );
+  if (!sure) return;
+  try {
+    const res = await fetch("/api/musicbrainz/import", { method: "POST" });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", err.error, err.detail);
+      return;
+    }
+    showToast("info", "MusicBrainz dump import started");
+  } catch (e) {
+    showToast("error", "MusicBrainz", e instanceof Error ? e.message : String(e));
+  }
+  await refreshMusicBrainzStatus();
+}
+
+musicBrainzImportBtn.addEventListener("click", () => void importDump());
 musicBrainzStart.addEventListener("click", () => void crawlLibrary("start"));
 musicBrainzStop.addEventListener("click", () => void crawlLibrary("stop"));
 

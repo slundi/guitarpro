@@ -19,6 +19,7 @@ use crate::store::index::root_range;
 
 pub mod data;
 pub mod keys;
+pub mod stage;
 
 const DB_FILE: &str = "musicbrainz.db";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -157,6 +158,47 @@ ALTER TABLE mb_song ADD COLUMN genres_fetched INTEGER NOT NULL DEFAULT 0;
 -- The covers' size, to keep the cache under its cap.
 ALTER TABLE cover ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX cover_age ON cover(fetched_at);
+",
+    "
+-- A dump import writes its passes here (keys as in mb_*), then swaps them
+-- in once all succeeded; a failed import leaves mb_* as they were.
+CREATE TABLE stage_artist (
+    mbid      TEXT PRIMARY KEY,
+    name      TEXT NOT NULL,
+    sort_name TEXT NOT NULL DEFAULT '',
+    name_key  TEXT NOT NULL,
+    type      TEXT,
+    country   TEXT,
+    area      TEXT,
+    genres    TEXT NOT NULL DEFAULT '[]',
+    links     TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE stage_artist_alias (
+    artist_mbid TEXT NOT NULL,
+    alias_key   TEXT NOT NULL,
+    PRIMARY KEY (artist_mbid, alias_key)
+);
+CREATE TABLE stage_album (
+    mbid               TEXT PRIMARY KEY,
+    artist_mbid        TEXT NOT NULL,
+    title              TEXT NOT NULL,
+    title_key          TEXT NOT NULL,
+    primary_type       TEXT,
+    year               INTEGER,
+    genres             TEXT NOT NULL DEFAULT '[]',
+    links              TEXT NOT NULL DEFAULT '[]',
+    cover_release_mbid TEXT
+);
+CREATE TABLE stage_song (
+    mbid        TEXT PRIMARY KEY,
+    artist_mbid TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    title_key   TEXT NOT NULL,
+    length_ms   INTEGER,
+    year        INTEGER,
+    genres      TEXT NOT NULL DEFAULT '[]',
+    album_mbid  TEXT
+);
 ",
 ];
 
@@ -311,7 +353,11 @@ pub(crate) mod tests {
         conn
     }
 
-    const TABLES: [&str; 9] = [
+    const TABLES: [&str; 13] = [
+        "stage_artist",
+        "stage_artist_alias",
+        "stage_album",
+        "stage_song",
         "mb_artist",
         "mb_artist_alias",
         "mb_album",

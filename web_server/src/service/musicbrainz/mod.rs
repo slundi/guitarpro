@@ -1,6 +1,6 @@
 //! MusicBrainz metadata (docs/Roadmap-musicbrainz.md): what the database
 //! holds, the crawler's queue and the crawler itself (phase 2), covers and
-//! what a file is (phase 3). The dump importer comes next.
+//! what a file is (phase 3), the dump importer (phase 4).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -12,6 +12,7 @@ pub mod api;
 pub mod client;
 pub mod covers;
 pub mod crawler;
+pub mod dump;
 pub mod pick;
 
 use super::blocking;
@@ -25,6 +26,7 @@ use client::{ApiClient, ClientConfig};
 use covers::{CoverConfig, CoverError, CoverImage, Covers};
 use crawler::{Crawler, CrawlerState};
 use data::Link;
+use dump::import::{DumpConfig, ImportStatus, Importer};
 
 pub use data::{PRIORITY_OPENED, PRIORITY_SEARCH};
 
@@ -36,6 +38,16 @@ pub struct MusicBrainzStatus {
     #[serde(flatten)]
     pub counts: Counts,
     pub crawler: CrawlerStatus,
+    pub import: ImportStatus,
+}
+
+/// Where and how MusicBrainz, the Cover Art Archive and the dumps are
+/// reached (tests point them at fakes).
+#[derive(Debug, Clone, Default)]
+pub struct MusicBrainzConfig {
+    pub api: ClientConfig,
+    pub covers: CoverConfig,
+    pub dump: DumpConfig,
 }
 
 #[derive(Serialize, Debug, Clone, Default, PartialEq, Eq)]
@@ -64,6 +76,7 @@ pub struct MusicBrainzService {
     root: PathBuf,
     crawler: Option<Arc<Crawler>>,
     covers: Option<Covers>,
+    importer: Option<Arc<Importer>>,
 }
 
 impl MusicBrainzService {
@@ -72,9 +85,22 @@ impl MusicBrainzService {
         index: Option<Arc<LibraryIndex>>,
         userdata: Option<Arc<UserLibrary>>,
         root: PathBuf,
-        api: ClientConfig,
-        cover_config: CoverConfig,
+        config: MusicBrainzConfig,
     ) -> Self {
+        let MusicBrainzConfig {
+            api,
+            covers: cover_config,
+            dump,
+        } = config;
+        let importer = db.as_ref().and_then(|db| {
+            match Importer::new(Arc::clone(db), index.clone(), root.clone(), dump) {
+                Ok(importer) => Some(Arc::new(importer)),
+                Err(err) => {
+                    tracing::warn!("MusicBrainz dump client unavailable, no imports: {err}");
+                    None
+                }
+            }
+        });
         let covers = db
             .as_ref()
             .and_then(|db| match Covers::new(Arc::clone(db), cover_config) {
@@ -98,6 +124,29 @@ impl MusicBrainzService {
             root,
             crawler,
             covers,
+            importer,
+        }
+    }
+
+    /// Import the newest MusicBrainz dump in the background.
+    pub fn start_import(&self) -> Result<(), ServiceError> {
+        let off = || {
+            ServiceError::Unavailable(
+                "MusicBrainz metadata is off on this server (--no-musicbrainz)".to_owned(),
+            )
+        };
+        let importer = self.importer.as_ref().ok_or_else(off)?;
+        if !importer.has_index() {
+            return Err(ServiceError::Unavailable(
+                "Importing the dump needs the library index (--no-index): it keeps what the library needs".to_owned(),
+            ));
+        }
+        if importer.start() {
+            Ok(())
+        } else {
+            Err(ServiceError::Conflict(
+                "A MusicBrainz dump import is running".to_owned(),
+            ))
         }
     }
 
@@ -124,6 +173,7 @@ impl MusicBrainzService {
                 enabled: false,
                 counts: Counts::default(),
                 crawler: CrawlerStatus::default(),
+                import: ImportStatus::default(),
             });
         };
         let root = self.root.clone();
@@ -147,6 +197,10 @@ impl MusicBrainzService {
             enabled: true,
             counts,
             crawler,
+            import: self
+                .importer
+                .as_ref()
+                .map_or_else(ImportStatus::default, Importer::status),
         })
     }
 
@@ -488,8 +542,7 @@ mod tests {
             None,
             None,
             root.to_path_buf(),
-            ClientConfig::default(),
-            CoverConfig::default(),
+            MusicBrainzConfig::default(),
         )
     }
 

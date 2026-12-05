@@ -10,7 +10,7 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-B4sjlplR.js"></script>
+    <script type="module" crossorigin src="/assets/index-BlFNQABu.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/alphaTab.core-DKurLwZx.js">
     <link rel="stylesheet" crossorigin href="/assets/index-Co9Xl3Qc.css">
   </head>
@@ -526,6 +526,10 @@
             <div class="settings-index-actions">
               <button id="musicbrainz-start" title="Look up every indexed score not matched yet, one request per second">Look up the whole library</button>
               <button id="musicbrainz-stop" class="secondary" title="Stop looking up the library (opened, starred and searched scores still are)">Stop</button>
+            </div>
+            <span id="musicbrainz-import" class="settings-hint" aria-live="polite"></span>
+            <div class="settings-index-actions">
+              <button id="musicbrainz-import-btn" title="Stream MusicBrainz's newest JSON dump (about 27 GB, an hour or more) and keep what this library needs: no request per score">Import the MusicBrainz dump</button>
             </div>
           </div>
 

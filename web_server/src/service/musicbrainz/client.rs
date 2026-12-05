@@ -96,6 +96,19 @@ pub fn http_client(timeout: Duration) -> Result<reqwest::Client, ApiError> {
         .map_err(|err| ApiError::Network(err.to_string()))
 }
 
+/// A client for long downloads (a dump takes over an hour): no overall
+/// timeout, but connecting and each read are bounded.
+pub fn streaming_client() -> Result<reqwest::Client, ApiError> {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|err| ApiError::Network(err.to_string()))
+}
+
 /// Requests started at least `interval` apart, whoever sends them.
 pub struct Throttle {
     interval: Duration,

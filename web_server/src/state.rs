@@ -5,8 +5,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::service::musicbrainz::MusicBrainzConfig;
 use crate::service::musicbrainz::client::ClientConfig;
 use crate::service::musicbrainz::covers::CoverConfig;
+use crate::service::musicbrainz::dump::import::DumpConfig;
 use crate::service::soundfont::SoundFont;
 use crate::service::{
     AnalysisService, FavoritesService, FileService, LibraryService, MusicBrainzService,
@@ -32,10 +34,8 @@ pub struct AppState {
     /// MusicBrainz metadata; `None` when disabled (`--no-musicbrainz`) or
     /// its database couldn't be opened.
     pub musicbrainz_db: Option<Arc<MusicBrainzDb>>,
-    /// Where and how fast the crawler asks MusicBrainz.
-    pub musicbrainz_api: ClientConfig,
-    /// Where covers are kept, how many, and where they come from.
-    pub musicbrainz_covers: CoverConfig,
+    /// Where and how MusicBrainz, covers and dumps are reached.
+    pub musicbrainz_config: MusicBrainzConfig,
     pub scores: Arc<ScoreService>,
     pub analysis: AnalysisService,
     pub files: Arc<FileService>,
@@ -58,8 +58,7 @@ impl AppState {
                 None,
                 None,
                 root.clone(),
-                ClientConfig::default(),
-                CoverConfig::default(),
+                MusicBrainzConfig::default(),
             )),
             root,
             sessions,
@@ -67,8 +66,7 @@ impl AppState {
             index: None,
             userdata: None,
             musicbrainz_db: None,
-            musicbrainz_api: ClientConfig::default(),
-            musicbrainz_covers: CoverConfig::default(),
+            musicbrainz_config: MusicBrainzConfig::default(),
         }
     }
 
@@ -97,8 +95,7 @@ impl AppState {
             self.index.clone(),
             self.userdata.clone(),
             root,
-            self.musicbrainz_api.clone(),
-            self.musicbrainz_covers.clone(),
+            self.musicbrainz_config.clone(),
         ));
         self
     }
@@ -120,14 +117,21 @@ impl AppState {
     /// Ask another MusicBrainz server, or at another pace (tests).
     #[must_use]
     pub fn with_musicbrainz_api(mut self, api: ClientConfig) -> Self {
-        self.musicbrainz_api = api;
+        self.musicbrainz_config.api = api;
         self.rewire()
     }
 
     /// Keep covers elsewhere, more or fewer of them, or from another server.
     #[must_use]
     pub fn with_covers(mut self, covers: CoverConfig) -> Self {
-        self.musicbrainz_covers = covers;
+        self.musicbrainz_config.covers = covers;
+        self.rewire()
+    }
+
+    /// Import dumps from another server, or with other limits (tests).
+    #[must_use]
+    pub fn with_dump(mut self, dump: DumpConfig) -> Self {
+        self.musicbrainz_config.dump = dump;
         self.rewire()
     }
 
