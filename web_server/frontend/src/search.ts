@@ -54,6 +54,8 @@ export interface SearchHit {
   /** The matched artist's name and album's title (the groups' names). */
   mb_artist?: string | null;
   mb_album?: string | null;
+  /** Who the artist is, to pin; null without an artist. */
+  artist_ref?: ArtistRef | null;
   format: string;
   measure_count: number | null;
   tracks: IndexedTrack[];
@@ -65,6 +67,23 @@ export interface SearchHit {
   note_matches: NoteMatch[];
   /** The album whose cover the row shows (MusicBrainz), when known. */
   cover?: string;
+}
+
+/** An artist as the server tells them apart: their MusicBrainz artist when
+ * known, else the name the files write. */
+export interface ArtistRef {
+  /** `mb:<mbid>` or `text:<name key>`: what pins them. */
+  key: string;
+  name: string;
+  mbid: string | null;
+}
+
+/** A pinned artist (Favorites › Artists). */
+export interface PinnedArtist extends ArtistRef {
+  /** Milliseconds since the Unix epoch. */
+  added_at: number;
+  /** Their files under the root; null without the library index. */
+  files: number | null;
 }
 
 /** Where a track first plays the searched notes. */
@@ -125,6 +144,9 @@ export interface SearchState {
   artist_exact: boolean;
   album: string;
   album_exact: boolean;
+  /** A pinned artist's key: their files (the artist view of Favorites ›
+   * Artists); "" for none. */
+  artist_ref: string;
   /** Tracks in any of these tunings (none: any). */
   tunings: string[];
   /** The starting tempo's bounds (BPM); null: open. */
@@ -160,6 +182,7 @@ export const EMPTY_SEARCH: SearchState = {
   artist_exact: false,
   album: "",
   album_exact: false,
+  artist_ref: "",
   tunings: [],
   tempo_min: null,
   tempo_max: null,
@@ -244,6 +267,7 @@ function setTextFilter(params: URLSearchParams, state: SearchState, key: (typeof
 export function isSearchActive(state: SearchState): boolean {
   return (
     state.q.trim() !== "" ||
+    state.artist_ref !== "" ||
     state.notes.trim() !== "" ||
     state.favorite ||
     TEXT_FILTERS.some((key) => state[key].trim() !== "") ||
@@ -374,6 +398,7 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   const params = new URLSearchParams();
   const q = state.q.trim();
   if (q) params.set("q", q);
+  if (state.artist_ref) params.set("artist_ref", state.artist_ref);
   for (const key of TEXT_FILTERS) setTextFilter(params, state, key);
   for (const key of FILTER_KEYS) {
     if (state[key] !== "") params.set(key, state[key]);
@@ -406,7 +431,10 @@ export function suggestQueryString(field: "artist" | "album", text: string, stat
   const params = new URLSearchParams({ field });
   const typed = text.trim();
   if (typed) params.set("q", typed);
-  if (field === "album") setTextFilter(params, state, "artist");
+  if (field === "album") {
+    setTextFilter(params, state, "artist");
+    if (state.artist_ref) params.set("artist_ref", state.artist_ref);
+  }
   params.set("limit", String(SUGGEST_LIMIT));
   return params.toString();
 }

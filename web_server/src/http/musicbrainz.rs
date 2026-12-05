@@ -16,6 +16,7 @@ use crate::service::musicbrainz::correct::{
 use crate::service::musicbrainz::{FileDetails, FileToLookUp, MusicBrainzStatus};
 use crate::state::AppState;
 use crate::store::musicbrainz::data::AlbumBrief;
+use crate::store::userdata::artists::ArtistRef;
 
 #[derive(Deserialize)]
 pub struct CandidatesQuery {
@@ -146,6 +147,14 @@ pub async fn score_details(
             title: Some(meta.title.clone()).filter(|title| !title.trim().is_empty()),
             album: meta.album.clone().filter(|album| !album.trim().is_empty()),
         });
+    // The artist shown, else the one the file names (as pinning stores it).
+    details.artist_ref = match &details.artist {
+        Some(artist) => Some(ArtistRef::musicbrainz(&artist.mbid, &artist.name)),
+        None => match meta.artist.as_deref().and_then(ArtistRef::text) {
+            Some(named) => Some(state.library.resolve_artist(named).await),
+            None => None,
+        },
+    };
     Ok(Json(details))
 }
 

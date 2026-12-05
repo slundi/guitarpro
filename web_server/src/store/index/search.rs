@@ -18,6 +18,7 @@ use super::store::style_from_row;
 use super::{IndexError, root_range};
 use crate::store::musicbrainz::data::{match_details, sure_match_sql};
 use crate::store::musicbrainz::keys::artist_key;
+use crate::store::userdata::artists::{ArtistId, ArtistRef};
 
 pub const DEFAULT_LIMIT: u32 = 50;
 pub const MAX_LIMIT: u32 = 200;
@@ -40,6 +41,8 @@ pub struct SearchParams {
     /// Text anywhere in the artist, case and accents ignored.
     pub artist_contains: Option<String>,
     pub album_contains: Option<String>,
+    /// The files of this (pinned) artist: see [`artist_condition`].
+    pub artist_id: Option<ArtistId>,
     /// A track with one of these tuning names (none: any tuning).
     pub tunings: Vec<String>,
     /// The starting tempo at least / at most this (BPM); a file without a
@@ -122,6 +125,10 @@ pub struct SearchHit {
     /// The matched artist's name and album's title: the groups' names.
     pub mb_artist: Option<String>,
     pub mb_album: Option<String>,
+    /// Who the artist is, to pin: the sure match's artist, else the one
+    /// the file's artist names (see [`resolve_text_keys`]); `None` without
+    /// an artist.
+    pub artist_ref: Option<ArtistRef>,
     pub format: String,
     pub measure_count: Option<u16>,
     pub tracks: Vec<TrackRecord>,
@@ -260,6 +267,8 @@ pub struct SuggestParams {
     /// when suggesting artists.
     pub artist: Option<String>,
     pub artist_contains: Option<String>,
+    /// Albums of this (pinned) artist only; ignored for artists.
+    pub artist_id: Option<ArtistId>,
     pub limit: u32,
 }
 
@@ -283,9 +292,15 @@ pub fn fold_words(text: &str) -> String {
         .join(" ")
 }
 
-/// Make [`fold`] and [`fold_words`] callable from SQL (NULL stays NULL).
+/// Make [`fold`], [`fold_words`] and [`artist_key`] callable from SQL (NULL
+/// stays NULL).
 pub fn register_functions(conn: &Connection) -> Result<(), IndexError> {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    conn.create_scalar_function("artist_key", 1, flags, |context| {
+        Ok(context
+            .get::<Option<String>>(0)?
+            .map(|text| artist_key(&text)))
+    })?;
     conn.create_scalar_function("fold", 1, flags, |context| {
         Ok(context.get::<Option<String>>(0)?.map(|text| fold(&text)))
     })?;
@@ -505,6 +520,145 @@ fn contains_filter(
     ))
 }
 
+/// `f.artist`'s [`artist_key`] is among `keys` (SQL listing keys): each
+/// distinct name keyed once (its index lists them), not each file's.
+fn artist_key_in(keys: &str) -> String {
+    format!(
+        "f.artist IN (SELECT value FROM (SELECT DISTINCT artist AS value FROM files
+         WHERE artist IS NOT NULL) WHERE artist_key(value) IN ({keys}))"
+    )
+}
+
+/// The files of the artist `id`, as SQL with its values. A MusicBrainz
+/// artist: the files whose sure match is that artist, and those without a
+/// sure match whose artist has its name's or an alias's key (a cover
+/// matched to another artist isn't theirs). A name: the files whose artist
+/// has its key.
+fn artist_condition(id: &ArtistId) -> (String, Vec<Value>) {
+    match id {
+        ArtistId::Text(key) => (artist_key_in("?"), vec![Value::Text(key.clone())]),
+        ArtistId::MusicBrainz(mbid) => (
+            format!(
+                "(f.id IN ({}) OR (NOT EXISTS (SELECT 1 FROM mb.file_match fm3
+                  WHERE fm3.path = f.path AND {}) AND {}))",
+                matched_files("artist_mbid", "?"),
+                sure_match_sql("fm3"),
+                artist_key_in(
+                    "SELECT name_key FROM mb.mb_artist WHERE mbid = ?
+                     UNION SELECT alias_key FROM mb.mb_artist_alias WHERE artist_mbid = ?"
+                ),
+            ),
+            vec![Value::Text(mbid.clone()); 3],
+        ),
+    }
+}
+
+/// The MusicBrainz artist each artist key of `keys` stands for under
+/// `root`: of the files whose artist has that key and that have a sure
+/// match, the artist most are matched to, among those whose name or an
+/// alias has the key. Keys without one are left out. MusicBrainz must be
+/// attached ([`attach_musicbrainz`]).
+pub fn resolve_text_keys(
+    conn: &Connection,
+    root: &Path,
+    keys: &[String],
+) -> Result<HashMap<String, ArtistRef>, IndexError> {
+    if keys.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (lower, upper) = root_range(root);
+    let mut statement = conn.prepare(&format!(
+        "WITH wanted(key) AS (SELECT value FROM json_each(?1)),
+         names AS (SELECT value AS artist, artist_key(value) AS key
+                   FROM (SELECT DISTINCT artist AS value FROM files WHERE artist IS NOT NULL)
+                   WHERE artist_key(value) IN (SELECT key FROM wanted)),
+         matched AS (SELECT names.key, fm.artist_mbid AS mbid, count(*) AS files
+                     FROM names JOIN files f ON f.artist = names.artist
+                     JOIN mb.file_match fm ON fm.path = f.path AND {}
+                     WHERE f.error IS NULL AND f.path >= ?2 AND f.path < ?3
+                       AND fm.artist_mbid IS NOT NULL
+                     GROUP BY 1, 2)
+         SELECT matched.key, matched.mbid, ma.name FROM matched
+         JOIN mb.mb_artist ma ON ma.mbid = matched.mbid
+         WHERE ma.name_key = matched.key
+            OR EXISTS (SELECT 1 FROM mb.mb_artist_alias al
+                       WHERE al.artist_mbid = matched.mbid AND al.alias_key = matched.key)
+         ORDER BY matched.key, matched.files DESC, matched.mbid",
+        sure_match_sql("fm")
+    ))?;
+    let list = serde_json::to_string(keys).unwrap_or_else(|_| "[]".to_owned());
+    let rows = statement.query_map(params![list, lower, upper], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut found = HashMap::new();
+    for row in rows {
+        let (key, mbid, name) = row?;
+        // The most matched first.
+        found
+            .entry(key)
+            .or_insert_with(|| ArtistRef::musicbrainz(&mbid, &name));
+    }
+    Ok(found)
+}
+
+/// How many readable files under `root` each artist of `ids` has (as
+/// [`artist_condition`]), by [`ArtistId::key`].
+pub fn artist_file_counts(
+    conn: &Connection,
+    root: &Path,
+    ids: &[ArtistId],
+) -> Result<HashMap<String, u64>, IndexError> {
+    let (lower, upper) = root_range(root);
+    let mut counts = HashMap::with_capacity(ids.len());
+    for id in ids {
+        let (condition, condition_values) = artist_condition(id);
+        let mut values = vec![Value::Text(lower.clone()), Value::Text(upper.clone())];
+        values.extend(condition_values);
+        let count: i64 = conn.query_row(
+            &format!(
+                "SELECT count(*) FROM files f
+                 WHERE f.error IS NULL AND f.path >= ? AND f.path < ? AND {condition}"
+            ),
+            params_from_iter(values.iter()),
+            |row| row.get(0),
+        )?;
+        counts.insert(id.key(), u64::try_from(count).unwrap_or(0));
+    }
+    Ok(counts)
+}
+
+/// Each hit's [`SearchHit::artist_ref`] that its sure match didn't give:
+/// the one its artist names, the MusicBrainz artist when that name is
+/// known to stand for one.
+fn fill_text_artists(
+    conn: &Connection,
+    root: &Path,
+    hits: &mut [SearchHit],
+) -> Result<(), IndexError> {
+    let mut keys: Vec<String> = Vec::new();
+    for hit in hits.iter_mut().filter(|hit| hit.artist_ref.is_none()) {
+        hit.artist_ref = hit.artist.as_deref().and_then(ArtistRef::text);
+        if let Some(ArtistId::Text(key)) = hit.artist_ref.as_ref().and_then(ArtistRef::id)
+            && !keys.contains(&key)
+        {
+            keys.push(key);
+        }
+    }
+    let resolved = resolve_text_keys(conn, root, &keys)?;
+    for hit in hits {
+        if let Some(ArtistId::Text(key)) = hit.artist_ref.as_ref().and_then(ArtistRef::id)
+            && let Some(artist) = resolved.get(&key)
+        {
+            hit.artist_ref = Some(artist.clone());
+        }
+    }
+    Ok(())
+}
+
 /// The FTS5 query for typed text: every word with a letter or digit, as a
 /// quoted prefix term (so quotes and operators are just text), all
 /// required. `None` when nothing is left to search for.
@@ -636,6 +790,11 @@ pub fn search(
             values.push(Value::Real(bound));
         }
     }
+    if let Some(id) = &params.artist_id {
+        let (clause, artist_values) = artist_condition(id);
+        clauses.push(clause);
+        values.extend(artist_values);
+    }
     if let Some((clause, track_values)) = instrument_condition(params) {
         clauses.push(clause);
         values.extend(track_values);
@@ -753,6 +912,7 @@ pub fn search(
                 length_ms: None,
                 mb_artist: None,
                 mb_album: None,
+                artist_ref: None,
                 format: row.get(5)?,
                 measure_count: row.get(6)?,
                 tracks: Vec::new(),
@@ -787,6 +947,11 @@ pub fn search(
         if let Some(found) = details.remove(&hit.path) {
             hit.year = found.year;
             hit.length_ms = found.length_ms;
+            hit.artist_ref = found
+                .artist_mbid
+                .as_deref()
+                .zip(found.artist.as_deref())
+                .map(|(mbid, name)| ArtistRef::musicbrainz(mbid, name));
             hit.mb_artist = found.artist;
             hit.mb_album = found.album;
         }
@@ -798,6 +963,7 @@ pub fn search(
         hit.note_matches = note_matches.remove(&id).unwrap_or_default();
         results.push(hit);
     }
+    fill_text_artists(conn, root, &mut results)?;
     let groups = match params.group {
         Some(group) => group_counts(
             conn,
@@ -1039,6 +1205,11 @@ pub fn suggest(
             values.extend(filter_values);
             clauses.push_str(&format!(" AND {clause}"));
         }
+        if let Some(id) = &params.artist_id {
+            let (clause, filter_values) = artist_condition(id);
+            values.extend(filter_values);
+            clauses.push_str(&format!(" AND {clause}"));
+        }
     }
     // Each distinct value folded once (materialized, so the position isn't
     // computed again for the order); nothing to fold when nothing is typed.
@@ -1228,6 +1399,7 @@ mod tests {
             text: typed.to_owned(),
             artist: None,
             artist_contains: None,
+            artist_id: None,
             limit: DEFAULT_SUGGEST_LIMIT,
         }
     }
@@ -1341,6 +1513,171 @@ mod tests {
         )
         .expect("musicbrainz rows");
         conn
+    }
+
+    /// [`matched_library`] with a cover: a file naming Metallica, surely
+    /// matched to Beyoncé.
+    fn library_with_cover() -> Connection {
+        let conn = matched_library();
+        write_entry(
+            &conn,
+            &entry(
+                "/music/covers/halo-metal.gp5",
+                "Halo (metal)",
+                "Metallica",
+                vec![track(0, "Lead", "Guitar")],
+            ),
+            1,
+        )
+        .expect("write");
+        conn.execute_batch(
+            "INSERT INTO mb.file_match (path, artist_mbid, album_mbid, song_mbid, confidence,
+                                        chosen_by)
+             VALUES ('/music/covers/halo-metal.gp5', 'a-beyonce', NULL, 's-halo', 95, 'auto');",
+        )
+        .expect("match");
+        conn
+    }
+
+    fn by_artist(key: &str) -> SearchParams {
+        SearchParams {
+            artist_id: ArtistId::parse(key),
+            ..SearchParams::default()
+        }
+    }
+
+    #[test]
+    fn a_musicbrainz_artist_has_its_matches_and_the_unmatched_files_naming_it() {
+        let conn = library_with_cover();
+        // "One" is only an unsure match, but names Metallica; the cover
+        // names it too but is surely Beyoncé's.
+        assert_eq!(
+            find(&conn, by_artist("mb:a-metallica")),
+            ["Master of Puppets", "One"]
+        );
+        // Halo names "B": its match makes it Beyoncé's, with the cover.
+        assert_eq!(
+            find(&conn, by_artist("mb:a-beyonce")),
+            ["Halo", "Halo (metal)"]
+        );
+        assert_eq!(find(&conn, by_artist("text:unknownband")), ["Nothing"]);
+        // A name's key: case, spaces and "the" don't matter.
+        assert_eq!(
+            find(
+                &conn,
+                by_artist(&ArtistRef::text("The UNKNOWN band").expect("a name").key)
+            ),
+            ["Nothing"]
+        );
+        // With the other filters.
+        let with_text = SearchParams {
+            q: Some("one".to_owned()),
+            ..by_artist("mb:a-metallica")
+        };
+        assert_eq!(find(&conn, with_text), ["One"]);
+    }
+
+    #[test]
+    fn each_hit_says_who_its_artist_is() {
+        let conn = library_with_cover();
+        let results = search(
+            &conn,
+            Path::new("/music"),
+            &SearchParams {
+                limit: DEFAULT_LIMIT,
+                ..SearchParams::default()
+            },
+            &HashSet::new(),
+        )
+        .expect("search");
+        let refs: Vec<(&str, Option<&str>)> = results
+            .results
+            .iter()
+            .map(|hit| {
+                (
+                    hit.title.as_str(),
+                    hit.artist_ref.as_ref().map(|artist| artist.key.as_str()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            refs,
+            [
+                ("Halo", Some("mb:a-beyonce")),
+                ("Halo (metal)", Some("mb:a-beyonce")),
+                ("Master of Puppets", Some("mb:a-metallica")),
+                // Unsure, but "Metallica" stands for the Metallica the other
+                // file is surely matched to.
+                ("One", Some("mb:a-metallica")),
+                ("Nothing", Some("text:unknownband")),
+            ]
+        );
+        let halo = &results.results[0];
+        assert_eq!(
+            halo.artist_ref.as_ref().map(|artist| artist.name.as_str()),
+            Some("Beyoncé")
+        );
+    }
+
+    #[test]
+    fn a_name_stands_for_the_musicbrainz_artist_it_is_matched_to_and_named() {
+        let conn = library_with_cover();
+        let keys = ["metallica", "b", "unknownband"].map(str::to_owned);
+        let resolved = resolve_text_keys(&conn, Path::new("/music"), &keys).expect("resolve");
+        // "Metallica": matched to Metallica (master) and Beyoncé (the
+        // cover), only Metallica has the name. "B": matched to Beyoncé,
+        // but neither her name nor an alias is "b".
+        assert_eq!(
+            resolved.get("metallica").map(|artist| artist.key.as_str()),
+            Some("mb:a-metallica")
+        );
+        assert_eq!(resolved.len(), 1);
+        // Outside the root, nothing.
+        assert!(
+            resolve_text_keys(&conn, Path::new("/elsewhere"), &keys)
+                .expect("resolve")
+                .is_empty()
+        );
+        assert!(
+            resolve_text_keys(&conn, Path::new("/music"), &[])
+                .expect("resolve")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn artists_count_their_files() {
+        let conn = library_with_cover();
+        let ids = [
+            "mb:a-metallica",
+            "mb:a-beyonce",
+            "text:unknownband",
+            "text:nobody",
+        ]
+        .map(|key| ArtistId::parse(key).expect("a key"));
+        let counts = artist_file_counts(&conn, Path::new("/music"), &ids).expect("counts");
+        let count = |key: &str| counts.get(key).copied();
+        assert_eq!(count("mb:a-metallica"), Some(2));
+        assert_eq!(count("mb:a-beyonce"), Some(2));
+        assert_eq!(count("text:unknownband"), Some(1));
+        assert_eq!(count("text:nobody"), Some(0));
+    }
+
+    #[test]
+    fn album_suggestions_follow_a_pinned_artist() {
+        let conn = library_with_cover();
+        let albums = SuggestParams {
+            field: SuggestField::Album,
+            text: String::new(),
+            artist: None,
+            artist_contains: None,
+            artist_id: ArtistId::parse("mb:a-metallica"),
+            limit: DEFAULT_SUGGEST_LIMIT,
+        };
+        assert_eq!(
+            suggested(&conn, albums),
+            [("Metallica album".to_owned(), 2)]
+        );
     }
 
     fn titles(results: &SearchResults) -> Vec<&str> {
@@ -1490,6 +1827,7 @@ mod tests {
             text: "sasha".to_owned(),
             artist: None,
             artist_contains: Some("beyon".to_owned()),
+            artist_id: None,
             limit: DEFAULT_SUGGEST_LIMIT,
         };
         assert_eq!(suggested(&conn, albums), [("B album".to_owned(), 1)]);
@@ -1644,6 +1982,7 @@ mod tests {
             text: "album".to_owned(),
             artist: artist.map(str::to_owned),
             artist_contains: artist_contains.map(str::to_owned),
+            artist_id: None,
             limit: DEFAULT_SUGGEST_LIMIT,
         };
         assert_eq!(suggested(&conn, albums(None, None)).len(), 2);

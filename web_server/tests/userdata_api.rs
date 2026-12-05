@@ -515,3 +515,96 @@ async fn favorites_and_licks_carry_the_index_album_and_no_year_without_a_match()
     let (status, _) = get(&setup.state, "/api/search?group=decade").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn pin_list_search_and_unpin_an_artist() {
+    let setup = setup();
+    post(&setup.state, "/api/index/rebuild", json!({ "full": false })).await;
+    // A hit says who its artist is (here a name: no MusicBrainz).
+    let (_, all) = get(&setup.state, "/api/search").await;
+    let named: Vec<&Value> = all["results"]
+        .as_array()
+        .map(|hits| {
+            hits.iter()
+                .filter(|hit| hit["artist_ref"].is_object())
+                .collect()
+        })
+        .unwrap_or_default();
+    let artist = &named.first().expect("a hit with an artist")["artist_ref"];
+    let key = artist["key"].as_str().expect("a key").to_owned();
+    assert!(key.starts_with("text:"), "{key}");
+    assert_eq!(artist["mbid"], Value::Null);
+
+    let (status, pinned) = post(
+        &setup.state,
+        "/api/artists/pin",
+        json!({ "name": artist["name"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(pinned["key"], key.as_str());
+    let expected = all["results"]
+        .as_array()
+        .map(|hits| {
+            hits.iter()
+                .filter(|hit| hit["artist_ref"]["key"] == key.as_str())
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(pinned["files"], expected);
+
+    let (_, list) = get(&setup.state, "/api/artists").await;
+    assert_eq!(list.as_array().map(Vec::len), Some(1));
+    assert_eq!(list[0]["key"], key.as_str());
+    assert!(list[0]["added_at"].as_i64().is_some_and(|added| added > 0));
+
+    let uri = format!(
+        "/api/search?{}",
+        serde_urlencoded::to_string([("artist_ref", key.as_str())]).expect("query")
+    );
+    let (_, theirs) = get(&setup.state, &uri).await;
+    assert_eq!(theirs["total"], expected);
+    let (status, _) = get(&setup.state, "/api/search?artist_ref=spotify:x").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    for bad in [
+        json!({ "name": "  " }),
+        json!({ "name": "Queen", "mbid": "no way" }),
+    ] {
+        let (status, _) = post(&setup.state, "/api/artists/pin", bad.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    let (_, removed) = post(&setup.state, "/api/artists/unpin", json!({ "key": key })).await;
+    assert_eq!(removed["removed"], true);
+    let (_, again) = post(&setup.state, "/api/artists/unpin", json!({ "key": key })).await;
+    assert_eq!(again["removed"], false);
+    let (_, list) = get(&setup.state, "/api/artists").await;
+    assert_eq!(list.as_array().map(Vec::len), Some(0));
+}
+
+#[tokio::test]
+async fn pinned_artists_need_the_user_library_not_the_index() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let state = AppState::new(dir.path().to_path_buf());
+    assert_eq!(
+        get(&state, "/api/artists").await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let base = dir.path().canonicalize().expect("canonical");
+    let userdata = UserLibrary::open(&base.join("library.db")).expect("user library");
+    let state = AppState::new(base).with_userdata(Some(userdata));
+    let (status, pinned) = post(
+        &state,
+        "/api/artists/pin",
+        json!({ "name": "Queen", "mbid": "0383dadf-2a4e-4d10-a46a-e9e041da8eb3" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(pinned["key"], "mb:0383dadf-2a4e-4d10-a46a-e9e041da8eb3");
+    // Without an index, no count.
+    assert_eq!(pinned["files"], Value::Null);
+    let (_, list) = get(&state, "/api/artists").await;
+    assert_eq!(list[0]["name"], "Queen");
+    assert_eq!(list[0]["files"], Value::Null);
+}

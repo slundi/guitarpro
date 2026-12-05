@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use tokio::sync::mpsc;
 
+pub mod artists;
 pub mod family;
 pub mod melody;
 pub mod record;

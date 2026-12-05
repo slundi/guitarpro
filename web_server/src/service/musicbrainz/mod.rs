@@ -22,6 +22,7 @@ use crate::store::index::LibraryIndex;
 use crate::store::index::store::{album_and_year, library_entries};
 use crate::store::musicbrainz::data::{self, Job, PRIORITY_FAVORITE, PRIORITY_LIBRARY};
 use crate::store::musicbrainz::{self, Counts, MusicBrainzDb};
+use crate::store::userdata::artists::ArtistRef;
 use crate::store::userdata::{UserLibrary, favorites, unix_millis};
 use client::{ApiClient, ClientConfig};
 use covers::{CoverConfig, CoverError, CoverImage, Covers};
@@ -399,6 +400,10 @@ pub struct FileDetails {
     /// The open score's file and metadata, to correct its match (set by
     /// the HTTP layer; `None` for an upload).
     pub file: Option<correct::FileRef>,
+    /// Who the score's artist is, to pin: the MusicBrainz artist shown,
+    /// else the one the file names (set by the HTTP layer; `None` without
+    /// an artist).
+    pub artist_ref: Option<ArtistRef>,
 }
 
 impl FileDetails {
@@ -412,6 +417,7 @@ impl FileDetails {
             album: None,
             song: None,
             file: None,
+            artist_ref: None,
         }
     }
 }
@@ -489,6 +495,7 @@ impl MusicBrainzService {
                 album,
                 song,
                 file: None,
+                artist_ref: None,
             })
         })
         .await

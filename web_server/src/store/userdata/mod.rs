@@ -15,6 +15,7 @@ use thiserror::Error;
 
 use crate::app_dirs::{Kind, app_dir};
 
+pub mod artists;
 pub mod favorites;
 pub mod licks;
 pub mod recents;
@@ -73,6 +74,18 @@ CREATE TABLE licks (
     artist_norm   TEXT
 );
 CREATE INDEX licks_path ON licks(path);
+",
+    "
+-- Artists pinned to Favorites › Artists.
+CREATE TABLE pinned_artists (
+    -- 'mb:<MusicBrainz artist id>', else 'text:<the name's artist key>'.
+    key      TEXT    PRIMARY KEY,
+    -- The MusicBrainz name, else the name as a file writes it.
+    name     TEXT    NOT NULL,
+    mbid     TEXT,
+    -- Milliseconds since the Unix epoch.
+    added_at INTEGER NOT NULL
+);
 ",
 ];
 
@@ -175,7 +188,7 @@ pub(crate) mod tests {
         let conn = memory_db();
         let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         assert_eq!(version, schema_version());
-        for table in ["favorites", "recents", "licks"] {
+        for table in ["favorites", "recents", "licks", "pinned_artists"] {
             let count: i64 =
                 conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
                     row.get(0)
@@ -212,6 +225,26 @@ pub(crate) mod tests {
             conn.query_row("SELECT count(*) FROM favorites", [], |row| row.get(0))?;
         let licks: i64 = conn.query_row("SELECT count(*) FROM licks", [], |row| row.get(0))?;
         assert_eq!((favorites, licks), (1, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_2_database_gains_pinned_artists_and_keeps_its_licks() -> Result<(), UserDataError>
+    {
+        let mut conn = Connection::open_in_memory()?;
+        conn.execute_batch(MIGRATIONS[0])?;
+        conn.execute_batch(MIGRATIONS[1])?;
+        conn.execute_batch("PRAGMA user_version = 2")?;
+        conn.execute(
+            "INSERT INTO licks (path, track, first_bar, last_bar, kind, added_at)
+             VALUES ('/a.gp5', 0, 1, 2, 'riff', 1)",
+            [],
+        )?;
+        migrate(&mut conn)?;
+        let licks: i64 = conn.query_row("SELECT count(*) FROM licks", [], |row| row.get(0))?;
+        let pinned: i64 =
+            conn.query_row("SELECT count(*) FROM pinned_artists", [], |row| row.get(0))?;
+        assert_eq!((licks, pinned), (1, 0));
         Ok(())
     }
 

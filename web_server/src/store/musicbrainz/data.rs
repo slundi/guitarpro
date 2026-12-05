@@ -646,6 +646,8 @@ pub struct MatchDetails {
     /// The MusicBrainz artist's name and album's title (the groups'
     /// names).
     pub artist: Option<String>,
+    /// The artist's MBID (what pins it).
+    pub artist_mbid: Option<String>,
     pub album: Option<String>,
     /// The song's first release year.
     pub year: Option<u16>,
@@ -665,7 +667,8 @@ pub fn match_details(
     }
     let list = serde_json::to_string(paths).unwrap_or_else(|_| "[]".to_owned());
     let mut statement = conn.prepare(&format!(
-        "SELECT fm.path, ma.name, mal.title, ms.year, ms.length_ms FROM {schema}.file_match fm
+        "SELECT fm.path, ma.name, mal.title, ms.year, ms.length_ms, ma.mbid
+         FROM {schema}.file_match fm
          LEFT JOIN {schema}.mb_artist ma ON ma.mbid = fm.artist_mbid
          LEFT JOIN {schema}.mb_album mal ON mal.mbid = fm.album_mbid
          LEFT JOIN {schema}.mb_song ms ON ms.mbid = fm.song_mbid
@@ -682,6 +685,7 @@ pub fn match_details(
                     .get::<_, Option<i64>>(3)?
                     .and_then(|year| u16::try_from(year).ok()),
                 length_ms: row.get(4)?,
+                artist_mbid: row.get(5)?,
             },
         ))
     })?;

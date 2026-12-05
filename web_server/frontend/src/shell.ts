@@ -171,8 +171,15 @@ export interface GroupSection {
 }
 
 /** A foldable group: a header ("▾ Metallica  12") over its rows. `folded`
- * holds the keys of the folded groups of that list, kept as they toggle. */
-export function buildGroupSection(key: string, label: string, count: number, folded: Set<string>): GroupSection {
+ * holds the keys of the folded groups of that list, kept as they toggle.
+ * `extra` (a 📌 toggle) goes at the header's end, outside its button. */
+export function buildGroupSection(
+  key: string,
+  label: string,
+  count: number,
+  folded: Set<string>,
+  extra?: HTMLElement,
+): GroupSection {
   const element = document.createElement("section");
   element.className = "result-group";
   const header = document.createElement("button");
@@ -202,6 +209,13 @@ export function buildGroupSection(key: string, label: string, count: number, fol
     else folded.add(key);
     show(open);
   });
-  element.append(header, body);
+  if (extra) {
+    const head = document.createElement("div");
+    head.className = "group-head";
+    head.append(header, extra);
+    element.append(head, body);
+  } else {
+    element.append(header, body);
+  }
   return { element, body };
 }

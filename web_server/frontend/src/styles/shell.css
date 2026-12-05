@@ -138,6 +138,52 @@
 .group-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-count { margin-left: auto; flex-shrink: 0; font-weight: 400; font-size: 0.72rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .group-body[hidden] { display: none; }
+/* A header with a 📌 beside it: the pair sticks, not the header alone. */
+.group-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-soft);
+}
+.group-head > .group-header { position: static; flex: 1; min-width: 0; border-bottom: none; }
+.group-head > .pin-btn { margin-right: 6px; }
+
+/* 📌 toggles (pinned artists): faint until pinned; in search rows, shown
+ * on hover only unless pinned. */
+.pin-btn {
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  padding: 2px 5px;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.3;
+  filter: grayscale(1);
+}
+.pin-btn:hover { opacity: 0.8; background: transparent; }
+.pin-btn[aria-pressed="true"] { opacity: 1; filter: none; }
+.search-row > .pin-btn:not([aria-pressed="true"]) { visibility: hidden; }
+.search-row:hover > .pin-btn, .search-row > .pin-btn:focus-visible { visibility: visible; }
+/* Every row of an artist view is that artist's. */
+.artist-search-slot .search-row > .pin-btn { display: none; }
+.mb-title .pin-btn { margin-left: 4px; vertical-align: baseline; }
+.mb-pin-line { font-size: 0.8rem; color: var(--text-soft); }
+
+/* Favorites › Artists: the pinned list, or one artist's search. */
+#favorites-page.artists-shown #favorites-search { display: none; }
+.artists-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.artists-view[hidden] { display: none; }
+.artists-add { flex-shrink: 0; max-width: 980px; padding: 14px 12px 8px; }
+.artists-add .suggest { width: 100%; }
+.artists-add #artists-add-input { width: 100%; box-sizing: border-box; }
+.artist-row .pin-btn { margin-right: 6px; }
+.artist-view-header { flex-shrink: 0; max-width: 980px; display: flex; align-items: baseline; gap: 10px; padding: 12px 12px 0; }
+.artist-view-name { font-size: 1rem; font-weight: 600; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artist-search-slot { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 
 /* ── Score bar: wraps on narrow screens (its menus must not be clipped) ── */
 #score-bar { flex-wrap: wrap; overflow: visible; row-gap: 4px; position: relative; z-index: 20; }

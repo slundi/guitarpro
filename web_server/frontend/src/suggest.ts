@@ -20,6 +20,9 @@ export interface SuggestOptions {
 export interface Suggest {
   /** Whether the text is a picked suggestion (an exact value). */
   isPicked: () => boolean;
+  /** Put `value` in the field, as a picked suggestion or typed text (no
+   * change is reported). */
+  set: (value: string, picked: boolean) => void;
 }
 
 export function attachSuggest({ input, list, load, onChange }: SuggestOptions): Suggest {
@@ -143,5 +146,11 @@ export function attachSuggest({ input, list, load, onChange }: SuggestOptions): 
     }
   });
 
-  return { isPicked: () => picked !== "" && input.value === picked };
+  return {
+    isPicked: () => picked !== "" && input.value === picked,
+    set: (value, isPicked) => {
+      input.value = value;
+      picked = isPicked ? value : "";
+    },
+  };
 }

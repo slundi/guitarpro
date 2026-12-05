@@ -4,7 +4,7 @@
 // Pure functions only — no DOM, no fetch — so they can be unit tested with
 // vitest. `main.ts` renders them.
 
-import { countryName, type FacetCount, facetLabel, formatCount, formatLength, formatTimestamp } from "./search";
+import { type ArtistRef, countryName, type FacetCount, facetLabel, formatCount, formatLength, formatTimestamp } from "./search";
 
 /** `GET /api/musicbrainz/status`. */
 export interface MusicBrainzStatus {
@@ -178,6 +178,9 @@ export interface FileDetails {
   /** The score's file and metadata, to correct its match (none for an
    * upload). */
   file?: FileRef | null;
+  /** Who the score's artist is, to pin: the MusicBrainz artist shown, else
+   * the one the file names. */
+  artist_ref?: ArtistRef | null;
 }
 
 /** A file whose match is corrected: where it is, what its metadata says. */

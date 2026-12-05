@@ -4,17 +4,19 @@
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::IntoResponse;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::sse;
 use crate::http::error::ApiError;
 use crate::http::musicbrainz::{queue_in_background, row_covers};
+use crate::service::index::artists::PinnedArtistView;
 use crate::service::index::{
     DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, GroupBy, IndexStatus, NotePattern,
     NoteRange, SearchParams, SearchResults, SuggestField, SuggestParams, clean,
 };
 use crate::service::musicbrainz::{FileToLookUp, PRIORITY_SEARCH};
 use crate::state::AppState;
+use crate::store::userdata::artists::ArtistId;
 
 #[derive(Deserialize, Default)]
 pub struct RebuildRequest {
@@ -46,6 +48,8 @@ pub struct SearchQuery {
     /// Text anywhere in the artist / album (case and accents ignored).
     artist_contains: Option<String>,
     album_contains: Option<String>,
+    /// A pinned artist's key (`mb:<mbid>` / `text:<key>`): their files.
+    artist_ref: Option<String>,
     /// Tuning names, one per line: a track with any of them.
     tuning: Option<String>,
     /// The starting tempo's bounds (BPM), either or both.
@@ -152,6 +156,20 @@ fn parse_range(
     Ok(range)
 }
 
+/// An artist key (`mb:<mbid>` / `text:<key>`); `None` when empty.
+fn parse_artist_ref(value: Option<String>) -> Result<Option<ArtistId>, ApiError> {
+    clean(value)
+        .map(|key| {
+            ArtistId::parse(&key).ok_or_else(|| {
+                ApiError::bad_request(
+                    "Invalid artist_ref",
+                    format!("expected mb:<id> or text:<name key>, got '{key}'"),
+                )
+            })
+        })
+        .transpose()
+}
+
 /// The grouping asked for; `None` when empty.
 fn parse_group(value: Option<String>) -> Result<Option<GroupBy>, ApiError> {
     match clean(value).as_deref() {
@@ -180,6 +198,7 @@ impl SearchQuery {
             album: clean(self.album),
             artist_contains: clean(self.artist_contains),
             album_contains: clean(self.album_contains),
+            artist_id: parse_artist_ref(self.artist_ref)?,
             tunings: self
                 .tuning
                 .as_deref()
@@ -206,7 +225,7 @@ impl SearchQuery {
     }
 }
 
-/// `GET /api/search?group=&q=&artist=&album=&artist_contains=&album_contains=&tuning=&family=&has_lyrics=&favorite=&notes=&any_key=&genre=&artist_type=&country=&limit=&offset=`.
+/// `GET /api/search?group=&q=&artist=&album=&artist_contains=&album_contains=&artist_ref=&tuning=&family=&has_lyrics=&favorite=&notes=&any_key=&genre=&artist_type=&country=&limit=&offset=`.
 pub async fn search(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
@@ -245,6 +264,8 @@ pub struct SuggestQuery {
     /// Albums: of this artist only (exactly / by text in it).
     artist: Option<String>,
     artist_contains: Option<String>,
+    /// Albums: of this pinned artist only (its key).
+    artist_ref: Option<String>,
     limit: Option<u32>,
 }
 
@@ -265,12 +286,13 @@ impl SuggestQuery {
             text: clean(self.q).unwrap_or_default(),
             artist: clean(self.artist),
             artist_contains: clean(self.artist_contains),
+            artist_id: parse_artist_ref(self.artist_ref)?,
             limit: self.limit.unwrap_or(DEFAULT_SUGGEST_LIMIT),
         })
     }
 }
 
-/// `GET /api/search/suggest?field=artist|album&q=&artist=&artist_contains=&limit=`.
+/// `GET /api/search/suggest?field=artist|album&q=&artist=&artist_contains=&artist_ref=&limit=`.
 pub async fn suggest(
     State(state): State<AppState>,
     Query(query): Query<SuggestQuery>,
@@ -282,6 +304,50 @@ pub async fn suggest(
 /// `GET /api/search/facets`.
 pub async fn facets(State(state): State<AppState>) -> Result<Json<Facets>, ApiError> {
     Ok(Json(state.library.facets().await?))
+}
+
+/// `GET /api/artists`: the pinned artists by name, with their files under
+/// the root (`files: null` without an index).
+pub async fn pinned_artists(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<PinnedArtistView>>, ApiError> {
+    Ok(Json(state.library.pinned_artists().await?))
+}
+
+#[derive(Deserialize)]
+pub struct PinRequest {
+    name: String,
+    /// The MusicBrainz artist, when known.
+    #[serde(default)]
+    mbid: Option<String>,
+}
+
+/// `POST /api/artists/pin { name, mbid? }`: pin an artist (a name standing
+/// for a MusicBrainz artist pins that artist).
+pub async fn pin_artist(
+    State(state): State<AppState>,
+    Json(req): Json<PinRequest>,
+) -> Result<Json<PinnedArtistView>, ApiError> {
+    Ok(Json(state.library.pin_artist(req.name, req.mbid).await?))
+}
+
+#[derive(Deserialize)]
+pub struct UnpinRequest {
+    key: String,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct Unpinned {
+    removed: bool,
+}
+
+/// `POST /api/artists/unpin { key }`.
+pub async fn unpin_artist(
+    State(state): State<AppState>,
+    Json(req): Json<UnpinRequest>,
+) -> Result<Json<Unpinned>, ApiError> {
+    let removed = state.library.unpin_artist(req.key).await?;
+    Ok(Json(Unpinned { removed }))
 }
 
 #[cfg(test)]

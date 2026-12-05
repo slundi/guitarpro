@@ -255,7 +255,7 @@
   gap: 5px;
 }
 #library-search[hidden] { display: none; }
-#search-input, #favorites-search-input {
+#search-input, #favorites-search-input, #artists-add-input {
   background: var(--bg-input);
   color: var(--text);
   border: 1px solid var(--border);
@@ -263,7 +263,7 @@
   padding: 5px 8px;
   font-size: 0.82rem;
 }
-#search-input:focus, #favorites-search-input:focus { outline: 1px solid var(--border-focus); border-color: var(--border-focus); }
+#search-input:focus, #favorites-search-input:focus, #artists-add-input:focus { outline: 1px solid var(--border-focus); border-color: var(--border-focus); }
 .search-filters { display: flex; flex-wrap: wrap; gap: 4px; }
 .search-filters select {
   flex: 1 1 90px;

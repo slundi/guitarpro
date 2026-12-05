@@ -90,10 +90,22 @@ import {
   writeLyrics,
 } from "./lyrics";
 import {
+  type SearchControls,
+  PREF_OPEN_ARTIST,
+  artistFilesLabel,
+  emptyControls,
+  filterArtists,
+  findPinned,
+  pinLook,
+  withPinned,
+} from "./artists";
+import {
+  type ArtistRef,
   type FacetCount,
   type Facets,
   type IndexEvent,
   type IndexStatus,
+  type PinnedArtist,
   type SearchHit,
   type SearchResults,
   type SearchState,
@@ -1248,6 +1260,8 @@ const mbMenu = document.getElementById("mb-menu") as HTMLDetailsElement;
 const mbCover = document.getElementById("mb-cover") as HTMLImageElement;
 const mbCoverNone = document.getElementById("mb-cover-none")!;
 const mbPanel = document.getElementById("mb-panel")!;
+/** Who the open score's artist is, for the panel's 📌; null for none. */
+let currentScoreArtist: ArtistRef | null = null;
 /** Asked again this often while the score's lookup is queued or going… */
 const MB_POLL_MS = 3000;
 /** …this many times at most (5 minutes). */
@@ -1266,6 +1280,7 @@ async function refreshScoreMusicBrainz(id: string, polls: number): Promise<void>
   }
   if (id !== currentScoreId) return;
   currentScoreFile = details.file ?? null;
+  currentScoreArtist = details.artist_ref ?? null;
   showMusicBrainz(detailsView(details));
   if (lookupPending(details) && polls < MB_POLL_LIMIT) {
     setTimeout(() => {
@@ -1306,12 +1321,25 @@ function buildMusicBrainzPanel(view: DetailsView): HTMLElement[] {
     element.textContent = content;
     return element;
   };
-  if (view.sections.length === 0) return [text("mb-notice", view.notice ?? ""), ...correctButton(view)];
+  // The artist can be pinned: by the Artist section's name, else (no
+  // match) on a line of its own with the name the file gives.
+  const artist = userdataAvailable ? currentScoreArtist : null;
+  if (view.sections.length === 0) {
+    const pin: HTMLElement[] = [];
+    if (artist) {
+      const line = text("mb-pin-line", "", "div");
+      line.append(buildPinButton(artist), document.createTextNode(` ${artist.name}`));
+      pin.push(line);
+    }
+    return [text("mb-notice", view.notice ?? ""), ...pin, ...correctButton(view)];
+  }
   const blocks: HTMLElement[] = [];
   const sections = view.sections.map((section) => {
     const block = document.createElement("div");
     block.className = "mb-section";
-    block.append(text("mb-heading", section.heading), text("mb-title", section.title));
+    const title = text("mb-title", section.title);
+    if (section.heading === "Artist" && artist) title.append(buildPinButton(artist));
+    block.append(text("mb-heading", section.heading), title);
     if (section.facts.length > 0) block.append(text("mb-facts", section.facts.join(" · ")));
     if (section.genres.length > 0) {
       const genres = document.createElement("div");
@@ -3805,6 +3833,7 @@ function readSearchState(): SearchState {
     artist_exact: artistSuggest.isPicked(),
     album: searchAlbum.value,
     album_exact: albumSuggest.isPicked(),
+    artist_ref: searchOwner === "artist" && openArtist ? openArtist.key : "",
     tunings: checkedTunings,
     ...currentTempo(),
     family: searchFamily.value,
@@ -3986,7 +4015,10 @@ function renderSearchResults(data: SearchResults, offset: number): void {
     for (const chunk of chunkGroups(data.results, group)) {
       let body = lastSearchGroup?.key === chunk.key ? lastSearchGroup.body : null;
       if (!body) {
-        const section = buildGroupSection(chunk.key, chunk.label, counts.get(chunk.key) ?? chunk.items.length, foldedSearchGroups);
+        // An artist's group can pin them (who its first file says they are).
+        const artist = group === "artist" && userdataAvailable ? chunk.items[0]?.artist_ref : null;
+        const pin = artist ? buildPinButton(artist) : undefined;
+        const section = buildGroupSection(chunk.key, chunk.label, counts.get(chunk.key) ?? chunk.items.length, foldedSearchGroups, pin);
         searchResults.append(section.element);
         body = section.body;
       }
@@ -4010,6 +4042,7 @@ function buildSearchHit(hit: SearchHit): HTMLElement {
   const wrapper = document.createElement("div");
   wrapper.className = "search-row";
   wrapper.append(rowCover(hit.cover), buildSearchHitButton(hit));
+  if (userdataAvailable && hit.artist_ref) wrapper.append(buildPinButton(hit.artist_ref));
   if (userdataAvailable) wrapper.append(buildStarButton(hit.path));
   return wrapper;
 }
@@ -4066,7 +4099,8 @@ searchInput.addEventListener("keydown", (event) => {
 for (const select of SEARCH_SELECTS) select.addEventListener("change", () => onSearchChange(true));
 searchGroup.value = parseGroupBy(readPref(PREF_SEARCH_GROUP));
 searchGroup.addEventListener("change", () => {
-  writePref(PREF_SEARCH_GROUP, searchGroup.value);
+  // The artist view's grouping is its own (by album to start with).
+  if (searchOwner === "library") writePref(PREF_SEARCH_GROUP, searchGroup.value);
   // Not a filter: an active search is sorted again, the folds forgotten.
   if (isSearchActive(readSearchState())) void runSearch(0);
 });
@@ -4404,6 +4438,7 @@ async function refreshSavedLists(): Promise<void> {
   if (!userdataAvailable) return;
   await loadRecents();
   await loadLicks();
+  await loadPinnedArtists();
 }
 
 recentsClear.addEventListener("click", (event) => {
@@ -4430,6 +4465,299 @@ favoriteBtn.addEventListener("click", () => {
 // Know the favorites (and whether there are any) before Files is opened,
 // for the toolbar star.
 void loadFavorites();
+
+// ── Pinned artists (Favorites › Artists) ──────────────────────────────────────
+// Pinned from the list's own box, the search results (rows, artist group
+// headers) or the open score's MusicBrainz panel. Opening one moves the
+// library search (box, filters, results) into the artist view, scoped to
+// them; the view keeps its own text and filters apart from Library › Search
+// (the instrument filters and tunings are shared: they're the user's).
+const artistsPanel = document.querySelector<HTMLElement>('#favorites-page .page-panel[data-panel="artists"]')!;
+const artistsCount = document.getElementById("artists-count")!;
+const artistsListView = document.getElementById("artists-list-view")!;
+const artistsList = document.getElementById("artists-list")!;
+const artistsAddInput = document.getElementById("artists-add-input") as HTMLInputElement;
+const artistView = document.getElementById("artist-view")!;
+const artistViewName = document.getElementById("artist-view-name")!;
+const artistViewFiles = document.getElementById("artist-view-files")!;
+const artistViewPin = document.getElementById("artist-view-pin") as HTMLButtonElement;
+const artistSearchSlot = document.getElementById("artist-search-slot")!;
+const searchUnavailableNote = document.getElementById("search-unavailable")!;
+const searchArtistField = searchArtist.closest<HTMLElement>(".suggest")!;
+
+let pinnedArtists: PinnedArtist[] = [];
+/** The pinned keys known to the page, for every 📌 toggle. */
+let pinnedKeys = new Set<string>();
+/** The artist whose view shows (unpinned from its header, it stays open
+ * until the user goes back). */
+let openArtist: PinnedArtist | null = null;
+/** The artist open before a reload, reopened once the pins are known. */
+let artistToReopen: string | null = readPref(PREF_OPEN_ARTIST) || null;
+/** Where the library search is: Library › Search, or the artist view. */
+let searchOwner: "library" | "artist" = "library";
+/** What each place's search controls hold while the other one has them. */
+const savedControls: Record<"library" | "artist", SearchControls> = {
+  library: emptyControls("none"),
+  artist: emptyControls("album"),
+};
+
+async function loadPinnedArtists(): Promise<void> {
+  try {
+    const res = await fetch("/api/artists");
+    // Unavailable: the Favorites page already says the database is.
+    if (!res.ok) return;
+    pinnedArtists = await res.json() as PinnedArtist[];
+  } catch {
+    return;
+  }
+  pinnedKeys = new Set(pinnedArtists.map((artist) => artist.key));
+  if (artistToReopen) {
+    openArtist = findPinned(pinnedArtists, artistToReopen);
+    artistToReopen = null;
+    placeSearch();
+  } else if (openArtist) {
+    // Fresher counts; an artist unpinned meanwhile stays open as it was.
+    openArtist = findPinned(pinnedArtists, openArtist.key) ?? openArtist;
+  }
+  renderArtists();
+  showArtistView();
+  refreshPins();
+}
+
+function renderArtists(): void {
+  const shown = filterArtists(pinnedArtists, artistsAddInput.value);
+  artistsCount.textContent = sectionCount(shown.length, pinnedArtists.length);
+  artistsList.innerHTML = "";
+  if (pinnedArtists.length === 0) {
+    renderSavedEmpty(artistsList, "No pinned artist yet: pick one above, or use 📌 in search results or in a score's MusicBrainz panel.");
+    return;
+  }
+  if (shown.length === 0) {
+    renderSavedEmpty(artistsList, "No pinned artist matches: pick a library artist from the list to pin one.");
+    return;
+  }
+  for (const artist of shown) artistsList.append(buildArtistRow(artist));
+}
+
+function buildArtistRow(artist: PinnedArtist): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "saved-row artist-row";
+  const open = document.createElement("button");
+  open.className = "saved-open";
+  open.title = `${artist.name}: their files in the library`;
+  const name = document.createElement("span");
+  name.textContent = artist.name;
+  const sub = document.createElement("span");
+  sub.className = "saved-sub";
+  sub.textContent = [artistFilesLabel(artist.files), artist.mbid ? "MusicBrainz" : ""].filter(Boolean).join(" · ");
+  open.append(name, sub);
+  open.addEventListener("click", () => openArtistView(artist));
+  row.append(open, buildPinButton(artist));
+  return row;
+}
+
+function applyPinLook(button: HTMLButtonElement): void {
+  const look = pinLook(button.dataset.artistName ?? "", pinnedKeys.has(button.dataset.artistKey ?? ""));
+  button.title = look.label;
+  button.setAttribute("aria-label", look.label);
+  button.setAttribute("aria-pressed", String(look.pressed));
+}
+
+/** A 📌 toggle for `artist`; every toggle of an artist is kept in step. */
+function buildPinButton(artist: ArtistRef): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "pin-btn";
+  button.textContent = "📌";
+  setPinTarget(button, artist);
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    void togglePin(artist);
+  });
+  return button;
+}
+
+function setPinTarget(button: HTMLButtonElement, artist: ArtistRef): void {
+  button.dataset.artistKey = artist.key;
+  button.dataset.artistName = artist.name;
+  applyPinLook(button);
+}
+
+function refreshPins(): void {
+  document.querySelectorAll<HTMLButtonElement>(".pin-btn[data-artist-key]").forEach(applyPinLook);
+}
+
+async function pinArtist(name: string, mbid: string | null): Promise<PinnedArtist | null> {
+  try {
+    const res = await postJson("/api/artists/pin", { name, mbid });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", `Pinning failed: ${err.error}`, err.detail);
+      return null;
+    }
+    return await res.json() as PinnedArtist;
+  } catch (e) {
+    showToast("error", "Pinning failed", e instanceof Error ? e.message : String(e));
+    return null;
+  }
+}
+
+async function togglePin(artist: ArtistRef): Promise<void> {
+  if (!pinnedKeys.has(artist.key)) {
+    const stored = await pinArtist(artist.name, artist.mbid);
+    if (!stored) return;
+    pinnedKeys = withPinned(withPinned(pinnedKeys, artist.key, true), stored.key, true);
+    showToast("success", `Pinned ${stored.name}`, "Favorites › Artists", 2500);
+  } else {
+    try {
+      const res = await postJson("/api/artists/unpin", { key: artist.key });
+      if (!res.ok) {
+        const err = await parseApiError(res);
+        showToast("error", `Unpinning failed: ${err.error}`, err.detail);
+        return;
+      }
+    } catch (e) {
+      showToast("error", "Unpinning failed", e instanceof Error ? e.message : String(e));
+      return;
+    }
+    pinnedKeys = withPinned(pinnedKeys, artist.key, false);
+  }
+  refreshPins();
+  await loadPinnedArtists();
+}
+
+const artistsAdd = attachSuggest({
+  input: artistsAddInput,
+  list: document.getElementById("artists-add-list") as HTMLUListElement,
+  load: (text) => loadSuggestions("artist", text),
+  onChange: (immediate) => {
+    // Typing filters the pinned artists; a picked suggestion is pinned;
+    // Enter opens the only artist left.
+    if (!immediate) {
+      renderArtists();
+      return;
+    }
+    if (artistsAdd.isPicked()) {
+      void (async () => {
+        const stored = await pinArtist(artistsAddInput.value, null);
+        if (!stored) return;
+        artistsAdd.set("", false);
+        await loadPinnedArtists();
+        showToast("success", `Pinned ${stored.name}`, undefined, 2500);
+      })();
+      return;
+    }
+    const shown = filterArtists(pinnedArtists, artistsAddInput.value);
+    if (shown.length === 1 && artistsAddInput.value.trim() !== "") openArtistView(shown[0]);
+  },
+});
+
+function openArtistView(artist: PinnedArtist): void {
+  openArtist = artist;
+  writePref(PREF_OPEN_ARTIST, artist.key);
+  // Another artist: a fresh search (grouped by album).
+  savedControls.artist = emptyControls("album");
+  showArtistView();
+  placeSearch(true);
+}
+
+function closeArtistView(): void {
+  openArtist = null;
+  writePref(PREF_OPEN_ARTIST, "");
+  showArtistView();
+  placeSearch();
+  renderArtists();
+  artistsAddInput.focus();
+}
+
+function showArtistView(): void {
+  artistView.hidden = openArtist === null;
+  artistsListView.hidden = openArtist !== null;
+  if (!openArtist) return;
+  artistViewName.textContent = openArtist.name;
+  artistViewFiles.textContent = artistFilesLabel(openArtist.files);
+  setPinTarget(artistViewPin, openArtist);
+}
+
+/** Where the library search belongs now: the artist view while it shows,
+ * else Library › Search. */
+function wantedSearchOwner(): "library" | "artist" {
+  return tabs.active.kind === "favorites" && !artistsPanel.hidden && openArtist !== null ? "artist" : "library";
+}
+
+/** Move the library search where it belongs, each place getting back its
+ * own text and filters; `fresh`: put the artist view's back even when it's
+ * there already (another artist). `run`: search again (not when the page
+ * switch refreshes the search itself). */
+function placeSearch(fresh = false, run = true): void {
+  const owner = wantedSearchOwner();
+  if (owner === searchOwner && !fresh) return;
+  if (owner !== searchOwner) savedControls[searchOwner] = captureControls();
+  searchOwner = owner;
+  if (owner === "artist") {
+    artistSearchSlot.append(librarySearch, searchResults);
+  } else {
+    searchUnavailableNote.before(librarySearch);
+    searchUnavailableNote.after(searchResults);
+  }
+  searchArtistField.hidden = owner === "artist";
+  applyControls(savedControls[owner]);
+  // Another place's search: from the top, its groups open.
+  shownSearch = "";
+  if (!run) return;
+  if (isSearchActive(readSearchState())) void runSearch(0);
+  else showDirectoryListing();
+}
+
+function captureControls(): SearchControls {
+  const tempo = currentTempo();
+  return {
+    q: searchInput.value,
+    artist: searchArtist.value,
+    artist_picked: artistSuggest.isPicked(),
+    album: searchAlbum.value,
+    album_picked: albumSuggest.isPicked(),
+    family: searchFamily.value,
+    lyrics: searchLyrics.value,
+    genre: searchGenre.value,
+    artist_type: searchArtistType.value,
+    country: searchCountry.value,
+    favorite: searchFavorites.checked,
+    notes: searchNotes.value,
+    any_key: searchAnyKey.checked,
+    tempo_min: tempo.tempo_min,
+    tempo_max: tempo.tempo_max,
+    group: parseGroupBy(searchGroup.value),
+  };
+}
+
+function applyControls(controls: SearchControls): void {
+  searchInput.value = controls.q;
+  artistSuggest.set(controls.artist, controls.artist_picked);
+  albumSuggest.set(controls.album, controls.album_picked);
+  // A value a select no longer offers falls back to its placeholder.
+  searchFamily.value = controls.family;
+  searchLyrics.value = controls.lyrics;
+  searchGenre.value = controls.genre;
+  searchArtistType.value = controls.artist_type;
+  searchCountry.value = controls.country;
+  searchFavorites.checked = controls.favorite;
+  searchNotes.value = controls.notes;
+  searchAnyKey.checked = controls.any_key;
+  searchGroup.value = controls.group;
+  if (tempoRange) {
+    searchTempoMin.value = String(controls.tempo_min ?? tempoRange.min);
+    searchTempoMax.value = String(controls.tempo_max ?? tempoRange.max);
+    showTempo();
+  }
+  markActiveFilters();
+}
+
+document.getElementById("artist-back")!.addEventListener("click", closeArtistView);
+artistViewPin.addEventListener("click", () => {
+  if (openArtist) void togglePin(openArtist);
+});
 
 // ── Licks & riffs ─────────────────────────────────────────────────────────────
 // Bars of one track saved from the loop selection ("★ Save…"), listed in the
@@ -5484,6 +5812,8 @@ async function switchTo(active: ActiveTab, next: TabsState = tabs): Promise<void
   persistTabs();
   renderTabs();
   closeMenus();
+  // The library search follows the page shown (refreshed just below).
+  placeSearch(false, false);
 
   if (active.kind !== "score") {
     refreshLibrary();
@@ -5631,10 +5961,16 @@ document.querySelectorAll<HTMLButtonElement>(".tab-page").forEach((button) => {
   button.addEventListener("click", () => void switchTo(button.dataset.page === "favorites" ? FAVORITES : LIBRARY));
 });
 initPanelNav(libraryPage, (panel) => {
+  placeSearch();
   if (panel === "search") searchInput.focus();
   if (panel === "review") void loadReview(false);
 });
-initPanelNav(favoritesPage);
+initPanelNav(favoritesPage, (panel) => {
+  // Artists has its own search; the favorites' field is for the others.
+  favoritesPage.classList.toggle("artists-shown", panel === "artists");
+  placeSearch();
+  if (panel === "artists") void loadPinnedArtists();
+});
 initMenus();
 refreshMenuBadges();
 document.getElementById("jump-btn")!.addEventListener("click", openJumpDialog);

@@ -771,6 +771,25 @@ in [`src/shell.ts`](../web_server/frontend/src/shell.ts), styles in
       both that stays on top while the list scrolls, and a grouping (artist,
       artist › album, year; folds kept while searching); a lick opens (or switches to)
       its score tab, shows its track and loops its bars
+- [x] **Favorites › 🎤 Artists** (pinned artists): an artist is their
+      MusicBrainz artist when a file's sure match says so, else the
+      `artist_key` of the name the files write (`mb:<mbid>` / `text:<key>`). A
+      name pins as the MusicBrainz artist it stands for: files with that key
+      surely matched to an artist whose name or an alias has the key (the most
+      matched); a text pin becomes that artist once one exists (on listing).
+      Pinned from the list's box (library artist suggestions; typing filters
+      the pins, Enter opens the only one left), 📌 on search rows (on hover) and
+      artist group headers, and in the open score's MusicBrainz panel.
+      `pinned_artists` in `library.db` (migration 3); `GET /api/artists` (with
+      their file counts, `null` without an index), `POST /api/artists/pin
+      { name, mbid? }`, `POST /api/artists/unpin { key }`; search hits and
+      `/api/score/{id}/musicbrainz` carry `artist_ref { key, name, mbid }`.
+      Opening an artist moves Library › Search (box, filters, results) into the
+      artist view with `artist_ref=` (their sure matches, plus unmatched files
+      naming them; a cover matched to someone else isn't theirs), grouped by
+      album; the view keeps its own text, filters and grouping apart from
+      Library › Search (tunings, strings and range are shared). The open artist
+      comes back after a reload
 - [x] **Score tabs**: one alphaTab instance; switching loads the tab's session
       (reopened by path when the server dropped it after an hour idle; an expired
       upload's tab closes with a notice). Opening a file already open switches to
