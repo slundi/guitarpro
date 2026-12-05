@@ -80,8 +80,29 @@ pub fn artist_key(name: &str) -> String {
 /// "[Guitar Pro]", "(2)").
 pub fn title_key(title: &str) -> String {
     let folded = fold(title);
-    let trimmed = folded.trim();
-    non_empty_or(compact(&strip_decorations(trimmed)), trimmed)
+    non_empty_or(compact(&fold(&search_title(title))), folded.trim())
+}
+
+/// The title to search MusicBrainz for: without a track number nor
+/// trailing decorations (a search for the phrase "Hey Jude (Remastered
+/// 2015)" misses "Hey Jude"), characters used as apostrophes (´ ’ `) as "'";
+/// otherwise as written (MusicBrainz ignores case and accents itself).
+/// The whole title when the rules would leave nothing.
+pub fn search_title(title: &str) -> String {
+    let normalized: String = title
+        .trim()
+        .chars()
+        .map(|character| match character {
+            '\u{b4}' | '\u{2019}' | '\u{2018}' | '`' | '\u{2bc}' => '\'',
+            other => other,
+        })
+        .collect();
+    let stripped = strip_decorations(&normalized);
+    if stripped.is_empty() {
+        normalized
+    } else {
+        stripped
+    }
 }
 
 /// The key of an album or a song by an artist: the two keys, U+001F
@@ -108,10 +129,10 @@ fn compact(text: &str) -> String {
         .collect()
 }
 
-/// The folded title without a leading track number nor trailing
-/// decorations, removed one at a time from the end.
-fn strip_decorations(folded: &str) -> String {
-    let mut text = strip_track_number(folded).trim().to_owned();
+/// The title without a leading track number nor trailing decorations,
+/// removed one at a time from the end.
+fn strip_decorations(title: &str) -> String {
+    let mut text = strip_track_number(title).trim().to_owned();
     while let Some(shorter) = strip_trailing_group(&text).or_else(|| strip_trailing_dash(&text)) {
         text = shorter;
     }
@@ -175,9 +196,11 @@ fn strip_trailing_dash(text: &str) -> Option<String> {
     (!head.trim().is_empty() && is_decoration(tail)).then(|| head.trim_end().to_owned())
 }
 
-/// Empty, only numbers ("2", "2011"), or with a decoration word.
+/// Empty, only numbers ("2", "2011"), or with a decoration word (in any
+/// case or accents).
 fn is_decoration(text: &str) -> bool {
-    let mut words = text
+    let folded = fold(text);
+    let mut words = folded
         .split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .peekable();
@@ -328,6 +351,23 @@ mod tests {
     fn unbalanced_brackets_are_left_alone() {
         same_title(&["Song (Live"], "songlive");
         same_title(&["Song Live)"], "songlive");
+    }
+
+    #[test]
+    fn search_titles_drop_decorations_but_keep_the_spelling() {
+        assert_eq!(search_title("All God´s People"), "All God's People");
+        assert_eq!(
+            search_title("Hey Jude (Remastered 2015) [Guitar Pro]"),
+            "Hey Jude"
+        );
+        assert_eq!(search_title("01 - Enter Sandman"), "Enter Sandman");
+        assert_eq!(search_title("Déjà Vu - LIVE"), "Déjà Vu");
+        assert_eq!(
+            search_title("  Another Brick in the Wall (Part 2) "),
+            "Another Brick in the Wall (Part 2)"
+        );
+        assert_eq!(search_title("(Live)"), "(Live)");
+        assert_eq!(search_title("Rock’n’Roll"), "Rock'n'Roll");
     }
 
     #[test]

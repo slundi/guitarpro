@@ -21,6 +21,43 @@ export interface MusicBrainzStatus {
   queued: number;
   /** The dump imported last. */
   dump: { folder: string; imported_at: number | null } | null;
+  crawler: CrawlerStatus;
+}
+
+/** What the crawler does. */
+export interface CrawlerStatus {
+  busy: boolean;
+  /** The file it works on. */
+  current: string | null;
+  /** Files done since the server started. */
+  done: number;
+  last_error: string | null;
+  /** Files of the whole-library run still queued (0: not running). */
+  library_queued: number;
+  /** Requests sent to MusicBrainz since the server started. */
+  requests: number;
+}
+
+/** Whether the crawler has work (Settings refreshes the line meanwhile). */
+export function crawlerActive(status: MusicBrainzStatus): boolean {
+  return status.enabled && (status.crawler.busy || status.queued > 0);
+}
+
+/** The crawler's line: "Looking up Queen - Innuendo.gp5 · 1 234 queued · 56 done · 120 requests". */
+export function formatCrawler(status: MusicBrainzStatus): string {
+  if (!status.enabled) return "";
+  const { crawler } = status;
+  const parts: string[] = [];
+  if (crawler.busy && crawler.current) parts.push(`Looking up ${crawler.current.split("/").pop()}`);
+  else parts.push(status.queued > 0 ? "Waiting" : "Idle");
+  if (status.queued > 0) {
+    const library = crawler.library_queued > 0 ? ` (${formatCount(crawler.library_queued)} of the library)` : "";
+    parts.push(`${formatCount(status.queued)} queued${library}`);
+  }
+  if (crawler.done > 0) parts.push(`${formatCount(crawler.done)} done`);
+  if (crawler.requests > 0) parts.push(counted(crawler.requests, "request"));
+  const line = parts.join(" · ");
+  return crawler.last_error ? `${line} — last error: ${crawler.last_error}` : line;
 }
 
 function counted(count: number, word: string): string {

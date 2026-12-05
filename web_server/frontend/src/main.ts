@@ -118,7 +118,7 @@ import {
   updateTab,
 } from "./tabs";
 import { attachSuggest } from "./suggest";
-import { type MusicBrainzStatus, formatMusicBrainzStatus } from "./musicbrainz";
+import { type MusicBrainzStatus, crawlerActive, formatCrawler, formatMusicBrainzStatus } from "./musicbrainz";
 import {
   type GroupBy,
   PREF_FAVORITES_GROUP,
@@ -4309,21 +4309,64 @@ function openSettings(): void {
 }
 
 const musicBrainzStatusText = document.getElementById("musicbrainz-status")!;
+const musicBrainzCrawlerText = document.getElementById("musicbrainz-crawler")!;
+const musicBrainzStart = document.getElementById("musicbrainz-start") as HTMLButtonElement;
+const musicBrainzStop = document.getElementById("musicbrainz-stop") as HTMLButtonElement;
+const MUSICBRAINZ_POLL_MS = 2000;
+let musicBrainzPoll: ReturnType<typeof setTimeout> | null = null;
 
-/** Settings › MusicBrainz metadata: what the server's database holds. */
+/** Settings › MusicBrainz metadata: what the server's database holds and
+ * what the crawler does, refreshed while it works and Settings is open. */
 async function refreshMusicBrainzStatus(): Promise<void> {
+  let status: MusicBrainzStatus | null = null;
   try {
     const res = await fetch("/api/musicbrainz/status");
     if (!res.ok) {
       const err = await parseApiError(res);
       musicBrainzStatusText.textContent = `Unavailable: ${err.error}`;
-      return;
+    } else {
+      status = await res.json() as MusicBrainzStatus;
     }
-    musicBrainzStatusText.textContent = formatMusicBrainzStatus(await res.json() as MusicBrainzStatus);
   } catch {
     musicBrainzStatusText.textContent = "Unavailable";
   }
+  musicBrainzStart.disabled = !status?.enabled;
+  musicBrainzStop.disabled = !status?.enabled || status.crawler.library_queued === 0;
+  musicBrainzCrawlerText.textContent = status ? formatCrawler(status) : "";
+  if (status) musicBrainzStatusText.textContent = formatMusicBrainzStatus(status);
+  if (status && crawlerActive(status) && settingsModal.classList.contains("visible") && musicBrainzPoll === null) {
+    musicBrainzPoll = setTimeout(() => {
+      musicBrainzPoll = null;
+      void refreshMusicBrainzStatus();
+    }, MUSICBRAINZ_POLL_MS);
+  }
 }
+
+async function crawlLibrary(action: "start" | "stop"): Promise<void> {
+  try {
+    const res = await fetch("/api/musicbrainz/crawl", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", err.error, err.detail);
+      return;
+    }
+    const { files } = await res.json() as { files: number };
+    showToast(
+      "info",
+      action === "start" ? `${formatCount(files)} scores to look up` : `Stopped (${formatCount(files)} scores left out)`,
+    );
+  } catch (e) {
+    showToast("error", "MusicBrainz", e instanceof Error ? e.message : String(e));
+  }
+  await refreshMusicBrainzStatus();
+}
+
+musicBrainzStart.addEventListener("click", () => void crawlLibrary("start"));
+musicBrainzStop.addEventListener("click", () => void crawlLibrary("stop"));
 
 function closeSettings(): void {
   settingsModal.classList.remove("visible");

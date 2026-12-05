@@ -1,0 +1,446 @@
+{
+  "created": "2026-12-05T10:43:03.592Z",
+  "count": 18,
+  "offset": 0,
+  "recordings": [
+    {
+      "id": "d8f93b56-bad3-46f7-b136-e95d78d6c155",
+      "score": 100,
+      "title": "Innuendo",
+      "length": 392866,
+      "first-release-date": "1991",
+      "artist-credit": [
+        {
+          "name": "Queen",
+          "artist": {
+            "id": "0383dadf-2a4e-4d10-a46a-e9e041da8eb3",
+            "name": "Queen",
+            "sort-name": "Queen",
+            "aliases": [
+              {
+                "name": "Queen",
+                "sort-name": "Queen"
+              },
+              {
+                "name": "皇后乐队",
+                "sort-name": "皇后乐队"
+              },
+              {
+                "name": "クイーン",
+                "sort-name": "クイーン"
+              }
+            ]
+          }
+        }
+      ],
+      "releases": [
+        {
+          "id": "9103d088-d102-47d4-98a4-d644b65db6e6",
+          "title": "Wow! 91 International",
+          "status": "Official",
+          "date": "1991",
+          "release-group": {
+            "id": "41903fd2-2d7c-4c8f-a72c-951b84df3937",
+            "type-id": "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1",
+            "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+            "title": "Wow! 91 International",
+            "primary-type": "Album",
+            "secondary-types": [
+              "Compilation"
+            ],
+            "secondary-type-ids": [
+              "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+            ]
+          }
+        },
+        {
+          "id": "1b561ae9-c082-4191-bf17-83a78b6aecbd",
+          "title": "Hot and Fresh",
+          "status": "Official",
+          "date": "1991",
+          "release-group": {
+            "id": "3df99522-bb58-34f6-8754-208a5637c6e0",
+            "type-id": "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1",
+            "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+            "title": "Hot and Fresh",
+            "primary-type": "Album",
+            "secondary-types": [
+              "Compilation"
+            ],
+            "secondary-type-ids": [
+              "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "18d9e8a7-9980-46e4-90d5-f07fc230f52e",
+      "score": 100,
+      "title": "Innuendo",
+      "length": 388000,
+      "first-release-date": "2011",
+      "artist-credit": [
+        {
+          "name": "Queen",
+          "artist": {
+            "id": "0383dadf-2a4e-4d10-a46a-e9e041da8eb3",
+            "name": "Queen",
+            "sort-name": "Queen",
+            "aliases": [
+              {
+                "name": "Queen",
+                "sort-name": "Queen"
+              },
+              {
+                "name": "皇后乐队",
+                "sort-name": "皇后乐队"
+              },
+              {
+                "name": "クイーン",
+                "sort-name": "クイーン"
+              }
+            ]
+          }
+        }
+      ],
+      "releases": [
+        {
+          "id": "a85b3e49-e763-47ef-b3c7-b35d3380067e",
+          "title": "The Ultimate Best Of Queen",
+          "status": "Official",
+          "release-group": {
+            "id": "577f52e8-7546-4fba-87f8-8a8e3388a8fa",
+            "type-id": "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1",
+            "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+            "title": "The Ultimate Best Of Queen",
+            "primary-type": "Album",
+            "secondary-types": [
+              "Compilation"
+            ],
+            "secondary-type-ids": [
+              "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "d51f5429-daee-4e7f-9717-4e47bf929552",
+      "score": 100,
+      "title": "Innuendo",
+      "length": 392000,
+      "first-release-date": "1991-01-14",
+      "artist-credit": [
+        {
+          "name": "Queen",
+          "artist": {
+            "id": "0383dadf-2a4e-4d10-a46a-e9e041da8eb3",
+            "name": "Queen",
+            "sort-name": "Queen",
+            "aliases": [
+              {
+                "name": "Queen",
+                "sort-name": "Queen"
+              },
+              {
+                "name": "皇后乐队",
+                "sort-name": "皇后乐队"
+              },
+              {
+                "name": "クイーン",
+                "sort-name": "クイーン"
+              }
+            ]
+          }
+        }
+      ],
+      "releases": [
+        {
+          "id": "75970015-733d-4e48-a45b-5bae26f342a3",
+          "title": "Innuendo",
+          "status": "Official",
+          "release-group": {
+            "id": "daf57856-a734-3441-b0fd-26aa5f28ca64",
+            "type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+            "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+            "title": "Innuendo",
+            "primary-type": "Album"
+          }
+        },
+        {
+          "id": "f3956da2-a569-4f5e-9b86-fda8ad7d54a1",
+          "title": "Innuendo",
+          "status": "Official",
+          "date": "1991-01-14",
+          "release-group": {
+            "id": "2474cceb-3c22-3a31-94d4-4367b4ca6199",
+            "type-id": "d6038452-8ee0-3f68-affc-2de9a1ede0b9",
+            "primary-type-id": "d6038452-8ee0-3f68-affc-2de9a1ede0b9",
+            "title": "Innuendo",
+            "primary-type": "Single"
+          }
+        }
+      ]
+    },
+    {
+      "id": "75d39b00-4e38-4fdc-bab5-a874b85ae2df",
+      "score": 100,
+      "title": "Innuendo",
+      "length": 388000,
+      "first-release-date": "2019-11-29",
+      "artist-credit": [
+        {
+          "name": "Queen",
+          "artist": {
+            "id": "0383dadf-2a4e-4d10-a46a-e9e041da8eb3",
+            "name": "Queen",
+            "sort-name": "Queen",
+            "aliases": [
+              {
+                "name": "Queen",
+                "sort-name": "Queen"
+              },
+              {
+                "name": "皇后乐队",
+                "sort-name": "皇后乐队"
+              },
+              {
+                "name": "クイーン",
+                "sort-name": "クイーン"
+              }
+            ]
+          }
+        }
+      ],
+      "releases": [
+        {
+          "id": "6c93a848-146c-494d-972e-ec19a5fcec70",
+          "title": "Het beste uit 20 jaar top 2000",
+          "status": "Official",
+          "date": "2019-11-29",
+          "release-group": {
+            "id": "dbcfb29d-8be2-4b89-9bb9-ebbfe5b80b10",
+            "type-id": "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1",
+            "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+            "title": "Het beste uit 20 jaar top 2000",
+            "primary-type": "Album",
+            "secondary-types": [
+              "Compilation"
+            ],
+            "secondary-type-ids": [
+              "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "26ad00ad-0d4e-4693-b18c-4ccc82f9604b",
+      "score": 100,
+      "title": "Innuendo",
+      "length": 404000,
+      "first-release-date": "2007-07-10",
+      "artist-credit": [
+        {
+          "name": "Queen",
+          "artist": {
+            "id": "0383dadf-2a4e-4d10-a46a-e9e041da8eb3",
+            "name": "Queen",
+            "sort-name": "Queen",
+            "aliases": [
+              {
+                "name": "Queen",
+                "sort-name": "Queen"
+              },
+              {
+                "name": "皇后乐队",
+                "sort-name": "皇后乐队"
+              },
+              {
+                "name": "クイーン",
+                "sort-name": "クイーン"
+              }
+            ]
+          }
+        }
+      ],
+      "releases": [
+        {
+          "id": "2a5f9486-48b5-4634-94ab-8e2223586164",
+          "title": "The A–Z of Queen, Volume 1",
+          "status": "Official",
+          "date": "2007-07-10",
+          "release-group": {
+            "id": "dd758e99-d133-3ab3-9468-d6631365ddb0",
+            "type-id": "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1",
+            "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+            "title": "The A–Z of Queen, Volume 1",
+            "primary-type": "Album",
+            "secondary-types": [
+              "Compilation"
+            ],
+            "secondary-type-ids": [
+              "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "9f83e61e-5be3-4132-83e2-ac1ff967f611",
+      "score": 100,
+      "title": "Innuendo",
+      "first-release-date": "1995",
+      "artist-credit": [
+        {
+          "name": "Queen",
+          "artist": {
+            "id": "0383dadf-2a4e-4d10-a46a-e9e041da8eb3",
+            "name": "Queen",
+            "sort-name": "Queen",
+            "aliases": [
+              {
+                "name": "Queen",
+                "sort-name": "Queen"
+              },
+              {
+                "name": "皇后乐队",
+                "sort-name": "皇后乐队"
+              },
+              {
+                "name": "クイーン",
+                "sort-name": "クイーン"
+              }
+            ]
+          }
+        }
+      ],
+      "releases": [
+        {
+          "id": "36625188-90ff-4118-8db4-1458a205520b",
+          "title": "The Greatest 3",
+          "status": "Official",
+          "date": "1995",
+          "release-group": {
+            "id": "dc45aad9-3770-4859-818c-e51c49722bf0",
+            "type-id": "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1",
+            "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+            "title": "The Greatest 3",
+            "primary-type": "Album",
+            "secondary-types": [
+              "Compilation"
+            ],
+            "secondary-type-ids": [
+              "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "af8b6a6e-be22-4ac0-959a-915616309f8e",
+      "score": 100,
+      "title": "Innuendo",
+      "length": 389000,
+      "first-release-date": "1999",
+      "artist-credit": [
+        {
+          "name": "Queen",
+          "artist": {
+            "id": "0383dadf-2a4e-4d10-a46a-e9e041da8eb3",
+            "name": "Queen",
+            "sort-name": "Queen",
+            "aliases": [
+              {
+                "name": "Queen",
+                "sort-name": "Queen"
+              },
+              {
+                "name": "皇后乐队",
+                "sort-name": "皇后乐队"
+              },
+              {
+                "name": "クイーン",
+                "sort-name": "クイーン"
+              }
+            ]
+          }
+        }
+      ],
+      "releases": [
+        {
+          "id": "ca3ce644-3eb5-40c1-bee8-27bbfee822b3",
+          "title": "105 Millennium Compilation",
+          "status": "Official",
+          "date": "1999",
+          "release-group": {
+            "id": "59a32b45-885e-4b85-8a9c-d8fb9f0957bd",
+            "type-id": "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1",
+            "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+            "title": "105 Millennium Compilation",
+            "primary-type": "Album",
+            "secondary-types": [
+              "Compilation"
+            ],
+            "secondary-type-ids": [
+              "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "c3ffabf8-08ac-44f9-9334-4c58d6152b63",
+      "score": 100,
+      "title": "Innuendo",
+      "length": 388026,
+      "first-release-date": "2022-09-09",
+      "artist-credit": [
+        {
+          "name": "Queen",
+          "artist": {
+            "id": "0383dadf-2a4e-4d10-a46a-e9e041da8eb3",
+            "name": "Queen",
+            "sort-name": "Queen",
+            "aliases": [
+              {
+                "name": "Queen",
+                "sort-name": "Queen"
+              },
+              {
+                "name": "皇后乐队",
+                "sort-name": "皇后乐队"
+              },
+              {
+                "name": "クイーン",
+                "sort-name": "クイーン"
+              }
+            ]
+          }
+        }
+      ],
+      "releases": [
+        {
+          "id": "684a087c-1e41-4c86-868a-842a20630181",
+          "title": "De pré historie: De jaren ’90 (De ultieme 10 CD collectie)",
+          "status": "Official",
+          "date": "2022-09-09",
+          "release-group": {
+            "id": "c1a9009f-8d67-47f7-bf3d-ef3127fbd849",
+            "type-id": "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1",
+            "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+            "title": "De pré historie: De jaren ’90 (De ultieme 10 CD collectie)",
+            "primary-type": "Album",
+            "secondary-types": [
+              "Compilation"
+            ],
+            "secondary-type-ids": [
+              "dd2a21e1-0c00-3729-a7a0-de60b84eb5d1"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

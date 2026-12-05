@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type MusicBrainzStatus, formatMusicBrainzStatus } from "./musicbrainz";
+import { type MusicBrainzStatus, crawlerActive, formatCrawler, formatMusicBrainzStatus } from "./musicbrainz";
 import { formatCount, formatTimestamp } from "./search";
 
 function status(overrides: Partial<MusicBrainzStatus> = {}): MusicBrainzStatus {
@@ -13,6 +13,7 @@ function status(overrides: Partial<MusicBrainzStatus> = {}): MusicBrainzStatus {
     unsure: 0,
     queued: 0,
     dump: null,
+    crawler: { busy: false, current: null, done: 0, last_error: null, library_queued: 0, requests: 0 },
     ...overrides,
   };
 }
@@ -42,5 +43,30 @@ describe("formatMusicBrainzStatus", () => {
     expect(formatMusicBrainzStatus(status({ dump: { folder: "20261202-001001", imported_at: null } }))).toContain(
       "dump 20261202-001001",
     );
+  });
+});
+
+describe("formatCrawler", () => {
+  it("says it's idle, off, or what it works on", () => {
+    expect(formatCrawler(status())).toBe("Idle");
+    expect(formatCrawler(status({ enabled: false }))).toBe("");
+    const working = status({
+      queued: 1234,
+      crawler: { busy: true, current: "/music/queen/Innuendo.gp5", done: 56, last_error: null, library_queued: 1200, requests: 1 },
+    });
+    expect(formatCrawler(working)).toBe(
+      `Looking up Innuendo.gp5 · ${formatCount(1234)} queued (${formatCount(1200)} of the library) · 56 done · 1 request`,
+    );
+    expect(crawlerActive(working)).toBe(true);
+    expect(crawlerActive(status())).toBe(false);
+    expect(crawlerActive(status({ enabled: false, queued: 3 }))).toBe(false);
+  });
+
+  it("shows the last error", () => {
+    const failing = status({
+      queued: 2,
+      crawler: { busy: false, current: null, done: 0, last_error: "MusicBrainz is busy (503, 6 tries)", library_queued: 0, requests: 6 },
+    });
+    expect(formatCrawler(failing)).toBe("Waiting · 2 queued · 6 requests — last error: MusicBrainz is busy (503, 6 tries)");
   });
 });

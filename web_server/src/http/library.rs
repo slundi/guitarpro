@@ -8,10 +8,12 @@ use serde::Deserialize;
 
 use super::sse;
 use crate::http::error::ApiError;
+use crate::http::musicbrainz::queue_in_background;
 use crate::service::index::{
     DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, GroupBy, IndexStatus, NotePattern,
     SearchParams, SearchResults, SuggestField, SuggestParams, clean,
 };
+use crate::service::musicbrainz::{FileToLookUp, PRIORITY_SEARCH};
 use crate::state::AppState;
 
 #[derive(Deserialize, Default)]
@@ -118,7 +120,20 @@ pub async fn search(
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<SearchResults>, ApiError> {
     let params = query.into_params()?;
-    Ok(Json(state.library.search(params).await?))
+    let results = state.library.search(params).await?;
+    // The hits shown get looked up (unmatched ones; the crawler is told).
+    let shown = results
+        .results
+        .iter()
+        .map(|hit| FileToLookUp {
+            path: std::path::PathBuf::from(&hit.path),
+            artist: hit.artist.clone(),
+            album: hit.album.clone(),
+            title: Some(hit.title.clone()),
+        })
+        .collect();
+    queue_in_background(&state, PRIORITY_SEARCH, shown);
+    Ok(Json(results))
 }
 
 #[derive(Deserialize, Default)]

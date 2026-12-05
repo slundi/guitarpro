@@ -154,6 +154,35 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
     Ok(())
 }
 
+/// What the MusicBrainz crawler needs of a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryEntry {
+    pub path: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub title: String,
+}
+
+/// The readable files under `root` with an artist (the others can't be
+/// matched), by artist, album and title.
+pub fn library_entries(conn: &Connection, root: &Path) -> Result<Vec<LibraryEntry>, IndexError> {
+    let (lower, upper) = root_range(root);
+    let mut statement = conn.prepare(
+        "SELECT path, artist, album, title FROM files
+         WHERE error IS NULL AND path >= ?1 AND path < ?2 AND trim(coalesce(artist, '')) != ''
+         ORDER BY lower(artist), lower(coalesce(album, '')), lower(title), path",
+    )?;
+    let rows = statement.query_map([lower, upper], |row| {
+        Ok(LibraryEntry {
+            path: row.get(0)?,
+            artist: row.get(1)?,
+            album: row.get(2)?,
+            title: row.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// The album and year of the readable indexed files among `paths`, by
 /// path (one query, the paths as a JSON array).
 pub fn album_and_year(
@@ -706,6 +735,21 @@ pub(crate) mod tests {
         set_last_run(&conn, 1_700_000_000)?;
         set_last_run(&conn, 1_800_000_000)?;
         assert_eq!(last_run(&conn)?, Some(1_800_000_000));
+        Ok(())
+    }
+
+    #[test]
+    fn library_entries_have_an_artist_and_sit_under_the_root() -> Result<(), IndexError> {
+        let conn = memory_db();
+        write_entry(&conn, &entry("/music/b.gp5", "B", "Zappa", vec![]), 1)?;
+        write_entry(&conn, &entry("/music/a.gp5", "A", "ABBA", vec![]), 1)?;
+        write_entry(&conn, &entry("/music/none.gp5", "N", " ", vec![]), 1)?;
+        write_entry(&conn, &entry("/elsewhere/c.gp5", "C", "Queen", vec![]), 1)?;
+        write_entry(&conn, &failed("/music/broken.gp5"), 1)?;
+        let entries = library_entries(&conn, Path::new("/music"))?;
+        let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+        assert_eq!(paths, ["/music/a.gp5", "/music/b.gp5"]);
+        assert_eq!(entries[0].album.as_deref(), Some("ABBA album"));
         Ok(())
     }
 

@@ -1,0 +1,136 @@
+{
+  "created": "2026-12-05T10:43:11.488Z",
+  "count": 5,
+  "offset": 0,
+  "artists": [
+    {
+      "id": "eeb1195b-f213-4ce1-b28c-8565211f8e43",
+      "type": "Group",
+      "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+      "score": 100,
+      "name": "Guns N’ Roses",
+      "sort-name": "Guns N’ Roses",
+      "country": "US",
+      "area": {
+        "id": "489ce91b-6658-3307-9877-795b68554c98",
+        "type": "Country",
+        "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+        "name": "United States",
+        "sort-name": "United States",
+        "life-span": {
+          "ended": null
+        }
+      },
+      "begin-area": {
+        "id": "1f40c6e1-47ba-4e35-996f-fe6ee5840e62",
+        "type": "City",
+        "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+        "name": "Los Angeles",
+        "sort-name": "Los Angeles",
+        "life-span": {
+          "ended": null
+        }
+      },
+      "disambiguation": "American hard rock band from Los Angeles",
+      "isnis": [
+        "0000000121589641"
+      ],
+      "life-span": {
+        "begin": "1985-03",
+        "ended": null
+      },
+      "aliases": [
+        {
+          "sort-name": "ガンズ・アンド・ローゼズ",
+          "name": "ガンズ・アンド・ローゼズ",
+          "locale": null,
+          "type": null,
+          "primary": null,
+          "begin-date": null,
+          "end-date": null
+        },
+        {
+          "sort-name": "Guns and Roses",
+          "name": "Guns and Roses",
+          "locale": null,
+          "type": null,
+          "primary": null,
+          "begin-date": null,
+          "end-date": null
+        },
+        {
+          "sort-name": "Guns -N- Roses",
+          "name": "Guns -N- Roses",
+          "locale": null,
+          "type": null,
+          "primary": null,
+          "begin-date": null,
+          "end-date": null
+        },
+        {
+          "sort-name": "guns 'n' roses",
+          "name": "guns 'n' roses",
+          "locale": null,
+          "type": null,
+          "primary": null,
+          "begin-date": null,
+          "end-date": null
+        },
+        {
+          "sort-name": "Guns'N Roses",
+          "name": "Guns'N Roses",
+          "locale": null,
+          "type": null,
+          "primary": null,
+          "begin-date": null,
+          "end-date": null
+        },
+        {
+          "sort-name": "Guns'N'Roses",
+          "name": "Guns'N'Roses",
+          "locale": null,
+          "type": null,
+          "primary": null,
+          "begin-date": null,
+          "end-date": null
+        }
+      ]
+    },
+    {
+      "id": "7e042aab-e8dc-476e-8b67-c366337857a5",
+      "type": "Group",
+      "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+      "score": 63,
+      "name": "Machine Guns N Roses",
+      "sort-name": "Machine Guns N Roses",
+      "begin-area": {
+        "id": "e5936529-76b1-449e-a2e9-6ed98fe8d0d9",
+        "type": "City",
+        "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+        "name": "Salt Lake City",
+        "sort-name": "Salt Lake City",
+        "life-span": {
+          "ended": null
+        }
+      },
+      "life-span": {
+        "begin": "2014-04-22",
+        "ended": null
+      },
+      "aliases": []
+    },
+    {
+      "id": "07a3e342-cfe2-494b-a548-47db4c228322",
+      "type": "Group",
+      "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+      "score": 59,
+      "name": "Ultimate Guns 'n Roses Tribute",
+      "sort-name": "Ultimate Guns 'n Roses Tribute",
+      "disambiguation": "Netherlands",
+      "life-span": {
+        "ended": null
+      },
+      "aliases": []
+    }
+  ]
+}

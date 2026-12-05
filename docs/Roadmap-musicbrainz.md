@@ -5,7 +5,7 @@ open score, artist details (links, country, type, genres), album and song
 details (year, length, genres), and a better search (canonical names, genres,
 years) — from MusicBrainz, through its API and its JSON dumps.
 
-Status: plan (2026-12-05). Nothing implemented yet.
+Status (2026-12-05): phases 1–2 done; phases 3–6 planned.
 
 ## Decisions
 
@@ -158,40 +158,86 @@ From the index's `artist`, `album`, `title`, folded:
 
 ## Phases
 
-### 1. Foundations
+### 1. Foundations ✅
 
-- `musicbrainz.db`: tables above, schema version, opened beside `library.db`
-  (`--musicbrainz <path>`, `musicbrainz = false` in `score_server.toml`)
-- Keys and the decoration stripping (pure functions, unit tested on real tab
-  titles)
-- `GET /api/musicbrainz/status`: counts (artists, albums, songs, files
-  matched, unsure, queue length, last dump), shown in Settings
+- [x] `musicbrainz.db` ([`store/musicbrainz/`](../web_server/src/store/musicbrainz/)):
+      the tables above as migration 1 (user data: migrated, never emptied; a
+      newer version is refused), WAL mode, in the user data folder.
+      `--musicbrainz <path>` / `--no-musicbrainz`, `musicbrainz = "path"` /
+      `musicbrainz = false` in `score_server.toml` (relative to the config); an
+      explicit path must open, the default one only warns. The index and
+      MusicBrainz share one setting type (`store::DbSetting` /
+      `choose_location`)
+- [x] Keys ([`keys.rs`](../web_server/src/store/musicbrainz/keys.rs)):
+      `artist_key` (no leading "the " / trailing ", the"), `title_key` (no
+      track number "01 - ", no trailing decoration group or " - …" with a
+      version/source word or only numbers), `pair_key`; folded, "&" = "and",
+      letters and digits only (any script). Kept on purpose: "(Part 2)",
+      "(I Can't Get No) …", " - <artist>" (not a decoration word)
+- [x] `GET /api/musicbrainz/status`: `enabled`, artists, albums, songs,
+      files matched under the root, unsure (automatic, confidence < 60),
+      queued, last dump (`folder`, `imported_at`); a Settings line
+      ([`src/musicbrainz.ts`](../web_server/frontend/src/musicbrainz.ts))
+- [x] NixOS module: `settings.musicbrainz` (default
+      `/var/lib/guitar-io/musicbrainz.db`, or `false`), absolute-path check,
+      writable when outside the service folders; eval cases
 
-### 2. API crawler
+### 2. API crawler ✅
 
-- Client: `reqwest` (rustls: no OpenSSL, simpler for Nix and Windows), the
-  User-Agent above, **one request per second at most** for all callers
-  together, backing off on 503 and honoring `Retry-After`, a timeout per
-  request
-- Per file, with the cache asked first (`lookup`, then the `mb_*` tables):
-  - song: recording search `recording:"<title>" AND artist:"<artist>"` →
-    recording, artist, releases with their release groups and dates
-  - artist (once per artist): lookup `inc=url-rels+genres+aliases`
-  - album (once per album): release-group lookup `inc=genres+url-rels`
-  - song genres: recording lookup `inc=genres` (one more request per song)
-- Song genres: genres only (`inc=genres`), tags ignored
-- Queue priorities: **score opened** (when neither `file_match` nor `lookup`
-  has it; the page is told when its match and cover are ready) > **favorite
-  added** > **search page** (only the files of the page shown, unmatched ones)
-  > **manual run** (the whole library, favorites first, then by artist so each
-  > artist is looked up once)
-- `POST /api/musicbrainz/crawl` (start / stop the manual run), progress as
-  SSE like indexing; the queue resumes after a restart
-- Cost: about 2 requests per distinct artist, 1 per distinct album, 1–2 per
-  distinct song. To size it for this library:
+- [x] Client ([`service/musicbrainz/client.rs`](../web_server/src/service/musicbrainz/client.rs)):
+      `reqwest` with rustls and **ring** (rustls' default aws-lc doesn't
+      cross-compile for Windows here; `ring::default_provider` is deprecated
+      only for lacking post-quantum key exchange), the User-Agent above, one
+      request at a time for the whole server, **1.1 s apart** (MusicBrainz
+      answered 503 to requests 1.3 s apart while busy, `x-ratelimit-zone:
+      global`), a 503 waits for `Retry-After` or a pause doubling from 2 s
+      (6 tries), 30 s timeout
+- [x] Per file ([`crawler.rs`](../web_server/src/service/musicbrainz/crawler.rs)),
+      the cache first (`lookup`, then the `mb_*` tables), nothing guessed
+      without an artist:
+  - song: recording search with the **search title** (`keys::search_title`:
+    decorations and track number removed, ´ ’ `as ', else as written:
+    "All God´s People" found nothing as typed),`AND status:official`,
+    limit 25 (any status when nothing official)
+  - artist (once): from the song, else a known one by key, else an artist
+    search; then a lookup `inc=url-rels+genres+aliases`
+  - album (once): the file's (a release of the song, else a release-group
+    search `arid:`), else the song's; then a lookup `inc=genres+url-rels`
+  - song genres (`inc=genres`): **only for opened and starred scores**
+    (recordings rarely have genres; the UI falls back to the album's, then
+    the artist's)
+- [x] Choosing ([`pick.rs`](../web_server/src/service/musicbrainz/pick.rs),
+      tested on real answers): a song is many recordings (18 official for
+      Queen's "Innuendo"); its **year** is the earliest first release among
+      the matching ones, its **album** the file's if a release is it, else
+      the earliest official studio album (no compilation / live), its
+      recording the one on that album. Confidence: exact artist and title 90,
+      a contained title 70, credited under another name 55 (unsure); the
+      file's album +10 found, −5 not; artist alone 75 (65 when the song
+      wasn't found)
+- [x] Queue (migration 2: `job` keeps the file's artist, album, title;
+      `mb_song.genres_fetched`): **score opened** (40) > **starred** (30) >
+      **search page** (20: the hits shown, unmatched) > **library run** (10:
+      indexed files not matched, favorites first, then by artist). A file
+      queued again keeps the higher priority; matched files are skipped
+      below "starred". The triggers queue in the background (the request
+      doesn't wait); the queue survives a restart
+- [x] `POST /api/musicbrainz/crawl { action: "start" | "stop" }` (stop only
+      drops the library run's files). Progress: `/api/musicbrainz/status`
+      has a `crawler` part (busy, current file, done, last error, library
+      files queued, requests), **polled** every 2 s by Settings while it works
+      (not SSE as planned: the crawler outlives any request)
+- [x] Settings: the crawler's line, "Look up the whole library" / "Stop"
+- [x] A network failure or a busy MusicBrainz keeps the file queued (the next
+      try waits 30 s, doubling up to 10 min); a refused query drops it
+- [x] Live check (2026-12-05): opening Queen "All God´s People" (album
+      Innuendo) matched artist, album and song at confidence 100 (1991,
+      3:55, album genres); 11 requests, 7 of them 503 retries
+- Cost: about 2 requests per distinct artist, 1–2 per distinct album, 1 per
+  distinct song (2 opened / starred). To size it for this library:
   `SELECT count(DISTINCT artist), count(DISTINCT artist || '|' || album), count(DISTINCT artist || '|' || title) FROM files;`
-  (e.g. 30k artists + 40k albums + 120k songs ≈ 340k requests ≈ 4 days at
-  1/s: the reason for phase 4)
+  (e.g. 30k artists + 40k albums + 120k songs ≈ 270k requests ≈ 3.5 days at
+  1.1 s, more while MusicBrainz is busy: the reason for phase 4)
 
 ### 3. Covers and score details in the UI
 
@@ -260,9 +306,12 @@ From the index's `artist`, `album`, `title`, folded:
 
 ## Dependencies to add
 
-- `reqwest` (rustls), `lzma-rs`, `tar`, `sha2` — none in the tree today;
-  licenses to check with `cargo deny` (fix `deny.toml`'s obsolete `unlicensed`
-  key first)
+- Added in phase 2: `reqwest` (`rustls-no-provider`, `gzip`, `query`),
+  `rustls` (`ring`). New license in the tree: `webpki-root-certs`
+  (CDLA-Permissive-2.0, Mozilla's root certificates, via reqwest's verifier),
+  not on `deny.toml`'s allow list
+- To add: `lzma-rs`, `tar`, `sha2`; licenses to check with `cargo deny` (fix
+  `deny.toml`'s obsolete `unlicensed` and `notice` keys first)
 - Already there: `tokio`, `serde_json`, `rusqlite`, `unicode-normalization`
 
 ## Answered (2026-12-05)

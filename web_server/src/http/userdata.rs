@@ -5,9 +5,12 @@ use axum::extract::{Query, State};
 use serde::{Deserialize, Serialize};
 
 use crate::http::error::ApiError;
+use crate::http::musicbrainz::queue_in_background;
 use crate::service::favorites::{Candidate, FavoriteView, RecentView};
 use crate::service::licks::{LickView, NewLick};
+use crate::service::musicbrainz::FileToLookUp;
 use crate::state::AppState;
+use crate::store::musicbrainz::data::PRIORITY_FAVORITE;
 
 #[derive(Deserialize)]
 pub struct PathRequest {
@@ -41,7 +44,16 @@ pub async fn add_favorite(
     State(state): State<AppState>,
     Json(req): Json<PathRequest>,
 ) -> Result<Json<FavoriteView>, ApiError> {
-    Ok(Json(state.favorites.add(&req.path).await?))
+    let added = state.favorites.add(&req.path).await?;
+    // Starred: worth looking up soon (its album comes from the index).
+    let starred = FileToLookUp {
+        path: std::path::PathBuf::from(&added.path),
+        artist: added.artist.clone(),
+        album: added.album.clone(),
+        title: Some(added.title.clone()),
+    };
+    queue_in_background(&state, PRIORITY_FAVORITE, vec![starred]);
+    Ok(Json(added))
 }
 
 /// `POST /api/favorites/remove { path }`: unstar (the file may be gone).

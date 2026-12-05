@@ -1,0 +1,223 @@
+{
+  "relations": [
+    {
+      "attributes": [],
+      "ended": false,
+      "type-id": "6b3e3c85-0002-4f34-aca6-80ace0d7e846",
+      "type": "allmusic",
+      "source-credit": "",
+      "target-credit": "",
+      "end": null,
+      "begin": null,
+      "attribute-ids": {},
+      "attribute-values": {},
+      "direction": "forward",
+      "target-type": "url",
+      "url": {
+        "resource": "https://www.allmusic.com/artist/mn0000858827",
+        "id": "36c3f16d-36af-4d12-a353-4a245a87f774"
+      }
+    },
+    {
+      "attribute-values": {},
+      "attribute-ids": {},
+      "target-type": "url",
+      "direction": "forward",
+      "url": {
+        "id": "06cf1afe-fbdc-45e5-ba84-f774c923e962",
+        "resource": "https://www.bbc.co.uk/music/artists/0383dadf-2a4e-4d10-a46a-e9e041da8eb3"
+      },
+      "type": "BBC Music page",
+      "ended": true,
+      "type-id": "d028a975-000c-4525-9333-d3c8425e4b54",
+      "attributes": [],
+      "target-credit": "",
+      "source-credit": "",
+      "end": "2020-11-19",
+      "begin": null
+    },
+    {
+      "url": {
+        "id": "c8ab8b61-045c-4d28-a079-304f226e9092",
+        "resource": "http://www.queenonstage.com/"
+      },
+      "attribute-ids": {},
+      "attribute-values": {},
+      "target-type": "url",
+      "direction": "forward",
+      "end": null,
+      "begin": null,
+      "attributes": [],
+      "type": "discography page",
+      "type-id": "4fb0eeec-a6eb-4ae3-ad52-b55765b94e8f",
+      "ended": false,
+      "target-credit": "",
+      "source-credit": ""
+    },
+    {
+      "direction": "forward",
+      "target-type": "url",
+      "attribute-values": {},
+      "attribute-ids": {},
+      "url": {
+        "id": "2684ea9a-4acb-48b7-849e-7f68dcb981d3",
+        "resource": "http://www.queenpedia.com/"
+      },
+      "source-credit": "",
+      "target-credit": "",
+      "type-id": "4fb0eeec-a6eb-4ae3-ad52-b55765b94e8f",
+      "ended": false,
+      "type": "discography page",
+      "attributes": [],
+      "begin": null,
+      "end": null
+    },
+    {
+      "end": null,
+      "begin": null,
+      "attributes": [],
+      "type": "discography page",
+      "type-id": "4fb0eeec-a6eb-4ae3-ad52-b55765b94e8f",
+      "ended": false,
+      "target-credit": "",
+      "source-credit": "",
+      "url": {
+        "resource": "http://www.queensongs.info/",
+        "id": "303dbcdf-c2e5-4c97-8141-92e7e0f8e22a"
+      },
+      "attribute-ids": {},
+      "attribute-values": {},
+      "target-type": "url",
+      "direction": "forward"
+    },
+    {
+      "begin": null,
+      "end": null,
+      "source-credit": "",
+      "target-credit": "",
+      "type-id": "04a5b104-a4c2-4bac-99a1-7b837c37d9e4",
+      "ended": false,
+      "type": "discogs",
+      "attributes": [],
+      "url": {
+        "id": "373d8996-9501-405c-ae8f-137f14192f79",
+        "resource": "https://www.discogs.com/artist/81013"
+      },
+      "direction": "forward",
+      "target-type": "url",
+      "attribute-values": {},
+      "attribute-ids": {}
+    }
+  ],
+  "disambiguation": "UK rock group",
+  "gender": null,
+  "life-span": {
+    "ended": true,
+    "end": null,
+    "begin": "1970-06-27"
+  },
+  "country": "GB",
+  "sort-name": "Queen",
+  "gender-id": null,
+  "type": "Group",
+  "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+  "ipis": [],
+  "genres": [
+    {
+      "disambiguation": "",
+      "id": "07041357-bba4-415f-8b9b-5423ae05f907",
+      "name": "afro house",
+      "count": 1
+    },
+    {
+      "disambiguation": "",
+      "id": "b7ef058e-6d83-4ca4-8123-9724bff4648b",
+      "name": "art rock",
+      "count": 16
+    },
+    {
+      "disambiguation": "",
+      "count": 1,
+      "name": "baroque pop",
+      "id": "150eb95a-7739-4fde-a5fe-b62ca576a928"
+    },
+    {
+      "disambiguation": "",
+      "id": "93244085-20e5-4f16-9067-1d19143b3810",
+      "name": "classic rock",
+      "count": 8
+    },
+    {
+      "disambiguation": "",
+      "name": "dance-rock",
+      "count": 1,
+      "id": "2c473395-9cd5-465d-8d85-c308de067c04"
+    },
+    {
+      "count": 1,
+      "name": "deep tech",
+      "id": "82c2ef18-d28a-48fa-992e-793328bcc117",
+      "disambiguation": ""
+    }
+  ],
+  "aliases": [
+    {
+      "name": "Queen",
+      "locale": "en",
+      "primary": true,
+      "ended": false,
+      "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+      "type": "Artist name",
+      "sort-name": "Queen",
+      "begin": null,
+      "end": null
+    },
+    {
+      "begin": null,
+      "end": null,
+      "name": "クイーン",
+      "locale": "ja",
+      "primary": true,
+      "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+      "ended": false,
+      "type": "Artist name",
+      "sort-name": "クイーン"
+    },
+    {
+      "end": null,
+      "begin": null,
+      "sort-name": "皇后乐队",
+      "ended": false,
+      "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+      "type": "Artist name",
+      "locale": "zh_Hans_CN",
+      "primary": true,
+      "name": "皇后乐队"
+    }
+  ],
+  "begin-area": {
+    "name": "London",
+    "id": "f03d09b3-39dc-4083-afd6-159e3f0d462f",
+    "disambiguation": "Greater London",
+    "type": null,
+    "type-id": null,
+    "sort-name": "London"
+  },
+  "area": {
+    "sort-name": "United Kingdom",
+    "type": null,
+    "iso-3166-1-codes": [
+      "GB"
+    ],
+    "type-id": null,
+    "disambiguation": "",
+    "name": "United Kingdom",
+    "id": "8a754a16-0027-3a29-b6d7-2b40ea0481ed"
+  },
+  "name": "Queen",
+  "id": "0383dadf-2a4e-4d10-a46a-e9e041da8eb3",
+  "isnis": [
+    "0000000115265309"
+  ],
+  "end-area": null
+}

@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::service::musicbrainz::client::ClientConfig;
 use crate::service::soundfont::SoundFont;
 use crate::service::{
     AnalysisService, FavoritesService, FileService, LibraryService, MusicBrainzService,
@@ -30,6 +31,8 @@ pub struct AppState {
     /// MusicBrainz metadata; `None` when disabled (`--no-musicbrainz`) or
     /// its database couldn't be opened.
     pub musicbrainz_db: Option<Arc<MusicBrainzDb>>,
+    /// Where and how fast the crawler asks MusicBrainz.
+    pub musicbrainz_api: ClientConfig,
     pub scores: Arc<ScoreService>,
     pub analysis: AnalysisService,
     pub files: Arc<FileService>,
@@ -47,13 +50,20 @@ impl AppState {
             files: Arc::new(FileService::new(root.clone(), None)),
             library: Arc::new(LibraryService::new(None, None, root.clone())),
             favorites: Arc::new(FavoritesService::new(None, None, root.clone())),
-            musicbrainz: Arc::new(MusicBrainzService::new(None, root.clone())),
+            musicbrainz: Arc::new(MusicBrainzService::new(
+                None,
+                None,
+                None,
+                root.clone(),
+                ClientConfig::default(),
+            )),
             root,
             sessions,
             soundfont: None,
             index: None,
             userdata: None,
             musicbrainz_db: None,
+            musicbrainz_api: ClientConfig::default(),
         }
     }
 
@@ -77,7 +87,13 @@ impl AppState {
             self.index.clone(),
             root.clone(),
         ));
-        self.musicbrainz = Arc::new(MusicBrainzService::new(self.musicbrainz_db.clone(), root));
+        self.musicbrainz = Arc::new(MusicBrainzService::new(
+            self.musicbrainz_db.clone(),
+            self.index.clone(),
+            self.userdata.clone(),
+            root,
+            self.musicbrainz_api.clone(),
+        ));
         self
     }
 
@@ -95,6 +111,13 @@ impl AppState {
         self.rewire()
     }
 
+    /// Ask another MusicBrainz server, or at another pace (tests).
+    #[must_use]
+    pub fn with_musicbrainz_api(mut self, api: ClientConfig) -> Self {
+        self.musicbrainz_api = api;
+        self.rewire()
+    }
+
     /// Attach the library index opened at startup.
     #[must_use]
     pub fn with_index(mut self, index: Option<LibraryIndex>) -> Self {
@@ -109,9 +132,11 @@ impl AppState {
         self
     }
 
-    /// Sweep idle sessions in the background.
+    /// Sweep idle sessions, and run the MusicBrainz crawler, in the
+    /// background.
     pub fn spawn_sweep(&self) {
         self.sessions.spawn_sweep();
+        self.musicbrainz.spawn_crawler();
     }
 }
 

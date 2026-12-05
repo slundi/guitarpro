@@ -9,4 +9,8 @@ N32nd = "N32nd"
 
 [files]
 # Generated frontend build (minified bundles): not prose.
-extend-exclude = ["web_server/frontend/dist/"]
+# Real MusicBrainz answers (song and album titles in any language): data.
+extend-exclude = [
+  "web_server/frontend/dist/",
+  "web_server/src/service/musicbrainz/fixtures/",
+]

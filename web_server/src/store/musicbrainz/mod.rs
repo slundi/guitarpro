@@ -17,6 +17,7 @@ use thiserror::Error;
 use crate::app_dirs::{Kind, app_dir};
 use crate::store::index::root_range;
 
+pub mod data;
 pub mod keys;
 
 const DB_FILE: &str = "musicbrainz.db";
@@ -28,7 +29,8 @@ pub const UNSURE_BELOW: i64 = 60;
 
 /// Each step brings the schema from version `i` to `i + 1`; append only,
 /// never edit a released step.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
 -- Keys (`*_key`) come from `keys.rs`: folded, decorations removed, letters
 -- and digits only. JSON lists: genres as names, most voted first; links as
 -- [{\"type\": \"discogs\", \"url\": \"…\"}]. `source`: 'api' or 'dump'.
@@ -140,7 +142,18 @@ CREATE TABLE meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
-"];
+",
+    "
+-- The crawler needs each file's metadata (it may not be indexed: an
+-- opened file, a favorite).
+ALTER TABLE job ADD COLUMN artist TEXT;
+ALTER TABLE job ADD COLUMN album TEXT;
+ALTER TABLE job ADD COLUMN title TEXT;
+-- Recording genres cost a request each and are rarely set: only fetched
+-- for opened and starred scores. 0 until then.
+ALTER TABLE mb_song ADD COLUMN genres_fetched INTEGER NOT NULL DEFAULT 0;
+",
+];
 
 #[derive(Error, Debug)]
 pub enum MusicBrainzError {

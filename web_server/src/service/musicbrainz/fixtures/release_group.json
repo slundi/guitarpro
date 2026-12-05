@@ -1,0 +1,230 @@
+{
+  "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+  "title": "Innuendo",
+  "secondary-type-ids": [],
+  "secondary-types": [],
+  "disambiguation": "",
+  "id": "daf57856-a734-3441-b0fd-26aa5f28ca64",
+  "relations": [
+    {
+      "type": "allmusic",
+      "target-type": "url",
+      "direction": "forward",
+      "attribute-ids": {},
+      "attribute-values": {},
+      "end": null,
+      "ended": false,
+      "target-credit": "",
+      "source-credit": "",
+      "type-id": "a50a1d20-2b20-4d2c-9a29-eb771dd78386",
+      "url": {
+        "id": "eca071bb-e417-4456-9d65-b4edd4e25eb2",
+        "resource": "https://www.allmusic.com/album/mw0000311477"
+      },
+      "attributes": [],
+      "begin": null
+    },
+    {
+      "target-type": "url",
+      "type": "discogs",
+      "attribute-ids": {},
+      "direction": "forward",
+      "end": null,
+      "attribute-values": {},
+      "ended": false,
+      "target-credit": "",
+      "type-id": "99e550f3-5ab4-3110-b5b9-fe01d970b126",
+      "source-credit": "",
+      "url": {
+        "id": "6495030a-007b-4629-98de-b7135d943fcb",
+        "resource": "https://www.discogs.com/master/19705"
+      },
+      "begin": null,
+      "attributes": []
+    },
+    {
+      "direction": "forward",
+      "attribute-ids": {},
+      "type": "lyrics",
+      "target-type": "url",
+      "ended": false,
+      "end": null,
+      "attribute-values": {},
+      "source-credit": "",
+      "type-id": "156344d3-da8b-40c6-8b10-7b1c22727124",
+      "target-credit": "",
+      "attributes": [],
+      "begin": null,
+      "url": {
+        "resource": "https://genius.com/albums/Queen/Innuendo",
+        "id": "1f7f41fc-b119-460d-9b90-79edadeebf91"
+      }
+    },
+    {
+      "type": "other databases",
+      "target-type": "url",
+      "direction": "forward",
+      "attribute-ids": {},
+      "attribute-values": {},
+      "end": null,
+      "ended": false,
+      "target-credit": "",
+      "source-credit": "",
+      "type-id": "38320e40-9f4a-3ae7-8cb2-3f3c9c5d856d",
+      "url": {
+        "id": "b1c60f4a-ecf7-4a11-b476-8a755dc23fd0",
+        "resource": "https://rateyourmusic.com/release/album/queen/innuendo/"
+      },
+      "attributes": [],
+      "begin": null
+    },
+    {
+      "begin": null,
+      "attributes": [],
+      "url": {
+        "id": "c49970c4-ff7b-464e-9d61-5949f3a8ed5d",
+        "resource": "https://www.metalmusicarchives.com/album/queen/innuendo"
+      },
+      "type-id": "38320e40-9f4a-3ae7-8cb2-3f3c9c5d856d",
+      "source-credit": "",
+      "target-credit": "",
+      "ended": false,
+      "attribute-values": {},
+      "end": null,
+      "attribute-ids": {},
+      "direction": "forward",
+      "type": "other databases",
+      "target-type": "url"
+    },
+    {
+      "attribute-ids": {},
+      "direction": "forward",
+      "type": "other databases",
+      "target-type": "url",
+      "ended": false,
+      "end": null,
+      "attribute-values": {},
+      "type-id": "38320e40-9f4a-3ae7-8cb2-3f3c9c5d856d",
+      "source-credit": "",
+      "target-credit": "",
+      "begin": null,
+      "attributes": [],
+      "url": {
+        "resource": "https://www.musik-sammler.de/album/1079/",
+        "id": "f4ba42e6-e9f1-4196-97dc-9f8e96cc7f5e"
+      }
+    },
+    {
+      "attribute-values": {},
+      "end": null,
+      "ended": false,
+      "target-type": "url",
+      "type": "other databases",
+      "attribute-ids": {},
+      "direction": "forward",
+      "url": {
+        "id": "986febef-ae28-4cca-8c20-f13b857b6a02",
+        "resource": "https://www.progarchives.com/album.asp?id=8228"
+      },
+      "begin": null,
+      "attributes": [],
+      "target-credit": "",
+      "type-id": "38320e40-9f4a-3ae7-8cb2-3f3c9c5d856d",
+      "source-credit": ""
+    },
+    {
+      "ended": false,
+      "attribute-values": {},
+      "end": null,
+      "direction": "forward",
+      "attribute-ids": {},
+      "type": "other databases",
+      "target-type": "url",
+      "begin": null,
+      "attributes": [],
+      "url": {
+        "id": "5ca6ae05-7563-4b84-983e-8b59efe3e115",
+        "resource": "https://www.spirit-of-rock.com/en/album/Innuendo/396"
+      },
+      "type-id": "38320e40-9f4a-3ae7-8cb2-3f3c9c5d856d",
+      "source-credit": "",
+      "target-credit": ""
+    },
+    {
+      "ended": false,
+      "end": null,
+      "attribute-values": {},
+      "direction": "forward",
+      "attribute-ids": {},
+      "type": "wikidata",
+      "target-type": "url",
+      "begin": null,
+      "attributes": [],
+      "url": {
+        "id": "87b47f2b-5c4d-4fe3-9282-1cddccb32330",
+        "resource": "https://www.wikidata.org/wiki/Q210048"
+      },
+      "type-id": "b988d08c-5d86-4a57-9557-c83b399e3580",
+      "source-credit": "",
+      "target-credit": ""
+    }
+  ],
+  "first-release-date": "1991-01-30",
+  "primary-type": "Album",
+  "genres": [
+    {
+      "count": 1,
+      "id": "26af3760-750a-4b5e-a699-78c87697585a",
+      "name": "arena rock",
+      "disambiguation": ""
+    },
+    {
+      "id": "b7ef058e-6d83-4ca4-8123-9724bff4648b",
+      "count": 2,
+      "name": "art rock",
+      "disambiguation": ""
+    },
+    {
+      "id": "54d89e62-5bfb-42bc-a321-9230e6fdcd75",
+      "count": 1,
+      "disambiguation": "",
+      "name": "glam rock"
+    },
+    {
+      "count": 5,
+      "id": "51cb9f91-e6a2-41bf-891f-e78e3f1e52ab",
+      "name": "hard rock",
+      "disambiguation": ""
+    },
+    {
+      "id": "a2782cb6-1cd0-477c-a61d-b3f8b42dd1b3",
+      "count": 1,
+      "disambiguation": "",
+      "name": "house"
+    },
+    {
+      "name": "pop",
+      "disambiguation": "",
+      "count": 4,
+      "id": "911c7bbb-172d-4df8-9478-dbff4296e791"
+    },
+    {
+      "name": "pop rock",
+      "disambiguation": "",
+      "id": "797e2e85-5ffd-495c-a757-8b4079052f0e",
+      "count": 4
+    },
+    {
+      "name": "progressive rock",
+      "disambiguation": "",
+      "count": 1,
+      "id": "ae9b8279-3959-48d8-8a88-741a7f6d4a48"
+    },
+    {
+      "count": 9,
+      "id": "0e3fc579-2d24-4f20-9dae-736e1ec78798",
+      "disambiguation": "",
+      "name": "rock"
+    }
+  ]
+}
