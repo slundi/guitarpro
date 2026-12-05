@@ -118,7 +118,15 @@ import {
   updateTab,
 } from "./tabs";
 import { attachSuggest } from "./suggest";
-import { closeMenus, initMenus, initPanelNav, refreshMenuBadges, renderTabStrip, showPage } from "./shell";
+import {
+  type GroupBy,
+  PREF_FAVORITES_GROUP,
+  PREF_SEARCH_GROUP,
+  chunkGroups,
+  groupItems,
+  parseGroupBy,
+} from "./grouping";
+import { buildGroupSection, closeMenus, initMenus, initPanelNav, refreshMenuBadges, renderTabStrip, showPage } from "./shell";
 import {
   type LickFilter,
   type LickKind,
@@ -3014,6 +3022,7 @@ const searchAlbum   = document.getElementById("search-album") as HTMLInputElemen
 const searchTuning  = document.getElementById("search-tuning") as HTMLSelectElement;
 const searchFamily  = document.getElementById("search-family") as HTMLSelectElement;
 const searchLyrics  = document.getElementById("search-lyrics") as HTMLSelectElement;
+const searchGroup   = document.getElementById("search-group") as HTMLSelectElement;
 const searchFavorites = document.getElementById("search-favorites") as HTMLInputElement;
 const searchFavoritesLabel = document.getElementById("search-favorites-label")!;
 const searchNotes   = document.getElementById("search-notes") as HTMLInputElement;
@@ -3067,6 +3076,7 @@ function readSearchState(): SearchState {
     favorite: searchFavorites.checked,
     notes: searchNotes.value,
     any_key: searchAnyKey.checked,
+    group: parseGroupBy(searchGroup.value),
   };
 }
 
@@ -3186,12 +3196,14 @@ async function runSearch(offset: number): Promise<void> {
     }
     const data = await res.json() as SearchResults;
     if (seq !== searchSeq) return;
+    // A new search starts at the top, its groups open; the same one run
+    // again (back on the Library tab) keeps its place and folds.
+    const query = searchQueryString(state);
+    const fresh = offset === 0 && query !== shownSearch;
+    if (fresh) foldedSearchGroups.clear();
     renderSearchResults(data, offset);
     if (offset === 0) {
-      // A new search starts at the top; the same one run again (back on the
-      // Library tab) keeps its place.
-      const query = searchQueryString(state);
-      if (query !== shownSearch) searchResults.scrollTop = 0;
+      if (fresh) searchResults.scrollTop = 0;
       shownSearch = query;
     }
   } catch (e) {
@@ -3201,12 +3213,35 @@ async function runSearch(offset: number): Promise<void> {
   }
 }
 
+/** The search's folded groups, and the last group shown (a next page
+ * continues it). */
+const foldedSearchGroups = new Set<string>();
+let lastSearchGroup: { key: string; body: HTMLElement } | null = null;
+
 function renderSearchResults(data: SearchResults, offset: number): void {
   searchResults.hidden = false;
-  if (offset === 0) searchResults.innerHTML = "";
+  if (offset === 0) {
+    searchResults.innerHTML = "";
+    lastSearchGroup = null;
+  }
   searchResults.querySelector(".search-more")?.remove();
   searchInfo.textContent = formatResultCount(data.total);
-  for (const hit of data.results) searchResults.append(buildSearchHit(hit));
+  const group = parseGroupBy(searchGroup.value);
+  if (group === "none") {
+    for (const hit of data.results) searchResults.append(buildSearchHit(hit));
+  } else {
+    const counts = new Map((data.groups ?? []).map((entry) => [entry.key, entry.count]));
+    for (const chunk of chunkGroups(data.results, group)) {
+      let body = lastSearchGroup?.key === chunk.key ? lastSearchGroup.body : null;
+      if (!body) {
+        const section = buildGroupSection(chunk.key, chunk.label, counts.get(chunk.key) ?? chunk.items.length, foldedSearchGroups);
+        searchResults.append(section.element);
+        body = section.body;
+      }
+      for (const hit of chunk.items) body.append(buildSearchHit(hit));
+      lastSearchGroup = { key: chunk.key, body };
+    }
+  }
   const shown = offset + data.results.length;
   if (shown < data.total && data.results.length > 0) {
     const more = document.createElement("button");
@@ -3277,6 +3312,12 @@ searchInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") onSearchChange(true);
 });
 for (const select of SEARCH_SELECTS) select.addEventListener("change", () => onSearchChange(true));
+searchGroup.value = parseGroupBy(readPref(PREF_SEARCH_GROUP));
+searchGroup.addEventListener("change", () => {
+  writePref(PREF_SEARCH_GROUP, searchGroup.value);
+  // Not a filter: an active search is sorted again, the folds forgotten.
+  if (isSearchActive(readSearchState())) void runSearch(0);
+});
 searchFavorites.addEventListener("change", () => onSearchChange(true));
 searchNotes.addEventListener("input", () => onSearchChange(false));
 searchNotes.addEventListener("keydown", (event) => {
@@ -3293,6 +3334,10 @@ const favoritesList    = document.getElementById("favorites-list")!;
 const favoritesCount   = document.getElementById("favorites-count")!;
 const favoritesSearch  = document.getElementById("favorites-search")!;
 const favoritesSearchInput = document.getElementById("favorites-search-input") as HTMLInputElement;
+const favoritesGroup   = document.getElementById("favorites-group") as HTMLSelectElement;
+/** The folded groups of each Favorites list (all open when the grouping changes). */
+const foldedFavoriteGroups = new Set<string>();
+const foldedLickGroups = new Set<string>();
 const recentsList      = document.getElementById("recents-list")!;
 const recentsCount     = document.getElementById("recents-count")!;
 const recentsClear     = document.getElementById("recents-clear") as HTMLButtonElement;
@@ -3524,29 +3569,50 @@ function renderFavorites(): void {
   if (shown.length === 0) {
     renderSavedEmpty(favoritesList, favorites.length === 0 ? "Star a score with ☆ to keep it here" : "No match");
   }
-  for (const favorite of shown) {
-    const row = buildSavedRow(favorite);
-    if (favorite.exists) {
-      row.append(buildStarButton(favorite.path));
-    } else {
-      const findButton = savedAction("Find", "Look for the moved file in the library", () => {
-        void findFavorite(favorite, row);
-      });
-      const blocker = findBlocker(favorite);
-      if (blocker) {
-        findButton.disabled = true;
-        findButton.title = blocker;
-      }
-      row.append(
-        findButton,
-        savedAction("Remove", "Remove from favorites", () => {
-          favoritePaths = withFavorite(favoritePaths, favorite.path, false);
-          void removeSaved("/api/favorites/remove", favorite.path, loadFavorites);
-        }),
-      );
-    }
-    favoritesList.append(row);
+  renderGrouped(favoritesList, shown, foldedFavoriteGroups, buildFavoriteRow);
+}
+
+/** `items` in `list`: plain, or under group headers (Favorites' grouping). */
+function renderGrouped<Item extends { artist: string | null; album?: string | null; year?: number | null }>(
+  list: HTMLElement,
+  items: Item[],
+  folded: Set<string>,
+  buildRow: (item: Item) => HTMLElement,
+): void {
+  const group: GroupBy = parseGroupBy(favoritesGroup.value);
+  if (group === "none") {
+    for (const item of items) list.append(buildRow(item));
+    return;
   }
+  for (const chunk of groupItems(items, group)) {
+    const section = buildGroupSection(chunk.key, chunk.label, chunk.items.length, folded);
+    for (const item of chunk.items) section.body.append(buildRow(item));
+    list.append(section.element);
+  }
+}
+
+function buildFavoriteRow(favorite: FavoriteView): HTMLElement {
+  const row = buildSavedRow(favorite);
+  if (favorite.exists) {
+    row.append(buildStarButton(favorite.path));
+  } else {
+    const findButton = savedAction("Find", "Look for the moved file in the library", () => {
+      void findFavorite(favorite, row);
+    });
+    const blocker = findBlocker(favorite);
+    if (blocker) {
+      findButton.disabled = true;
+      findButton.title = blocker;
+    }
+    row.append(
+      findButton,
+      savedAction("Remove", "Remove from favorites", () => {
+        favoritePaths = withFavorite(favoritePaths, favorite.path, false);
+        void removeSaved("/api/favorites/remove", favorite.path, loadFavorites);
+      }),
+    );
+  }
+  return row;
 }
 
 async function loadRecents(): Promise<void> {
@@ -3810,7 +3876,7 @@ function renderLicks(): void {
   }
   licksList.innerHTML = "";
   if (shown.length === 0) renderSavedEmpty(licksList, ofKind.length === 0 ? licksEmptyText(lickFilter) : "No match");
-  for (const lick of shown) licksList.append(buildLickRow(lick));
+  renderGrouped(licksList, shown, foldedLickGroups, buildLickRow);
 }
 
 function buildLickRow(lick: LickView): HTMLDivElement {
@@ -3918,6 +3984,15 @@ async function moveLicks(id: number, to: string): Promise<void> {
     showToast("error", "Moving failed", e instanceof Error ? e.message : String(e));
   }
 }
+
+favoritesGroup.value = parseGroupBy(readPref(PREF_FAVORITES_GROUP));
+favoritesGroup.addEventListener("change", () => {
+  writePref(PREF_FAVORITES_GROUP, favoritesGroup.value);
+  foldedFavoriteGroups.clear();
+  foldedLickGroups.clear();
+  renderFavorites();
+  renderLicks();
+});
 
 favoritesSearchInput.addEventListener("input", () => {
   renderFavorites();

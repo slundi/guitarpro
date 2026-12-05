@@ -37,6 +37,30 @@ fn non_empty(text: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The song's year from its metadata: its year field, else the first year
+/// (1900 to this year) in its date or copyright text; `None` without one.
+pub fn song_year(year_field: Option<u16>, texts: &[&str]) -> Option<u16> {
+    let latest = this_year();
+    let plausible = |year: &u16| (1900..=latest).contains(year);
+    year_field.filter(plausible).or_else(|| {
+        texts.iter().find_map(|text| {
+            text.split(|character: char| !character.is_ascii_digit())
+                .filter(|run| run.len() == 4)
+                .filter_map(|run| run.parse::<u16>().ok())
+                .find(plausible)
+        })
+    })
+}
+
+/// The current year (UTC, near enough for a bound).
+fn this_year() -> u16 {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    // 365.2425 days a year.
+    u16::try_from(1970 + seconds / 31_556_952).unwrap_or(u16::MAX)
+}
+
 /// The record of a parsed file.
 pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRecord {
     let score = &loaded.score.score;
@@ -76,6 +100,14 @@ pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRec
         artist: non_empty(meta.artist.as_deref()),
         album: non_empty(meta.album.as_deref()),
         author: non_empty(meta.composer.as_deref()),
+        year: song_year(
+            meta.year,
+            &[
+                loaded.song.date.as_str(),
+                meta.copyright.as_deref().unwrap_or(""),
+                loaded.song.copyright.as_str(),
+            ],
+        ),
         tempo: meta.master_tempo,
         measure_count,
         tracks,
@@ -93,6 +125,37 @@ mod tests {
             .join("../test")
             .join(name);
         Candidate::stat(&path).unwrap_or_else(|err| panic!("{name}: {err}"))
+    }
+
+    #[test]
+    fn the_year_comes_from_the_field_else_the_date_or_copyright() {
+        assert_eq!(song_year(Some(1986), &["© 1991"]), Some(1986));
+        assert_eq!(
+            song_year(None, &["", "c 1991 Queen Music Ltd."]),
+            Some(1991)
+        );
+        assert_eq!(song_year(None, &["2001-05-04"]), Some(2001));
+        assert_eq!(
+            song_year(None, &["© 1988 EMI", "1975"]),
+            Some(1988),
+            "first text first"
+        );
+        // Not a year: too long, too old, in the future; then the next one.
+        assert_eq!(
+            song_year(None, &["ISBN 978123", "1850", "2999 1999"]),
+            Some(1999)
+        );
+        assert_eq!(song_year(Some(12), &["no year"]), None);
+        assert_eq!(song_year(None, &[]), None);
+    }
+
+    #[test]
+    fn a_copyright_year_is_read_from_a_real_file() {
+        let record = build_entry(fixture("dotted-gliss.gp3"))
+            .outcome
+            .expect("readable");
+        assert_eq!(record.album.as_deref(), Some("Innuendo"));
+        assert_eq!(record.year, Some(1991));
     }
 
     #[test]

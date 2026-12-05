@@ -159,3 +159,47 @@ export function initMenus(): void {
     }
   });
 }
+
+// ── Group sections (grouped search results and favorites) ────────────────────
+
+export interface GroupSection {
+  element: HTMLElement;
+  /** Where the group's rows go. */
+  body: HTMLElement;
+}
+
+/** A foldable group: a header ("▾ Metallica  12") over its rows. `folded`
+ * holds the keys of the folded groups of that list, kept as they toggle. */
+export function buildGroupSection(key: string, label: string, count: number, folded: Set<string>): GroupSection {
+  const element = document.createElement("section");
+  element.className = "result-group";
+  const header = document.createElement("button");
+  header.type = "button";
+  header.className = "group-header";
+  const caret = document.createElement("span");
+  caret.className = "group-caret";
+  caret.setAttribute("aria-hidden", "true");
+  const name = document.createElement("span");
+  name.className = "group-label";
+  name.textContent = label;
+  const total = document.createElement("span");
+  total.className = "group-count";
+  total.textContent = String(count);
+  header.append(caret, name, total);
+  const body = document.createElement("div");
+  body.className = "group-body";
+  const show = (open: boolean): void => {
+    header.setAttribute("aria-expanded", String(open));
+    caret.textContent = open ? "▾" : "▸";
+    body.hidden = !open;
+  };
+  show(!folded.has(key));
+  header.addEventListener("click", () => {
+    const open = folded.has(key);
+    if (open) folded.delete(key);
+    else folded.add(key);
+    show(open);
+  });
+  element.append(header, body);
+  return { element, body };
+}

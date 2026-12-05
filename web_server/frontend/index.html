@@ -62,6 +62,12 @@
                   <option value="true">With lyrics</option>
                   <option value="false">Without lyrics</option>
                 </select>
+                <select id="search-group" aria-label="Group results" title="Group the results">
+                  <option value="none">No grouping</option>
+                  <option value="artist">Group: artist</option>
+                  <option value="album">Group: artist › album</option>
+                  <option value="year">Group: year</option>
+                </select>
                 <label class="search-favorites" id="search-favorites-label" hidden>
                   <input type="checkbox" id="search-favorites"> ★ only
                 </label>
@@ -118,6 +124,12 @@
         <p id="userdata-unavailable" class="panel-note" hidden>Favorites are unavailable: their database couldn't be opened on the server.</p>
         <div id="favorites-search">
           <input type="search" id="favorites-search-input" placeholder="Search favorites, licks & riffs…" autocomplete="off" aria-label="Search favorites, licks and riffs">
+          <select id="favorites-group" aria-label="Group favorites" title="Group the files and licks">
+            <option value="none">No grouping</option>
+            <option value="artist">Group: artist</option>
+            <option value="album">Group: artist › album</option>
+            <option value="year">Group: year</option>
+          </select>
         </div>
         <div class="page-panel" data-panel="files">
           <div id="favorites-list" class="saved-list"></div>

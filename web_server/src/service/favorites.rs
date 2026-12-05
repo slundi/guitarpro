@@ -12,10 +12,13 @@ use super::paths::RootedPath;
 use super::score_file::{parse_song, read_score_file};
 use crate::service::error::ServiceError;
 use crate::store::index::LibraryIndex;
-use crate::store::index::store::{IndexedFingerprint, fingerprints_under};
+use crate::store::index::store::{
+    AlbumYear, IndexedFingerprint, album_and_year, fingerprints_under,
+};
 use crate::store::userdata::favorites::{self, Favorite, FavoriteInfo};
 use crate::store::userdata::recents::{self, Recent};
 use crate::store::userdata::{UserLibrary, unix_millis};
+use std::collections::HashMap;
 
 const UNAVAILABLE: &str =
     "Favorites and recent files are unavailable (their database couldn't be opened)";
@@ -30,6 +33,9 @@ pub struct FavoriteView {
     pub path: String,
     pub title: String,
     pub artist: Option<String>,
+    /// From the library index, when the file is in it.
+    pub album: Option<String>,
+    pub year: Option<u16>,
     /// Milliseconds since the Unix epoch.
     pub added_at: i64,
     /// The file is still there.
@@ -88,13 +94,24 @@ impl FavoritesService {
     /// The favorites under the root, latest first.
     pub async fn list(&self) -> Result<Vec<FavoriteView>, ServiceError> {
         let userdata = self.userdata()?;
-        let has_index = self.index.is_some();
+        let index = self.index.clone();
         let root = self.root.clone();
         blocking(move || {
-            Ok(favorites::list(&userdata.connect()?)?
+            let listed: Vec<Favorite> = favorites::list(&userdata.connect()?)?
                 .into_iter()
                 .filter(|favorite| Path::new(&favorite.path).starts_with(&root))
-                .map(|favorite| favorite_view(favorite, has_index))
+                .collect();
+            let paths: Vec<&str> = listed
+                .iter()
+                .map(|favorite| favorite.path.as_str())
+                .collect();
+            let mut details = index_details(index.as_deref(), &paths);
+            Ok(listed
+                .into_iter()
+                .map(|favorite| {
+                    let found = details.remove(&favorite.path).unwrap_or_default();
+                    favorite_view(favorite, index.is_some(), found)
+                })
                 .collect())
         })
         .await
@@ -113,7 +130,7 @@ impl FavoritesService {
             favorites::add(&conn, text, &info, unix_millis())?;
             let stored = favorites::get(&conn, text)?
                 .ok_or_else(|| ServiceError::Internal("favorite not stored".to_owned()))?;
-            Ok(favorite_view(stored, has_index))
+            Ok(favorite_view(stored, has_index, AlbumYear::default()))
         })
         .await
     }
@@ -164,7 +181,7 @@ impl FavoritesService {
             }
             let moved = favorites::get(&conn, text)?
                 .ok_or_else(|| ServiceError::Internal("favorite not stored".to_owned()))?;
-            Ok(favorite_view(moved, has_index))
+            Ok(favorite_view(moved, has_index, AlbumYear::default()))
         })
         .await
     }
@@ -209,13 +226,34 @@ pub(super) fn path_text(path: &Path) -> Result<&str, ServiceError> {
         .ok_or_else(|| ServiceError::invalid("Invalid path", "Path isn't valid UTF-8"))
 }
 
-fn favorite_view(favorite: Favorite, has_index: bool) -> FavoriteView {
+/// The album and year the library index has for `paths`; none without
+/// an index, or when reading it fails (grouping only loses them).
+pub(super) fn index_details(
+    index: Option<&LibraryIndex>,
+    paths: &[&str],
+) -> HashMap<String, AlbumYear> {
+    let Some(index) = index else {
+        return HashMap::new();
+    };
+    index
+        .connect()
+        .and_then(|conn| album_and_year(&conn, paths))
+        .unwrap_or_else(|err| {
+            tracing::warn!("reading albums and years for favorites failed: {err}");
+            HashMap::new()
+        })
+}
+
+/// `details`: the album and year from the index (empty when unknown).
+fn favorite_view(favorite: Favorite, has_index: bool, details: AlbumYear) -> FavoriteView {
     FavoriteView {
         exists: Path::new(&favorite.path).is_file(),
         can_find: has_index && favorite.fingerprint.is_some(),
         path: favorite.path,
         title: favorite.title,
         artist: favorite.artist,
+        album: details.album,
+        year: details.year,
         added_at: favorite.added_at,
     }
 }

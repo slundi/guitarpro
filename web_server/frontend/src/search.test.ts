@@ -102,6 +102,12 @@ describe("isSearchActive / searchQueryString", () => {
     expect(searchQueryString({ ...EMPTY_SEARCH, album: "Rock & Roll", album_exact: true })).toBe("album=Rock+%26+Roll&limit=50");
   });
 
+  it("asks for a grouping, which alone searches nothing", () => {
+    expect(searchQueryString({ ...EMPTY_SEARCH, q: "one", group: "year" })).toBe("q=one&group=year&limit=50");
+    expect(searchQueryString({ ...EMPTY_SEARCH, q: "one", group: "none" })).toBe("q=one&limit=50");
+    expect(isSearchActive({ ...EMPTY_SEARCH, group: "album" })).toBe(false);
+  });
+
   it("filters typed artist / album text anywhere, a picked one exactly", () => {
     expect(isSearchActive({ ...EMPTY_SEARCH, artist: "meta" })).toBe(true);
     expect(isSearchActive({ ...EMPTY_SEARCH, album: "  " })).toBe(false);

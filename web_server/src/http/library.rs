@@ -9,7 +9,7 @@ use serde::Deserialize;
 use super::sse;
 use crate::http::error::ApiError;
 use crate::service::index::{
-    DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, IndexStatus, NotePattern,
+    DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, GroupBy, IndexStatus, NotePattern,
     SearchParams, SearchResults, SuggestField, SuggestParams, clean,
 };
 use crate::state::AppState;
@@ -54,6 +54,8 @@ pub struct SearchQuery {
     notes: Option<String>,
     /// `true`: `notes` in any key (the interval pattern).
     any_key: Option<String>,
+    /// `artist`, `album` (artist then album) or `year`; empty for none.
+    group: Option<String>,
     limit: Option<u32>,
     offset: Option<u32>,
 }
@@ -67,6 +69,20 @@ fn parse_flag(name: &str, value: Option<String>) -> Result<Option<bool>, ApiErro
         Some(other) => Err(ApiError::bad_request(
             format!("Invalid {name}"),
             format!("expected true or false, got '{other}'"),
+        )),
+    }
+}
+
+/// The grouping asked for; `None` when empty.
+fn parse_group(value: Option<String>) -> Result<Option<GroupBy>, ApiError> {
+    match clean(value).as_deref() {
+        None => Ok(None),
+        Some("artist") => Ok(Some(GroupBy::Artist)),
+        Some("album") => Ok(Some(GroupBy::Album)),
+        Some("year") => Ok(Some(GroupBy::Year)),
+        Some(other) => Err(ApiError::bad_request(
+            "Invalid group",
+            format!("expected artist, album or year, got '{other}'"),
         )),
     }
 }
@@ -87,6 +103,7 @@ impl SearchQuery {
             album_contains: clean(self.album_contains),
             tuning: clean(self.tuning),
             family: clean(self.family),
+            group: parse_group(self.group)?,
             has_lyrics: parse_flag("has_lyrics", self.has_lyrics)?,
             only_favorites: parse_flag("favorite", self.favorite)?.unwrap_or(false),
             limit: self.limit.unwrap_or(DEFAULT_LIMIT),
@@ -95,7 +112,7 @@ impl SearchQuery {
     }
 }
 
-/// `GET /api/search?q=&artist=&album=&artist_contains=&album_contains=&tuning=&family=&has_lyrics=&favorite=&notes=&any_key=&limit=&offset=`.
+/// `GET /api/search?group=&q=&artist=&album=&artist_contains=&album_contains=&tuning=&family=&has_lyrics=&favorite=&notes=&any_key=&limit=&offset=`.
 pub async fn search(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
@@ -189,6 +206,33 @@ mod tests {
             ..SearchQuery::default()
         };
         assert!(bad.into_params().is_err());
+    }
+
+    #[test]
+    fn group_must_be_known() {
+        let query = |group: &str| SearchQuery {
+            group: Some(group.into()),
+            ..SearchQuery::default()
+        };
+        assert_eq!(
+            query("year")
+                .into_params()
+                .ok()
+                .and_then(|params| params.group),
+            Some(GroupBy::Year)
+        );
+        assert_eq!(
+            query("album")
+                .into_params()
+                .ok()
+                .and_then(|params| params.group),
+            Some(GroupBy::Album)
+        );
+        assert_eq!(
+            query(" ").into_params().ok().map(|params| params.group),
+            Some(None)
+        );
+        assert!(query("decade").into_params().is_err());
     }
 
     #[test]

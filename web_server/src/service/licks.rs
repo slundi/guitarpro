@@ -9,11 +9,12 @@ use serde::{Deserialize, Serialize};
 use super::blocking;
 use super::error::ServiceError;
 use super::favorites::{
-    Candidate, FavoritesService, favorite_info, find_candidates, info_from_song, path_text,
+    Candidate, FavoritesService, favorite_info, find_candidates, index_details, info_from_song,
+    path_text,
 };
 use super::paths::RootedPath;
 use super::score_file::{parse_song, read_score_file};
-use crate::store::index::store::fingerprints_under;
+use crate::store::index::store::{AlbumYear, fingerprints_under};
 use crate::store::userdata::favorites::FavoriteInfo;
 use crate::store::userdata::licks::{self, Lick, LickKind, LickPlace};
 use crate::store::userdata::unix_millis;
@@ -50,6 +51,9 @@ pub struct LickView {
     /// The score's.
     pub title: String,
     pub artist: Option<String>,
+    /// The score's, from the library index when the file is in it.
+    pub album: Option<String>,
+    pub year: Option<u16>,
     /// Milliseconds since the Unix epoch.
     pub added_at: i64,
     /// The file is still there.
@@ -58,7 +62,8 @@ pub struct LickView {
     pub can_find: bool,
 }
 
-fn lick_view(lick: Lick, has_index: bool) -> LickView {
+/// `details`: the album and year from the index (empty when unknown).
+fn lick_view(lick: Lick, has_index: bool, details: AlbumYear) -> LickView {
     LickView {
         exists: Path::new(&lick.place.path).is_file(),
         can_find: has_index && lick.fingerprint.is_some(),
@@ -72,6 +77,8 @@ fn lick_view(lick: Lick, has_index: bool) -> LickView {
         path: lick.place.path,
         title: lick.title,
         artist: lick.artist,
+        album: details.album,
+        year: details.year,
         added_at: lick.added_at,
     }
 }
@@ -129,13 +136,21 @@ impl FavoritesService {
     /// The licks and riffs under the root, latest first.
     pub async fn licks(&self) -> Result<Vec<LickView>, ServiceError> {
         let userdata = self.userdata()?;
-        let has_index = self.index.is_some();
+        let index = self.index.clone();
         let root = self.root.clone();
         blocking(move || {
-            Ok(licks::list(&userdata.connect()?)?
+            let listed: Vec<Lick> = licks::list(&userdata.connect()?)?
                 .into_iter()
                 .filter(|lick| Path::new(&lick.place.path).starts_with(&root))
-                .map(|lick| lick_view(lick, has_index))
+                .collect();
+            let paths: Vec<&str> = listed.iter().map(|lick| lick.place.path.as_str()).collect();
+            let details = index_details(index.as_deref(), &paths);
+            Ok(listed
+                .into_iter()
+                .map(|lick| {
+                    let found = details.get(&lick.place.path).cloned().unwrap_or_default();
+                    lick_view(lick, index.is_some(), found)
+                })
                 .collect())
         })
         .await
@@ -153,7 +168,7 @@ impl FavoritesService {
             let id = licks::add(&conn, &place, request.kind, &name, &info, unix_millis())?;
             let stored = licks::get(&conn, id)?
                 .ok_or_else(|| ServiceError::Internal("lick not stored".to_owned()))?;
-            Ok(lick_view(stored, has_index))
+            Ok(lick_view(stored, has_index, AlbumYear::default()))
         })
         .await
     }

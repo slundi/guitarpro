@@ -71,6 +71,8 @@ pub struct FileRecord {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub author: Option<String>,
+    /// The song's year, when its metadata has one.
+    pub year: Option<u16>,
     pub tempo: f32,
     pub measure_count: u16,
     pub tracks: Vec<TrackRecord>,

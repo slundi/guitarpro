@@ -30,6 +30,8 @@ CREATE TABLE files (
     author        TEXT,
     tempo         REAL,
     measure_count INTEGER,
+    -- The song's year, from its metadata (see `service::index::record`).
+    year          INTEGER,
     -- Lowercase extension: gp3, gp4, gp5, gp, gpx, mscz.
     format        TEXT    NOT NULL,
     indexed_at    INTEGER NOT NULL,
@@ -98,7 +100,19 @@ CREATE TABLE meta (
 const INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS files_artist ON files(artist);
 CREATE INDEX IF NOT EXISTS files_album ON files(album);
+CREATE INDEX IF NOT EXISTS files_year ON files(year);
 ";
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, IndexError> {
+    let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = statement.query_map([], |row| row.get::<_, String>(1))?;
+    for name in names {
+        if name? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 /// Put the database in WAL mode and make sure its tables are this
 /// version's.
@@ -118,7 +132,11 @@ pub fn prepare(conn: &Connection) -> Result<(), IndexError> {
             "BEGIN; {DROP} {CREATE} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
         ))?;
     }
-    // Added to version 3 in place (an index needs no re-index).
+    // Added to version 3 in place: the rows stay (a column is filled by the
+    // next full rebuild, an index needs none).
+    if !has_column(conn, "files", "year")? {
+        conn.execute_batch("ALTER TABLE files ADD COLUMN year INTEGER")?;
+    }
     conn.execute_batch(INDEXES)?;
     Ok(())
 }
@@ -177,6 +195,26 @@ mod tests {
         assert_eq!(indexes, 2);
         let files: i64 = conn.query_row("SELECT count(*) FROM files", [], |row| row.get(0))?;
         assert_eq!(files, 1, "kept, no re-index");
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_3_database_gains_the_year_column_in_place() -> Result<(), IndexError> {
+        let conn = Connection::open_in_memory()?;
+        // A version 3 `files` as it was, with a row.
+        conn.execute_batch(&format!(
+            "{} PRAGMA user_version = {SCHEMA_VERSION};",
+            CREATE.replace("    year          INTEGER,\n", "")
+        ))?;
+        assert!(!has_column(&conn, "files", "year")?);
+        conn.execute(
+            "INSERT INTO files (path, size, mtime, format, indexed_at) VALUES ('/a.gp5', 1, 2, 'gp5', 3)",
+            [],
+        )?;
+        prepare(&conn)?;
+        assert!(has_column(&conn, "files", "year")?);
+        let year: Option<i64> = conn.query_row("SELECT year FROM files", [], |row| row.get(0))?;
+        assert_eq!(year, None, "kept, filled by the next full rebuild");
         Ok(())
     }
 

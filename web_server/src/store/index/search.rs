@@ -48,6 +48,8 @@ pub struct SearchParams {
     pub only_favorites: bool,
     /// Consecutive notes of a track's melody line.
     pub notes: Option<NotePattern>,
+    /// Sorted by group first (relevance inside), with the groups' counts.
+    pub group: Option<GroupBy>,
     pub limit: u32,
     pub offset: u32,
 }
@@ -58,6 +60,7 @@ pub struct SearchHit {
     pub title: String,
     pub artist: Option<String>,
     pub album: Option<String>,
+    pub year: Option<u16>,
     pub format: String,
     pub measure_count: Option<u16>,
     pub tracks: Vec<TrackRecord>,
@@ -85,6 +88,60 @@ pub struct SearchResults {
     /// Matches in all, beyond this page.
     pub total: u64,
     pub results: Vec<SearchHit>,
+    /// With a grouping: how many matches each group of this page has in
+    /// all (beyond the page); empty without one.
+    pub groups: Vec<GroupCount>,
+}
+
+/// How results are grouped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupBy {
+    Artist,
+    /// Artist, then album.
+    Album,
+    /// Newest first.
+    Year,
+}
+
+impl GroupBy {
+    /// The group of a file, as SQL: `""` for none (an album's key is
+    /// "artist␟album", U+001F between).
+    fn key_sql(self) -> &'static str {
+        match self {
+            Self::Artist => "coalesce(f.artist, '')",
+            Self::Album => "coalesce(f.artist, '') || char(31) || coalesce(f.album, '')",
+            Self::Year => "coalesce(CAST(f.year AS TEXT), '')",
+        }
+    }
+
+    /// The same key for a hit.
+    pub fn key(self, hit: &SearchHit) -> String {
+        let artist = hit.artist.as_deref().unwrap_or("");
+        match self {
+            Self::Artist => artist.to_owned(),
+            Self::Album => format!("{artist}\u{1f}{}", hit.album.as_deref().unwrap_or("")),
+            Self::Year => hit.year.map(|year| year.to_string()).unwrap_or_default(),
+        }
+    }
+
+    /// The order of the groups (those without a value last).
+    fn order_sql(self) -> &'static str {
+        match self {
+            Self::Artist => "f.artist IS NULL, f.artist COLLATE NOCASE, f.artist",
+            Self::Album => {
+                "f.artist IS NULL, f.artist COLLATE NOCASE, f.artist, \
+                 f.album IS NULL, f.album COLLATE NOCASE, f.album"
+            }
+            Self::Year => "f.year IS NULL, f.year DESC",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GroupCount {
+    /// As [`GroupBy::key`].
+    pub key: String,
+    pub count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -246,7 +303,7 @@ pub fn search(
         |row| row.get(0),
     )?;
 
-    let (snippet, order) = if text.is_some() {
+    let (snippet, relevance) = if text.is_some() {
         (
             format!("snippet(files_fts, -1, '{MATCH_START}', '{MATCH_END}', '…', 10)"),
             "bm25(files_fts), f.path",
@@ -257,11 +314,17 @@ pub fn search(
             "lower(coalesce(f.artist, '')), lower(coalesce(f.album, '')), lower(f.title), f.path",
         )
     };
+    let order = match params.group {
+        Some(group) => format!("{}, {relevance}", group.order_sql()),
+        None => relevance.to_owned(),
+    };
+    // The filters' values, again for the groups' counts.
+    let condition_values = values.clone();
     let limit = params.limit.clamp(1, MAX_LIMIT);
     values.push(Value::Integer(i64::from(limit)));
     values.push(Value::Integer(i64::from(params.offset)));
     let mut statement = conn.prepare(&format!(
-        "SELECT f.id, f.path, f.title, f.artist, f.album, f.format, f.measure_count, {snippet}
+        "SELECT f.id, f.path, f.title, f.artist, f.album, f.format, f.measure_count, {snippet}, f.year
          FROM {from} WHERE {condition} ORDER BY {order} LIMIT ? OFFSET ?"
     ))?;
     let rows = statement.query_map(params_from_iter(values.iter()), |row| {
@@ -272,6 +335,7 @@ pub fn search(
                 title: row.get(2)?,
                 artist: row.get(3)?,
                 album: row.get(4)?,
+                year: row.get(8)?,
                 format: row.get(5)?,
                 measure_count: row.get(6)?,
                 tracks: Vec::new(),
@@ -288,7 +352,7 @@ pub fn search(
         Some(pattern) => note_matches_of(conn, &ids, pattern)?,
         None => HashMap::new(),
     };
-    let results = hits
+    let results: Vec<SearchHit> = hits
         .into_iter()
         .map(|(id, mut hit)| {
             hit.tracks = tracks.remove(&id).unwrap_or_default();
@@ -297,10 +361,60 @@ pub fn search(
             hit
         })
         .collect();
+    let groups = match params.group {
+        Some(group) => group_counts(conn, group, &results, from, &condition, condition_values)?,
+        None => Vec::new(),
+    };
     Ok(SearchResults {
         total: u64::try_from(total).unwrap_or(0),
         results,
+        groups,
     })
+}
+
+/// How many matches the groups of `hits` have in all, in page order: one
+/// query, the keys as a JSON array.
+fn group_counts(
+    conn: &Connection,
+    group: GroupBy,
+    hits: &[SearchHit],
+    from: &str,
+    condition: &str,
+    mut values: Vec<Value>,
+) -> Result<Vec<GroupCount>, IndexError> {
+    let mut keys: Vec<String> = Vec::new();
+    for hit in hits {
+        let key = group.key(hit);
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let key_sql = group.key_sql();
+    values.push(Value::Text(
+        serde_json::to_string(&keys).unwrap_or_else(|_| "[]".to_owned()),
+    ));
+    let mut statement = conn.prepare(&format!(
+        "SELECT {key_sql}, count(*) FROM {from}
+         WHERE {condition} AND {key_sql} IN (SELECT value FROM json_each(?))
+         GROUP BY 1"
+    ))?;
+    let rows = statement.query_map(params_from_iter(values.iter()), |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    let counts: HashMap<String, i64> = rows.collect::<Result<_, _>>()?;
+    Ok(keys
+        .into_iter()
+        .map(|key| GroupCount {
+            count: counts
+                .get(&key)
+                .and_then(|count| u64::try_from(*count).ok())
+                .unwrap_or(0),
+            key,
+        })
+        .collect())
 }
 
 /// The tracks of the files `file_ids`, by file id, in track order: one
@@ -566,6 +680,86 @@ mod tests {
             artist_contains: None,
             limit: DEFAULT_SUGGEST_LIMIT,
         }
+    }
+
+    fn grouped(conn: &Connection, group: GroupBy, limit: u32) -> SearchResults {
+        let params = SearchParams {
+            group: Some(group),
+            limit,
+            ..SearchParams::default()
+        };
+        search(conn, Path::new("/music"), &params, &HashSet::new()).expect("search")
+    }
+
+    fn counts(results: &SearchResults) -> Vec<(String, u64)> {
+        results
+            .groups
+            .iter()
+            .map(|group| (group.key.clone(), group.count))
+            .collect()
+    }
+
+    #[test]
+    fn grouped_results_come_by_group_with_their_counts() {
+        let conn = library();
+        let by_artist = grouped(&conn, GroupBy::Artist, DEFAULT_LIMIT);
+        let titles: Vec<&str> = by_artist
+            .results
+            .iter()
+            .map(|hit| hit.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Halo", "Master of Puppets", "One"]);
+        assert_eq!(
+            counts(&by_artist),
+            [("Beyoncé".to_owned(), 1), ("Metallica".to_owned(), 2)]
+        );
+        // A page counts its groups in all: Metallica's second file is
+        // beyond it.
+        let first_page = grouped(&conn, GroupBy::Artist, 2);
+        assert_eq!(counts(&first_page)[1], ("Metallica".to_owned(), 2));
+        let by_album = grouped(&conn, GroupBy::Album, DEFAULT_LIMIT);
+        assert_eq!(by_album.groups[0].key, "Beyoncé\u{1f}Beyoncé album");
+        assert!(grouped_none_has_no_counts(&conn));
+    }
+
+    fn grouped_none_has_no_counts(conn: &Connection) -> bool {
+        find(conn, SearchParams::default()).len() == 3
+            && search(
+                conn,
+                Path::new("/music"),
+                &SearchParams {
+                    limit: DEFAULT_LIMIT,
+                    ..SearchParams::default()
+                },
+                &HashSet::new(),
+            )
+            .is_ok_and(|results| results.groups.is_empty())
+    }
+
+    #[test]
+    fn grouped_by_year_newest_first_unknown_last() {
+        let conn = library();
+        conn.execute_batch(
+            "UPDATE files SET year = 1986 WHERE title = 'Master of Puppets';
+             UPDATE files SET year = 2008 WHERE title = 'Halo';",
+        )
+        .expect("years");
+        let by_year = grouped(&conn, GroupBy::Year, DEFAULT_LIMIT);
+        let titles: Vec<&str> = by_year
+            .results
+            .iter()
+            .map(|hit| hit.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Halo", "Master of Puppets", "One"]);
+        assert_eq!(by_year.results[0].year, Some(2008));
+        assert_eq!(
+            counts(&by_year),
+            [
+                ("2008".to_owned(), 1),
+                ("1986".to_owned(), 1),
+                (String::new(), 1)
+            ]
+        );
     }
 
     #[test]

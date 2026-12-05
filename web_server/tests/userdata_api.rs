@@ -484,3 +484,32 @@ async fn save_list_find_move_and_remove_licks() {
     let (status, _) = get(&setup.state, &format!("/api/licks/find?id={}", saved["id"])).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn favorites_and_licks_carry_album_and_year_from_the_index() {
+    let setup = setup();
+    let queen = setup.root.join("queen.gp3");
+    std::fs::copy(fixture("dotted-gliss.gp3"), &queen).expect("copy");
+    post(&setup.state, "/api/index/rebuild", json!({ "full": false })).await;
+    let path = text(&queen);
+    post(&setup.state, "/api/favorites/add", json!({ "path": path })).await;
+    let (status, saved) = post(
+        &setup.state,
+        "/api/licks/add",
+        json!({ "path": path, "track": 0, "first_bar": 0, "last_bar": 0, "kind": "riff" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (_, favorites) = get(&setup.state, "/api/favorites").await;
+    assert_eq!(favorites[0]["album"], "Innuendo", "{favorites}");
+    assert_eq!(favorites[0]["year"], 1991);
+    let (_, licks) = get(&setup.state, "/api/licks").await;
+    assert_eq!(licks[0]["album"], "Innuendo", "{licks}");
+    assert_eq!(licks[0]["year"], 1991);
+
+    let (_, grouped) = get(&setup.state, "/api/search?group=year").await;
+    assert_eq!(grouped["results"][0]["year"], 1991, "newest first");
+    assert_eq!(grouped["groups"][0], json!({ "key": "1991", "count": 1 }));
+    let (status, _) = get(&setup.state, "/api/search?group=decade").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

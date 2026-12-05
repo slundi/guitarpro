@@ -9,6 +9,9 @@ export interface FavoriteView {
   path: string;
   title: string;
   artist: string | null;
+  /** From the library index, when the file is in it. */
+  album?: string | null;
+  year?: number | null;
   /** Milliseconds since the Unix epoch. */
   added_at: number;
   /** The file is still there. */

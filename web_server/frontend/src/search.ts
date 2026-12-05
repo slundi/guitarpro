@@ -13,6 +13,7 @@ import {
   fileStyleIcons,
   trackIcons,
 } from "./tracks";
+import type { GroupBy } from "./grouping";
 
 /** A track as the index keeps it (`GET /api/search`). */
 export interface IndexedTrack {
@@ -39,6 +40,7 @@ export interface SearchHit {
   title: string;
   artist: string | null;
   album: string | null;
+  year?: number | null;
   format: string;
   measure_count: number | null;
   tracks: IndexedTrack[];
@@ -61,6 +63,14 @@ export interface NoteMatch {
 export interface SearchResults {
   total: number;
   results: SearchHit[];
+  /** With a grouping: each group of the page and its matches in all. */
+  groups?: GroupCount[];
+}
+
+export interface GroupCount {
+  /** As `groupKey` (grouping.ts). */
+  key: string;
+  count: number;
 }
 
 export interface FacetCount {
@@ -102,6 +112,8 @@ export interface SearchState {
   notes: string;
   /** The notes in any key (their interval pattern). */
   any_key: boolean;
+  /** Results sorted and headed by group; not a filter. */
+  group: GroupBy;
 }
 
 export const EMPTY_SEARCH: SearchState = {
@@ -116,6 +128,7 @@ export const EMPTY_SEARCH: SearchState = {
   favorite: false,
   notes: "",
   any_key: false,
+  group: "none",
 };
 
 /** Bounds of a note search (as the server's). */
@@ -206,6 +219,7 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
     params.set("notes", notes);
     if (state.any_key) params.set("any_key", "true");
   }
+  if (state.group !== "none") params.set("group", state.group);
   params.set("limit", String(limit));
   if (offset > 0) params.set("offset", String(offset));
   return params.toString();

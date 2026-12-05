@@ -567,6 +567,16 @@ duplicate-scan fingerprints moved to
       — up to 20 values with the text anywhere (starting with it first, then
       the most used); albums follow the artist. Indexes on `files(artist)` and
       `files(album)`, added in place (no re-index). On 100k files: ~60–90 ms
+- [x] `files.year`: the song's year from its metadata only — the year field
+      (MuseScore), else the first year 1900–now in the date (MusicXML) or the
+      copyright ("© 1986 …"); NULL otherwise. Added in place to a version 3
+      index (filled by the next "Rebuild from scratch")
+- [x] `group=artist|album|year` on `/api/search`: sorted by group (artist
+      A→Z, then album; years newest first; unknown last), relevance inside, so
+      a group never splits across pages; `groups: [{ key, count }]` gives each
+      group of the page its total. Hits carry `year`. ~130–170 ms on 100k files
+- [x] `/api/favorites` and `/api/licks` carry `album` and `year` from the
+      index (by path; none without one)
 - [x] Duplicate scan (7.2) reads fingerprints from the index for unchanged files
       instead of re-parsing them; new and changed files are parsed **and stored**
       (fully indexed); without an index it parses as before. 503 for search,
@@ -580,6 +590,9 @@ duplicate-scan fingerprints moved to
       index, with a hint when nothing is indexed yet
 - [x] Facet filters (tuning, instrument family, with / without lyrics), with
       counts
+- [x] Group results by artist, artist › album or year (remembered): foldable
+      headers with the group's total, held at the top while scrolling; "Show
+      more" continues the last group (`src/grouping.ts`)
 - [x] Artist and album: text fields with suggestions (`src/suggest.ts`):
       typed text filters anywhere, a picked suggestion exactly; ↑/↓, Enter,
       Escape; the match highlighted; album suggestions of the artist set
@@ -731,7 +744,8 @@ in [`src/shell.ts`](../web_server/frontend/src/shell.ts), styles in
 - [x] **Library** (was the Files dialog): side menu Browse / Search / Recent /
       Duplicates; the folder shown is kept between visits
 - [x] **Favorites**: ★ Files and 🎸 Licks & riffs, with a search field above
-      both that stays on top while the list scrolls; a lick opens (or switches to)
+      both that stays on top while the list scrolls, and a grouping (artist,
+      artist › album, year; folds kept while searching); a lick opens (or switches to)
       its score tab, shows its track and loops its bars
 - [x] **Score tabs**: one alphaTab instance; switching loads the tab's session
       (reopened by path when the server dropped it after an hour idle; an expired

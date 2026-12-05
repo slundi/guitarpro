@@ -52,13 +52,14 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
     let error = entry.outcome.as_ref().err();
     let file_id: i64 = conn.query_row(
         "INSERT INTO files (path, size, mtime, title, artist, album, author, tempo,
-                            measure_count, format, indexed_at, error)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                            measure_count, format, indexed_at, error, year)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(path) DO UPDATE SET
             size = excluded.size, mtime = excluded.mtime, title = excluded.title,
             artist = excluded.artist, album = excluded.album, author = excluded.author,
             tempo = excluded.tempo, measure_count = excluded.measure_count,
-            format = excluded.format, indexed_at = excluded.indexed_at, error = excluded.error
+            format = excluded.format, indexed_at = excluded.indexed_at, error = excluded.error,
+            year = excluded.year
          RETURNING id",
         params![
             path,
@@ -73,6 +74,7 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
             entry.format,
             now,
             error,
+            record.and_then(|record| record.year),
         ],
         |row| row.get(0),
     )?;
@@ -150,6 +152,36 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
         ],
     )?;
     Ok(())
+}
+
+/// The album and year of the readable indexed files among `paths`, by
+/// path (one query, the paths as a JSON array).
+pub fn album_and_year(
+    conn: &Connection,
+    paths: &[&str],
+) -> Result<HashMap<String, AlbumYear>, IndexError> {
+    let list = serde_json::to_string(paths).unwrap_or_else(|_| "[]".to_owned());
+    let mut statement = conn.prepare(
+        "SELECT path, album, year FROM files
+         WHERE error IS NULL AND path IN (SELECT value FROM json_each(?1))",
+    )?;
+    let rows = statement.query_map([list], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            AlbumYear {
+                album: row.get(1)?,
+                year: row.get(2)?,
+            },
+        ))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// What [`album_and_year`] tells of a file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AlbumYear {
+    pub album: Option<String>,
+    pub year: Option<u16>,
 }
 
 /// Remove files (and, by cascade, their tracks and fingerprints).
@@ -450,6 +482,7 @@ pub(crate) mod tests {
                 artist: Some(artist.to_owned()),
                 album: Some(format!("{artist} album")),
                 author: None,
+                year: None,
                 tempo: 120.0,
                 measure_count: 32,
                 tracks,
@@ -673,6 +706,30 @@ pub(crate) mod tests {
         set_last_run(&conn, 1_700_000_000)?;
         set_last_run(&conn, 1_800_000_000)?;
         assert_eq!(last_run(&conn)?, Some(1_800_000_000));
+        Ok(())
+    }
+
+    #[test]
+    fn album_and_year_are_read_by_path() -> Result<(), IndexError> {
+        let conn = memory_db();
+        write_entry(&conn, &entry("/music/a.gp5", "A", "Band", vec![]), 1)?;
+        write_entry(&conn, &failed("/music/broken.gp5"), 1)?;
+        conn.execute(
+            "UPDATE files SET year = 1999 WHERE path = '/music/a.gp5'",
+            [],
+        )?;
+        let found = album_and_year(
+            &conn,
+            &["/music/a.gp5", "/music/broken.gp5", "/nowhere.gp5"],
+        )?;
+        assert_eq!(found.len(), 1, "not the failed file, nor an unknown one");
+        assert_eq!(
+            found.get("/music/a.gp5"),
+            Some(&AlbumYear {
+                album: Some("Band album".to_owned()),
+                year: Some(1999)
+            })
+        );
         Ok(())
     }
 }
