@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::service::musicbrainz::client::ClientConfig;
+use crate::service::musicbrainz::covers::CoverConfig;
 use crate::service::soundfont::SoundFont;
 use crate::service::{
     AnalysisService, FavoritesService, FileService, LibraryService, MusicBrainzService,
@@ -33,6 +34,8 @@ pub struct AppState {
     pub musicbrainz_db: Option<Arc<MusicBrainzDb>>,
     /// Where and how fast the crawler asks MusicBrainz.
     pub musicbrainz_api: ClientConfig,
+    /// Where covers are kept, how many, and where they come from.
+    pub musicbrainz_covers: CoverConfig,
     pub scores: Arc<ScoreService>,
     pub analysis: AnalysisService,
     pub files: Arc<FileService>,
@@ -56,6 +59,7 @@ impl AppState {
                 None,
                 root.clone(),
                 ClientConfig::default(),
+                CoverConfig::default(),
             )),
             root,
             sessions,
@@ -64,6 +68,7 @@ impl AppState {
             userdata: None,
             musicbrainz_db: None,
             musicbrainz_api: ClientConfig::default(),
+            musicbrainz_covers: CoverConfig::default(),
         }
     }
 
@@ -93,6 +98,7 @@ impl AppState {
             self.userdata.clone(),
             root,
             self.musicbrainz_api.clone(),
+            self.musicbrainz_covers.clone(),
         ));
         self
     }
@@ -115,6 +121,13 @@ impl AppState {
     #[must_use]
     pub fn with_musicbrainz_api(mut self, api: ClientConfig) -> Self {
         self.musicbrainz_api = api;
+        self.rewire()
+    }
+
+    /// Keep covers elsewhere, more or fewer of them, or from another server.
+    #[must_use]
+    pub fn with_covers(mut self, covers: CoverConfig) -> Self {
+        self.musicbrainz_covers = covers;
         self.rewire()
     }
 

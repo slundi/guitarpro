@@ -2,12 +2,55 @@
 //! crawler's triggers the other handlers call.
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
+use axum::http::header;
+use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 
 use crate::http::error::ApiError;
-use crate::service::musicbrainz::{FileToLookUp, MusicBrainzStatus};
+use crate::http::extract::Session;
+use crate::service::musicbrainz::{FileDetails, FileToLookUp, MusicBrainzStatus};
 use crate::state::AppState;
+
+/// `GET /api/score/{id}/musicbrainz`: what the open score is (artist,
+/// album, song), or where its lookup is.
+pub async fn score_details(
+    State(state): State<AppState>,
+    session: Session,
+) -> Result<Json<FileDetails>, ApiError> {
+    let file = session.into_inner();
+    Ok(Json(
+        state
+            .musicbrainz
+            .details(file.source_path.as_deref())
+            .await?,
+    ))
+}
+
+/// `GET /api/musicbrainz/cover/{album_mbid}`: an album's 250 px cover,
+/// fetched from the Cover Art Archive on first ask; 404 when it has none.
+pub async fn cover(
+    State(state): State<AppState>,
+    Path(album_mbid): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    let image = state.musicbrainz.cover(&album_mbid).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, image.content_type),
+            // An album's cover rarely changes.
+            (header::CACHE_CONTROL, "public, max-age=2592000"),
+        ],
+        image.bytes,
+    ))
+}
+
+/// The albums (covers) of rows, by path.
+pub async fn row_covers(
+    state: &AppState,
+    paths: Vec<String>,
+) -> std::collections::HashMap<String, String> {
+    state.musicbrainz.cover_albums(paths).await
+}
 
 /// `GET /api/musicbrainz/status`: what the database holds and what the
 /// crawler does; `enabled: false` when it's off.

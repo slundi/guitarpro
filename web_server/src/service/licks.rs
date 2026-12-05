@@ -56,6 +56,10 @@ pub struct LickView {
     pub year: Option<u16>,
     /// Milliseconds since the Unix epoch.
     pub added_at: i64,
+    /// The album whose cover the row shows (MusicBrainz), set by the HTTP
+    /// layer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
     /// The file is still there.
     pub exists: bool,
     /// Find can look for a moved file: a fingerprint and an index.
@@ -80,6 +84,7 @@ fn lick_view(lick: Lick, has_index: bool, details: AlbumYear) -> LickView {
         album: details.album,
         year: details.year,
         added_at: lick.added_at,
+        cover: None,
     }
 }
 

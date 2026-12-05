@@ -50,6 +50,8 @@ export interface SearchHit {
   favorite: boolean;
   /** Tracks playing the searched notes; empty without a note search. */
   note_matches: NoteMatch[];
+  /** The album whose cover the row shows (MusicBrainz), when known. */
+  cover?: string;
 }
 
 /** Where a track first plays the searched notes. */

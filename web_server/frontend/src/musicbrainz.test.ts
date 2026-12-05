@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { type MusicBrainzStatus, crawlerActive, formatCrawler, formatMusicBrainzStatus } from "./musicbrainz";
+import {
+  type FileDetails,
+  type MusicBrainzStatus,
+  countryFlag,
+  crawlerActive,
+  detailsView,
+  formatCrawler,
+  formatLength,
+  formatMusicBrainzStatus,
+  lookupPending,
+  shownLinks,
+} from "./musicbrainz";
 import { formatCount, formatTimestamp } from "./search";
 
 function status(overrides: Partial<MusicBrainzStatus> = {}): MusicBrainzStatus {
@@ -68,5 +79,76 @@ describe("formatCrawler", () => {
       crawler: { busy: false, current: null, done: 0, last_error: "MusicBrainz is busy (503, 6 tries)", library_queued: 0, requests: 6 },
     });
     expect(formatCrawler(failing)).toBe("Waiting · 2 queued · 6 requests — last error: MusicBrainz is busy (503, 6 tries)");
+  });
+});
+
+describe("score details", () => {
+  const matched: FileDetails = {
+    state: "matched",
+    confidence: 100,
+    unsure: false,
+    chosen_by_hand: false,
+    artist: {
+      mbid: "0383dadf-2a4e-4d10-a46a-e9e041da8eb3",
+      name: "Queen",
+      type: "Group",
+      country: "GB",
+      area: "United Kingdom",
+      genres: ["rock", "glam rock"],
+      links: [
+        { type: "discogs", url: "https://www.discogs.com/artist/81013" },
+        { type: "BBC Music page", url: "https://www.bbc.co.uk/music/artists/x" },
+        { type: "official homepage", url: "https://www.queenonline.com/" },
+        { type: "wikidata", url: "javascript:alert(1)" },
+      ],
+    },
+    album: { mbid: "daf57856-a734-3441-b0fd-26aa5f28ca64", title: "Innuendo", type: "Album", year: 1991, genres: ["art rock"], links: [] },
+    song: { mbid: "2cb525eb", title: "All God’s People", year: 1991, length_ms: 235_000, genres: [] },
+  };
+
+  it("lays out the artist, album and song", () => {
+    const view = detailsView(matched);
+    expect(view.cover).toBe("/api/musicbrainz/cover/daf57856-a734-3441-b0fd-26aa5f28ca64");
+    expect(view.notice).toBeNull();
+    expect(view.sections.map((section) => [section.heading, section.title, section.facts])).toEqual([
+      ["Artist", "Queen", ["Group", "🇬🇧 United Kingdom"]],
+      ["Album", "Innuendo", ["Album", "1991"]],
+      ["Song", "All God’s People", ["First released 1991", "3:55"]],
+    ]);
+    // Known links only, homepage first; never a non-http one.
+    expect(view.sections[0].links).toEqual([
+      { label: "Homepage", url: "https://www.queenonline.com/" },
+      { label: "Discogs", url: "https://www.discogs.com/artist/81013" },
+    ]);
+  });
+
+  it("gives a song without genres its album's, else its artist's", () => {
+    expect(detailsView(matched).sections[2]).toMatchObject({ genres: ["art rock"], genresFrom: "album" });
+    const noAlbumGenres = { ...matched, album: { ...matched.album!, genres: [] } };
+    expect(detailsView(noAlbumGenres).sections[2]).toMatchObject({ genres: ["rock", "glam rock"], genresFrom: "artist" });
+    const own = { ...matched, song: { ...matched.song!, genres: ["piano rock"] } };
+    expect(detailsView(own).sections[2]).toMatchObject({ genres: ["piano rock"], genresFrom: null });
+  });
+
+  it("says where the lookup is otherwise", () => {
+    const pending = (state: FileDetails["state"]): FileDetails => ({ ...matched, state, artist: null, album: null, song: null });
+    expect(detailsView(pending("queued")).notice).toMatch("Waiting");
+    expect(detailsView(pending("looking")).notice).toMatch("Looking up");
+    expect(detailsView(pending("none")).notice).toBe("Not found on MusicBrainz");
+    expect(detailsView(pending("off")).notice).toBeNull();
+    expect(lookupPending(pending("queued"))).toBe(true);
+    expect(lookupPending(pending("looking"))).toBe(true);
+    expect(lookupPending(matched)).toBe(false);
+  });
+
+  it("formats flags and lengths", () => {
+    expect(countryFlag("FR")).toBe("🇫🇷");
+    expect(countryFlag("XW")).toBe("");
+    expect(countryFlag("gb")).toBe("");
+    expect(countryFlag(null)).toBe("");
+    expect(formatLength(392_000)).toBe("6:32");
+    expect(formatLength(61_499)).toBe("1:01");
+    expect(formatLength(null)).toBe("");
+    expect(shownLinks([])).toEqual([]);
   });
 });

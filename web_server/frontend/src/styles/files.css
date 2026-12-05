@@ -407,6 +407,17 @@
 .saved-clear { margin-left: auto; font-size: 0.7rem; padding: 1px 6px; }
 .saved-empty { padding: 2px 12px 6px 26px; font-size: 0.74rem; color: var(--text-faint); }
 .saved-row { display: flex; align-items: center; gap: 4px; min-width: 0; padding-right: 6px; }
+
+/* A row's album cover (MusicBrainz); an empty one keeps the rows aligned. */
+.row-cover {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  margin-left: 10px;
+  border-radius: 3px;
+  object-fit: cover;
+}
+img.row-cover { background: var(--bg-hover); }
 .saved-open {
   flex: 1;
   min-width: 0;

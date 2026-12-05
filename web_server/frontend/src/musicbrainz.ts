@@ -84,3 +84,175 @@ export function formatMusicBrainzStatus(status: MusicBrainzStatus): string {
   }
   return parts.join(" · ");
 }
+
+// ── What the open score is (phase 3) ─────────────────────────────────────────
+
+export type LookupState = "off" | "none" | "queued" | "looking" | "matched";
+
+export interface MbLink {
+  type: string;
+  url: string;
+}
+
+/** `GET /api/score/{id}/musicbrainz`. */
+export interface FileDetails {
+  state: LookupState;
+  confidence: number | null;
+  unsure: boolean;
+  chosen_by_hand: boolean;
+  artist: {
+    mbid: string;
+    name: string;
+    type: string | null;
+    country: string | null;
+    area: string | null;
+    genres: string[];
+    links: MbLink[];
+  } | null;
+  album: {
+    mbid: string;
+    title: string;
+    type: string | null;
+    year: number | null;
+    genres: string[];
+    links: MbLink[];
+  } | null;
+  song: {
+    mbid: string;
+    title: string;
+    year: number | null;
+    length_ms: number | null;
+    /** `null`: not fetched. */
+    genres: string[] | null;
+  } | null;
+}
+
+/** An album's cover, served (and fetched on first ask) by the server. */
+export function coverUrl(albumMbid: string): string {
+  return `/api/musicbrainz/cover/${encodeURIComponent(albumMbid)}`;
+}
+
+/** The flag emoji of an ISO 3166-1 code ("GB" → 🇬🇧); "" for codes that
+ * aren't one country (MusicBrainz's XW worldwide, XE Europe…). */
+export function countryFlag(code: string | null): string {
+  if (!code || !/^[A-Z]{2}$/.test(code) || code.startsWith("X")) return "";
+  return String.fromCodePoint(...[...code].map((letter) => 0x1f1e6 + letter.charCodeAt(0) - 65));
+}
+
+/** Link types worth showing, in this order, with their label. */
+const LINK_LABELS: Array<[string, string]> = [
+  ["official homepage", "Homepage"],
+  ["wikidata", "Wikidata"],
+  ["wikipedia", "Wikipedia"],
+  ["discogs", "Discogs"],
+  ["allmusic", "AllMusic"],
+  ["bandcamp", "Bandcamp"],
+  ["songkick", "Songkick"],
+  ["last.fm", "Last.fm"],
+  ["setlistfm", "setlist.fm"],
+  ["lyrics", "Lyrics"],
+  ["youtube", "YouTube"],
+  ["soundcloud", "SoundCloud"],
+];
+const MAX_LINKS = 8;
+
+/** The links to show: known kinds first, in a fixed order, one per kind. */
+export function shownLinks(links: MbLink[]): Array<{ label: string; url: string }> {
+  const shown: Array<{ label: string; url: string }> = [];
+  for (const [type, label] of LINK_LABELS) {
+    const link = links.find((candidate) => candidate.type.toLowerCase() === type && /^https?:\/\//.test(candidate.url));
+    if (link) shown.push({ label, url: link.url });
+  }
+  return shown.slice(0, MAX_LINKS);
+}
+
+/** "3:55"; "" without a length. */
+export function formatLength(ms: number | null): string {
+  if (ms === null || ms <= 0) return "";
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+export interface DetailsSection {
+  heading: "Artist" | "Album" | "Song";
+  title: string;
+  facts: string[];
+  genres: string[];
+  /** Where the genres come from when not its own ("album", "artist"). */
+  genresFrom: string | null;
+  links: Array<{ label: string; url: string }>;
+}
+
+export interface DetailsView {
+  /** The album's cover, or none. */
+  cover: string | null;
+  /** A line instead of the sections (looking up, not found…), or null. */
+  notice: string | null;
+  unsure: boolean;
+  sections: DetailsSection[];
+}
+
+const NOTICES: Record<Exclude<LookupState, "matched">, string | null> = {
+  off: null,
+  none: "Not found on MusicBrainz",
+  queued: "Waiting to be looked up on MusicBrainz…",
+  looking: "Looking up on MusicBrainz…",
+};
+
+/** What the score bar's popover shows. */
+export function detailsView(details: FileDetails): DetailsView {
+  if (details.state !== "matched") {
+    return { cover: null, notice: NOTICES[details.state], unsure: false, sections: [] };
+  }
+  const { artist, album, song } = details;
+  const sections: DetailsSection[] = [];
+  if (artist) {
+    const flag = countryFlag(artist.country);
+    const place = artist.area ?? artist.country ?? "";
+    sections.push({
+      heading: "Artist",
+      title: artist.name,
+      facts: [artist.type ?? "", [flag, place].filter(Boolean).join(" ")].filter(Boolean),
+      genres: artist.genres.slice(0, 6),
+      genresFrom: null,
+      links: shownLinks(artist.links),
+    });
+  }
+  if (album) {
+    sections.push({
+      heading: "Album",
+      title: album.title,
+      facts: [album.type ?? "", album.year ? String(album.year) : ""].filter(Boolean),
+      genres: album.genres.slice(0, 6),
+      genresFrom: null,
+      links: shownLinks(album.links),
+    });
+  }
+  if (song) {
+    const own = song.genres ?? [];
+    const [genres, genresFrom] = own.length > 0
+      ? [own, null]
+      : album && album.genres.length > 0
+        ? [album.genres, "album"]
+        : [artist?.genres ?? [], artist && artist.genres.length > 0 ? "artist" : null];
+    sections.push({
+      heading: "Song",
+      title: song.title,
+      facts: [song.year ? `First released ${song.year}` : "", formatLength(song.length_ms)].filter(Boolean),
+      genres: genres.slice(0, 6),
+      genresFrom,
+      links: [],
+    });
+  }
+  return {
+    cover: album ? coverUrl(album.mbid) : null,
+    notice: null,
+    unsure: details.unsure,
+    sections,
+  };
+}
+
+/** Whether the popover should ask again soon (the lookup isn't over). */
+export function lookupPending(details: FileDetails): boolean {
+  return details.state === "queued" || details.state === "looking";
+}

@@ -5,7 +5,7 @@ use axum::extract::{Query, State};
 use serde::{Deserialize, Serialize};
 
 use crate::http::error::ApiError;
-use crate::http::musicbrainz::queue_in_background;
+use crate::http::musicbrainz::{queue_in_background, row_covers};
 use crate::service::favorites::{Candidate, FavoriteView, RecentView};
 use crate::service::licks::{LickView, NewLick};
 use crate::service::musicbrainz::FileToLookUp;
@@ -36,7 +36,19 @@ pub struct Cleared {
 pub async fn list_favorites(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<FavoriteView>>, ApiError> {
-    Ok(Json(state.favorites.list().await?))
+    let mut favorites = state.favorites.list().await?;
+    let covers = row_covers(
+        &state,
+        favorites
+            .iter()
+            .map(|favorite| favorite.path.clone())
+            .collect(),
+    )
+    .await;
+    for favorite in &mut favorites {
+        favorite.cover = covers.get(&favorite.path).cloned();
+    }
+    Ok(Json(favorites))
 }
 
 /// `POST /api/favorites/add { path }`: star a score under the root.
@@ -117,7 +129,12 @@ pub async fn clear_recents(State(state): State<AppState>) -> Result<Json<Cleared
 
 /// `GET /api/licks`: the licks and riffs under the root, latest first.
 pub async fn list_licks(State(state): State<AppState>) -> Result<Json<Vec<LickView>>, ApiError> {
-    Ok(Json(state.favorites.licks().await?))
+    let mut licks = state.favorites.licks().await?;
+    let covers = row_covers(&state, licks.iter().map(|lick| lick.path.clone()).collect()).await;
+    for lick in &mut licks {
+        lick.cover = covers.get(&lick.path).cloned();
+    }
+    Ok(Json(licks))
 }
 
 /// `POST /api/licks/add { path, track, first_bar, last_bar, kind, name? }`:

@@ -118,7 +118,17 @@ import {
   updateTab,
 } from "./tabs";
 import { attachSuggest } from "./suggest";
-import { type MusicBrainzStatus, crawlerActive, formatCrawler, formatMusicBrainzStatus } from "./musicbrainz";
+import {
+  type DetailsView,
+  type FileDetails,
+  type MusicBrainzStatus,
+  coverUrl,
+  crawlerActive,
+  detailsView,
+  formatCrawler,
+  formatMusicBrainzStatus,
+  lookupPending,
+} from "./musicbrainz";
 import {
   type GroupBy,
   PREF_FAVORITES_GROUP,
@@ -1189,6 +1199,140 @@ function loadScore(id: string): void {
   saveasSvgBtn.disabled = true;
   saveasSvgBtn.title = "Render must complete before export";
   api.load(`/api/score/${id}/raw`);
+  void refreshScoreMusicBrainz(id, 0);
+}
+
+// ── MusicBrainz: the score's cover and details (score bar) ────────────────────
+const mbMenu = document.getElementById("mb-menu") as HTMLDetailsElement;
+const mbCover = document.getElementById("mb-cover") as HTMLImageElement;
+const mbCoverNone = document.getElementById("mb-cover-none")!;
+const mbPanel = document.getElementById("mb-panel")!;
+/** Asked again this often while the score's lookup is queued or going… */
+const MB_POLL_MS = 3000;
+/** …this many times at most (5 minutes). */
+const MB_POLL_LIMIT = 100;
+
+/** Show what MusicBrainz knows of the score `id`; ask again while its
+ * lookup isn't over and it's still the score shown. */
+async function refreshScoreMusicBrainz(id: string, polls: number): Promise<void> {
+  let details: FileDetails;
+  try {
+    const res = await fetch(`/api/score/${id}/musicbrainz`);
+    if (!res.ok) return;
+    details = await res.json() as FileDetails;
+  } catch {
+    return;
+  }
+  if (id !== currentScoreId) return;
+  showMusicBrainz(detailsView(details));
+  if (lookupPending(details) && polls < MB_POLL_LIMIT) {
+    setTimeout(() => {
+      if (id === currentScoreId) void refreshScoreMusicBrainz(id, polls + 1);
+    }, MB_POLL_MS);
+  }
+}
+
+function showMusicBrainz(view: DetailsView): void {
+  const shown = view.sections.length > 0 || view.notice !== null;
+  mbMenu.hidden = !shown;
+  scoreTitle.classList.toggle("has-details", shown);
+  if (!shown) {
+    mbMenu.open = false;
+    return;
+  }
+  mbCoverNone.classList.toggle("pending", view.sections.length === 0 && view.notice !== null && view.notice.endsWith("…"));
+  if (view.cover) {
+    mbCover.src = view.cover;
+    mbCover.hidden = false;
+    mbCoverNone.hidden = true;
+    mbCover.onerror = () => {
+      mbCover.hidden = true;
+      mbCoverNone.hidden = false;
+    };
+  } else {
+    mbCover.removeAttribute("src");
+    mbCover.hidden = true;
+    mbCoverNone.hidden = false;
+  }
+  mbPanel.replaceChildren(...buildMusicBrainzPanel(view));
+}
+
+function buildMusicBrainzPanel(view: DetailsView): HTMLElement[] {
+  const text = (className: string, content: string, tag = "div"): HTMLElement => {
+    const element = document.createElement(tag);
+    element.className = className;
+    element.textContent = content;
+    return element;
+  };
+  if (view.sections.length === 0) return [text("mb-notice", view.notice ?? "")];
+  const blocks: HTMLElement[] = [];
+  const sections = view.sections.map((section) => {
+    const block = document.createElement("div");
+    block.className = "mb-section";
+    block.append(text("mb-heading", section.heading), text("mb-title", section.title));
+    if (section.facts.length > 0) block.append(text("mb-facts", section.facts.join(" · ")));
+    if (section.genres.length > 0) {
+      const genres = document.createElement("div");
+      genres.className = "mb-genres";
+      for (const genre of section.genres) genres.append(text("mb-genre", genre, "span"));
+      if (section.genresFrom) genres.append(text("mb-genres-from", `(${section.genresFrom}'s)`, "span"));
+      block.append(genres);
+    }
+    if (section.links.length > 0) {
+      const links = document.createElement("div");
+      links.className = "mb-links";
+      for (const link of section.links) {
+        const anchor = document.createElement("a");
+        anchor.href = link.url;
+        anchor.target = "_blank";
+        anchor.rel = "noopener noreferrer";
+        anchor.textContent = link.label;
+        links.append(anchor);
+      }
+      block.append(links);
+    }
+    return block;
+  });
+  // The cover beside the first section (the artist).
+  const head = document.createElement("div");
+  head.className = "mb-head";
+  if (view.cover) {
+    const image = document.createElement("img");
+    image.src = view.cover;
+    image.alt = "";
+    image.onerror = () => image.remove();
+    head.append(image);
+  }
+  const [first, ...rest] = sections;
+  if (first) head.append(first);
+  blocks.push(head, ...rest);
+  if (view.unsure) blocks.push(text("mb-unsure", "Unsure match: MusicBrainz may mean another song."));
+  return blocks;
+}
+
+scoreTitle.addEventListener("click", () => {
+  if (!mbMenu.hidden) mbMenu.open = !mbMenu.open;
+});
+
+/** A row's cover thumbnail, or an empty box of the same size. */
+function rowCover(cover: string | undefined): HTMLElement {
+  if (!cover) {
+    const empty = document.createElement("span");
+    empty.className = "row-cover";
+    empty.setAttribute("aria-hidden", "true");
+    return empty;
+  }
+  const image = document.createElement("img");
+  image.className = "row-cover";
+  image.loading = "lazy";
+  image.decoding = "async";
+  image.alt = "";
+  image.src = coverUrl(cover);
+  image.onerror = () => {
+    const empty = rowCover(undefined);
+    image.replaceWith(empty);
+  };
+  return image;
 }
 
 // ── scoreLoaded ───────────────────────────────────────────────────────────────
@@ -3258,7 +3402,7 @@ function buildSearchHit(hit: SearchHit): HTMLElement {
   favoritePaths = withFavorite(favoritePaths, hit.path, hit.favorite);
   const wrapper = document.createElement("div");
   wrapper.className = "search-row";
-  wrapper.append(buildSearchHitButton(hit));
+  wrapper.append(rowCover(hit.cover), buildSearchHitButton(hit));
   if (userdataAvailable) wrapper.append(buildStarButton(hit.path));
   return wrapper;
 }
@@ -3424,10 +3568,15 @@ async function toggleFavorite(path: string): Promise<void> {
 }
 
 /** A row of the Favorites / Recent lists. */
-function buildSavedRow(item: { path: string; title: string; artist: string | null; exists: boolean }): HTMLDivElement {
+/** A saved file's row; `withCover`: led by its album cover (favorites). */
+function buildSavedRow(
+  item: { path: string; title: string; artist: string | null; exists: boolean; cover?: string },
+  withCover = false,
+): HTMLDivElement {
   const row = document.createElement("div");
   row.className = "saved-row";
   row.classList.toggle("missing", !item.exists);
+  if (withCover) row.append(rowCover(item.cover));
   const open = document.createElement("button");
   open.className = "saved-open";
   open.title = item.path;
@@ -3593,7 +3742,7 @@ function renderGrouped<Item extends { artist: string | null; album?: string | nu
 }
 
 function buildFavoriteRow(favorite: FavoriteView): HTMLElement {
-  const row = buildSavedRow(favorite);
+  const row = buildSavedRow(favorite, true);
   if (favorite.exists) {
     row.append(buildStarButton(favorite.path));
   } else {
@@ -3884,6 +4033,7 @@ function buildLickRow(lick: LickView): HTMLDivElement {
   const row = document.createElement("div");
   row.className = "saved-row";
   row.classList.toggle("missing", !lick.exists);
+  row.append(rowCover(lick.cover));
   const open = document.createElement("button");
   open.className = "saved-open";
   open.title = lick.path;
@@ -4753,6 +4903,7 @@ function closeScoreTab(key: string): void {
     api.stop();
     currentScoreId = null;
     scoreReady = false;
+    showMusicBrainz({ cover: null, notice: null, unsure: false, sections: [] });
     updateTransportButtons();
   }
   tabs = closeTab(tabs, key);

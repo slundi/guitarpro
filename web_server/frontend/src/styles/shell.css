@@ -198,6 +198,31 @@ details.menu.has-active > summary { border-color: var(--accent); color: var(--ac
 /* Dialogs anchored at the bottom sit above the playback bar. */
 #jump-dialog, #lick-dialog, #extract-dialog { bottom: 52px; }
 
+/* MusicBrainz: the cover beside the score's title, and its popover. */
+#mb-menu > summary { padding: 1px; border-color: transparent; line-height: 0; }
+#mb-menu > summary:hover, #mb-menu[open] > summary { border-color: var(--border-focus); }
+.mb-cover { display: block; width: 26px; height: 26px; border-radius: 2px; object-fit: cover; }
+.mb-cover-none { display: grid; place-items: center; background: var(--bg-hover); color: var(--text-muted); font-size: 0.8rem; line-height: 1; }
+.mb-cover-none.pending { animation: mb-pulse 1.2s ease-in-out infinite; }
+.mb-cover[hidden] { display: none; }
+@keyframes mb-pulse { 50% { opacity: 0.4; } }
+#score-title.has-details { cursor: pointer; }
+.mb-panel { width: min(340px, 90vw); gap: 10px; padding: 10px 12px; white-space: normal; }
+.mb-head { display: flex; gap: 10px; align-items: flex-start; }
+.mb-head img { width: 96px; height: 96px; border-radius: 3px; object-fit: cover; flex-shrink: 0; background: var(--bg-hover); }
+.mb-section { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mb-heading { font-size: 0.66rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-faint); }
+.mb-title { font-size: 0.86rem; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.mb-facts { font-size: 0.76rem; color: var(--text-dim); }
+.mb-genres { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
+.mb-genre { font-size: 0.68rem; padding: 0 5px; border-radius: 8px; background: var(--bg-hover); color: var(--text-soft); }
+.mb-genres-from { font-size: 0.66rem; color: var(--text-faint); align-self: center; }
+.mb-links { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 2px; font-size: 0.74rem; }
+.mb-links a { color: var(--accent); text-decoration: none; }
+.mb-links a:hover { text-decoration: underline; }
+.mb-notice { font-size: 0.8rem; color: var(--text-dim); }
+.mb-unsure { font-size: 0.72rem; color: var(--warning-text); }
+
 /* A labelled choice inside a menu (Overlays › Fingering). */
 .menu-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
 .menu-label { font-size: 0.8rem; color: var(--text-soft); min-width: 5.5em; }

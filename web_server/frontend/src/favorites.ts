@@ -12,6 +12,8 @@ export interface FavoriteView {
   /** From the library index, when the file is in it. */
   album?: string | null;
   year?: number | null;
+  /** The album whose cover the row shows (MusicBrainz), when known. */
+  cover?: string;
   /** Milliseconds since the Unix epoch. */
   added_at: number;
   /** The file is still there. */

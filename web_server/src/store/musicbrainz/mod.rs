@@ -153,6 +153,11 @@ ALTER TABLE job ADD COLUMN title TEXT;
 -- for opened and starred scores. 0 until then.
 ALTER TABLE mb_song ADD COLUMN genres_fetched INTEGER NOT NULL DEFAULT 0;
 ",
+    "
+-- The covers' size, to keep the cache under its cap.
+ALTER TABLE cover ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX cover_age ON cover(fetched_at);
+",
 ];
 
 #[derive(Error, Debug)]

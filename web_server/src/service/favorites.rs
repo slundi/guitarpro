@@ -38,6 +38,10 @@ pub struct FavoriteView {
     pub year: Option<u16>,
     /// Milliseconds since the Unix epoch.
     pub added_at: i64,
+    /// The album whose cover the row shows (MusicBrainz), set by the HTTP
+    /// layer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
     /// The file is still there.
     pub exists: bool,
     /// Find can look for it: it has a fingerprint and the server an index.
@@ -255,6 +259,7 @@ fn favorite_view(favorite: Favorite, has_index: bool, details: AlbumYear) -> Fav
         album: details.album,
         year: details.year,
         added_at: favorite.added_at,
+        cover: None,
     }
 }
 

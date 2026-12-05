@@ -72,6 +72,10 @@ pub struct SearchHit {
     /// The tracks whose melody has the searched notes, in track order;
     /// empty without a note search.
     pub note_matches: Vec<NoteMatch>,
+    /// The album whose cover the row shows (MusicBrainz), set by the HTTP
+    /// layer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
 }
 
 /// Where a track first plays the searched notes.
@@ -342,6 +346,7 @@ pub fn search(
                 snippet: row.get(7)?,
                 favorite: false,
                 note_matches: Vec::new(),
+                cover: None,
             },
         ))
     })?;

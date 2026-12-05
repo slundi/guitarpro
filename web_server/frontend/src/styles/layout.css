@@ -126,6 +126,8 @@
   overflow: auto;
   position: relative;
   background: var(--score-page); /* set with the score's theme (main.ts) */
+  /* alphaTab's cursors (z-index 1000) stay under the score bar's menus. */
+  isolation: isolate;
 }
 
 /* Playback: alphaTab places these; their colors follow the score's theme. */

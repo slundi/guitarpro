@@ -63,6 +63,9 @@ pub struct ServerConfig {
     /// MusicBrainz metadata database (user data): `musicbrainz = "path"`,
     /// or `musicbrainz = false` to disable it.
     pub musicbrainz: Option<DbSetting>,
+    /// The covers folder's cap, in MiB (default 1024); the covers fetched
+    /// longest ago are dropped past it.
+    pub cover_cache_mb: Option<u64>,
 }
 
 impl ServerConfig {
@@ -95,6 +98,7 @@ impl ServerConfig {
             favorites: get_str(root_table, "favorites")?.map(PathBuf::from),
             index: get_db_setting(root_table, "index")?,
             musicbrainz: get_db_setting(root_table, "musicbrainz")?,
+            cover_cache_mb: get_typed_integer::<u64>(root_table, "cover_cache_mb")?,
         })
     }
 
@@ -411,6 +415,22 @@ mod tests {
             cfg.musicbrainz,
             Some(DbSetting::Path(dir.path().join("data/musicbrainz.db")))
         );
+    }
+
+    #[test]
+    fn cover_cache_mb_is_a_positive_size() {
+        assert_eq!(
+            ServerConfig::parse("cover_cache_mb = 256")
+                .unwrap()
+                .cover_cache_mb,
+            Some(256)
+        );
+        assert_eq!(
+            ServerConfig::parse("port = 1").unwrap().cover_cache_mb,
+            None
+        );
+        assert!(ServerConfig::parse("cover_cache_mb = -1").is_err());
+        assert!(ServerConfig::parse(r#"cover_cache_mb = "1G""#).is_err());
     }
 
     #[test]

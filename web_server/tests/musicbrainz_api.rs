@@ -320,3 +320,233 @@ async fn the_library_run_needs_the_index_and_musicbrainz() {
         "{body}"
     );
 }
+
+// ── Phase 3: what a score is, covers ─────────────────────────────────────────
+
+const QUEEN: &str = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
+const INNUENDO: &str = "daf57856-a734-3441-b0fd-26aa5f28ca64";
+const SONG: &str = "2cb525eb-6ebd-43f6-9baf-36d8b0713e0c";
+
+/// A fake Cover Art Archive: Innuendo's cover, 404 for the rest; how many
+/// times it was asked.
+async fn fake_archive() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use axum::extract::{Path, State};
+    use axum::response::{IntoResponse, Response};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    async fn front(State(hits): State<Arc<AtomicUsize>>, Path(id): Path<String>) -> Response {
+        hits.fetch_add(1, Ordering::SeqCst);
+        if id == INNUENDO {
+            ([("content-type", "image/jpeg")], vec![0xD8_u8; 64]).into_response()
+        } else {
+            StatusCode::NOT_FOUND.into_response()
+        }
+    }
+    let hits = Arc::new(AtomicUsize::new(0));
+    let app = axum::Router::new()
+        .route("/release-group/{id}/front-250", axum::routing::get(front))
+        .with_state(Arc::clone(&hits));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (format!("http://{address}"), hits)
+}
+
+struct Matched {
+    _dir: tempfile::TempDir,
+    root: std::path::PathBuf,
+    state: AppState,
+    archive_hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// Queen's "All God´s People" (album Innuendo) in the root, matched; the
+/// Demo score in the root, not matched; covers from a fake archive.
+async fn matched() -> Matched {
+    use std::time::Duration;
+    use web_server::service::musicbrainz::covers::CoverConfig;
+    use web_server::store::userdata::UserLibrary;
+
+    let (base, archive_hits) = fake_archive().await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let base_dir = dir.path().canonicalize().expect("canonical");
+    let root = base_dir.join("scores");
+    std::fs::create_dir_all(&root).expect("root");
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test");
+    std::fs::copy(fixtures.join("dotted-gliss.gp3"), root.join("queen.gp3")).expect("copy");
+    std::fs::copy(fixtures.join("Demo v5.gp5"), root.join("demo.gp5")).expect("copy");
+    let db = MusicBrainzDb::open(&base_dir.join("musicbrainz.db")).expect("database");
+    db.connect()
+        .expect("connection")
+        .execute_batch(&format!(
+            "INSERT INTO mb_artist (mbid, name, name_key, type, country, area, genres, links, source, fetched_at)
+                 VALUES ('{QUEEN}', 'Queen', 'queen', 'Group', 'GB', 'United Kingdom', '[\"rock\",\"glam rock\"]',
+                         '[{{\"type\":\"wikidata\",\"url\":\"https://www.wikidata.org/wiki/Q15862\"}}]', 'api', 1);
+             INSERT INTO mb_album (mbid, artist_mbid, title, title_key, primary_type, year, genres, source, fetched_at)
+                 VALUES ('{INNUENDO}', '{QUEEN}', 'Innuendo', 'innuendo', 'Album', 1991, '[\"art rock\"]', 'api', 1);
+             INSERT INTO mb_song (mbid, artist_mbid, title, title_key, length_ms, year, album_mbid, source, fetched_at)
+                 VALUES ('{SONG}', '{QUEEN}', 'All God’s People', 'allgodspeople', 235000, 1991, '{INNUENDO}', 'api', 1);
+             INSERT INTO file_match (path, artist_mbid, album_mbid, song_mbid, confidence, chosen_by, matched_at)
+                 VALUES ('{}', '{QUEEN}', '{INNUENDO}', '{SONG}', 100, 'auto', 1);",
+            root.join("queen.gp3").display()
+        ))
+        .expect("rows");
+    let state = AppState::new(root.clone())
+        .with_userdata(Some(
+            UserLibrary::open(&base_dir.join("library.db")).expect("user library"),
+        ))
+        .with_musicbrainz(Some(db))
+        .with_covers(CoverConfig {
+            base,
+            dir: Some(base_dir.join("covers")),
+            cap_bytes: 1024 * 1024,
+            interval: Duration::ZERO,
+            timeout: Duration::from_secs(5),
+        });
+    Matched {
+        _dir: dir,
+        root,
+        state,
+        archive_hits,
+    }
+}
+
+async fn open(state: &AppState, path: &std::path::Path) -> String {
+    let (status, opened) = send_json(
+        state,
+        "/api/score/open",
+        json!({ "path": path.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    opened["id"].as_str().unwrap_or_default().to_owned()
+}
+
+#[tokio::test]
+async fn an_opened_score_shows_what_musicbrainz_knows() {
+    let setup = matched().await;
+    let id = open(&setup.state, &setup.root.join("queen.gp3")).await;
+    let (status, details) = get_json(&setup.state, &format!("/api/score/{id}/musicbrainz")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(details["state"], "matched");
+    assert_eq!(
+        (&details["confidence"], &details["unsure"]),
+        (&json!(100), &json!(false))
+    );
+    assert_eq!(details["artist"]["name"], "Queen");
+    assert_eq!(details["artist"]["type"], "Group");
+    assert_eq!(details["artist"]["country"], "GB");
+    assert_eq!(details["artist"]["genres"], json!(["rock", "glam rock"]));
+    assert_eq!(details["artist"]["links"][0]["type"], "wikidata");
+    assert_eq!(
+        (&details["album"]["title"], &details["album"]["year"]),
+        (&json!("Innuendo"), &json!(1991))
+    );
+    assert_eq!(details["song"]["length_ms"], 235_000);
+    assert_eq!(details["song"]["genres"], Value::Null, "not fetched yet");
+
+    // Not matched: queued by opening it (no crawler runs here).
+    let other = open(&setup.state, &setup.root.join("demo.gp5")).await;
+    let mut state = Value::Null;
+    for _ in 0..100 {
+        state = get_json(&setup.state, &format!("/api/score/{other}/musicbrainz"))
+            .await
+            .1["state"]
+            .clone();
+        if state == "queued" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(state, "queued");
+    let (status, _) = get_json(
+        &setup.state,
+        "/api/score/00000000-0000-0000-0000-000000000000/musicbrainz",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn covers_are_served_then_kept() {
+    use std::sync::atomic::Ordering;
+
+    let setup = matched().await;
+    let request = Request::builder()
+        .uri(format!("/api/musicbrainz/cover/{INNUENDO}"))
+        .body(Body::empty())
+        .expect("request");
+    let response = api_routes()
+        .with_state(setup.state.clone())
+        .oneshot(request)
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "image/jpeg");
+    assert!(
+        response.headers()["cache-control"]
+            .to_str()
+            .is_ok_and(|value| value.starts_with("public"))
+    );
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    assert_eq!(bytes.len(), 64);
+    get_json(&setup.state, &format!("/api/musicbrainz/cover/{INNUENDO}")).await;
+    assert_eq!(
+        setup.archive_hits.load(Ordering::SeqCst),
+        1,
+        "kept in the folder"
+    );
+
+    // An album the database doesn't know is never asked for.
+    let (status, body) = get_json(&setup.state, &format!("/api/musicbrainz/cover/{QUEEN}")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(setup.archive_hits.load(Ordering::SeqCst), 1);
+    let off = AppState::new(setup.root.clone());
+    let (status, _) = get_json(&off, &format!("/api/musicbrainz/cover/{INNUENDO}")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn rows_carry_the_cover_of_their_album() {
+    let setup = matched().await;
+    for name in ["queen.gp3", "demo.gp5"] {
+        let path = setup.root.join(name);
+        send_json(
+            &setup.state,
+            "/api/favorites/add",
+            json!({ "path": path.to_string_lossy() }),
+        )
+        .await;
+    }
+    let (_, favorites) = get_json(&setup.state, "/api/favorites").await;
+    let covers: Vec<(String, Value)> = favorites
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|favorite| {
+            (
+                favorite["path"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned(),
+                favorite.get("cover").cloned().unwrap_or(Value::Null),
+            )
+        })
+        .collect();
+    assert!(
+        covers.contains(&("queen.gp3".to_owned(), json!(INNUENDO))),
+        "{covers:?}"
+    );
+    assert!(
+        covers.contains(&("demo.gp5".to_owned(), Value::Null)),
+        "{covers:?}"
+    );
+}

@@ -413,6 +413,177 @@ pub fn song(conn: &Connection, mbid: &str) -> Result<Option<Song>> {
         .optional()?)
 }
 
+fn json_list<T: serde::de::DeserializeOwned>(text: &str) -> Vec<T> {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+pub fn artist(conn: &Connection, mbid: &str) -> Result<Option<Artist>> {
+    Ok(conn
+        .query_row(
+            "SELECT mbid, name, sort_name, type, country, area, genres, links
+             FROM mb_artist WHERE mbid = ?1",
+            [mbid],
+            |row| {
+                Ok(Artist {
+                    mbid: row.get(0)?,
+                    name: row.get(1)?,
+                    sort_name: row.get(2)?,
+                    artist_type: row.get(3)?,
+                    country: row.get(4)?,
+                    area: row.get(5)?,
+                    genres: json_list(&row.get::<_, String>(6)?),
+                    links: json_list(&row.get::<_, String>(7)?),
+                    aliases: Vec::new(),
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// An album, and a release of it with a front cover (dump imports know it).
+pub fn album(conn: &Connection, mbid: &str) -> Result<Option<(Album, Option<String>)>> {
+    Ok(conn
+        .query_row(
+            "SELECT mbid, artist_mbid, title, primary_type, year, genres, links, cover_release_mbid
+             FROM mb_album WHERE mbid = ?1",
+            [mbid],
+            |row| {
+                Ok((
+                    Album {
+                        mbid: row.get(0)?,
+                        artist_mbid: row.get(1)?,
+                        title: row.get(2)?,
+                        primary_type: row.get(3)?,
+                        year: row.get(4)?,
+                        genres: json_list(&row.get::<_, String>(5)?),
+                        links: json_list(&row.get::<_, String>(6)?),
+                    },
+                    row.get(7)?,
+                ))
+            },
+        )
+        .optional()?)
+}
+
+// ── Covers ───────────────────────────────────────────────────────────────────
+
+/// What is known of an album's cover.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cover {
+    /// The file in the covers folder; `None` when there's no cover.
+    pub file: Option<String>,
+    pub fetched_at: i64,
+}
+
+impl Cover {
+    /// A "no cover" old enough to ask again.
+    pub fn is_stale(&self, now: i64) -> bool {
+        self.file.is_none() && now - self.fetched_at > NO_MATCH_RETRY_MS
+    }
+}
+
+pub fn cover(conn: &Connection, album_mbid: &str) -> Result<Option<Cover>> {
+    Ok(conn
+        .query_row(
+            "SELECT file, fetched_at FROM cover WHERE album_mbid = ?1",
+            [album_mbid],
+            |row| {
+                Ok(Cover {
+                    file: row.get(0)?,
+                    fetched_at: row.get(1)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// Record a cover saved as `file` (`bytes` long), or that there's none.
+pub fn put_cover(
+    conn: &Connection,
+    album_mbid: &str,
+    file: Option<&str>,
+    bytes: u64,
+    now: i64,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO cover (album_mbid, file, missing, bytes, fetched_at) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(album_mbid) DO UPDATE SET file = excluded.file, missing = excluded.missing,
+            bytes = excluded.bytes, fetched_at = excluded.fetched_at",
+        params![
+            album_mbid,
+            file,
+            file.is_none(),
+            i64::try_from(bytes).unwrap_or(i64::MAX),
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+/// The covers to drop to bring the cache under `cap` bytes, oldest fetched
+/// first (but never `keep`): their album and file. Their rows are deleted.
+pub fn evict_covers(conn: &mut Connection, cap: u64, keep: &str) -> Result<Vec<(String, String)>> {
+    let tx = conn.transaction()?;
+    let total: i64 = tx.query_row("SELECT coalesce(sum(bytes), 0) FROM cover", [], |row| {
+        row.get(0)
+    })?;
+    let mut over = u64::try_from(total).unwrap_or(0).saturating_sub(cap);
+    let mut dropped = Vec::new();
+    if over > 0 {
+        let mut oldest = tx.prepare(
+            "SELECT album_mbid, file, bytes FROM cover
+             WHERE file IS NOT NULL AND album_mbid != ?1 ORDER BY fetched_at, album_mbid",
+        )?;
+        let rows = oldest.query_map([keep], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (album_mbid, file, bytes) = row?;
+            dropped.push((album_mbid, file));
+            over = over.saturating_sub(u64::try_from(bytes).unwrap_or(0));
+            if over == 0 {
+                break;
+            }
+        }
+        drop(oldest);
+        let mut delete = tx.prepare("DELETE FROM cover WHERE album_mbid = ?1")?;
+        for (album_mbid, _) in &dropped {
+            delete.execute([album_mbid])?;
+        }
+    }
+    tx.commit()?;
+    Ok(dropped)
+}
+
+/// The album of each of `paths` whose cover may be shown (an album is
+/// known, and isn't known to have no cover), by path.
+pub fn cover_albums(
+    conn: &Connection,
+    paths: &[&str],
+) -> Result<std::collections::HashMap<String, String>> {
+    let list = serde_json::to_string(paths).unwrap_or_else(|_| "[]".to_owned());
+    let mut statement = conn.prepare(
+        "SELECT m.path, m.album_mbid FROM file_match m
+         JOIN mb_album a ON a.mbid = m.album_mbid
+         LEFT JOIN cover c ON c.album_mbid = m.album_mbid
+         WHERE m.path IN (SELECT value FROM json_each(?1)) AND coalesce(c.missing, 0) = 0",
+    )?;
+    let rows = statement.query_map([list], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Whether a job for `path` waits.
+pub fn is_queued(conn: &Connection, path: &str) -> Result<bool> {
+    Ok(conn
+        .query_row("SELECT 1 FROM job WHERE path = ?1", [path], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
 // ── Matches ──────────────────────────────────────────────────────────────────
 
 /// What a file is (any part may be unknown).
@@ -643,6 +814,107 @@ mod tests {
         )?;
         assert!(has_album(&conn, "g1")?);
         assert!(!has_album(&conn, "g2")?);
+        Ok(())
+    }
+
+    #[test]
+    fn artists_and_albums_read_back_with_their_lists() -> Result<()> {
+        let mut conn = memory_db();
+        assert_eq!(artist(&conn, "a1")?, None);
+        let queen = Artist {
+            mbid: "a1".to_owned(),
+            name: "Queen".to_owned(),
+            sort_name: "Queen".to_owned(),
+            artist_type: Some("Group".to_owned()),
+            country: Some("GB".to_owned()),
+            area: Some("United Kingdom".to_owned()),
+            genres: vec!["rock".to_owned()],
+            links: vec![Link {
+                link_type: "wikidata".to_owned(),
+                url: "https://www.wikidata.org/wiki/Q15862".to_owned(),
+            }],
+            aliases: vec!["クイーン".to_owned()],
+        };
+        put_artist(&mut conn, &queen, Source::Api, 1)?;
+        assert_eq!(
+            artist(&conn, "a1")?,
+            Some(Artist {
+                aliases: vec![],
+                ..queen
+            })
+        );
+        let innuendo = Album {
+            mbid: "g1".to_owned(),
+            artist_mbid: "a1".to_owned(),
+            title: "Innuendo".to_owned(),
+            primary_type: Some("Album".to_owned()),
+            year: Some(1991),
+            genres: vec!["art rock".to_owned()],
+            links: vec![],
+        };
+        put_album(&conn, &innuendo, Source::Api, 1)?;
+        assert_eq!(album(&conn, "g1")?, Some((innuendo, None)));
+        Ok(())
+    }
+
+    #[test]
+    fn covers_remember_files_and_absences_and_stay_under_the_cap() -> Result<()> {
+        let mut conn = memory_db();
+        assert_eq!(cover(&conn, "g1")?, None);
+        put_cover(&conn, "g1", Some("g1.jpg"), 600, 1)?;
+        put_cover(&conn, "g2", Some("g2.jpg"), 600, 2)?;
+        put_cover(&conn, "g3", None, 0, 3)?;
+        let none = cover(&conn, "g3")?.expect("known");
+        assert!(!none.is_stale(3 + NO_MATCH_RETRY_MS));
+        assert!(none.is_stale(4 + NO_MATCH_RETRY_MS));
+        assert!(!cover(&conn, "g1")?.expect("known").is_stale(i64::MAX));
+        // 1200 bytes, cap 1000: the oldest goes, never the one kept.
+        assert_eq!(
+            evict_covers(&mut conn, 1000, "g2")?,
+            [("g1".to_owned(), "g1.jpg".to_owned())]
+        );
+        assert_eq!(cover(&conn, "g1")?, None);
+        assert!(evict_covers(&mut conn, 1000, "g2")?.is_empty());
+        assert!(
+            evict_covers(&mut conn, 0, "g2")?.is_empty(),
+            "the kept one stays"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rows_get_the_cover_of_their_album_unless_it_has_none() -> Result<()> {
+        let conn = memory_db();
+        for (album, title) in [("g1", "Innuendo"), ("g2", "Jazz")] {
+            put_album(
+                &conn,
+                &Album {
+                    mbid: album.to_owned(),
+                    artist_mbid: "a1".to_owned(),
+                    title: title.to_owned(),
+                    ..Album::default()
+                },
+                Source::Api,
+                1,
+            )?;
+        }
+        for (path, album) in [
+            ("/m/a.gp5", Some("g1")),
+            ("/m/b.gp5", Some("g2")),
+            ("/m/c.gp5", None),
+        ] {
+            let found = Match {
+                album_mbid: album.map(str::to_owned),
+                confidence: 90,
+                ..Match::default()
+            };
+            put_auto_match(&conn, path, &found, 1)?;
+        }
+        put_cover(&conn, "g2", None, 0, 1)?;
+        let covers = cover_albums(&conn, &["/m/a.gp5", "/m/b.gp5", "/m/c.gp5", "/m/d.gp5"])?;
+        assert_eq!(covers.len(), 1);
+        assert_eq!(covers.get("/m/a.gp5").map(String::as_str), Some("g1"));
+        assert!(!is_queued(&conn, "/m/a.gp5")?);
         Ok(())
     }
 

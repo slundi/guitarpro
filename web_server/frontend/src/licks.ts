@@ -27,6 +27,8 @@ export interface LickView {
   /** The score's, from the library index when the file is in it. */
   album?: string | null;
   year?: number | null;
+  /** The album whose cover the row shows (MusicBrainz), when known. */
+  cover?: string;
   added_at: number;
   exists: boolean;
   can_find: boolean;

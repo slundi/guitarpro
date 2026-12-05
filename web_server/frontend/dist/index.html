@@ -10,9 +10,9 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-CUI_b71o.js"></script>
+    <script type="module" crossorigin src="/assets/index-B4sjlplR.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/alphaTab.core-DKurLwZx.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-CJkNlrqm.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-Co9Xl3Qc.css">
   </head>
   <body>
     <!-- Tab strip: Library, Favorites, one tab per open score -->
@@ -154,6 +154,10 @@
       <div id="score-bar">
         <button id="sidebar-toggle" title="Show or hide the track list">Tracks ›</button>
         <button id="favorite-btn" class="star-btn" hidden aria-pressed="false" title="Add to favorites">☆</button>
+        <details class="menu" id="mb-menu" hidden>
+          <summary id="mb-summary" title="MusicBrainz: artist, album and song"><img id="mb-cover" class="mb-cover" alt="" hidden><span id="mb-cover-none" class="mb-cover mb-cover-none" aria-hidden="true">♪</span></summary>
+          <div class="menu-panel mb-panel" id="mb-panel" role="dialog" aria-label="MusicBrainz"></div>
+        </details>
         <span id="score-title">Guitar Score Viewer</span>
 
         <div class="btn-group" role="group" aria-label="Notation">

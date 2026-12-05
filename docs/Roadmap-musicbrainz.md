@@ -5,7 +5,7 @@ open score, artist details (links, country, type, genres), album and song
 details (year, length, genres), and a better search (canonical names, genres,
 years) — from MusicBrainz, through its API and its JSON dumps.
 
-Status (2026-12-05): phases 1–2 done; phases 3–6 planned.
+Status (2026-12-05): phases 1–3 done; phases 4–6 planned.
 
 ## Decisions
 
@@ -239,20 +239,39 @@ From the index's `artist`, `album`, `title`, folded:
   (e.g. 30k artists + 40k albums + 120k songs ≈ 270k requests ≈ 3.5 days at
   1.1 s, more while MusicBrainz is busy: the reason for phase 4)
 
-### 3. Covers and score details in the UI
+### 3. Covers and score details in the UI ✅
 
-- Cover Art Archive: `release-group/<mbid>/front-250`, falling back to
-  `release/<cover_release_mbid>/front-250`; its own throttle (it isn't the
-  MusicBrainz API); "no cover" remembered
-- `GET /api/musicbrainz/cover/<album_mbid>`: from the cache folder, fetched on
-  first ask
-- `/api/score/{id}/info` (and search hits, favorites, licks) carry the match:
-  artist (type, country, genres, links), album (year, type, genres, links),
-  song (year, length, genres), confidence
-- Score bar: small cover beside the title; a popover with the artist (type,
-  country flag, genres, links as icons: Wikidata, Discogs, homepage…), the
-  album and the song
-- Search and Favorites rows: a small cover thumbnail (lazy loaded)
+- [x] Cover Art Archive ([`covers.rs`](../web_server/src/service/musicbrainz/covers.rs)):
+      `release-group/<mbid>/front-250` (a 307 to an archive.org JPEG, ~20 KB,
+      ~1.4 s), else `release/<cover_release_mbid>/front-250` when an import
+      knows one; its own throttle (250 ms apart); one fetch per album at a
+      time (rows ask at once); "no cover" (404) remembered 90 days; written
+      whole then renamed. **Only albums the database knows** are fetched (no
+      open image proxy); ids checked (36 characters, hex and dashes)
+- [x] Covers in `guitar-io/covers/` (user cache folder), **capped at 1 GiB**
+      (`cover_cache_mb` in `score_server.toml`): past it, the covers fetched
+      longest ago are dropped (migration 3: `cover.bytes`); a dropped or
+      deleted file is fetched again when shown
+- [x] `GET /api/musicbrainz/cover/<album_mbid>`: the image, cached 30 days by
+      the browser; 404 without a cover, 503 when MusicBrainz is off or the
+      archive unreachable
+- [x] `GET /api/score/{id}/musicbrainz` (a route of its own rather than in
+      `/info`): `state` (off, none, queued, looking, matched), confidence,
+      unsure, chosen by hand, artist (type, country, area, genres, links),
+      album (type, year, genres, links), song (first year, length, genres)
+- [x] Search hits, favorites and licks carry `cover` (their album, unless it
+      has no cover); recent files don't
+- [x] Score bar: the cover beside the title (a pulsing ♪ while the lookup is
+      queued or going, polled every 3 s for up to 5 min); clicking it or the
+      title opens a popover: the cover, the artist (type, flag and area,
+      genres, links: Homepage, Wikidata, Wikipedia, Discogs, AllMusic…, http
+      only), the album, the song (first released, length, genres, else the
+      album's or the artist's, said so), "unsure match" below 60
+- [x] Rows: a 34 px cover (lazy loaded; an empty box keeps rows aligned)
+- [x] Fixed on the way: alphaTab's cursors (`z-index: 1000`) were drawn over
+      the score bar's menus (`isolation: isolate` on the score container)
+- [x] Live check (2026-12-05): Queen's "All God´s People" shows Innuendo's
+      cover and the popover; the cover is kept in the folder
 
 ### 4. Dump importer
 

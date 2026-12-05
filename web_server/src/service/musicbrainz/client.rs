@@ -79,32 +79,60 @@ impl ApiError {
     }
 }
 
+/// An HTTP client with our User-Agent (for MusicBrainz and the Cover Art
+/// Archive). It follows redirects (covers live on archive.org).
+pub fn http_client(timeout: Duration) -> Result<reqwest::Client, ApiError> {
+    // reqwest is built without a TLS provider: aws-lc (rustls' default,
+    // with post-quantum key exchange) doesn't cross-compile for Windows
+    // here, so ring, deprecated for that reason only — public metadata
+    // doesn't need it. Installing twice is fine.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(timeout)
+        .gzip(true)
+        .build()
+        .map_err(|err| ApiError::Network(err.to_string()))
+}
+
+/// Requests started at least `interval` apart, whoever sends them.
+pub struct Throttle {
+    interval: Duration,
+    /// When the next request may start.
+    next_turn: Mutex<Instant>,
+}
+
+impl Throttle {
+    pub fn new(interval: Duration) -> Self {
+        Self {
+            interval,
+            next_turn: Mutex::new(Instant::now()),
+        }
+    }
+
+    /// Wait for our turn; the lock is held until the slot is taken, so
+    /// callers queue up.
+    pub async fn wait_turn(&self) {
+        let mut next = self.next_turn.lock().await;
+        tokio::time::sleep_until(*next).await;
+        *next = Instant::now() + self.interval;
+    }
+}
+
 pub struct ApiClient {
     http: reqwest::Client,
     config: ClientConfig,
-    /// When the next request may start.
-    next_turn: Mutex<Instant>,
+    throttle: Throttle,
     requests: AtomicU64,
 }
 
 impl ApiClient {
     pub fn new(config: ClientConfig) -> Result<Self, ApiError> {
-        // reqwest is built without a TLS provider: aws-lc (rustls' default,
-        // with post-quantum key exchange) doesn't cross-compile for Windows
-        // here, so ring, deprecated for that reason only — public metadata
-        // doesn't need it. Installing twice is fine.
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .timeout(config.timeout)
-            .gzip(true)
-            .build()
-            .map_err(|err| ApiError::Network(err.to_string()))?;
         Ok(Self {
-            http,
+            http: http_client(config.timeout)?,
+            throttle: Throttle::new(config.interval),
             config,
-            next_turn: Mutex::new(Instant::now()),
             requests: AtomicU64::new(0),
         })
     }
@@ -112,14 +140,6 @@ impl ApiClient {
     /// Requests sent since the server started.
     pub fn requests(&self) -> u64 {
         self.requests.load(Ordering::Relaxed)
-    }
-
-    /// Wait for our turn; the lock is held until the slot is taken, so
-    /// callers queue up.
-    async fn wait_turn(&self) {
-        let mut next = self.next_turn.lock().await;
-        tokio::time::sleep_until(*next).await;
-        *next = Instant::now() + self.config.interval;
     }
 
     async fn get<T: DeserializeOwned>(
@@ -130,7 +150,7 @@ impl ApiClient {
         let url = format!("{}{path}", self.config.base);
         let mut pause = self.config.busy_pause;
         for attempt in 1..=self.config.busy_tries.max(1) {
-            self.wait_turn().await;
+            self.throttle.wait_turn().await;
             self.requests.fetch_add(1, Ordering::Relaxed);
             let response = self
                 .http

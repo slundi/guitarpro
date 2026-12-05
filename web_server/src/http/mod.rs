@@ -121,6 +121,14 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/search/suggest", get(library::suggest))
         .route("/api/musicbrainz/status", get(musicbrainz::status))
         .route("/api/musicbrainz/crawl", post(musicbrainz::crawl))
+        .route(
+            "/api/musicbrainz/cover/{album_mbid}",
+            get(musicbrainz::cover),
+        )
+        .route(
+            "/api/score/{id}/musicbrainz",
+            get(musicbrainz::score_details),
+        )
         .route("/api/favorites", get(userdata::list_favorites))
         .route("/api/favorites/add", post(userdata::add_favorite))
         .route("/api/favorites/remove", post(userdata::remove_favorite))

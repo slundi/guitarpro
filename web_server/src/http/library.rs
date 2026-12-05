@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use super::sse;
 use crate::http::error::ApiError;
-use crate::http::musicbrainz::queue_in_background;
+use crate::http::musicbrainz::{queue_in_background, row_covers};
 use crate::service::index::{
     DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, GroupBy, IndexStatus, NotePattern,
     SearchParams, SearchResults, SuggestField, SuggestParams, clean,
@@ -120,7 +120,15 @@ pub async fn search(
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<SearchResults>, ApiError> {
     let params = query.into_params()?;
-    let results = state.library.search(params).await?;
+    let mut results = state.library.search(params).await?;
+    let covers = row_covers(
+        &state,
+        results.results.iter().map(|hit| hit.path.clone()).collect(),
+    )
+    .await;
+    for hit in &mut results.results {
+        hit.cover = covers.get(&hit.path).cloned();
+    }
     // The hits shown get looked up (unmatched ones; the crawler is told).
     let shown = results
         .results

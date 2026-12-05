@@ -8,6 +8,7 @@ use tower_http::cors::CorsLayer;
 
 use web_server::config::ServerConfig;
 use web_server::http;
+use web_server::service::musicbrainz::covers::{CoverConfig, DEFAULT_CAP_MB};
 use web_server::service::soundfont;
 use web_server::state::AppState;
 use web_server::store::index::{LibraryIndex, default_db_path};
@@ -161,7 +162,14 @@ async fn main() -> Result<()> {
         .with_soundfont(soundfont)
         .with_index(index)
         .with_userdata(userdata)
-        .with_musicbrainz(musicbrainz);
+        .with_musicbrainz(musicbrainz)
+        .with_covers(CoverConfig {
+            cap_bytes: file_config
+                .cover_cache_mb
+                .unwrap_or(DEFAULT_CAP_MB)
+                .saturating_mul(1024 * 1024),
+            ..CoverConfig::default()
+        });
     state.spawn_sweep();
 
     let preloaded_id = match args.file.as_deref() {
