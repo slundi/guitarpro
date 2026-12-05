@@ -114,6 +114,12 @@ button.active { background: var(--bg-active); border-color: var(--border-active)
 #score-container.selecting-loop,
 #score-container.selecting-loop * { cursor: crosshair; }
 #zoom-value  { min-width: 3.2ch; color: var(--text-soft); }
+/* Transpose: − Key +2 +, outlined while the score isn't as written. */
+#transpose-value { min-width: 5.5ch; font-variant-numeric: tabular-nums; }
+.transpose-group.active button { border-color: var(--strip); }
+.transpose-group.active #transpose-value { color: var(--text); }
+.transpose-hint { font-size: 0.74rem; color: var(--accent-text); white-space: nowrap; }
+.transpose-hint[hidden] { display: none; }
 
 /* ── Status bar ─────────────────────────────────────────── */
 #status-bar { font-size: 0.74rem; color: var(--text-faint); min-width: 7ch; }

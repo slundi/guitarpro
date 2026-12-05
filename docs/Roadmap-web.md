@@ -142,6 +142,18 @@ fingering suggestions, etc.
   then opens the print dialog (a blocked popup says so). The page's own print
   (Ctrl+P) flows over several sheets (print.css undoes the fixed-height,
   `overflow: hidden` layout) but keeps the screen layout's width
+- Transpose (score bar: − Key ±N +, the value resets): view only, −12…+12
+  semitones on every pitched track, sound included, drums never. Applied to
+  the loaded alphaTab model (from the file's pitches, kept per staff): a
+  stringed track keeps its tab shapes — capo + N, else no capo and the strings
+  tuned down by the rest (alphaTab's own `transpositionPitches` would shift
+  the frets, negative going down) — other staves move `transpositionPitch`;
+  bar key signatures move around the circle of fifths. Re-rendered, MIDI made
+  again (`loadMidiForScore`), instrument redrawn; a hint beside says how to
+  play the shapes ("Capo 2", "Tune down 2") for the first shown tab track.
+  Each tab keeps its own (`view.transpose`, restored after a reload; a fresh
+  open is as written); print follows. Chord names and diagrams stay the
+  shapes'
 
 ### 3.5 Measure numbers and cursor
 

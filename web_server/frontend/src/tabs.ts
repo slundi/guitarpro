@@ -6,6 +6,8 @@
 // Pure functions only — no DOM, no fetch — so they can be unit tested with
 // vitest. `main.ts` renders them.
 
+import { clampTranspose } from "./transpose";
+
 /** How a score is shown; each score tab keeps its own. */
 export interface ViewState {
   /** "notation-tab" | "notation" | "tab". */
@@ -15,6 +17,8 @@ export interface ViewState {
   zoomPct: number;
   /** Instrument view: "off" | "auto" | "strings" | "piano". */
   instrument: string;
+  /** Semitones the score is transposed by (view only; 0: as written). */
+  transpose: number;
 }
 
 export interface LoopState {
@@ -182,11 +186,12 @@ const isNumber = (value: unknown): value is number => typeof value === "number" 
 
 function readView(raw: unknown): ViewState | null {
   if (!isRecord(raw)) return null;
-  const { mode, layout, zoomPct, instrument } = raw;
+  const { mode, layout, zoomPct, instrument, transpose } = raw;
   if (typeof mode !== "string" || typeof layout !== "string" || !isNumber(zoomPct) || typeof instrument !== "string") {
     return null;
   }
-  return { mode, layout, zoomPct, instrument };
+  // Saved before transposing existed: as written.
+  return { mode, layout, zoomPct, instrument, transpose: clampTranspose(transpose) };
 }
 
 function readLoop(raw: unknown): LoopState | null {

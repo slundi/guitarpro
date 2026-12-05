@@ -118,7 +118,7 @@ describe("activating, updating, closing", () => {
 });
 
 describe("saving and restoring", () => {
-  const view = { mode: "tab", layout: "horizontal", zoomPct: 120, instrument: "strings" };
+  const view = { mode: "tab", layout: "horizontal", zoomPct: 120, instrument: "strings", transpose: -2 };
   const loop = { firstBar: 4, lastBar: 7, looping: true };
   const position = { tick: 3840, scrollTop: 600, scrollLeft: 0 };
 
@@ -135,6 +135,14 @@ describe("saving and restoring", () => {
     expect(toSaved(activate(threeTabs(), FAVORITES)).active).toBe("favorites");
     expect(toSaved(activate(threeTabs(), { kind: "score", key: "t2" })).active).toBe("library");
     expect(toSaved(EMPTY_TABS)).toEqual({ version: 1, tabs: [], active: "library" });
+  });
+
+  it("restores a view saved before transposing as written, a bad one clamped", () => {
+    const { transpose: _, ...older } = view;
+    const saved = { version: 1, tabs: [{ path: "/m/a.gp5", title: "A", view: older }], active: 0 };
+    expect(fromSaved(saved).tabs[0].view).toEqual({ ...older, transpose: 0 });
+    const wild = { ...saved, tabs: [{ path: "/m/a.gp5", title: "A", view: { ...view, transpose: 99 } }] };
+    expect(fromSaved(wild).tabs[0].view?.transpose).toBe(12);
   });
 
   it("round-trips into unopened tabs", () => {

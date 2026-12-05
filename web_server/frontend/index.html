@@ -238,6 +238,14 @@
           <output id="zoom-value">100%</output>
         </label>
 
+        <!-- Transpose (view only): tab keeps its shapes, capo/tuning hint beside -->
+        <div class="btn-group transpose-group" role="group" aria-label="Transpose" id="transpose-group">
+          <button id="transpose-down" title="Transpose down a semitone">−</button>
+          <button id="transpose-value" title="Transpose the score (view only): − / + a semitone">Key 0</button>
+          <button id="transpose-up" title="Transpose up a semitone">+</button>
+        </div>
+        <span id="transpose-hint" class="transpose-hint" hidden></span>
+
         <details class="menu" id="overlays-menu">
           <summary title="Analysis overlays on the score">Overlays ▾</summary>
           <div class="menu-panel" role="menu">

@@ -165,6 +165,15 @@ import {
 } from "./tabs";
 import { attachSuggest } from "./suggest";
 import {
+  type StaffPitch,
+  clampTranspose,
+  shapeHint,
+  transposeKeySignature,
+  transposeLabel,
+  transposeStaff,
+  transposeTitle,
+} from "./transpose";
+import {
   type DetailsView,
   type FacetOption,
   type FileRef,
@@ -1780,6 +1789,111 @@ function rowCover(cover: string | undefined): HTMLElement {
   return image;
 }
 
+// ── Transpose (view only) ─────────────────────────────────────────────────────
+// Every pitched track of the loaded model moves by the same semitones, sound
+// included (the MIDI is generated from it), drums never; a stringed track
+// keeps its tab shapes by moving its capo or tuning (transpose.ts). The file
+// never changes; each tab keeps its own transposition (its view).
+const transposeGroup = document.getElementById("transpose-group")!;
+const transposeValue = document.getElementById("transpose-value") as HTMLButtonElement;
+const transposeHint = document.getElementById("transpose-hint")!;
+
+/** The semitones the shown score is transposed by. */
+let transposeSemitones = 0;
+
+/** What a staff's pitches are in the file, kept before the first change. */
+interface StaffOriginal {
+  pitch: StaffPitch;
+  tuningName: string;
+  /** Each bar's key signature (fifths). */
+  keys: number[];
+}
+const staffOriginals = new WeakMap<alphaTab.model.Staff, StaffOriginal>();
+
+function originalOf(staff: alphaTab.model.Staff): StaffOriginal {
+  let original = staffOriginals.get(staff);
+  if (!original) {
+    original = {
+      pitch: {
+        capo: staff.capo,
+        tuning: [...staff.stringTuning.tunings],
+        transpositionPitch: staff.transpositionPitch,
+        percussion: staff.isPercussion,
+      },
+      tuningName: staff.stringTuning.name,
+      keys: staff.bars.map((bar) => bar.keySignature as number),
+    };
+    staffOriginals.set(staff, original);
+  }
+  return original;
+}
+
+/** Put every staff of `score` `semitones` away from the file's pitches. */
+function transposeScore(score: alphaTab.model.Score, semitones: number): void {
+  for (const track of score.tracks) {
+    for (const staff of track.staves) {
+      const original = originalOf(staff);
+      if (original.pitch.percussion) continue;
+      const moved = transposeStaff(original.pitch, semitones);
+      staff.capo = moved.capo;
+      staff.transpositionPitch = moved.transpositionPitch;
+      if (original.pitch.tuning.length > 0) {
+        staff.stringTuning.tunings = moved.tuning;
+        // A retuned guitar isn't "Standard" any more.
+        const retuned = moved.tuning[0] !== original.pitch.tuning[0];
+        staff.stringTuning.name = retuned ? "" : original.tuningName;
+      }
+      staff.bars.forEach((bar, index) => {
+        bar.keySignature = transposeKeySignature(original.keys[index] ?? 0, semitones) as alphaTab.model.KeySignature;
+      });
+    }
+  }
+}
+
+/** The score bar's control: the semitones, and how to keep the tab's
+ * shapes on the first shown track written as tab (a Guitar Pro piano has a
+ * tuning too, but no tab to keep). */
+function showTranspose(): void {
+  const stringed = api.tracks.find((track) => {
+    const staff = track.staves[0];
+    return !track.isPercussion && staff !== undefined && staff.tuning.length > 0 && staff.showTablature;
+  });
+  const hint = stringed?.staves[0] ? shapeHint(originalOf(stringed.staves[0]).pitch, transposeSemitones) : "";
+  transposeValue.textContent = `Key ${transposeLabel(transposeSemitones)}`;
+  transposeValue.title = `${transposeTitle(transposeSemitones, hint)}${transposeSemitones !== 0 ? " Click: back to as written." : ""}`;
+  transposeGroup.classList.toggle("active", transposeSemitones !== 0);
+  transposeHint.textContent = hint;
+  transposeHint.hidden = hint === "";
+}
+
+/** Transpose the loaded score to `semitones` (re-rendered, its MIDI made
+ * again, the instrument redrawn). */
+function setTranspose(semitones: number): void {
+  const next = clampTranspose(semitones);
+  if (next === transposeSemitones) return;
+  transposeSemitones = next;
+  const score = api.score;
+  if (score && scoreReady) {
+    transposeScore(score, next);
+    api.render();
+    tickCacheStale = true;
+    api.loadMidiForScore();
+    instrumentScoreChanged(score);
+  }
+  showTranspose();
+}
+
+document.getElementById("transpose-down")!.addEventListener("click", () => setTranspose(transposeSemitones - 1));
+document.getElementById("transpose-up")!.addEventListener("click", () => setTranspose(transposeSemitones + 1));
+transposeValue.addEventListener("click", () => setTranspose(0));
+// A newly loaded model starts as written: put the tab's transposition on it
+// before it's rendered and its MIDI made (registered before the handlers
+// that read its tracks).
+api.scoreLoaded.on((score) => {
+  if (transposeSemitones !== 0) transposeScore(score, transposeSemitones);
+  showTranspose();
+});
+
 // ── scoreLoaded ───────────────────────────────────────────────────────────────
 api.scoreLoaded.on((score) => {
   placeholder.style.display = "none";
@@ -2693,6 +2807,17 @@ function instrumentScoreLoaded(score: alphaTab.model.Score): void {
   gameHighwayCache = null;
   gameBtn.disabled = false;
   pickDefaultInstrumentTrack();
+  fillInstrumentTrackSelect();
+  refreshInstrument();
+}
+
+/** The loaded model's pitches changed (a transposition): read its tracks
+ * again, keeping the instrument track chosen. */
+function instrumentScoreChanged(score: alphaTab.model.Score): void {
+  instrumentTracks = score.tracks.map((track) => instrumentTrack(track as TrackLike));
+  instrumentDrawnKey = null;
+  gameHighway = EMPTY_HIGHWAY;
+  gameHighwayCache = null;
   fillInstrumentTrackSelect();
   refreshInstrument();
 }
@@ -5874,7 +5999,7 @@ function renderTabs(): void {
 function currentView(): ViewState {
   const mode = document.querySelector<HTMLButtonElement>(".mode-btn.active")?.dataset.mode ?? DEFAULT_MODE;
   const layout = document.querySelector<HTMLButtonElement>(".layout-btn.active")?.dataset.layout ?? DEFAULT_LAYOUT;
-  return { mode, layout, zoomPct: currentZoomPct(), instrument: instrumentPref };
+  return { mode, layout, zoomPct: currentZoomPct(), instrument: instrumentPref, transpose: transposeSemitones };
 }
 
 /** Put a tab's view back, before its score loads (the load renders it). */
@@ -5893,6 +6018,8 @@ function applyView(view: ViewState): void {
   api.settings.display.scale = zoom / 100;
   api.updateSettings();
   setInstrumentPref(parseInstrumentPref(view.instrument));
+  // Put on the model once it's loaded (the `scoreLoaded` handler above).
+  transposeSemitones = clampTranspose(view.transpose);
 }
 
 /** What the active score tab shows now, to put back when it's shown again;
@@ -5960,7 +6087,9 @@ async function loadTab(tab: ScoreTab): Promise<void> {
   }
   // Another tab may have been picked while this one was reopening.
   if (!isActive(tabs, { kind: "score", key: tab.key })) return;
+  // A tab without a view yet (a fresh open) shows the score as written.
   if (tab.view) applyView(tab.view);
+  else transposeSemitones = 0;
   // A lick being opened decides the tracks and the loop itself.
   pendingRestore = pendingLick ? null : findTab(tabs, tab.key) ?? null;
   // A fresh open (no tracks remembered) shows the favorite track.
