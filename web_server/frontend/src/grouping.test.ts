@@ -75,6 +75,21 @@ describe("grouping", () => {
     ]);
   });
 
+  it("groups by the MusicBrainz names when matched", () => {
+    const filed = { ...song("GNR", "Use Your Illusion 1", 1991), mb_artist: "Guns N’ Roses", mb_album: "Use Your Illusion I" };
+    const other = song("Guns n Roses", null, null);
+    const artistOnly = { ...song("guns", "Live", null), mb_artist: "Guns N’ Roses", mb_album: null };
+    expect(groupKey(filed, "artist")).toBe("Guns N’ Roses");
+    expect(groupKey(filed, "album")).toBe("Guns N’ Roses\u001fUse Your Illusion I");
+    expect(groupKey(artistOnly, "album")).toBe("Guns N’ Roses\u001fLive");
+    expect(groupLabel(filed, "album")).toBe("Guns N’ Roses — Use Your Illusion I");
+    const groups = groupItems([other, filed, artistOnly], "artist");
+    expect(groups.map((group) => [group.label, group.items.length])).toEqual([
+      ["Guns n Roses", 1],
+      ["Guns N’ Roses", 2],
+    ]);
+  });
+
   it("is one plain group without grouping", () => {
     const items = [song("B", null, null), song("A", null, null)];
     expect(groupItems(items, "none")).toEqual([{ key: "", label: "", items }]);

@@ -62,6 +62,14 @@ pub async fn row_covers(
     state.musicbrainz.cover_albums(paths).await
 }
 
+/// The sure matches' names, year and length of rows, by path.
+pub async fn row_matches(
+    state: &AppState,
+    paths: Vec<String>,
+) -> std::collections::HashMap<String, crate::store::musicbrainz::data::MatchDetails> {
+    state.musicbrainz.match_details(paths).await
+}
+
 /// `GET /api/musicbrainz/status`: what the database holds and what the
 /// crawler does; `enabled: false` when it's off.
 pub async fn status(State(state): State<AppState>) -> Result<Json<MusicBrainzStatus>, ApiError> {

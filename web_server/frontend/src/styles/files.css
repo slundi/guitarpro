@@ -277,6 +277,10 @@
   font-size: 0.74rem;
 }
 .search-filters select.active { border-color: var(--strip); color: var(--text); }
+/* Country names are long ("🇬🇧 United Kingdom (12)"); the grouping isn't a
+   filter and needn't stretch over a row of its own once the row wraps. */
+.search-filters #search-country { flex-basis: 130px; }
+.search-filters #search-group { flex: 0 1 150px; }
 
 /* Artist / Album: a text field with suggestions under it (suggest.ts). */
 .suggest { position: relative; flex: 1 1 150px; min-width: 0; }

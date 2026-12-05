@@ -11,7 +11,12 @@ export interface FavoriteView {
   artist: string | null;
   /** From the library index, when the file is in it. */
   album?: string | null;
+  /** From the file's sure MusicBrainz match: the song's first release
+   * year and length, the artist's and album's names (the groups'). */
   year?: number | null;
+  length_ms?: number | null;
+  mb_artist?: string | null;
+  mb_album?: string | null;
   /** The album whose cover the row shows (MusicBrainz), when known. */
   cover?: string;
   /** Milliseconds since the Unix epoch. */

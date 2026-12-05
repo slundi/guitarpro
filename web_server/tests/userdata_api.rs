@@ -486,7 +486,7 @@ async fn save_list_find_move_and_remove_licks() {
 }
 
 #[tokio::test]
-async fn favorites_and_licks_carry_album_and_year_from_the_index() {
+async fn favorites_and_licks_carry_the_index_album_and_no_year_without_a_match() {
     let setup = setup();
     let queen = setup.root.join("queen.gp3");
     std::fs::copy(fixture("dotted-gliss.gp3"), &queen).expect("copy");
@@ -502,14 +502,16 @@ async fn favorites_and_licks_carry_album_and_year_from_the_index() {
     assert_eq!(status, StatusCode::OK, "{saved}");
     let (_, favorites) = get(&setup.state, "/api/favorites").await;
     assert_eq!(favorites[0]["album"], "Innuendo", "{favorites}");
-    assert_eq!(favorites[0]["year"], 1991);
+    // The year is MusicBrainz's only (the file's copyright says 1991).
+    assert_eq!(favorites[0]["year"], Value::Null);
     let (_, licks) = get(&setup.state, "/api/licks").await;
     assert_eq!(licks[0]["album"], "Innuendo", "{licks}");
-    assert_eq!(licks[0]["year"], 1991);
+    assert_eq!(licks[0]["year"], Value::Null);
 
+    // Without MusicBrainz, every file is in "Unknown year".
     let (_, grouped) = get(&setup.state, "/api/search?group=year").await;
-    assert_eq!(grouped["results"][0]["year"], 1991, "newest first");
-    assert_eq!(grouped["groups"][0], json!({ "key": "1991", "count": 1 }));
+    assert_eq!(grouped["results"][0]["year"], Value::Null);
+    assert_eq!(grouped["groups"][0], json!({ "key": "", "count": 3 }));
     let (status, _) = get(&setup.state, "/api/search?group=decade").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }

@@ -4,6 +4,7 @@ import {
   type FileDetails,
   type MusicBrainzStatus,
   countryFlag,
+  countryOptions,
   crawlerActive,
   detailsView,
   formatCrawler,
@@ -145,6 +146,24 @@ describe("score details", () => {
     expect(lookupPending(pending("queued"))).toBe(true);
     expect(lookupPending(pending("looking"))).toBe(true);
     expect(lookupPending(matched)).toBe(false);
+  });
+
+  it("lists the countries by name with their flag and count", () => {
+    const options = countryOptions(
+      [
+        { value: "US", count: 1200 },
+        { value: "DE", count: 3 },
+        { value: "XW", count: 2 },
+        { value: "XE", count: 1 },
+      ],
+      "en",
+    );
+    expect(options).toEqual([
+      { value: "XE", label: "Europe (1)" },
+      { value: "DE", label: "🇩🇪 Germany (3)" },
+      { value: "US", label: `🇺🇸 United States (${formatCount(1200)})` },
+      { value: "XW", label: "Worldwide (2)" },
+    ]);
   });
 
   it("formats flags and lengths", () => {

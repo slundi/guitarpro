@@ -5,7 +5,7 @@ open score, artist details (links, country, type, genres), album and song
 details (year, length, genres), and a better search (canonical names, genres,
 years) — from MusicBrainz, through its API and its JSON dumps.
 
-Status (2026-12-05): phases 1–4 done; phases 5–6 planned.
+Status (2026-12-05): phases 1–5 done; phase 6 planned.
 
 ## Decisions
 
@@ -354,17 +354,66 @@ kept from ~6M releases, and `musicbrainz.db` at 2.5 MB; 10 files matched
 (most of `test/` has no artist metadata). Time grows with the dump, not
 with the library; rows kept grow with the library.
 
-### 5. Search
+### 5. Search ✅
 
-- Canonical names: a file's matched artist and album in the free text search
-  (aliases too) and in the suggestions
-- New filters: genre, artist type, country
-- Group by year with the song's first release year (MusicBrainz) only;
-  without a match, "Unknown year": the search connection attaches
-  `musicbrainz.db` (`ATTACH … AS mb`) and joins `file_match` by path. The
-  index's `files.year` (from the copyright text) then no longer groups; it can
-  still help matching (two recordings of a title: the one of that year)
-- Hits show the matched song's year and length
+Choices (2026-12-05): suggestions offer the files' own spellings (found
+through MusicBrainz names too), groups take the MusicBrainz names, the genre
+is the song's else the album's else the artist's, and **unsure matches count
+as none** (confidence < 60 unless chosen by hand: `data::sure_match_sql`).
+
+- [x] Every search connection attaches `musicbrainz.db` as `mb`
+      (`search::attach_musicbrainz`; empty in-memory tables when MusicBrainz is
+      off or can't be attached), so there is one SQL path. Migration 5 adds
+      indexes on `file_match(artist_mbid)` and `file_match(album_mbid)`
+- [x] **Free text**: each word is found in the file's own text (FTS prefix),
+      or starts a word of its matched artist's name or album's title
+      (`fold_words`: "AC/DC" is "ac dc"), or is a whole artist or alias key
+      ("acdc", "gnr"). Words that no MusicBrainz name has stay on the plain
+      FTS query. Otherwise files found by their own text rank first (bm25),
+      then those found by a name. The ranking is materialized (as a subquery
+      it re-ran the FTS query per file: 56 s → 0.17 s for 27k hits at 100k
+      files), and snippets are computed for the page only
+- [x] Artist / album text (`artist_contains`, `album_contains`) also matches
+      the matched artist's name or alias key, or the album's title
+- [x] **Suggestions**: the files' artist (album) values with the text, plus
+      those whose matched artist's name or alias (album's title) has it,
+      after the ones starting with it ("ac/d" offers "ACDC")
+- [x] **Filters** `genre=`, `artist_type=`, `country=` on `/api/search`;
+      `/api/search/facets` gains `genres`, `artist_types`, `countries` (files
+      under the root with a sure match). Settings-free: the three selects show
+      once a list has values; countries by name with their flag (MusicBrainz's
+      XW Worldwide, XE Europe named)
+- [x] **Grouping**: artist and album by the matched names when there are
+      some (else the file's), year by the song's first release year only
+      ("Unknown year" without a sure match; `files.year` no longer groups and
+      is kept for matching later). The page's group keys come from the same
+      SQL as the counts
+- [x] Hits, favorites and licks carry `year`, `length_ms`, `mb_artist`,
+      `mb_album` (`data::match_details`); a hit's line reads
+      "Queen · Innuendo · 1991 · 3:55". The Favorites page groups with them
+      as the search does
+- [x] Tests: store tests on an attached in-memory `mb` (names, aliases,
+      unsure, chosen by hand, facets, filters, suggestions); an API test on a
+      real migrated `musicbrainz.db`; vitest for grouping, the query string,
+      country options. Live check on the dump-imported test library: GB
+      filter, year groups, "acdc" under "AC/DC", "Beatles" under "The Beatles",
+      Favorites by year
+- Measured at 100k files and 90k matches (synthetic worst case, release build):
+
+| Query                                    | Time         |
+| ---------------------------------------- | ------------ |
+| text that no MusicBrainz name has        | 19 ms        |
+| a word in names and texts (27k hits)     | 174 ms       |
+| two such words                           | 392 ms       |
+| an alias key                             | 47 ms        |
+| group by artist / year, no filter (100k) | 207 / 291 ms |
+| genre filter (90k hits)                  | 350 ms       |
+| artist suggestion found by a name        | 140 ms       |
+| facets (5 lists)                         | 600 ms       |
+
+Each typed word costs a scan of the MusicBrainz names (~19 ms for 8k
+artists and 20k albums), whether it matches or not. If it shows, cache the
+folded names
 
 ### 6. Corrections
 

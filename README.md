@@ -74,7 +74,7 @@ and a NixOS module running it as a hardened systemd service:
 ```
 
 `settings` becomes the `score_server.toml` (same keys as the CLI flags);
-favorites live in `/var/lib/guitar-io`, the search index in
+favorites and MusicBrainz metadata live in `/var/lib/guitar-io`, the search index in
 `/var/cache/guitar-io`, and SoundFonts dropped in
 `/var/lib/guitar-io/soundfonts/` are picked up. All options are in
 [nix/module.nix](nix/module.nix); its evaluation tests run with

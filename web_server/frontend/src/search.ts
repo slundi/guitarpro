@@ -40,7 +40,13 @@ export interface SearchHit {
   title: string;
   artist: string | null;
   album: string | null;
+  /** The song's first release year, from its sure MusicBrainz match. */
   year?: number | null;
+  /** The matched song's length. */
+  length_ms?: number | null;
+  /** The matched artist's name and album's title (the groups' names). */
+  mb_artist?: string | null;
+  mb_album?: string | null;
   format: string;
   measure_count: number | null;
   tracks: IndexedTrack[];
@@ -84,6 +90,11 @@ export interface FacetCount {
 export interface Facets {
   tunings: FacetCount[];
   families: FacetCount[];
+  /** From the files' sure MusicBrainz matches (empty without any). */
+  genres?: FacetCount[];
+  artist_types?: FacetCount[];
+  /** ISO 3166-1 codes. */
+  countries?: FacetCount[];
 }
 
 export interface IndexStatus {
@@ -108,6 +119,11 @@ export interface SearchState {
   tuning: string;
   family: string;
   has_lyrics: "" | "true" | "false";
+  /** Of the file's sure MusicBrainz match: a genre (the song's, else the
+   * album's, else the artist's), the artist's type and country code. */
+  genre: string;
+  artist_type: string;
+  country: string;
   /** Only favorites ("★ only"). */
   favorite: boolean;
   /** Consecutive notes of a melody ("C E G"). */
@@ -127,6 +143,9 @@ export const EMPTY_SEARCH: SearchState = {
   tuning: "",
   family: "",
   has_lyrics: "",
+  genre: "",
+  artist_type: "",
+  country: "",
   favorite: false,
   notes: "",
   any_key: false,
@@ -184,7 +203,7 @@ export const SUGGEST_LIMIT = 20;
 export const MATCH_START = "\u0002";
 export const MATCH_END = "\u0003";
 
-const FILTER_KEYS = ["tuning", "family", "has_lyrics"] as const;
+const FILTER_KEYS = ["tuning", "family", "has_lyrics", "genre", "artist_type", "country"] as const;
 const TEXT_FILTERS = ["artist", "album"] as const;
 
 /** A text filter's parameters: exact when picked, else text anywhere. */
@@ -277,9 +296,26 @@ export function hitTitle(hit: SearchHit): string {
   return hit.title.trim() || (hit.path.split("/").pop() ?? hit.path);
 }
 
-/** "Artist · Album", leaving out what's missing. */
+/** "Artist · Album · 1991 · 3:55", leaving out what's missing (the year
+ * and length come from a MusicBrainz match). */
 export function hitSubtitle(hit: SearchHit): string {
-  return [hit.artist, hit.album].filter((part): part is string => !!part && part.trim() !== "").join(" · ");
+  return [hit.artist, hit.album, hit.year ? String(hit.year) : "", formatLength(hit.length_ms)]
+    .filter((part): part is string => !!part && part.trim() !== "")
+    .join(" · ");
+}
+
+/** MusicBrainz's codes for areas that aren't a country. */
+const AREA_CODES: Record<string, string> = { XW: "Worldwide", XE: "Europe" };
+
+/** A country's name in the browser's language ("GB" → "United Kingdom"),
+ * the code itself when unknown. */
+export function countryName(code: string, locale?: string): string {
+  if (AREA_CODES[code]) return AREA_CODES[code];
+  try {
+    return new Intl.DisplayNames(locale ? [locale] : undefined, { type: "region" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
 }
 
 /** The 10.1 indicator inputs of an indexed track. */
@@ -383,6 +419,13 @@ export function snippetSegments(snippet: string): SnippetSegment[] {
 }
 
 /** "1 234" (narrow no-break space between thousands). */
+/** "3:55"; "" without a length. */
+export function formatLength(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || ms <= 0) return "";
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 export function formatCount(count: number): string {
   return Math.round(count)
     .toString()

@@ -26,7 +26,12 @@ export interface LickView {
   artist: string | null;
   /** The score's, from the library index when the file is in it. */
   album?: string | null;
+  /** From the score's sure MusicBrainz match (year, length, the groups'
+   * names). */
   year?: number | null;
+  length_ms?: number | null;
+  mb_artist?: string | null;
+  mb_album?: string | null;
   /** The album whose cover the row shows (MusicBrainz), when known. */
   cover?: string;
   added_at: number;

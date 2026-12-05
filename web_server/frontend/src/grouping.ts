@@ -14,11 +14,24 @@ export function parseGroupBy(value: string | null): GroupBy {
   return value === "artist" || value === "album" || value === "year" ? value : "none";
 }
 
-/** What an item is grouped by. */
+/** What an item is grouped by: its sure MusicBrainz match's artist and
+ * album names when it has them, else its own; the year is MusicBrainz's
+ * only. */
 export interface Groupable {
   artist: string | null;
   album?: string | null;
+  mb_artist?: string | null;
+  mb_album?: string | null;
   year?: number | null;
+}
+
+/** The names an item groups under. */
+function groupArtist(item: Groupable): string | null {
+  return item.mb_artist ?? item.artist;
+}
+
+function groupAlbum(item: Groupable): string | null | undefined {
+  return item.mb_album ?? item.album;
 }
 
 export interface Group<Item> {
@@ -30,18 +43,18 @@ export interface Group<Item> {
 /** An item's group, as the server keys it (`""` for none; an album's key
  * is "artist␟album", U+001F between). */
 export function groupKey(item: Groupable, by: GroupBy): string {
-  const artist = item.artist ?? "";
+  const artist = groupArtist(item) ?? "";
   if (by === "artist") return artist;
-  if (by === "album") return `${artist}\u001f${item.album ?? ""}`;
+  if (by === "album") return `${artist}\u001f${groupAlbum(item) ?? ""}`;
   if (by === "year") return item.year ? String(item.year) : "";
   return "";
 }
 
 /** A group's heading: "Metallica — Master of Puppets", "Unknown year"… */
 export function groupLabel(item: Groupable, by: GroupBy): string {
-  const artist = item.artist?.trim() || "Unknown artist";
+  const artist = groupArtist(item)?.trim() || "Unknown artist";
   if (by === "artist") return artist;
-  if (by === "album") return `${artist} — ${item.album?.trim() || "Unknown album"}`;
+  if (by === "album") return `${artist} — ${groupAlbum(item)?.trim() || "Unknown album"}`;
   if (by === "year") return item.year ? String(item.year) : "Unknown year";
   return "";
 }
@@ -77,9 +90,9 @@ function compareGroups(left: Groupable, right: Groupable, by: GroupBy): number {
     if (!left.year || !right.year) return Number(!left.year) - Number(!right.year);
     return right.year - left.year;
   }
-  const artists = compareText(left.artist, right.artist);
+  const artists = compareText(groupArtist(left), groupArtist(right));
   if (artists !== 0 || by === "artist") return artists;
-  return compareText(left.album, right.album);
+  return compareText(groupAlbum(left), groupAlbum(right));
 }
 
 /** The items in groups, sorted; inside a group they keep their order. */

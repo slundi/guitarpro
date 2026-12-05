@@ -58,6 +58,11 @@ pub struct SearchQuery {
     any_key: Option<String>,
     /// `artist`, `album` (artist then album) or `year`; empty for none.
     group: Option<String>,
+    /// Of the file's sure MusicBrainz match: a genre (the song's, else the
+    /// album's, else the artist's), the artist's type and country.
+    genre: Option<String>,
+    artist_type: Option<String>,
+    country: Option<String>,
     limit: Option<u32>,
     offset: Option<u32>,
 }
@@ -108,13 +113,16 @@ impl SearchQuery {
             group: parse_group(self.group)?,
             has_lyrics: parse_flag("has_lyrics", self.has_lyrics)?,
             only_favorites: parse_flag("favorite", self.favorite)?.unwrap_or(false),
+            genre: clean(self.genre),
+            artist_type: clean(self.artist_type),
+            country: clean(self.country),
             limit: self.limit.unwrap_or(DEFAULT_LIMIT),
             offset: self.offset.unwrap_or(0),
         })
     }
 }
 
-/// `GET /api/search?group=&q=&artist=&album=&artist_contains=&album_contains=&tuning=&family=&has_lyrics=&favorite=&notes=&any_key=&limit=&offset=`.
+/// `GET /api/search?group=&q=&artist=&album=&artist_contains=&album_contains=&tuning=&family=&has_lyrics=&favorite=&notes=&any_key=&genre=&artist_type=&country=&limit=&offset=`.
 pub async fn search(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,

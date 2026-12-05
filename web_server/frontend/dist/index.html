@@ -10,9 +10,9 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-BlFNQABu.js"></script>
+    <script type="module" crossorigin src="/assets/index-WWz5ktIu.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/alphaTab.core-DKurLwZx.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-Co9Xl3Qc.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-DawjOF4q.css">
   </head>
   <body>
     <!-- Tab strip: Library, Favorites, one tab per open score -->
@@ -64,6 +64,10 @@
                   <option value="true">With lyrics</option>
                   <option value="false">Without lyrics</option>
                 </select>
+                <!-- From the files' MusicBrainz matches; hidden while none has any -->
+                <select id="search-genre" aria-label="Genre" title="Genre (MusicBrainz): the song's, else its album's, else its artist's" hidden><option value="">Genre</option></select>
+                <select id="search-artist-type" aria-label="Artist type" title="Artist type (MusicBrainz)" hidden><option value="">Artist type</option></select>
+                <select id="search-country" aria-label="Country" title="Artist's country (MusicBrainz)" hidden><option value="">Country</option></select>
                 <select id="search-group" aria-label="Group results" title="Group the results">
                   <option value="none">No grouping</option>
                   <option value="artist">Group: artist</option>

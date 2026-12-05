@@ -25,6 +25,7 @@ pub use crate::store::index::search::{
 };
 use crate::store::index::store::{counts_under, last_run};
 use crate::store::index::{LibraryIndex, RunProgress};
+use crate::store::musicbrainz::MusicBrainzDb;
 use crate::store::userdata::{UserLibrary, favorites};
 
 const DISABLED: &str = "The library index is disabled on this server (--no-index)";
@@ -69,18 +70,33 @@ pub struct IndexStatus {
 pub struct LibraryService {
     index: Option<Arc<LibraryIndex>>,
     userdata: Option<Arc<UserLibrary>>,
+    /// The files' MusicBrainz matches, attached to search connections.
+    musicbrainz: Option<Arc<MusicBrainzDb>>,
     root: PathBuf,
+}
+
+/// An index connection for searching: MusicBrainz attached (empty without
+/// it).
+fn search_connection(
+    index: &LibraryIndex,
+    musicbrainz: Option<&MusicBrainzDb>,
+) -> Result<rusqlite::Connection, ServiceError> {
+    let conn = index.connect()?;
+    search::attach_musicbrainz(&conn, musicbrainz.map(MusicBrainzDb::db_path))?;
+    Ok(conn)
 }
 
 impl LibraryService {
     pub fn new(
         index: Option<Arc<LibraryIndex>>,
         userdata: Option<Arc<UserLibrary>>,
+        musicbrainz: Option<Arc<MusicBrainzDb>>,
         root: PathBuf,
     ) -> Self {
         Self {
             index,
             userdata,
+            musicbrainz,
             root,
         }
     }
@@ -167,14 +183,11 @@ impl LibraryService {
         let index = self.index()?;
         let root = self.root.clone();
         let userdata = self.userdata.clone();
+        let musicbrainz = self.musicbrainz.clone();
         blocking(move || {
             let favorites = favorite_paths(userdata.as_deref());
-            Ok(search::search(
-                &index.connect()?,
-                &root,
-                &params,
-                &favorites,
-            )?)
+            let conn = search_connection(&index, musicbrainz.as_deref())?;
+            Ok(search::search(&conn, &root, &params, &favorites)?)
         })
         .await
     }
@@ -183,14 +196,24 @@ impl LibraryService {
     pub async fn suggest(&self, params: SuggestParams) -> Result<Vec<FacetCount>, ServiceError> {
         let index = self.index()?;
         let root = self.root.clone();
-        blocking(move || Ok(search::suggest(&index.connect()?, &root, &params)?)).await
+        let musicbrainz = self.musicbrainz.clone();
+        blocking(move || {
+            let conn = search_connection(&index, musicbrainz.as_deref())?;
+            Ok(search::suggest(&conn, &root, &params)?)
+        })
+        .await
     }
 
     /// The filter values under the root, with their counts.
     pub async fn facets(&self) -> Result<Facets, ServiceError> {
         let index = self.index()?;
         let root = self.root.clone();
-        blocking(move || Ok(search::facets(&index.connect()?, &root)?)).await
+        let musicbrainz = self.musicbrainz.clone();
+        blocking(move || {
+            let conn = search_connection(&index, musicbrainz.as_deref())?;
+            Ok(search::facets(&conn, &root)?)
+        })
+        .await
     }
 }
 
@@ -238,7 +261,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_an_index_the_library_says_so() {
-        let library = LibraryService::new(None, None, "/".into());
+        let library = LibraryService::new(None, None, None, "/".into());
         assert!(matches!(
             library.rebuild(false),
             Err(ServiceError::Unavailable(_))
@@ -264,7 +287,7 @@ mod tests {
         let demo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/Demo v5.gp5");
         std::fs::copy(demo, root.join("demo.gp5"))?;
         let index = Arc::new(LibraryIndex::open(&dir.path().join("index.db"))?);
-        let library = LibraryService::new(Some(Arc::clone(&index)), None, root);
+        let library = LibraryService::new(Some(Arc::clone(&index)), None, None, root);
 
         // A run in progress holds the slot.
         let running = index.try_start();

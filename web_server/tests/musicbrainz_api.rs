@@ -578,3 +578,80 @@ async fn rows_carry_the_cover_of_their_album() {
         "{covers:?}"
     );
 }
+
+#[tokio::test]
+async fn search_and_rows_read_the_sure_matches() {
+    use web_server::store::index::LibraryIndex;
+
+    let setup = matched().await;
+    let state = setup.state.clone().with_index(Some(
+        LibraryIndex::open(&setup.root.with_file_name("index.db")).expect("index"),
+    ));
+    send_json(&state, "/api/index/rebuild", json!({ "full": false })).await;
+
+    // Grouped by the song's first release year; the Demo has no match.
+    let (status, by_year) = get_json(&state, "/api/search?group=year").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        by_year["groups"],
+        json!([{ "key": "1991", "count": 1 }, { "key": "", "count": 1 }])
+    );
+    let queen = &by_year["results"][0];
+    assert_eq!(
+        (
+            &queen["year"],
+            &queen["length_ms"],
+            &queen["mb_artist"],
+            &queen["mb_album"],
+            &queen["cover"]
+        ),
+        (
+            &json!(1991),
+            &json!(235_000),
+            &json!("Queen"),
+            &json!("Innuendo"),
+            &json!(INNUENDO)
+        )
+    );
+    assert_eq!(by_year["results"][1]["year"], Value::Null);
+
+    // The filters and their lists (the song has no genre: the album's).
+    for query in [
+        "genre=art%20rock",
+        "artist_type=Group&country=GB",
+        "q=queen%20people",
+    ] {
+        let (_, found) = get_json(&state, &format!("/api/search?{query}")).await;
+        assert_eq!(found["total"], 1, "{query}");
+    }
+    let (_, facets) = get_json(&state, "/api/search/facets").await;
+    assert_eq!(
+        facets["genres"],
+        json!([{ "value": "art rock", "count": 1 }])
+    );
+    assert_eq!(facets["countries"], json!([{ "value": "GB", "count": 1 }]));
+    assert_eq!(
+        facets["artist_types"],
+        json!([{ "value": "Group", "count": 1 }])
+    );
+
+    // Favorites and licks carry the same.
+    let queen_path = setup.root.join("queen.gp3").to_string_lossy().into_owned();
+    send_json(&state, "/api/favorites/add", json!({ "path": queen_path })).await;
+    let (status, _) = send_json(
+        &state,
+        "/api/licks/add",
+        json!({ "path": queen_path, "track": 0, "first_bar": 0, "last_bar": 0, "kind": "lick" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for list in ["/api/favorites", "/api/licks"] {
+        let (_, rows) = get_json(&state, list).await;
+        let row = &rows[0];
+        assert_eq!(
+            (&row["year"], &row["length_ms"], &row["mb_artist"]),
+            (&json!(1991), &json!(235_000), &json!("Queen")),
+            "{list}"
+        );
+    }
+}

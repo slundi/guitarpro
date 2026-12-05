@@ -9,7 +9,9 @@ import {
   type SearchHit,
   debounce,
   facetLabel,
+  countryName,
   formatCount,
+  formatLength,
   formatIndexStatus,
   formatResultCount,
   formatTimestamp,
@@ -201,6 +203,32 @@ describe("hitTitle / hitSubtitle", () => {
     expect(hitSubtitle(hit())).toBe("Metallica · …And Justice for All");
     expect(hitSubtitle(hit({ album: null }))).toBe("Metallica");
     expect(hitSubtitle(hit({ artist: " ", album: null }))).toBe("");
+  });
+
+  it("adds the MusicBrainz year and length when matched", () => {
+    expect(hitSubtitle(hit({ year: 1988, length_ms: 446_000 }))).toBe("Metallica · …And Justice for All · 1988 · 7:26");
+    expect(hitSubtitle(hit({ album: null, year: null, length_ms: 0 }))).toBe("Metallica");
+  });
+});
+
+describe("formatLength / countryName", () => {
+  it("formats a length as minutes:seconds", () => {
+    expect(formatLength(392_000)).toBe("6:32");
+    expect(formatLength(undefined)).toBe("");
+  });
+
+  it("names a country in the given language, the code when unknown", () => {
+    expect(countryName("GB", "en")).toBe("United Kingdom");
+    expect(countryName("DE", "fr")).toBe("Allemagne");
+    expect(countryName("not a code", "en")).toBe("not a code");
+  });
+});
+
+describe("MusicBrainz filters", () => {
+  it("send the genre, artist type and country, each enough to search", () => {
+    const state = { ...EMPTY_SEARCH, genre: "heavy metal", artist_type: "Group", country: "GB" };
+    expect(searchQueryString(state)).toBe("genre=heavy+metal&artist_type=Group&country=GB&limit=50");
+    expect(isSearchActive({ ...EMPTY_SEARCH, country: "US" })).toBe(true);
   });
 });
 

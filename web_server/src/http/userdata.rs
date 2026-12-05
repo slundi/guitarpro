@@ -5,7 +5,7 @@ use axum::extract::{Query, State};
 use serde::{Deserialize, Serialize};
 
 use crate::http::error::ApiError;
-use crate::http::musicbrainz::{queue_in_background, row_covers};
+use crate::http::musicbrainz::{queue_in_background, row_covers, row_matches};
 use crate::service::favorites::{Candidate, FavoriteView, RecentView};
 use crate::service::licks::{LickView, NewLick};
 use crate::service::musicbrainz::FileToLookUp;
@@ -37,16 +37,20 @@ pub async fn list_favorites(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<FavoriteView>>, ApiError> {
     let mut favorites = state.favorites.list().await?;
-    let covers = row_covers(
-        &state,
-        favorites
-            .iter()
-            .map(|favorite| favorite.path.clone())
-            .collect(),
-    )
-    .await;
+    let paths: Vec<String> = favorites
+        .iter()
+        .map(|favorite| favorite.path.clone())
+        .collect();
+    let covers = row_covers(&state, paths.clone()).await;
+    let mut matches = row_matches(&state, paths).await;
     for favorite in &mut favorites {
         favorite.cover = covers.get(&favorite.path).cloned();
+        if let Some(found) = matches.remove(&favorite.path) {
+            favorite.year = found.year;
+            favorite.length_ms = found.length_ms;
+            favorite.mb_artist = found.artist;
+            favorite.mb_album = found.album;
+        }
     }
     Ok(Json(favorites))
 }
@@ -130,9 +134,18 @@ pub async fn clear_recents(State(state): State<AppState>) -> Result<Json<Cleared
 /// `GET /api/licks`: the licks and riffs under the root, latest first.
 pub async fn list_licks(State(state): State<AppState>) -> Result<Json<Vec<LickView>>, ApiError> {
     let mut licks = state.favorites.licks().await?;
-    let covers = row_covers(&state, licks.iter().map(|lick| lick.path.clone()).collect()).await;
+    let paths: Vec<String> = licks.iter().map(|lick| lick.path.clone()).collect();
+    let covers = row_covers(&state, paths.clone()).await;
+    let matches = row_matches(&state, paths).await;
     for lick in &mut licks {
         lick.cover = covers.get(&lick.path).cloned();
+        // Several licks can share a score.
+        if let Some(found) = matches.get(&lick.path) {
+            lick.year = found.year;
+            lick.length_ms = found.length_ms;
+            lick.mb_artist = found.artist.clone();
+            lick.mb_album = found.album.clone();
+        }
     }
     Ok(Json(licks))
 }

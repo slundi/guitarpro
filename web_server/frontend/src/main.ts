@@ -120,8 +120,10 @@ import {
 import { attachSuggest } from "./suggest";
 import {
   type DetailsView,
+  type FacetOption,
   type FileDetails,
   type MusicBrainzStatus,
+  countryOptions,
   coverUrl,
   crawlerActive,
   detailsView,
@@ -3169,6 +3171,9 @@ const searchAlbum   = document.getElementById("search-album") as HTMLInputElemen
 const searchTuning  = document.getElementById("search-tuning") as HTMLSelectElement;
 const searchFamily  = document.getElementById("search-family") as HTMLSelectElement;
 const searchLyrics  = document.getElementById("search-lyrics") as HTMLSelectElement;
+const searchGenre   = document.getElementById("search-genre") as HTMLSelectElement;
+const searchArtistType = document.getElementById("search-artist-type") as HTMLSelectElement;
+const searchCountry = document.getElementById("search-country") as HTMLSelectElement;
 const searchGroup   = document.getElementById("search-group") as HTMLSelectElement;
 const searchFavorites = document.getElementById("search-favorites") as HTMLInputElement;
 const searchFavoritesLabel = document.getElementById("search-favorites-label")!;
@@ -3183,7 +3188,12 @@ const FACET_SELECTS: Array<[HTMLSelectElement, keyof Facets, string]> = [
   [searchTuning, "tunings", "Tuning"],
   [searchFamily, "families", "Instrument"],
 ];
-const SEARCH_SELECTS = [searchTuning, searchFamily, searchLyrics];
+/** The MusicBrainz filters: shown once a match brings values for them. */
+const MATCH_SELECTS: Array<[HTMLSelectElement, "genres" | "artist_types", string]> = [
+  [searchGenre, "genres", "Genre"],
+  [searchArtistType, "artist_types", "Artist type"],
+];
+const SEARCH_SELECTS = [searchTuning, searchFamily, searchLyrics, searchGenre, searchArtistType, searchCountry];
 
 /** Artist and album suggestions; albums of the artist, when one is set. */
 async function loadSuggestions(field: "artist" | "album", text: string): Promise<FacetCount[]> {
@@ -3220,6 +3230,9 @@ function readSearchState(): SearchState {
     tuning: searchTuning.value,
     family: searchFamily.value,
     has_lyrics: lyrics === "true" || lyrics === "false" ? lyrics : "",
+    genre: searchGenre.value,
+    artist_type: searchArtistType.value,
+    country: searchCountry.value,
     favorite: searchFavorites.checked,
     notes: searchNotes.value,
     any_key: searchAnyKey.checked,
@@ -3260,12 +3273,16 @@ async function refreshLibrarySearch(): Promise<void> {
 }
 
 function fillFacet(select: HTMLSelectElement, values: FacetCount[], placeholder: string): void {
+  fillOptions(select, values.map((facet) => ({ value: facet.value, label: facetLabel(facet) })), placeholder);
+}
+
+function fillOptions(select: HTMLSelectElement, options: FacetOption[], placeholder: string): void {
   const current = select.value;
   select.innerHTML = "";
   select.append(new Option(placeholder, ""));
-  for (const facet of values) select.append(new Option(facetLabel(facet), facet.value));
+  for (const option of options) select.append(new Option(option.label, option.value));
   // A choice that no longer exists is dropped rather than kept invisibly.
-  select.value = values.some((facet) => facet.value === current) ? current : "";
+  select.value = options.some((option) => option.value === current) ? current : "";
 }
 
 async function loadFacets(): Promise<void> {
@@ -3274,6 +3291,12 @@ async function loadFacets(): Promise<void> {
     if (!res.ok) return;
     const facets = await res.json() as Facets;
     for (const [select, key, placeholder] of FACET_SELECTS) fillFacet(select, facets[key] ?? [], placeholder);
+    for (const [select, key, placeholder] of MATCH_SELECTS) {
+      fillFacet(select, facets[key] ?? [], placeholder);
+      select.hidden = (facets[key] ?? []).length === 0;
+    }
+    fillOptions(searchCountry, countryOptions(facets.countries ?? []), "Country");
+    searchCountry.hidden = (facets.countries ?? []).length === 0;
     markActiveFilters();
   } catch {
     // Facets are a convenience: the text search still works without them.

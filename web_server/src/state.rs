@@ -51,7 +51,7 @@ impl AppState {
             scores: Arc::new(ScoreService::new(Arc::clone(&sessions), root.clone(), None)),
             analysis: AnalysisService,
             files: Arc::new(FileService::new(root.clone(), None)),
-            library: Arc::new(LibraryService::new(None, None, root.clone())),
+            library: Arc::new(LibraryService::new(None, None, None, root.clone())),
             favorites: Arc::new(FavoritesService::new(None, None, root.clone())),
             musicbrainz: Arc::new(MusicBrainzService::new(
                 None,
@@ -83,6 +83,7 @@ impl AppState {
         self.library = Arc::new(LibraryService::new(
             self.index.clone(),
             self.userdata.clone(),
+            self.musicbrainz_db.clone(),
             root.clone(),
         ));
         self.favorites = Arc::new(FavoritesService::new(

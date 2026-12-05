@@ -4,7 +4,7 @@
 // Pure functions only — no DOM, no fetch — so they can be unit tested with
 // vitest. `main.ts` renders them.
 
-import { formatCount, formatTimestamp } from "./search";
+import { countryName, type FacetCount, facetLabel, formatCount, formatLength, formatTimestamp } from "./search";
 
 /** `GET /api/musicbrainz/status`. */
 export interface MusicBrainzStatus {
@@ -189,6 +189,24 @@ export function countryFlag(code: string | null): string {
   return String.fromCodePoint(...[...code].map((letter) => 0x1f1e6 + letter.charCodeAt(0) - 65));
 }
 
+/** A filter's option: what's sent, and what's shown. */
+export interface FacetOption {
+  value: string;
+  label: string;
+}
+
+/** The country filter's options, by name: "🇬🇧 United Kingdom (12)". */
+export function countryOptions(countries: FacetCount[], locale?: string): FacetOption[] {
+  return countries
+    .map((facet) => {
+      const name = countryName(facet.value, locale);
+      const flag = countryFlag(facet.value);
+      return { value: facet.value, name, label: facetLabel({ value: flag ? `${flag} ${name}` : name, count: facet.count }) };
+    })
+    .sort((left, right) => left.name.localeCompare(right.name, locale))
+    .map(({ value, label }) => ({ value, label }));
+}
+
 /** Link types worth showing, in this order, with their label. */
 const LINK_LABELS: Array<[string, string]> = [
   ["official homepage", "Homepage"],
@@ -216,12 +234,7 @@ export function shownLinks(links: MbLink[]): Array<{ label: string; url: string 
   return shown.slice(0, MAX_LINKS);
 }
 
-/** "3:55"; "" without a length. */
-export function formatLength(ms: number | null): string {
-  if (ms === null || ms <= 0) return "";
-  const seconds = Math.round(ms / 1000);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
+export { formatLength };
 
 export interface DetailsSection {
   heading: "Artist" | "Album" | "Song";

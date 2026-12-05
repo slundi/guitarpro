@@ -200,6 +200,11 @@ CREATE TABLE stage_song (
     album_mbid  TEXT
 );
 ",
+    "
+-- Search finds files by their matched artist's or album's names.
+CREATE INDEX file_match_artist ON file_match(artist_mbid);
+CREATE INDEX file_match_album ON file_match(album_mbid);
+",
 ];
 
 #[derive(Error, Debug)]

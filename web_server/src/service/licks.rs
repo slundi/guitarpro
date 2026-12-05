@@ -53,7 +53,11 @@ pub struct LickView {
     pub artist: Option<String>,
     /// The score's, from the library index when the file is in it.
     pub album: Option<String>,
+    /// From the score's sure MusicBrainz match (set by the HTTP layer).
     pub year: Option<u16>,
+    pub length_ms: Option<i64>,
+    pub mb_artist: Option<String>,
+    pub mb_album: Option<String>,
     /// Milliseconds since the Unix epoch.
     pub added_at: i64,
     /// The album whose cover the row shows (MusicBrainz), set by the HTTP
@@ -66,7 +70,7 @@ pub struct LickView {
     pub can_find: bool,
 }
 
-/// `details`: the album and year from the index (empty when unknown).
+/// `details`: the album from the index (empty when unknown).
 fn lick_view(lick: Lick, has_index: bool, details: AlbumYear) -> LickView {
     LickView {
         exists: Path::new(&lick.place.path).is_file(),
@@ -82,7 +86,10 @@ fn lick_view(lick: Lick, has_index: bool, details: AlbumYear) -> LickView {
         title: lick.title,
         artist: lick.artist,
         album: details.album,
-        year: details.year,
+        year: None,
+        length_ms: None,
+        mb_artist: None,
+        mb_album: None,
         added_at: lick.added_at,
         cover: None,
     }

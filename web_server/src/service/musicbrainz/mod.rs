@@ -515,6 +515,27 @@ impl MusicBrainzService {
             HashMap::new()
         })
     }
+
+    /// What the sure match of each of `paths` tells the rows (names, year,
+    /// length); empty when MusicBrainz is off (a failure only loses them).
+    pub async fn match_details(&self, paths: Vec<String>) -> HashMap<String, data::MatchDetails> {
+        let Some(db) = self.db.clone() else {
+            return HashMap::new();
+        };
+        if paths.is_empty() {
+            return HashMap::new();
+        }
+        let found = blocking(move || {
+            let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+            Ok(data::match_details(&db.connect()?, "main", &refs)
+                .map_err(musicbrainz::MusicBrainzError::from)?)
+        })
+        .await;
+        found.unwrap_or_else(|err| {
+            tracing::warn!("reading MusicBrainz details for rows failed: {err}");
+            HashMap::new()
+        })
+    }
 }
 
 /// The file of an opened session, when it came from disk.

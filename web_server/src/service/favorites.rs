@@ -35,7 +35,13 @@ pub struct FavoriteView {
     pub artist: Option<String>,
     /// From the library index, when the file is in it.
     pub album: Option<String>,
+    /// From the file's sure MusicBrainz match (set by the HTTP layer): the
+    /// song's first release year and length, the artist's name and the
+    /// album's title (the groups' names).
     pub year: Option<u16>,
+    pub length_ms: Option<i64>,
+    pub mb_artist: Option<String>,
+    pub mb_album: Option<String>,
     /// Milliseconds since the Unix epoch.
     pub added_at: i64,
     /// The album whose cover the row shows (MusicBrainz), set by the HTTP
@@ -230,8 +236,9 @@ pub(super) fn path_text(path: &Path) -> Result<&str, ServiceError> {
         .ok_or_else(|| ServiceError::invalid("Invalid path", "Path isn't valid UTF-8"))
 }
 
-/// The album and year the library index has for `paths`; none without
-/// an index, or when reading it fails (grouping only loses them).
+/// The album (and year, unused: rows take MusicBrainz's) the library index
+/// has for `paths`; none without an index, or when reading it fails
+/// (grouping only loses them).
 pub(super) fn index_details(
     index: Option<&LibraryIndex>,
     paths: &[&str],
@@ -248,7 +255,7 @@ pub(super) fn index_details(
         })
 }
 
-/// `details`: the album and year from the index (empty when unknown).
+/// `details`: the album from the index (empty when unknown).
 fn favorite_view(favorite: Favorite, has_index: bool, details: AlbumYear) -> FavoriteView {
     FavoriteView {
         exists: Path::new(&favorite.path).is_file(),
@@ -257,7 +264,10 @@ fn favorite_view(favorite: Favorite, has_index: bool, details: AlbumYear) -> Fav
         title: favorite.title,
         artist: favorite.artist,
         album: details.album,
-        year: details.year,
+        year: None,
+        length_ms: None,
+        mb_artist: None,
+        mb_album: None,
         added_at: favorite.added_at,
         cover: None,
     }

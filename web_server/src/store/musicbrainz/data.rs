@@ -630,6 +630,64 @@ pub fn cover_albums(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// SQL: the `file_match` row `alias` counts as fact, chosen by hand or
+/// automatic at [`super::UNSURE_BELOW`] or above (an unsure match is
+/// treated as none by search and grouping).
+pub fn sure_match_sql(alias: &str) -> String {
+    format!(
+        "({alias}.chosen_by = 'user' OR {alias}.confidence >= {})",
+        super::UNSURE_BELOW
+    )
+}
+
+/// What a file's sure match tells the rows (search, favorites, licks).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MatchDetails {
+    /// The MusicBrainz artist's name and album's title (the groups'
+    /// names).
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    /// The song's first release year.
+    pub year: Option<u16>,
+    pub length_ms: Option<i64>,
+}
+
+/// The sure matches' details of `paths`, by path. `schema` is where the
+/// tables are: `main` on a MusicBrainz connection, `mb` when attached to
+/// the index's.
+pub fn match_details(
+    conn: &Connection,
+    schema: &str,
+    paths: &[&str],
+) -> rusqlite::Result<std::collections::HashMap<String, MatchDetails>> {
+    if paths.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let list = serde_json::to_string(paths).unwrap_or_else(|_| "[]".to_owned());
+    let mut statement = conn.prepare(&format!(
+        "SELECT fm.path, ma.name, mal.title, ms.year, ms.length_ms FROM {schema}.file_match fm
+         LEFT JOIN {schema}.mb_artist ma ON ma.mbid = fm.artist_mbid
+         LEFT JOIN {schema}.mb_album mal ON mal.mbid = fm.album_mbid
+         LEFT JOIN {schema}.mb_song ms ON ms.mbid = fm.song_mbid
+         WHERE fm.path IN (SELECT value FROM json_each(?1)) AND {}",
+        sure_match_sql("fm")
+    ))?;
+    let rows = statement.query_map([list], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            MatchDetails {
+                artist: row.get(1)?,
+                album: row.get(2)?,
+                year: row
+                    .get::<_, Option<i64>>(3)?
+                    .and_then(|year| u16::try_from(year).ok()),
+                length_ms: row.get(4)?,
+            },
+        ))
+    })?;
+    rows.collect()
+}
+
 /// Whether a job for `path` waits.
 pub fn is_queued(conn: &Connection, path: &str) -> Result<bool> {
     Ok(conn

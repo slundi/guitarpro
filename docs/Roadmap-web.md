@@ -574,9 +574,12 @@ duplicate-scan fingerprints moved to
 - [x] `group=artist|album|year` on `/api/search`: sorted by group (artist
       A→Z, then album; years newest first; unknown last), relevance inside, so
       a group never splits across pages; `groups: [{ key, count }]` gives each
-      group of the page its total. Hits carry `year`. ~130–170 ms on 100k files
-- [x] `/api/favorites` and `/api/licks` carry `album` and `year` from the
-      index (by path; none without one)
+      group of the page its total. Hits carry `year`. ~130–170 ms on 100k files.
+      Since MusicBrainz phase 5 ([Roadmap-musicbrainz.md](Roadmap-musicbrainz.md)):
+      groups by the matched artist / album names and the song's first release
+      year only (`files.year` no longer groups); ~210–290 ms on 100k files
+- [x] `/api/favorites` and `/api/licks` carry `album` from the index (by
+      path; none without one); `year` from MusicBrainz since phase 5
 - [x] Duplicate scan (7.2) reads fingerprints from the index for unchanged files
       instead of re-parsing them; new and changed files are parsed **and stored**
       (fully indexed); without an index it parses as before. 503 for search,
