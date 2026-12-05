@@ -50,6 +50,11 @@
 .track-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .track-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .track-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* A track's ☆/★ (favorite track), before its name: faint until starred or hovered. */
+.track-star { flex-shrink: 0; background: transparent; border: none; padding: 0 2px; font-size: 0.8rem; line-height: 1; color: var(--text-faint); cursor: pointer; }
+.track-star[hidden] { display: none; }
+.track-star:hover { color: var(--star); background: transparent; }
+.track-star[aria-pressed="true"] { color: var(--star); }
 .track-icons {
   display: flex;
   gap: 1px;

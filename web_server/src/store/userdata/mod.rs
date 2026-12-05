@@ -16,6 +16,7 @@ use thiserror::Error;
 use crate::app_dirs::{Kind, app_dir};
 
 pub mod artists;
+pub mod favorite_tracks;
 pub mod favorites;
 pub mod licks;
 pub mod recents;
@@ -85,6 +86,20 @@ CREATE TABLE pinned_artists (
     mbid     TEXT,
     -- Milliseconds since the Unix epoch.
     added_at INTEGER NOT NULL
+);
+",
+    "
+-- Tracks starred in a favorite score's track list (its first one is what
+-- a fresh open shows).
+CREATE TABLE favorite_tracks (
+    path     TEXT    NOT NULL,
+    -- 0-based track index.
+    track    INTEGER NOT NULL,
+    -- The track's name when starred.
+    name     TEXT    NOT NULL DEFAULT '',
+    -- Milliseconds since the Unix epoch.
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (path, track)
 );
 ",
 ];
@@ -188,7 +203,13 @@ pub(crate) mod tests {
         let conn = memory_db();
         let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         assert_eq!(version, schema_version());
-        for table in ["favorites", "recents", "licks", "pinned_artists"] {
+        for table in [
+            "favorites",
+            "recents",
+            "licks",
+            "pinned_artists",
+            "favorite_tracks",
+        ] {
             let count: i64 =
                 conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
                     row.get(0)

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::UserDataError;
+use super::{UserDataError, favorite_tracks};
 use crate::store::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
 
 /// A favorite as stored.
@@ -117,8 +117,10 @@ pub fn add(
     write(conn, path, info, now)
 }
 
-/// Unstar `path`; `false` if it wasn't a favorite.
+/// Unstar `path`, forgetting its favorite tracks; `false` if it wasn't a
+/// favorite.
 pub fn remove(conn: &Connection, path: &str) -> Result<bool, UserDataError> {
+    favorite_tracks::clear(conn, path)?;
     Ok(conn.execute("DELETE FROM favorites WHERE path = ?1", [path])? > 0)
 }
 
@@ -145,6 +147,7 @@ pub fn relocate(
     tx.execute("DELETE FROM favorites WHERE path = ?1", [from])?;
     tx.execute("DELETE FROM favorites WHERE path = ?1", [to])?;
     write(&tx, to, info, added_at)?;
+    favorite_tracks::relocate(&tx, from, to)?;
     tx.commit()?;
     Ok(true)
 }
@@ -287,6 +290,23 @@ mod tests {
         let favorite = get(&conn, "/m/a.gp5")?.expect("kept");
         assert_eq!((favorite.title.as_str(), favorite.added_at), ("New", 10));
         assert!(favorite.fingerprint.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn unstarring_forgets_the_favorite_tracks_moving_keeps_them() -> Result<(), UserDataError> {
+        let mut conn = memory_db();
+        add(&conn, "/m/a.gp5", &info("A", Some(1)), 1)?;
+        favorite_tracks::add(&conn, "/m/a.gp5", 2, "Lead", 1)?;
+        assert!(relocate(
+            &mut conn,
+            "/m/a.gp5",
+            "/m/b.gp5",
+            &info("A", Some(1))
+        )?);
+        assert_eq!(favorite_tracks::of(&conn, "/m/b.gp5")?.len(), 1);
+        assert!(remove(&conn, "/m/b.gp5")?);
+        assert!(favorite_tracks::of(&conn, "/m/b.gp5")?.is_empty());
         Ok(())
     }
 

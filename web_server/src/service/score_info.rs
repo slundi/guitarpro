@@ -6,6 +6,7 @@ use serde::Serialize;
 use super::score_file::LoadedFile;
 use super::track_info;
 use super::track_style::{PlayingStyle, track_style};
+use crate::store::userdata::favorite_tracks::FavoriteTrack;
 
 #[derive(Serialize)]
 pub struct ScoreInfo {
@@ -16,6 +17,9 @@ pub struct ScoreInfo {
     pub path: Option<String>,
     /// The file is one of the user's favorites.
     pub favorite: bool,
+    /// Its tracks starred in the score tab, in track order: a fresh open
+    /// shows the first.
+    pub favorite_tracks: Vec<FavoriteTrack>,
     title: String,
     artist: Option<String>,
     album: Option<String>,
@@ -138,6 +142,7 @@ pub fn score_info(loaded: &LoadedFile) -> ScoreInfo {
             .and_then(|path| path.to_str())
             .map(str::to_owned),
         favorite: false,
+        favorite_tracks: Vec::new(),
         title: meta.title.clone(),
         artist: meta.artist.clone(),
         album: meta.album.clone(),

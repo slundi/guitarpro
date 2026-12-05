@@ -7,6 +7,9 @@ import {
   findBlocker,
   formatSimilarity,
   savedSubtitle,
+  favoriteTrackToShow,
+  favoriteTracksLabel,
+  withFavoriteTrack,
   savedTitle,
   scoreStar,
   searchSaved,
@@ -105,5 +108,36 @@ describe("searchSaved", () => {
     expect(found("one metallica")).toEqual(["/music/metallica/one.gp5"]);
     expect(found("untitled")).toEqual(["/music/untitled.gpx"]);
     expect(found("cendrillon metallica")).toEqual([]);
+  });
+});
+
+describe("favorite tracks", () => {
+  const names = ["Rhythm", "Lead", "Bass"];
+
+  it("name them in the row", () => {
+    expect(savedSubtitle(favorite({ tracks: [{ index: 2, name: "Bass" }] }))).toBe("Metallica · ★ Bass · /music/metallica");
+    expect(favoriteTracksLabel([{ index: 0, name: "Rhythm" }, { index: 4, name: " " }])).toBe("★ Rhythm, Track 5");
+    expect(favoriteTracksLabel([])).toBe("");
+  });
+
+  it("show the first one the score still has", () => {
+    expect(favoriteTrackToShow([{ index: 2, name: "Bass" }, { index: 1, name: "Lead" }], names)).toBe(1);
+    expect(favoriteTrackToShow([], names)).toBeNull();
+    // Reordered: found by name.
+    expect(favoriteTrackToShow([{ index: 0, name: "Bass" }], names)).toBe(2);
+    // Renamed: its index.
+    expect(favoriteTrackToShow([{ index: 1, name: "Solo" }], names)).toBe(1);
+    // Gone (fewer tracks now): the next one.
+    expect(favoriteTrackToShow([{ index: 7, name: "Keys" }, { index: 9, name: "Bass" }], names)).toBe(2);
+    expect(favoriteTrackToShow([{ index: 7, name: "Keys" }], names)).toBeNull();
+    expect(favoriteTrackToShow([{ index: 0, name: "" }], names)).toBe(0);
+  });
+
+  it("toggle, kept in track order", () => {
+    const one = withFavoriteTrack([], 2, " Bass ", true);
+    expect(one).toEqual([{ index: 2, name: "Bass" }]);
+    const two = withFavoriteTrack(one, 0, "Rhythm", true);
+    expect(two.map((track) => track.index)).toEqual([0, 2]);
+    expect(withFavoriteTrack(two, 2, "Bass", false)).toEqual([{ index: 0, name: "Rhythm" }]);
   });
 });

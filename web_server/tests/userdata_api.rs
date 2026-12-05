@@ -608,3 +608,77 @@ async fn pinned_artists_need_the_user_library_not_the_index() {
     assert_eq!(list[0]["name"], "Queen");
     assert_eq!(list[0]["files"], Value::Null);
 }
+
+#[tokio::test]
+async fn starring_a_track_stars_the_score_and_unstarring_the_score_forgets_it() {
+    let setup = setup();
+    let demo = setup.root.join("demo.gp5");
+    let (_, opened) = post(
+        &setup.state,
+        "/api/score/open",
+        json!({ "path": text(&demo) }),
+    )
+    .await;
+    let id = opened["id"].as_str().expect("id").to_owned();
+    let info_uri = format!("/api/score/{id}/info");
+    let (_, info) = get(&setup.state, &info_uri).await;
+    assert_eq!(info["favorite_tracks"], json!([]));
+
+    // A track: the score becomes a favorite.
+    let (status, starred) = post(
+        &setup.state,
+        "/api/favorites/tracks/add",
+        json!({ "path": text(&demo), "track": 3, "name": " Bass " }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(starred["path"], text(&demo));
+    assert_eq!(starred["tracks"], json!([{ "index": 3, "name": "Bass" }]));
+    post(
+        &setup.state,
+        "/api/favorites/tracks/add",
+        json!({ "path": text(&demo), "track": 1, "name": "Rhythm" }),
+    )
+    .await;
+    let (_, info) = get(&setup.state, &info_uri).await;
+    assert_eq!(info["favorite"], true);
+    // In track order: a fresh open shows the first.
+    assert_eq!(
+        info["favorite_tracks"],
+        json!([{ "index": 1, "name": "Rhythm" }, { "index": 3, "name": "Bass" }])
+    );
+    let (_, favorites) = get(&setup.state, "/api/favorites").await;
+    assert_eq!(favorites[0]["tracks"].as_array().map(Vec::len), Some(2));
+
+    // Unstarring a track leaves the score a favorite.
+    let (_, left) = post(
+        &setup.state,
+        "/api/favorites/tracks/remove",
+        json!({ "path": text(&demo), "track": 1 }),
+    )
+    .await;
+    assert_eq!(left["tracks"], json!([{ "index": 3, "name": "Bass" }]));
+    let (_, info) = get(&setup.state, &info_uri).await;
+    assert_eq!(info["favorite"], true);
+
+    // Unstarring the score forgets its tracks.
+    post(
+        &setup.state,
+        "/api/favorites/remove",
+        json!({ "path": text(&demo) }),
+    )
+    .await;
+    let (_, info) = get(&setup.state, &info_uri).await;
+    assert_eq!(
+        (info["favorite"].clone(), info["favorite_tracks"].clone()),
+        (json!(false), json!([]))
+    );
+
+    // Not a score under the root; not a track index.
+    let outside = json!({ "path": "/etc/passwd", "track": 0, "name": "x" });
+    let (status, _) = post(&setup.state, "/api/favorites/tracks/add", outside).await;
+    assert!(status.is_client_error(), "{status}");
+    let too_far = json!({ "path": text(&demo), "track": 300, "name": "x" });
+    let (status, _) = post(&setup.state, "/api/favorites/tracks/add", too_far).await;
+    assert!(status.is_client_error(), "{status}");
+}

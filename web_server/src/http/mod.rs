@@ -142,6 +142,14 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/favorites/remove", post(userdata::remove_favorite))
         .route("/api/favorites/find", get(userdata::find_favorite))
         .route("/api/favorites/move", post(userdata::move_favorite))
+        .route(
+            "/api/favorites/tracks/add",
+            post(userdata::add_favorite_track),
+        )
+        .route(
+            "/api/favorites/tracks/remove",
+            post(userdata::remove_favorite_track),
+        )
         .route("/api/recents", get(userdata::list_recents))
         .route("/api/recents/remove", post(userdata::remove_recent))
         .route("/api/recents/clear", post(userdata::clear_recents))

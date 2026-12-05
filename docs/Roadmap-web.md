@@ -790,6 +790,18 @@ in [`src/shell.ts`](../web_server/frontend/src/shell.ts), styles in
       album; the view keeps its own text, filters and grouping apart from
       Library › Search (tunings, strings and range are shared). The open artist
       comes back after a reload
+- [x] **Favorite tracks**: a ☆/★ before each track's name in a score tab's
+      Tracks sidebar (disk files, with the favorites database). Starring a track
+      stars the score; unstarring the score forgets its tracks; unstarring the
+      last track leaves the score ★. A fresh open (a new tab: Library, Search,
+      Favorites, Recent, command line) shows only the first favorite track (in
+      track order; found by name if the tracks were reordered, by index if
+      renamed), like a lick; a tab that remembers its tracks (switched back to,
+      restored after a reload) and a lick keep theirs. `favorite_tracks` in
+      `library.db` (migration 4, moved with a relocated favorite); `POST
+      /api/favorites/tracks/add { path, track, name }` / `…/remove { path,
+      track }`; `/api/favorites` rows and `/api/score/{id}/info` carry them, and
+      Favorites › Files rows name them ("★ Melody, Bass")
 - [x] **Score tabs**: one alphaTab instance; switching loads the tab's session
       (reopened by path when the server dropped it after an hour idle; an expired
       upload's tab closes with a notice). Opening a file already open switches to

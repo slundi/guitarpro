@@ -25,6 +25,17 @@ export interface FavoriteView {
   exists: boolean;
   /** "Find" can look for it (it has a fingerprint, the server an index). */
   can_find: boolean;
+  /** Its tracks starred in the score tab, in track order (a fresh open
+   * shows the first). */
+  tracks?: FavoriteTrack[];
+}
+
+/** A track starred in a favorite score's track list. */
+export interface FavoriteTrack {
+  /** 0-based track index. */
+  index: number;
+  /** Its name when starred. */
+  name: string;
 }
 
 /** A recent file as `GET /api/recents` lists it. */
@@ -62,9 +73,42 @@ export function savedTitle(item: { title: string; path: string }): string {
   return item.title.trim() || fileName(item.path);
 }
 
-/** A row's second line: the artist and the folder. */
-export function savedSubtitle(item: { artist: string | null; path: string }): string {
-  return [item.artist?.trim(), folder(item.path)].filter((part): part is string => !!part).join(" · ");
+/** A row's second line: the artist, the favorite tracks and the folder. */
+export function savedSubtitle(item: { artist: string | null; path: string; tracks?: FavoriteTrack[] }): string {
+  return [item.artist?.trim(), favoriteTracksLabel(item.tracks ?? []), folder(item.path)]
+    .filter((part): part is string => !!part)
+    .join(" · ");
+}
+
+/** "★ Lead", "★ Rhythm, Bass" ("Track 3" for an unnamed one); "" for none. */
+export function favoriteTracksLabel(tracks: FavoriteTrack[]): string {
+  if (tracks.length === 0) return "";
+  return `★ ${tracks.map((track) => track.name.trim() || `Track ${track.index + 1}`).join(", ")}`;
+}
+
+/** The track a fresh open shows: the first favorite (in track order) the
+ * score still has — at its index when the name there matches, else where a
+ * track has its name (the tracks were reordered), else at its index (it was
+ * renamed). `null` without one. */
+export function favoriteTrackToShow(favorites: FavoriteTrack[], trackNames: string[]): number | null {
+  const sorted = [...favorites].sort((left, right) => left.index - right.index);
+  for (const favorite of sorted) {
+    const name = favorite.name.trim();
+    const atIndex = trackNames[favorite.index];
+    if (atIndex !== undefined && (name === "" || atIndex.trim() === name)) return favorite.index;
+    const moved = name === "" ? -1 : trackNames.findIndex((trackName) => trackName.trim() === name);
+    if (moved >= 0) return moved;
+    if (atIndex !== undefined) return favorite.index;
+  }
+  return null;
+}
+
+/** The favorite tracks with track `index` (named `name`) starred or not, in
+ * track order. */
+export function withFavoriteTrack(tracks: FavoriteTrack[], index: number, name: string, starred: boolean): FavoriteTrack[] {
+  const others = tracks.filter((track) => track.index !== index);
+  const next = starred ? [...others, { index, name: name.trim() }] : others;
+  return next.sort((left, right) => left.index - right.index);
 }
 
 /** "92 %"; "100 % · same notes" for an exact match. */

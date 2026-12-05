@@ -20,7 +20,7 @@ use super::score_file::{
 use super::score_info::{ScoreInfo, score_info};
 use super::sessions::SessionStore;
 use crate::service::error::ServiceError;
-use crate::store::userdata::{UserLibrary, favorites};
+use crate::store::userdata::{UserLibrary, favorite_tracks, favorites};
 
 /// A newly opened session, as the client is told about it.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -190,11 +190,21 @@ impl ScoreService {
         let userdata = self.userdata.clone();
         blocking(move || {
             let mut info = score_info(&file);
-            if let (Some(path), Some(userdata)) = (info.path.as_deref(), userdata) {
-                info.favorite = userdata
-                    .connect()
-                    .and_then(|conn| favorites::get(&conn, path))
-                    .is_ok_and(|favorite| favorite.is_some());
+            if let (Some(path), Some(userdata)) = (info.path.clone(), userdata) {
+                match userdata.connect() {
+                    Ok(conn) => {
+                        info.favorite =
+                            favorites::get(&conn, &path).is_ok_and(|favorite| favorite.is_some());
+                        info.favorite_tracks =
+                            favorite_tracks::of(&conn, &path).unwrap_or_else(|err| {
+                                tracing::warn!(
+                                    "reading the favorite tracks of {path} failed: {err}"
+                                );
+                                Vec::new()
+                            });
+                    }
+                    Err(err) => tracing::warn!("reading the favorite of {path} failed: {err}"),
+                }
             }
             Ok(info)
         })

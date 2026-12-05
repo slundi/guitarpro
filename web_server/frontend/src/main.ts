@@ -219,6 +219,9 @@ import {
   sectionCount,
   starLook,
   withFavorite,
+  type FavoriteTrack,
+  favoriteTrackToShow,
+  withFavoriteTrack,
 } from "./favorites";
 import {
   type FingeringLookup,
@@ -1193,6 +1196,7 @@ function loadScore(id: string): void {
   currentScoreId = id;
   currentFileName = null;
   currentScorePath = null;
+  currentFavoriteTracks = [];
   updateSaveasLinks();
   // Reset repeats state
   repeatsData = null;
@@ -1865,7 +1869,7 @@ function buildTrackList(tracks: Array<{ name: string }>): void {
     name.className = "track-name";
     name.textContent = track.name;
     name.title = track.name;
-    head.append(name);
+    head.append(buildTrackStar(i, track.name), name);
     body.append(head);
 
     label.append(cb, body);
@@ -2272,11 +2276,13 @@ async function fetchScoreInfo(id: string): Promise<void> {
       file_name?: string;
       path?: string | null;
       favorite?: boolean;
+      favorite_tracks?: FavoriteTrack[];
       markers?: MarkerInfo[];
       tracks?: TrackInfo[];
     };
     // A score loaded meanwhile has its own info coming.
     if (id !== currentScoreId) return;
+    currentFavoriteTracks = info.favorite_tracks ?? [];
     markersData = info.markers ?? [];
     renderMarkersList("");
     currentFileName = info.file_name ?? null;
@@ -2286,6 +2292,8 @@ async function fetchScoreInfo(id: string): Promise<void> {
     updateScoreStar();
     trackInfos = info.tracks ?? [];
     decorateTrackList();
+    refreshTrackStars();
+    showFavoriteTrackOnce();
   } catch (e) {
     showToast("error", "Score info failed", e instanceof Error ? e.message : String(e));
   }
@@ -4180,7 +4188,93 @@ function refreshStars(): void {
   document.querySelectorAll<HTMLButtonElement>(".star-btn[data-path]").forEach((button) => {
     applyStarLook(button, favoritePaths.has(button.dataset.path ?? ""));
   });
+  // An unstarred score has no favorite track left (the server forgot them).
+  if (currentScorePath && !favoritePaths.has(currentScorePath)) currentFavoriteTracks = [];
   updateScoreStar();
+  refreshTrackStars();
+}
+
+// ── Favorite tracks (★ in the Tracks sidebar) ────────────────────────────────
+// Starring a track stars its score; a fresh open of the score (a new tab)
+// shows only its first favorite track, like a lick.
+
+/** The open score's favorite tracks (from `/info`), in track order. */
+let currentFavoriteTracks: FavoriteTrack[] = [];
+/** The tab being loaded is a fresh open (no tracks remembered, no lick):
+ * its favorite track shows once `/info` tells it. */
+let favoriteTrackPending = false;
+
+/** A track's ★ toggle (shown once the score is known to be a disk file). */
+function buildTrackStar(index: number, name: string): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "track-star";
+  button.dataset.index = String(index);
+  button.dataset.name = name;
+  button.hidden = true;
+  button.addEventListener("click", (event) => {
+    // Inside the track's label: not a click on its checkbox.
+    event.preventDefault();
+    event.stopPropagation();
+    void toggleFavoriteTrack(index, name);
+  });
+  return button;
+}
+
+/** The track ★ toggles in line with `currentFavoriteTracks`; hidden for an
+ * upload or without the favorites database. */
+function refreshTrackStars(): void {
+  const shown = userdataAvailable && currentScorePath !== null;
+  trackList.querySelectorAll<HTMLButtonElement>(".track-star").forEach((button) => {
+    const index = parseInt(button.dataset.index ?? "-1", 10);
+    const starred = currentFavoriteTracks.some((track) => track.index === index);
+    const name = button.dataset.name?.trim() || `track ${index + 1}`;
+    const label = starred
+      ? `Unstar ${name} (a fresh open of this score shows its first starred track)`
+      : `Star ${name}: a fresh open of this score shows it (stars the score too)`;
+    button.hidden = !shown;
+    button.textContent = starred ? "★" : "☆";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-pressed", String(starred));
+  });
+}
+
+async function toggleFavoriteTrack(index: number, name: string): Promise<void> {
+  const path = currentScorePath;
+  if (!path) return;
+  const starring = !currentFavoriteTracks.some((track) => track.index === index);
+  try {
+    const res = await postJson(
+      starring ? "/api/favorites/tracks/add" : "/api/favorites/tracks/remove",
+      { path, track: index, name },
+    );
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", `${starring ? "Starring" : "Unstarring"} the track failed: ${err.error}`, err.detail);
+      return;
+    }
+    if (path !== currentScorePath) return;
+    currentFavoriteTracks = withFavoriteTrack(currentFavoriteTracks, index, name, starring);
+    // Starring a track stars the score.
+    if (starring) favoritePaths = withFavorite(favoritePaths, path, true);
+    refreshStars();
+    void loadFavorites();
+  } catch (e) {
+    showToast("error", "Favorite tracks failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** On a fresh open, show only the score's first favorite track (once). */
+function showFavoriteTrackOnce(): void {
+  if (!favoriteTrackPending || !api.score) return;
+  favoriteTrackPending = false;
+  const names = api.score.tracks.map((track) => track.name);
+  const index = favoriteTrackToShow(currentFavoriteTracks, names);
+  if (index === null || !showOnlyTrack(index)) return;
+  // The instrument shows that track, like a lick's.
+  instrumentTrackChosen = false;
+  followShownTracks();
 }
 
 async function postJson(url: string, body: unknown): Promise<Response> {
@@ -4211,7 +4305,7 @@ async function toggleFavorite(path: string): Promise<void> {
 /** A row of the Favorites / Recent lists. */
 /** A saved file's row; `withCover`: led by its album cover (favorites). */
 function buildSavedRow(
-  item: { path: string; title: string; artist: string | null; exists: boolean; cover?: string },
+  item: { path: string; title: string; artist: string | null; exists: boolean; cover?: string; tracks?: FavoriteTrack[] },
   withCover = false,
 ): HTMLDivElement {
   const row = document.createElement("div");
@@ -5854,6 +5948,8 @@ async function loadTab(tab: ScoreTab): Promise<void> {
   if (tab.view) applyView(tab.view);
   // A lick being opened decides the tracks and the loop itself.
   pendingRestore = pendingLick ? null : findTab(tabs, tab.key) ?? null;
+  // A fresh open (no tracks remembered) shows the favorite track.
+  favoriteTrackPending = !pendingLick && (findTab(tabs, tab.key)?.tracks ?? null) === null;
   loadScore(sessionId);
   renderTabs();
 }

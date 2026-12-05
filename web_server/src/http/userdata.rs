@@ -11,6 +11,7 @@ use crate::service::licks::{LickView, NewLick};
 use crate::service::musicbrainz::FileToLookUp;
 use crate::state::AppState;
 use crate::store::musicbrainz::data::PRIORITY_FAVORITE;
+use crate::store::userdata::favorite_tracks::FavoriteTrack;
 
 #[derive(Deserialize)]
 pub struct PathRequest {
@@ -79,6 +80,44 @@ pub async fn remove_favorite(
 ) -> Result<Json<Removed>, ApiError> {
     let removed = state.favorites.remove(req.path).await?;
     Ok(Json(Removed { removed }))
+}
+
+#[derive(Deserialize)]
+pub struct TrackRequest {
+    path: String,
+    /// 0-based track index.
+    track: u8,
+    /// The track's name (to find it again if the tracks are reordered).
+    #[serde(default)]
+    name: String,
+}
+
+/// `POST /api/favorites/tracks/add { path, track, name }`: star a track of a
+/// score under the root (the score is starred too).
+pub async fn add_favorite_track(
+    State(state): State<AppState>,
+    Json(req): Json<TrackRequest>,
+) -> Result<Json<FavoriteView>, ApiError> {
+    let added = state
+        .favorites
+        .add_track(&req.path, req.track, req.name)
+        .await?;
+    Ok(Json(added))
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Tracks {
+    tracks: Vec<FavoriteTrack>,
+}
+
+/// `POST /api/favorites/tracks/remove { path, track }`: unstar a track (the
+/// score stays a favorite); the favorite tracks left.
+pub async fn remove_favorite_track(
+    State(state): State<AppState>,
+    Json(req): Json<TrackRequest>,
+) -> Result<Json<Tracks>, ApiError> {
+    let tracks = state.favorites.remove_track(req.path, req.track).await?;
+    Ok(Json(Tracks { tracks }))
 }
 
 #[derive(Deserialize)]

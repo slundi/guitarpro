@@ -15,6 +15,7 @@ use crate::store::index::LibraryIndex;
 use crate::store::index::store::{
     AlbumYear, IndexedFingerprint, album_and_year, fingerprints_under,
 };
+use crate::store::userdata::favorite_tracks::{self, FavoriteTrack};
 use crate::store::userdata::favorites::{self, Favorite, FavoriteInfo};
 use crate::store::userdata::recents::{self, Recent};
 use crate::store::userdata::{UserLibrary, unix_millis};
@@ -27,6 +28,8 @@ const UNAVAILABLE: &str =
 pub const FIND_THRESHOLD: f64 = 0.85;
 /// At most this many Find candidates.
 pub const FIND_LIMIT: usize = 20;
+/// A favorite track's name is kept up to this long.
+const MAX_TRACK_NAME_CHARS: usize = 200;
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct FavoriteView {
@@ -52,6 +55,9 @@ pub struct FavoriteView {
     pub exists: bool,
     /// Find can look for it: it has a fingerprint and the server an index.
     pub can_find: bool,
+    /// Its tracks starred in the score tab, in track order (the first one
+    /// is what a fresh open shows).
+    pub tracks: Vec<FavoriteTrack>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -107,7 +113,8 @@ impl FavoritesService {
         let index = self.index.clone();
         let root = self.root.clone();
         blocking(move || {
-            let listed: Vec<Favorite> = favorites::list(&userdata.connect()?)?
+            let conn = userdata.connect()?;
+            let listed: Vec<Favorite> = favorites::list(&conn)?
                 .into_iter()
                 .filter(|favorite| Path::new(&favorite.path).starts_with(&root))
                 .collect();
@@ -116,11 +123,13 @@ impl FavoritesService {
                 .map(|favorite| favorite.path.as_str())
                 .collect();
             let mut details = index_details(index.as_deref(), &paths);
+            let mut tracks = favorite_tracks::all(&conn)?;
             Ok(listed
                 .into_iter()
                 .map(|favorite| {
                     let found = details.remove(&favorite.path).unwrap_or_default();
-                    favorite_view(favorite, index.is_some(), found)
+                    let starred = tracks.remove(&favorite.path).unwrap_or_default();
+                    favorite_view(favorite, index.is_some(), found, starred)
                 })
                 .collect())
         })
@@ -140,7 +149,13 @@ impl FavoritesService {
             favorites::add(&conn, text, &info, unix_millis())?;
             let stored = favorites::get(&conn, text)?
                 .ok_or_else(|| ServiceError::Internal("favorite not stored".to_owned()))?;
-            Ok(favorite_view(stored, has_index, AlbumYear::default()))
+            let starred = favorite_tracks::of(&conn, text)?;
+            Ok(favorite_view(
+                stored,
+                has_index,
+                AlbumYear::default(),
+                starred,
+            ))
         })
         .await
     }
@@ -191,7 +206,62 @@ impl FavoritesService {
             }
             let moved = favorites::get(&conn, text)?
                 .ok_or_else(|| ServiceError::Internal("favorite not stored".to_owned()))?;
-            Ok(favorite_view(moved, has_index, AlbumYear::default()))
+            let starred = favorite_tracks::of(&conn, text)?;
+            Ok(favorite_view(
+                moved,
+                has_index,
+                AlbumYear::default(),
+                starred,
+            ))
+        })
+        .await
+    }
+
+    /// Star track `index` (named `name`) of the score at `raw_path` (under
+    /// the root), starring the score too if it isn't yet.
+    pub async fn add_track(
+        &self,
+        raw_path: &str,
+        index: u8,
+        name: String,
+    ) -> Result<FavoriteView, ServiceError> {
+        let userdata = self.userdata()?;
+        let path = RootedPath::score_file(&self.root, raw_path)?.into_path_buf();
+        let name: String = name.trim().chars().take(MAX_TRACK_NAME_CHARS).collect();
+        let has_index = self.index.is_some();
+        blocking(move || {
+            let text = path_text(&path)?;
+            let conn = userdata.connect()?;
+            let now = unix_millis();
+            if favorites::get(&conn, text)?.is_none() {
+                favorites::add(&conn, text, &favorite_info(&path), now)?;
+            }
+            favorite_tracks::add(&conn, text, index, &name, now)?;
+            let stored = favorites::get(&conn, text)?
+                .ok_or_else(|| ServiceError::Internal("favorite not stored".to_owned()))?;
+            let starred = favorite_tracks::of(&conn, text)?;
+            Ok(favorite_view(
+                stored,
+                has_index,
+                AlbumYear::default(),
+                starred,
+            ))
+        })
+        .await
+    }
+
+    /// Unstar track `index` of `path` (the score stays a favorite); its
+    /// favorite tracks left.
+    pub async fn remove_track(
+        &self,
+        path: String,
+        index: u8,
+    ) -> Result<Vec<FavoriteTrack>, ServiceError> {
+        let userdata = self.userdata()?;
+        blocking(move || {
+            let conn = userdata.connect()?;
+            favorite_tracks::remove(&conn, &path, index)?;
+            Ok(favorite_tracks::of(&conn, &path)?)
         })
         .await
     }
@@ -256,7 +326,12 @@ pub(super) fn index_details(
 }
 
 /// `details`: the album from the index (empty when unknown).
-fn favorite_view(favorite: Favorite, has_index: bool, details: AlbumYear) -> FavoriteView {
+fn favorite_view(
+    favorite: Favorite,
+    has_index: bool,
+    details: AlbumYear,
+    tracks: Vec<FavoriteTrack>,
+) -> FavoriteView {
     FavoriteView {
         exists: Path::new(&favorite.path).is_file(),
         can_find: has_index && favorite.fingerprint.is_some(),
@@ -270,6 +345,7 @@ fn favorite_view(favorite: Favorite, has_index: bool, details: AlbumYear) -> Fav
         mb_album: None,
         added_at: favorite.added_at,
         cover: None,
+        tracks,
     }
 }
 
