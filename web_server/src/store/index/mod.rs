@@ -130,6 +130,7 @@ impl LibraryIndex {
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        search::register_functions(&conn)?;
         Ok(conn)
     }
 

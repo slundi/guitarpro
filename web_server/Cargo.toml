@@ -28,7 +28,7 @@ guitarpro = { path = "../guitarpro" }
 mime_guess = { version = "2", optional = true }
 open = "5"
 rayon = "1.12"
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled", "functions"] }
 rust-embed = { version = "8", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -39,6 +39,7 @@ toml-span = "0.7"
 tower-http = { version = "0.7", features = ["fs", "cors", "compression-gzip", "catch-panic"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]

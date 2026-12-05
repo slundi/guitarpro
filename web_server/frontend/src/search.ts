@@ -68,9 +68,8 @@ export interface FacetCount {
   count: number;
 }
 
+/** The small filter lists; artists and albums are suggested as typed. */
 export interface Facets {
-  artists: FacetCount[];
-  albums: FacetCount[];
   tunings: FacetCount[];
   families: FacetCount[];
 }
@@ -88,8 +87,12 @@ export interface IndexStatus {
 /** The search box and filters; "" means unset. */
 export interface SearchState {
   q: string;
+  /** Typed text, found anywhere in the artist… */
   artist: string;
+  /** …or exactly this artist when picked from the suggestions. */
+  artist_exact: boolean;
   album: string;
+  album_exact: boolean;
   tuning: string;
   family: string;
   has_lyrics: "" | "true" | "false";
@@ -104,7 +107,9 @@ export interface SearchState {
 export const EMPTY_SEARCH: SearchState = {
   q: "",
   artist: "",
+  artist_exact: false,
   album: "",
+  album_exact: false,
   tuning: "",
   family: "",
   has_lyrics: "",
@@ -159,10 +164,21 @@ export function notesProblem(text: string): string | null {
 
 export const PAGE_SIZE = 50;
 export const SEARCH_DEBOUNCE_MS = 250;
+export const SUGGEST_DEBOUNCE_MS = 150;
+export const SUGGEST_LIMIT = 20;
 export const MATCH_START = "\u0002";
 export const MATCH_END = "\u0003";
 
-const FILTER_KEYS = ["artist", "album", "tuning", "family", "has_lyrics"] as const;
+const FILTER_KEYS = ["tuning", "family", "has_lyrics"] as const;
+const TEXT_FILTERS = ["artist", "album"] as const;
+
+/** A text filter's parameters: exact when picked, else text anywhere. */
+function setTextFilter(params: URLSearchParams, state: SearchState, key: (typeof TEXT_FILTERS)[number]): void {
+  const value = state[key].trim();
+  if (!value) return;
+  if (state[`${key}_exact`]) params.set(key, state[key]);
+  else params.set(`${key}_contains`, value);
+}
 
 /** Whether anything is typed or picked (else the directory listing shows). */
 export function isSearchActive(state: SearchState): boolean {
@@ -170,6 +186,7 @@ export function isSearchActive(state: SearchState): boolean {
     state.q.trim() !== "" ||
     state.notes.trim() !== "" ||
     state.favorite ||
+    TEXT_FILTERS.some((key) => state[key].trim() !== "") ||
     FILTER_KEYS.some((key) => state[key] !== "")
   );
 }
@@ -179,6 +196,7 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   const params = new URLSearchParams();
   const q = state.q.trim();
   if (q) params.set("q", q);
+  for (const key of TEXT_FILTERS) setTextFilter(params, state, key);
   for (const key of FILTER_KEYS) {
     if (state[key] !== "") params.set(key, state[key]);
   }
@@ -191,6 +209,51 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   params.set("limit", String(limit));
   if (offset > 0) params.set("offset", String(offset));
   return params.toString();
+}
+
+/** `/api/search/suggest`'s query string: artists, or albums of the artist
+ * set in `state`. */
+export function suggestQueryString(field: "artist" | "album", text: string, state: SearchState): string {
+  const params = new URLSearchParams({ field });
+  const typed = text.trim();
+  if (typed) params.set("q", typed);
+  if (field === "album") setTextFilter(params, state, "artist");
+  params.set("limit", String(SUGGEST_LIMIT));
+  return params.toString();
+}
+
+/** The highlighted suggestion after a step (±1), wrapping; -1 is none. */
+export function moveActive(current: number, count: number, step: 1 | -1): number {
+  if (count === 0) return -1;
+  if (current < 0) return step === 1 ? 0 : count - 1;
+  return (current + step + count) % count;
+}
+
+/** One character as the server folds it: lower case, no accents. */
+function foldChar(character: string): string {
+  return character.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** Where `typed` is in `value`, case and accents ignored, as [start, end)
+ * in `value`; `null` when it isn't, or nothing is typed. */
+export function matchRange(value: string, typed: string): [number, number] | null {
+  const needle = [...typed.trim()].map(foldChar).join("");
+  if (!needle) return null;
+  // The folded value, and where each folded character came from.
+  let folded = "";
+  const origins: number[] = [];
+  let offset = 0;
+  for (const character of value) {
+    const piece = foldChar(character);
+    folded += piece;
+    for (let index = 0; index < piece.length; index++) origins.push(offset);
+    offset += character.length;
+  }
+  const found = folded.indexOf(needle);
+  if (found < 0) return null;
+  const last = found + needle.length - 1;
+  const end = origins[last] + ([...value.slice(origins[last])][0]?.length ?? 1);
+  return [origins[found], end];
 }
 
 /** A result's heading: its title, else its file name. */

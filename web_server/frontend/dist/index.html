@@ -10,9 +10,9 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-C47CciUL.js"></script>
+    <script type="module" crossorigin src="/assets/index-B23LaXHn.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/alphaTab.core-DKurLwZx.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-2KIz9mLX.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-DFJhevTV.css">
   </head>
   <body>
     <!-- Tab strip: Library, Favorites, one tab per open score -->
@@ -49,8 +49,14 @@
             <div id="library-search" hidden>
               <input type="search" id="search-input" placeholder="Search title, artist, album, track, instrument…" autocomplete="off" aria-label="Search the library">
               <div class="search-filters">
-                <select id="search-artist" aria-label="Artist"><option value="">Artist</option></select>
-                <select id="search-album" aria-label="Album"><option value="">Album</option></select>
+                <div class="suggest">
+                  <input type="search" id="search-artist" placeholder="Artist" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-artist-list" aria-label="Artist" title="Text anywhere in the artist, or pick one">
+                  <ul id="search-artist-list" class="suggest-list" role="listbox" aria-label="Artists" hidden></ul>
+                </div>
+                <div class="suggest">
+                  <input type="search" id="search-album" placeholder="Album" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-album-list" aria-label="Album" title="Text anywhere in the album, or pick one (of the artist, when set)">
+                  <ul id="search-album-list" class="suggest-list" role="listbox" aria-label="Albums" hidden></ul>
+                </div>
                 <select id="search-tuning" aria-label="Tuning"><option value="">Tuning</option></select>
                 <select id="search-family" aria-label="Instrument"><option value="">Instrument</option></select>
                 <select id="search-lyrics" aria-label="Lyrics">

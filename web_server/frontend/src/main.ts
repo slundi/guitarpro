@@ -92,6 +92,7 @@ import {
   notesProblem,
   runSummary,
   searchQueryString,
+  suggestQueryString,
   snippetSegments,
 } from "./search";
 import {
@@ -116,6 +117,7 @@ import {
   toSaved,
   updateTab,
 } from "./tabs";
+import { attachSuggest } from "./suggest";
 import { closeMenus, initMenus, initPanelNav, refreshMenuBadges, renderTabStrip, showPage } from "./shell";
 import {
   type LickFilter,
@@ -3007,8 +3009,8 @@ dupScanBtn.addEventListener("click", () => void runDupScan());
 // ── Library search (Part 10.3) ────────────────────────────────────────────────
 const librarySearch = document.getElementById("library-search")!;
 const searchInput   = document.getElementById("search-input") as HTMLInputElement;
-const searchArtist  = document.getElementById("search-artist") as HTMLSelectElement;
-const searchAlbum   = document.getElementById("search-album") as HTMLSelectElement;
+const searchArtist  = document.getElementById("search-artist") as HTMLInputElement;
+const searchAlbum   = document.getElementById("search-album") as HTMLInputElement;
 const searchTuning  = document.getElementById("search-tuning") as HTMLSelectElement;
 const searchFamily  = document.getElementById("search-family") as HTMLSelectElement;
 const searchLyrics  = document.getElementById("search-lyrics") as HTMLSelectElement;
@@ -3019,14 +3021,32 @@ const searchAnyKey  = document.getElementById("search-any-key") as HTMLInputElem
 const searchInfo    = document.getElementById("search-info")!;
 const searchResults = document.getElementById("search-results")!;
 
-/** Each facet dropdown, the facet list filling it, and its placeholder. */
+/** Each facet dropdown, the facet list filling it, and its placeholder.
+ * (Artist and album are too many to list: suggested as typed.) */
 const FACET_SELECTS: Array<[HTMLSelectElement, keyof Facets, string]> = [
-  [searchArtist, "artists", "Artist"],
-  [searchAlbum, "albums", "Album"],
   [searchTuning, "tunings", "Tuning"],
   [searchFamily, "families", "Instrument"],
 ];
-const SEARCH_SELECTS = [searchArtist, searchAlbum, searchTuning, searchFamily, searchLyrics];
+const SEARCH_SELECTS = [searchTuning, searchFamily, searchLyrics];
+
+/** Artist and album suggestions; albums of the artist, when one is set. */
+async function loadSuggestions(field: "artist" | "album", text: string): Promise<FacetCount[]> {
+  const res = await fetch(`/api/search/suggest?${suggestQueryString(field, text, readSearchState())}`);
+  return res.ok ? await res.json() as FacetCount[] : [];
+}
+
+const artistSuggest = attachSuggest({
+  input: searchArtist,
+  list: document.getElementById("search-artist-list") as HTMLUListElement,
+  load: (text) => loadSuggestions("artist", text),
+  onChange: (immediate) => onSearchChange(immediate),
+});
+const albumSuggest = attachSuggest({
+  input: searchAlbum,
+  list: document.getElementById("search-album-list") as HTMLUListElement,
+  load: (text) => loadSuggestions("album", text),
+  onChange: (immediate) => onSearchChange(immediate),
+});
 
 /** The last index status fetched (`null` until then, or when it failed). */
 let indexStatus: IndexStatus | null = null;
@@ -3038,7 +3058,9 @@ function readSearchState(): SearchState {
   return {
     q: searchInput.value,
     artist: searchArtist.value,
+    artist_exact: artistSuggest.isPicked(),
     album: searchAlbum.value,
+    album_exact: albumSuggest.isPicked(),
     tuning: searchTuning.value,
     family: searchFamily.value,
     has_lyrics: lyrics === "true" || lyrics === "false" ? lyrics : "",
@@ -3102,7 +3124,9 @@ async function loadFacets(): Promise<void> {
 }
 
 function markActiveFilters(): void {
-  for (const select of SEARCH_SELECTS) select.classList.toggle("active", select.value !== "");
+  for (const field of [...SEARCH_SELECTS, searchArtist, searchAlbum]) {
+    field.classList.toggle("active", field.value.trim() !== "");
+  }
   searchNotes.classList.toggle("invalid", notesProblem(searchNotes.value) !== null);
 }
 

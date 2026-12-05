@@ -19,7 +19,10 @@ use crate::service::error::ServiceError;
 use crate::service::index::run::{RunSummary, run_index};
 pub use crate::store::index::melody::NotePattern;
 use crate::store::index::search;
-pub use crate::store::index::search::{DEFAULT_LIMIT, Facets, SearchParams, SearchResults, clean};
+pub use crate::store::index::search::{
+    DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, SearchParams, SearchResults,
+    SuggestField, SuggestParams, clean,
+};
 use crate::store::index::store::{counts_under, last_run};
 use crate::store::index::{LibraryIndex, RunProgress};
 use crate::store::userdata::{UserLibrary, favorites};
@@ -174,6 +177,13 @@ impl LibraryService {
             )?)
         })
         .await
+    }
+
+    /// Artists or albums with the typed text in them, with their counts.
+    pub async fn suggest(&self, params: SuggestParams) -> Result<Vec<FacetCount>, ServiceError> {
+        let index = self.index()?;
+        let root = self.root.clone();
+        blocking(move || Ok(search::suggest(&index.connect()?, &root, &params)?)).await
     }
 
     /// The filter values under the root, with their counts.

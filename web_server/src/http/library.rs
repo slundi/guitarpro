@@ -1,5 +1,5 @@
 //! Library index endpoints (Roadmap-web 10.3): index runs, their status,
-//! search and facets.
+//! search, facets and artist / album suggestions.
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -9,7 +9,8 @@ use serde::Deserialize;
 use super::sse;
 use crate::http::error::ApiError;
 use crate::service::index::{
-    DEFAULT_LIMIT, Facets, IndexStatus, NotePattern, SearchParams, SearchResults, clean,
+    DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, IndexStatus, NotePattern,
+    SearchParams, SearchResults, SuggestField, SuggestParams, clean,
 };
 use crate::state::AppState;
 
@@ -37,8 +38,12 @@ pub async fn status(State(state): State<AppState>) -> Result<Json<IndexStatus>, 
 #[derive(Deserialize, Default)]
 pub struct SearchQuery {
     q: Option<String>,
+    /// Exactly this artist / album.
     artist: Option<String>,
     album: Option<String>,
+    /// Text anywhere in the artist / album (case and accents ignored).
+    artist_contains: Option<String>,
+    album_contains: Option<String>,
     tuning: Option<String>,
     family: Option<String>,
     /// `true` / `false`; empty means either.
@@ -78,6 +83,8 @@ impl SearchQuery {
             q: clean(self.q),
             artist: clean(self.artist),
             album: clean(self.album),
+            artist_contains: clean(self.artist_contains),
+            album_contains: clean(self.album_contains),
             tuning: clean(self.tuning),
             family: clean(self.family),
             has_lyrics: parse_flag("has_lyrics", self.has_lyrics)?,
@@ -88,13 +95,56 @@ impl SearchQuery {
     }
 }
 
-/// `GET /api/search?q=&artist=&album=&tuning=&family=&has_lyrics=&favorite=&notes=&any_key=&limit=&offset=`.
+/// `GET /api/search?q=&artist=&album=&artist_contains=&album_contains=&tuning=&family=&has_lyrics=&favorite=&notes=&any_key=&limit=&offset=`.
 pub async fn search(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<SearchResults>, ApiError> {
     let params = query.into_params()?;
     Ok(Json(state.library.search(params).await?))
+}
+
+#[derive(Deserialize, Default)]
+pub struct SuggestQuery {
+    /// `artist` or `album`.
+    field: Option<String>,
+    /// Typed text; empty for the most used values.
+    q: Option<String>,
+    /// Albums: of this artist only (exactly / by text in it).
+    artist: Option<String>,
+    artist_contains: Option<String>,
+    limit: Option<u32>,
+}
+
+impl SuggestQuery {
+    fn into_params(self) -> Result<SuggestParams, ApiError> {
+        let field = match clean(self.field).as_deref() {
+            Some("artist") => SuggestField::Artist,
+            Some("album") => SuggestField::Album,
+            other => {
+                return Err(ApiError::bad_request(
+                    "Invalid field",
+                    format!("expected artist or album, got '{}'", other.unwrap_or("")),
+                ));
+            }
+        };
+        Ok(SuggestParams {
+            field,
+            text: clean(self.q).unwrap_or_default(),
+            artist: clean(self.artist),
+            artist_contains: clean(self.artist_contains),
+            limit: self.limit.unwrap_or(DEFAULT_SUGGEST_LIMIT),
+        })
+    }
+}
+
+/// `GET /api/search/suggest?field=artist|album&q=&artist=&artist_contains=&limit=`.
+pub async fn suggest(
+    State(state): State<AppState>,
+    Query(query): Query<SuggestQuery>,
+) -> Result<Json<Vec<FacetCount>>, ApiError> {
+    let params = query.into_params()?;
+    Ok(Json(state.library.suggest(params).await?))
 }
 
 /// `GET /api/search/facets`.
@@ -139,6 +189,37 @@ mod tests {
             ..SearchQuery::default()
         };
         assert!(bad.into_params().is_err());
+    }
+
+    #[test]
+    fn suggest_query_needs_a_field() {
+        let query = |field: Option<&str>| SuggestQuery {
+            field: field.map(Into::into),
+            q: Some("  metal ".into()),
+            artist_contains: Some(" ".into()),
+            ..SuggestQuery::default()
+        };
+        let params = query(Some("album")).into_params().ok();
+        assert_eq!(
+            params.as_ref().map(|params| params.field),
+            Some(SuggestField::Album)
+        );
+        assert_eq!(
+            params.as_ref().map(|params| params.text.as_str()),
+            Some("metal")
+        );
+        assert_eq!(
+            params
+                .as_ref()
+                .and_then(|params| params.artist_contains.clone()),
+            None
+        );
+        assert_eq!(
+            params.map(|params| params.limit),
+            Some(DEFAULT_SUGGEST_LIMIT)
+        );
+        assert!(query(Some("title")).into_params().is_err());
+        assert!(query(None).into_params().is_err());
     }
 
     #[test]

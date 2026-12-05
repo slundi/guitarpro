@@ -1,12 +1,16 @@
-//! Searching the index: free text through FTS5, exact filters on the rest.
+//! Searching the index: free text through FTS5, exact filters on the rest,
+//! artist and album also by text anywhere in them (with suggestions).
 //! Only readable files under the current root are found.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use rusqlite::functions::FunctionFlags;
 use rusqlite::types::Value;
 use rusqlite::{Connection, params, params_from_iter};
 use serde::Serialize;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 use super::melody::{NotePattern, bar_marks_from_blob};
 use super::record::TrackRecord;
@@ -15,6 +19,8 @@ use super::{IndexError, root_range};
 
 pub const DEFAULT_LIMIT: u32 = 50;
 pub const MAX_LIMIT: u32 = 200;
+pub const DEFAULT_SUGGEST_LIMIT: u32 = 20;
+pub const MAX_SUGGEST_LIMIT: u32 = 50;
 /// Marks around a matched word in a snippet (STX / ETX): plain text can't
 /// contain them, so the client can highlight without parsing HTML.
 pub const MATCH_START: char = '\u{2}';
@@ -26,8 +32,12 @@ pub struct SearchParams {
     /// Free text: each word matches the start of a word in the title,
     /// artist, album, author, track names or instruments.
     pub q: Option<String>,
+    /// This artist exactly (a picked suggestion).
     pub artist: Option<String>,
     pub album: Option<String>,
+    /// Text anywhere in the artist, case and accents ignored.
+    pub artist_contains: Option<String>,
+    pub album_contains: Option<String>,
     /// A track with this tuning name.
     pub tuning: Option<String>,
     /// A track of this instrument family.
@@ -84,12 +94,61 @@ pub struct FacetCount {
     pub count: u64,
 }
 
+/// The small filter lists; artists and albums are too many to list, they
+/// come as [`suggest`]ions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Facets {
-    pub artists: Vec<FacetCount>,
-    pub albums: Vec<FacetCount>,
     pub tunings: Vec<FacetCount>,
     pub families: Vec<FacetCount>,
+}
+
+/// A column suggested as the user types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuggestField {
+    Artist,
+    Album,
+}
+
+impl SuggestField {
+    fn column(self) -> &'static str {
+        match self {
+            Self::Artist => "artist",
+            Self::Album => "album",
+        }
+    }
+}
+
+/// What to suggest: values of `field` with `text` anywhere in them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SuggestParams {
+    pub field: SuggestField,
+    /// Empty: the most used values.
+    pub text: String,
+    /// Albums of this artist only (exactly, or by text in it); ignored
+    /// when suggesting artists.
+    pub artist: Option<String>,
+    pub artist_contains: Option<String>,
+    pub limit: u32,
+}
+
+/// Lower case without accents or ligatures ("Beyoncé" → "beyonce",
+/// "ﬁre" → "fire"), to find typed text anywhere in a name.
+pub fn fold(text: &str) -> String {
+    text.nfkd()
+        .filter(|character| !is_combining_mark(*character))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Make [`fold`] callable from SQL as `fold(text)` (NULL stays NULL).
+pub fn register_functions(conn: &Connection) -> Result<(), IndexError> {
+    conn.create_scalar_function(
+        "fold",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| Ok(context.get::<Option<String>>(0)?.map(|text| fold(&text))),
+    )?;
+    Ok(())
 }
 
 /// The FTS5 query for typed text: every word with a letter or digit, as a
@@ -109,6 +168,15 @@ pub fn clean(value: Option<String>) -> Option<String> {
     value
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
+}
+
+/// `f.{column}` has the (folded) text anywhere: each distinct value is
+/// folded once (its index lists them), not each file's.
+fn contains_clause(column: &str) -> String {
+    format!(
+        "f.{column} IN (SELECT value FROM (SELECT DISTINCT {column} AS value FROM files
+         WHERE {column} IS NOT NULL) WHERE instr(fold(value), ?) > 0)"
+    )
 }
 
 const TRACK_EXISTS: &str = "EXISTS (SELECT 1 FROM tracks t WHERE t.file_id = f.id AND";
@@ -144,6 +212,9 @@ pub fn search(
     };
     filter("f.artist = ?".to_owned(), &params.artist);
     filter("f.album = ?".to_owned(), &params.album);
+    let folded = |value: &Option<String>| value.as_deref().map(fold);
+    filter(contains_clause("artist"), &folded(&params.artist_contains));
+    filter(contains_clause("album"), &folded(&params.album_contains));
     filter(format!("{TRACK_EXISTS} t.tuning_name = ?)"), &params.tuning);
     filter(format!("{TRACK_EXISTS} t.family = ?)"), &params.family);
     match params.has_lyrics {
@@ -334,22 +405,73 @@ fn facet(
 
 const UNDER_ROOT: &str = "f.error IS NULL AND f.path >= ?1 AND f.path < ?2";
 
-/// The distinct filter values under the root, with how many files have
+/// Up to `limit` values of the field with the text anywhere in them (case
+/// and accents ignored), with their file counts: those starting with it
+/// first, then the most used.
+pub fn suggest(
+    conn: &Connection,
+    root: &Path,
+    params: &SuggestParams,
+) -> Result<Vec<FacetCount>, IndexError> {
+    let (lower, upper) = root_range(root);
+    let typed = fold(params.text.trim());
+    let mut values = vec![
+        Value::Text(lower),
+        Value::Text(upper),
+        Value::Text(typed.clone()),
+    ];
+    let mut clauses = String::new();
+    if params.field == SuggestField::Album {
+        if let Some(artist) = &params.artist {
+            values.push(Value::Text(artist.clone()));
+            clauses.push_str(&format!(" AND f.artist = ?{}", values.len()));
+        }
+        if let Some(artist) = &params.artist_contains {
+            values.push(Value::Text(fold(artist)));
+            clauses.push_str(&format!(
+                " AND {}",
+                contains_clause("artist").replace(" ?)", &format!(" ?{})", values.len()))
+            ));
+        }
+    }
+    values.push(Value::Integer(i64::from(
+        params.limit.clamp(1, MAX_SUGGEST_LIMIT),
+    )));
+    let limit = values.len();
+    // Grouped first, then each distinct value folded once (materialized, so
+    // the position isn't computed again for the order); nothing to fold
+    // when nothing is typed.
+    let column = params.field.column();
+    let position = if typed.is_empty() {
+        "1 + 0 * length(?3)"
+    } else {
+        "instr(fold(value), ?3)"
+    };
+    let sql = format!(
+        "WITH grouped AS (
+             SELECT f.{column} AS value, count(*) AS files FROM files f
+             WHERE {UNDER_ROOT} AND f.{column} IS NOT NULL AND f.{column} != ''{clauses}
+             GROUP BY f.{column}),
+         matched AS MATERIALIZED (SELECT value, files, {position} AS position FROM grouped)
+         SELECT value, files FROM matched WHERE position > 0
+         ORDER BY position = 1 DESC, files DESC, value COLLATE NOCASE
+         LIMIT ?{limit}"
+    );
+    let mut statement = conn.prepare(&sql)?;
+    let rows = statement.query_map(params_from_iter(values.iter()), |row| {
+        Ok(FacetCount {
+            value: row.get(0)?,
+            count: u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The tunings and instrument families under the root, with how many files have
 /// each, sorted by value.
 pub fn facets(conn: &Connection, root: &Path) -> Result<Facets, IndexError> {
     let (lower, upper) = root_range(root);
     let range = (lower.as_str(), upper.as_str());
-    let file_facet = |column: &str| {
-        facet(
-            conn,
-            &format!(
-                "SELECT f.{column}, count(*) FROM files f
-                 WHERE {UNDER_ROOT} AND f.{column} IS NOT NULL AND f.{column} != ''
-                 GROUP BY f.{column} ORDER BY f.{column} COLLATE NOCASE"
-            ),
-            range,
-        )
-    };
     let track_facet = |column: &str| {
         facet(
             conn,
@@ -362,8 +484,6 @@ pub fn facets(conn: &Connection, root: &Path) -> Result<Facets, IndexError> {
         )
     };
     Ok(Facets {
-        artists: file_facet("artist")?,
-        albums: file_facet("album")?,
         tunings: track_facet("tuning_name")?,
         families: track_facet("family")?,
     })
@@ -428,6 +548,108 @@ mod tests {
             q: Some(q.to_owned()),
             ..SearchParams::default()
         }
+    }
+
+    fn suggested(conn: &Connection, params: SuggestParams) -> Vec<(String, u64)> {
+        suggest(conn, Path::new("/music"), &params)
+            .expect("suggest")
+            .into_iter()
+            .map(|facet| (facet.value, facet.count))
+            .collect()
+    }
+
+    fn artists(typed: &str) -> SuggestParams {
+        SuggestParams {
+            field: SuggestField::Artist,
+            text: typed.to_owned(),
+            artist: None,
+            artist_contains: None,
+            limit: DEFAULT_SUGGEST_LIMIT,
+        }
+    }
+
+    #[test]
+    fn fold_drops_case_accents_and_ligatures() {
+        assert_eq!(fold("Beyoncé"), "beyonce");
+        assert_eq!(fold("MÖTLEY CRÜE"), "motley crue");
+        assert_eq!(fold("ﬁre"), "fire");
+        assert_eq!(fold("Ελλάδα"), "ελλαδα");
+        assert_eq!(fold(""), "");
+    }
+
+    #[test]
+    fn artist_and_album_match_text_anywhere() {
+        let conn = library();
+        let contains = |artist: Option<&str>, album: Option<&str>| SearchParams {
+            artist_contains: artist.map(str::to_owned),
+            album_contains: album.map(str::to_owned),
+            ..SearchParams::default()
+        };
+        assert_eq!(find(&conn, contains(Some("ALLIC"), None)).len(), 2);
+        assert_eq!(find(&conn, contains(Some("yonce"), None)), ["Halo"]);
+        assert_eq!(find(&conn, contains(None, Some("cé alb"))), ["Halo"]);
+        assert!(
+            find(&conn, contains(Some("oasis"), None)).is_empty(),
+            "outside the root"
+        );
+        assert!(find(&conn, contains(Some("allica"), Some("yonc"))).is_empty());
+    }
+
+    #[test]
+    fn suggestions_start_with_the_text_then_the_most_used() {
+        let conn = library();
+        // Empty: the most used first.
+        assert_eq!(
+            suggested(&conn, artists("")),
+            [("Metallica".to_owned(), 2), ("Beyoncé".to_owned(), 1)]
+        );
+        assert_eq!(
+            suggested(&conn, artists("YONC")),
+            [("Beyoncé".to_owned(), 1)]
+        );
+        // Both have an "e"; "e…" would start one, here neither does.
+        assert_eq!(suggested(&conn, artists("e")).len(), 2);
+        assert_eq!(
+            suggested(&conn, artists("b"))[0],
+            ("Beyoncé".to_owned(), 1),
+            "starts with it, ahead of the more used"
+        );
+        assert!(
+            suggested(&conn, artists("oasis")).is_empty(),
+            "outside the root"
+        );
+        let one = SuggestParams {
+            limit: 1,
+            ..artists("")
+        };
+        assert_eq!(suggested(&conn, one).len(), 1);
+    }
+
+    #[test]
+    fn album_suggestions_follow_the_artist() {
+        let conn = library();
+        let albums = |artist: Option<&str>, artist_contains: Option<&str>| SuggestParams {
+            field: SuggestField::Album,
+            text: "album".to_owned(),
+            artist: artist.map(str::to_owned),
+            artist_contains: artist_contains.map(str::to_owned),
+            limit: DEFAULT_SUGGEST_LIMIT,
+        };
+        assert_eq!(suggested(&conn, albums(None, None)).len(), 2);
+        assert_eq!(
+            suggested(&conn, albums(Some("Metallica"), None)),
+            [("Metallica album".to_owned(), 2)]
+        );
+        assert_eq!(
+            suggested(&conn, albums(None, Some("beyonce"))),
+            [("Beyoncé album".to_owned(), 1)]
+        );
+        // Artist suggestions ignore the artist filter.
+        let artists_filtered = SuggestParams {
+            artist: Some("Metallica".to_owned()),
+            ..artists("")
+        };
+        assert_eq!(suggested(&conn, artists_filtered).len(), 2);
     }
 
     #[test]
@@ -765,11 +987,6 @@ mod tests {
                 .map(|facet| (facet.value.clone(), facet.count))
                 .collect()
         };
-        assert_eq!(
-            pairs(&facets.artists),
-            [("Beyoncé".to_owned(), 1), ("Metallica".to_owned(), 2)]
-        );
-        assert_eq!(facets.albums.len(), 2);
         assert_eq!(
             pairs(&facets.tunings),
             [("Drop D".to_owned(), 1), ("Standard".to_owned(), 2)]

@@ -93,6 +93,13 @@ CREATE TABLE meta (
 );
 ";
 
+/// Indexes added after their tables: created where missing, so a database
+/// keeps its rows. Artist and album are grouped for suggestions.
+const INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS files_artist ON files(artist);
+CREATE INDEX IF NOT EXISTS files_album ON files(album);
+";
+
 /// Put the database in WAL mode and make sure its tables are this
 /// version's.
 pub fn prepare(conn: &Connection) -> Result<(), IndexError> {
@@ -111,6 +118,8 @@ pub fn prepare(conn: &Connection) -> Result<(), IndexError> {
             "BEGIN; {DROP} {CREATE} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
         ))?;
     }
+    // Added to version 3 in place (an index needs no re-index).
+    conn.execute_batch(INDEXES)?;
     Ok(())
 }
 
@@ -146,6 +155,28 @@ mod tests {
         prepare(&conn)?;
         let count: i64 = conn.query_row("SELECT count(*) FROM meta", [], |row| row.get(0))?;
         assert_eq!(count, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_3_database_gains_the_artist_and_album_indexes_in_place() -> Result<(), IndexError>
+    {
+        let conn = Connection::open_in_memory()?;
+        prepare(&conn)?;
+        conn.execute_batch("DROP INDEX files_artist; DROP INDEX files_album;")?;
+        conn.execute(
+            "INSERT INTO files (path, size, mtime, format, indexed_at) VALUES ('/a.gp5', 1, 2, 'gp5', 3)",
+            [],
+        )?;
+        prepare(&conn)?;
+        let indexes: i64 = conn.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN ('files_artist', 'files_album')",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(indexes, 2);
+        let files: i64 = conn.query_row("SELECT count(*) FROM files", [], |row| row.get(0))?;
+        assert_eq!(files, 1, "kept, no re-index");
         Ok(())
     }
 

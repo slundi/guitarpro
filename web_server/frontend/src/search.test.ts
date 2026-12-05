@@ -19,11 +19,14 @@ import {
   hitTitle,
   hitTooltip,
   isSearchActive,
+  matchRange,
+  moveActive,
   notesProblem,
   parseNotes,
   runSummary,
   searchQueryString,
   snippetSegments,
+  suggestQueryString,
 } from "./search";
 
 function track(overrides: Partial<IndexedTrack> = {}): IndexedTrack {
@@ -90,13 +93,24 @@ describe("isSearchActive / searchQueryString", () => {
   });
 
   it("sends only what's set, trimmed, with the page", () => {
-    const state = { ...EMPTY_SEARCH, q: "  master of ", artist: "Metallica", has_lyrics: "true" as const };
+    const state = { ...EMPTY_SEARCH, q: "  master of ", artist: "Metallica", artist_exact: true, has_lyrics: "true" as const };
     expect(searchQueryString(state)).toBe("q=master+of&artist=Metallica&has_lyrics=true&limit=50");
     expect(searchQueryString(EMPTY_SEARCH, 100, 20)).toBe("limit=20&offset=100");
   });
 
   it("encodes special characters", () => {
-    expect(searchQueryString({ ...EMPTY_SEARCH, album: "Rock & Roll" })).toBe("album=Rock+%26+Roll&limit=50");
+    expect(searchQueryString({ ...EMPTY_SEARCH, album: "Rock & Roll", album_exact: true })).toBe("album=Rock+%26+Roll&limit=50");
+  });
+
+  it("filters typed artist / album text anywhere, a picked one exactly", () => {
+    expect(isSearchActive({ ...EMPTY_SEARCH, artist: "meta" })).toBe(true);
+    expect(isSearchActive({ ...EMPTY_SEARCH, album: "  " })).toBe(false);
+    expect(searchQueryString({ ...EMPTY_SEARCH, artist: " meta ", album: "Ride" })).toBe(
+      "artist_contains=meta&album_contains=Ride&limit=50",
+    );
+    expect(searchQueryString({ ...EMPTY_SEARCH, artist: "Metallica", artist_exact: true, album: "ride" })).toBe(
+      "artist=Metallica&album_contains=ride&limit=50",
+    );
   });
 
   it("is active with notes, not with 'any key' alone", () => {
@@ -335,5 +349,35 @@ describe("hitIcons with playing styles", () => {
     // A higher threshold hides the arpeggios; the default is 10 %.
     expect(hitIcons([styled], 25).map((icon) => icon.kind)).toEqual(["tab", "chord"]);
     expect(hitIcons([styled]).map((icon) => icon.kind)).toEqual(["tab", "chord", "arpeggio"]);
+  });
+});
+
+describe("suggestions", () => {
+  it("asks for artists, or albums of the artist set", () => {
+    expect(suggestQueryString("artist", " met ", EMPTY_SEARCH)).toBe("field=artist&q=met&limit=20");
+    expect(suggestQueryString("artist", "", { ...EMPTY_SEARCH, artist: "x" })).toBe("field=artist&limit=20");
+    expect(suggestQueryString("album", "ride", { ...EMPTY_SEARCH, artist: "Metallica", artist_exact: true })).toBe(
+      "field=album&q=ride&artist=Metallica&limit=20",
+    );
+    expect(suggestQueryString("album", "", { ...EMPTY_SEARCH, artist: "meta" })).toBe(
+      "field=album&artist_contains=meta&limit=20",
+    );
+  });
+
+  it("moves the highlight with wrapping", () => {
+    expect(moveActive(-1, 3, 1)).toBe(0);
+    expect(moveActive(-1, 3, -1)).toBe(2);
+    expect(moveActive(2, 3, 1)).toBe(0);
+    expect(moveActive(0, 3, -1)).toBe(2);
+    expect(moveActive(0, 0, 1)).toBe(-1);
+  });
+
+  it("finds the typed text in a value, case and accents ignored", () => {
+    expect(matchRange("Metallica", "ALLI")).toEqual([3, 7]);
+    expect(matchRange("Beyoncé", "once")).toEqual([3, 7]);
+    expect(matchRange("Mötley Crüe", "motley")).toEqual([0, 6]);
+    expect(matchRange("ﬁre", "fi")).toEqual([0, 1]);
+    expect(matchRange("Metallica", "zz")).toBeNull();
+    expect(matchRange("Metallica", "  ")).toBeNull();
   });
 });

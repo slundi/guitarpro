@@ -394,6 +394,7 @@ pub(crate) mod tests {
         conn.pragma_update(None, "foreign_keys", true)
             .expect("foreign keys");
         schema::prepare(&conn).expect("schema");
+        crate::store::index::search::register_functions(&conn).expect("functions");
         conn
     }
 

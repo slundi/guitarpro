@@ -557,8 +557,16 @@ duplicate-scan fingerprints moved to
       only; ranked by `bm25` with text, else by artist / album / title; returns
       `{ total, results: [{ path, title, artist, album, format, measure_count,
   tracks: [...], snippet }] }`, matches in `snippet` between STX and ETX
-- [x] `GET /api/search/facets` — distinct artists, albums, tunings and
-      instrument families with file counts
+- [x] `GET /api/search/facets` — distinct tunings and instrument families
+      with file counts (artists and albums: suggested, below)
+- [x] Artist / album by text: `artist_contains=` / `album_contains=` on
+      `/api/search` find the text anywhere, case and accents ignored (a
+      `fold()` SQL function: NFKD, no combining marks, lower case; each
+      distinct value folded once); `artist=` / `album=` stay exact
+- [x] `GET /api/search/suggest?field=artist|album&q=&artist=&artist_contains=&limit=`
+      — up to 20 values with the text anywhere (starting with it first, then
+      the most used); albums follow the artist. Indexes on `files(artist)` and
+      `files(album)`, added in place (no re-index). On 100k files: ~60–90 ms
 - [x] Duplicate scan (7.2) reads fingerprints from the index for unchanged files
       instead of re-parsing them; new and changed files are parsed **and stored**
       (fully indexed); without an index it parses as before. 503 for search,
@@ -570,8 +578,11 @@ duplicate-scan fingerprints moved to
       (250 ms; Enter or a filter searches at once); results replace the directory
       listing, clearing everything brings it back; hidden when the server has no
       index, with a hint when nothing is indexed yet
-- [x] Facet filters (artist, album, tuning, instrument family, with / without
-      lyrics), with counts
+- [x] Facet filters (tuning, instrument family, with / without lyrics), with
+      counts
+- [x] Artist and album: text fields with suggestions (`src/suggest.ts`):
+      typed text filters anywhere, a picked suggestion exactly; ↑/↓, Enter,
+      Escape; the match highlighted; album suggestions of the artist set
 - [x] Result rows show title / artist · album, the matched snippet and the
       10.1 track icons (one of each, the tooltip naming the tracks; the row's
       tooltip lists every track); click opens via `POST /api/score/open`; "Show

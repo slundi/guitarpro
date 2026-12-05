@@ -277,6 +277,52 @@
   font-size: 0.74rem;
 }
 .search-filters select.active { border-color: var(--strip); color: var(--text); }
+
+/* Artist / Album: a text field with suggestions under it (suggest.ts). */
+.suggest { position: relative; flex: 1 1 150px; min-width: 0; }
+.suggest input {
+  width: 100%;
+  background: var(--bg-bar);
+  color: var(--text-soft);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 6px;
+  font-size: 0.74rem;
+  font-family: inherit;
+}
+.suggest input:focus { outline: 1px solid var(--border-focus); border-color: var(--border-focus); }
+.suggest input.active { border-color: var(--strip); color: var(--text); }
+.suggest-list {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  min-width: max(100%, 240px);
+  max-width: min(420px, 90vw);
+  max-height: 280px;
+  overflow-y: auto;
+  z-index: 30;
+  list-style: none;
+  padding: 3px 0;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  box-shadow: 0 6px 20px var(--shadow);
+}
+.suggest-list[hidden] { display: none; }
+.suggest-option {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 8px;
+  font-size: 0.78rem;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+.suggest-option:hover, .suggest-option[aria-selected="true"] { background: var(--bg-active); color: var(--text-strong); }
+.suggest-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggest-value mark { background: var(--mark-bg); color: var(--mark-text); border-radius: 2px; }
+.suggest-count { margin-left: auto; flex-shrink: 0; font-size: 0.7rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.suggest-empty { padding: 4px 8px; font-size: 0.78rem; color: var(--text-faint); }
 .search-info { font-size: 0.72rem; color: var(--text-muted); min-height: 1em; }
 .search-hit {
   display: flex;

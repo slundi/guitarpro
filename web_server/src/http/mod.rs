@@ -117,6 +117,7 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/index/status", get(library::status))
         .route("/api/search", get(library::search))
         .route("/api/search/facets", get(library::facets))
+        .route("/api/search/suggest", get(library::suggest))
         .route("/api/favorites", get(userdata::list_favorites))
         .route("/api/favorites/add", post(userdata::add_favorite))
         .route("/api/favorites/remove", post(userdata::remove_favorite))

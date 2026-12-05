@@ -300,13 +300,35 @@ async fn facets_list_values_with_counts() {
     rebuild(&library.state, false).await;
     let (status, facets) = get_json(&library.state, "/api/search/facets").await;
     assert_eq!(status, StatusCode::OK);
-    for key in ["artists", "albums", "tunings", "families"] {
+    for key in ["tunings", "families"] {
         assert!(facets[key].is_array(), "{key}: {facets}");
     }
+    // Too many to list in a big library: suggested instead.
+    assert!(facets.get("artists").is_none(), "{facets}");
     let families = facets["families"].as_array().cloned().unwrap_or_default();
     let drums = families.iter().find(|facet| facet["value"] == "Drums");
     assert_eq!(drums.map(|facet| facet["count"].clone()), Some(1.into()));
     assert!(families.iter().any(|facet| facet["value"] == "Guitar"));
+}
+
+#[tokio::test]
+async fn artists_are_suggested_and_matched_by_text_anywhere() {
+    let library = library();
+    rebuild(&library.state, false).await;
+    let (status, artists) =
+        get_json(&library.state, "/api/search/suggest?field=artist&q=UHAM").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        artists,
+        serde_json::json!([{ "value": "Franck Duhamel", "count": 1 }])
+    );
+    let (_, found) = get_json(&library.state, "/api/search?artist_contains=franck").await;
+    assert_eq!(found["total"], 1, "{found}");
+    let (_, exact) = get_json(&library.state, "/api/search?artist=franck").await;
+    assert_eq!(exact["total"], 0, "an exact artist is the whole name");
+    let (status, error) = get_json(&library.state, "/api/search/suggest?field=title").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["error"], "Invalid field");
 }
 
 #[tokio::test]
