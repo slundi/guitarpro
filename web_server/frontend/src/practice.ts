@@ -49,6 +49,23 @@ export function orderedBarRange(barA: number, barB: number): BarRange {
   return { firstBar: Math.min(barA, barB), lastBar: Math.max(barA, barB) };
 }
 
+/** The written bars a tick range plays (every pass it overlaps, from the
+ * tick cache's bars in play order), or `null` when it overlaps none: a loop
+ * over a repeat (bar 2, back to 1, then 2) covers bars 1–2. */
+export function coveredBarRange(
+  played: ReadonlyArray<{ start: number; end: number; masterBar: { index: number } }>,
+  startTick: number,
+  endTick: number,
+): BarRange | null {
+  let range: BarRange | null = null;
+  for (const lookup of played) {
+    if (lookup.end <= startTick || lookup.start > endTick) continue;
+    const bar = lookup.masterBar.index;
+    range = range ? orderedBarRange(Math.min(range.firstBar, bar), Math.max(range.lastBar, bar)) : { firstBar: bar, lastBar: bar };
+  }
+  return range;
+}
+
 /** `Bar 5` / `Bars 5–8` (1-based), or empty without a range. */
 export function formatBarRange(range: BarRange | null): string {
   if (!range) return "";

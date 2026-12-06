@@ -53,6 +53,7 @@ import {
   formatSpeed,
   loadFlag,
   loopSelectionPrompt,
+  coveredBarRange,
   loopTickRange,
   orderedBarRange,
   saveFlag,
@@ -345,7 +346,7 @@ import { initGearPage } from "./gearPage";
 import { initPresetPage } from "./presetPage";
 import { initSetupFilesPage } from "./setupFilesPage";
 import { type ScoreLike, initSetupsView } from "./setupsView";
-import type { TimelineScore } from "./timeline";
+import { type TickLookup, type TimelineScore, type TimelineStep, playedSteps } from "./timeline";
 import { initTimelineView } from "./timelineView";
 import { type OrderedTrack, type TrackOrder, fileOrder, inOrder, isFileOrder, resolveOrder, savedOrder } from "./trackOrder";
 
@@ -592,12 +593,16 @@ const setupsView = initSetupsView({
 // ── Track timeline (Part 13.1): bottom panel, beside the instrument view ─────
 const timelineView = initTimelineView({
   score: () => api.score as unknown as TimelineScore | null,
+  // From `scoreLoaded` until `midiLoaded` the tick cache is the last score's.
+  playedSteps: () => (tickCacheStale || !api.tickCache ? null : playedSteps(api.tickCache.masterBars as unknown as TickLookup[])),
   shownTracks: () => api.tracks.map((track) => track.index),
   sections: () => activeFormTrack()?.sections ?? [],
   setupFlags: () => setupsView.flags(),
-  jumpToBar: (bar) => jumpToMeasure(bar),
+  jumpToBar: (bar, tick) => jumpToMeasure(bar, tick),
   loopBars: (firstBar, lastBar) => applyLoopBars({ firstBar, lastBar }),
+  loopSteps: (first, last) => applyLoopSteps(first, last),
   loopRange: () => loopBars,
+  loopTicks: () => api.playbackRange,
   order: () => trackOrder ?? fileOrder(api.score?.tracks.length ?? 0),
   setOrder: (order) => applyTrackOrder(order, true),
 });
@@ -2875,7 +2880,9 @@ function closeJumpDialog(): void {
   jumpDialog.classList.remove("visible");
 }
 
-function jumpToMeasure(n: number): void {
+/** Go to bar `n` (1-based): at playback tick `tick` when given (a later pass
+ * of the bar, from the timeline's played order), else where it first plays. */
+function jumpToMeasure(n: number, tick?: number): void {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const score = api.score as any;
   if (!score) return;
@@ -2886,7 +2893,7 @@ function jumpToMeasure(n: number): void {
   // Playback ticks count the repeats: a bar after one isn't at its written
   // tick (`start`), the tick cache knows where it first plays.
   const masterBar = score.masterBars[n - 1] as alphaTab.model.MasterBar | undefined;
-  const barTick = masterBar ? (api.tickCache?.getMasterBarStart(masterBar) ?? masterBar.start) : undefined;
+  const barTick = tick ?? (masterBar ? (api.tickCache?.getMasterBarStart(masterBar) ?? masterBar.start) : undefined);
   if (barTick !== undefined) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (api as any).tickPosition = barTick;
@@ -2991,7 +2998,9 @@ function showBeatPosition(beat: BeatLike): void {
   const position = positionOfBeat(beat);
   setTransportPosition(formatPosition(position));
   setupsView.showBar(position.bar);
-  timelineView.showPosition(position.bar, (position.beat - 1) / position.beatsPerBar);
+  // While playing, the timeline follows the playback tick (the right pass of
+  // a repeated bar); the beat names only the written bar.
+  if (!playerPlaying) timelineView.showPosition(position.bar, (position.beat - 1) / position.beatsPerBar);
   if (playerPlaying && position.bar !== currentMeasure) {
     // Keep the section navigator in step with playback.
     currentMeasure = position.bar;
@@ -3024,6 +3033,7 @@ api.playerPositionChanged.on((e) => {
     const beat = beatAtTick(e.currentTick);
     if (beat) showBeatPosition(beat);
   }
+  if (!tickCacheStale) timelineView.showTick(e.currentTick);
   updateInstrumentNotes(e.currentTick);
   syncGameClock(e.currentTick);
 });
@@ -3298,6 +3308,8 @@ api.midiLoaded.on(() => {
   instrumentDrawnKey = null;
   updateInstrumentNotes(instrumentTick);
   refreshGame();
+  // Played order and bar durations come from the tick cache.
+  timelineView.ticksReady();
 });
 
 // Refit the instrument when the window (or the panel) changes width.
@@ -3576,6 +3588,15 @@ function applyLoopBars(range: BarRange): void {
   setLooping(true);
 }
 
+/** Loop a stretch of the timeline's played order (13.3): from the start of
+ * one pass of a bar to the end of a later pass of another. */
+function applyLoopSteps(first: TimelineStep, last: TimelineStep): void {
+  const ticks = loopTickRange(first.start, last.start, last.end - last.start);
+  if (!ticks) return;
+  api.playbackRange = ticks;
+  setLooping(true);
+}
+
 api.beatMouseUp.on((beat) => {
   if (loopSelection.phase === "idle" || !beat) return;
   const step = selectLoopBar(loopSelection, beat.voice.bar.masterBar.index);
@@ -3598,11 +3619,16 @@ function showLoopRange(range: { startTick: number; endTick: number } | null): vo
   loopRange.hidden = range === null;
   loopBars = null;
   if (range) {
-    const startBeat = beatAtTick(range.startTick);
-    const endBeat = beatAtTick(range.endTick);
-    loopBars = startBeat && endBeat
-      ? orderedBarRange(startBeat.voice.bar.masterBar.index, endBeat.voice.bar.masterBar.index)
+    // Every written bar the range plays: a loop across a repeat (from the
+    // timeline's played order) covers the bars of each pass.
+    const covered = !tickCacheStale && api.tickCache
+      ? coveredBarRange(api.tickCache.masterBars, range.startTick, range.endTick)
       : null;
+    const startBeat = covered ? null : beatAtTick(range.startTick);
+    const endBeat = covered ? null : beatAtTick(range.endTick);
+    loopBars = covered ?? (startBeat && endBeat
+      ? orderedBarRange(startBeat.voice.bar.masterBar.index, endBeat.voice.bar.masterBar.index)
+      : null);
     // A drag selection from alphaTab itself lands here too.
     loopRangeLabel.textContent = loopBars ? formatBarRange(loopBars) : "Selection";
   }

@@ -2,7 +2,8 @@
 // left (fixed while scrolling sideways), the header on top (fixed while
 // scrolling down), the cells on a canvas (hundreds of bars × tracks stay
 // cheap), the cursor and the loop range as overlays. Click a cell to go to
-// its bar, drag across cells to loop them. Rules in timeline.ts.
+// its bar, drag across cells to loop them. Three layout switches (13.3):
+// played order, width = duration, collapse runs. Rules in timeline.ts.
 
 import { formColor } from "./analysis";
 import type { FormSection } from "./analysis";
@@ -11,31 +12,51 @@ import { t } from "./i18n";
 import {
   type HeaderBar,
   type TimelineCell,
+  type TimelineColumn,
+  type TimelineLayout,
   type TimelineScore,
-  barAt,
+  type TimelineStep,
+  barContents,
+  barSignatures,
   cellLabel,
-  cursorX,
-  fitCellWidth,
+  columnAt,
+  columnSections,
+  columnWidths,
   fittingItems,
   headerBars,
+  isJump,
+  joinsPrevious,
+  parseLayout,
+  placeColumns,
   sectionSpans,
+  stepAtTick,
+  stepGroups,
+  stepX,
   timelineCells,
+  writtenSteps,
 } from "./timeline";
 import { fileOrder, isFileOrder, moveTrack } from "./trackOrder";
 
 export interface TimelineDeps {
   score(): TimelineScore | null;
+  /** Every bar as played (alphaTab's tick cache), `null` until it's ready. */
+  playedSteps(): TimelineStep[] | null;
   /** Indexes of the tracks shown in the score (the others are greyed). */
   shownTracks(): number[];
   /** The form analysis' sections, when it has run. */
   sections(): FormSection[];
   /** Track setup parts to flag (12.3): the shown setups' parts. */
   setupFlags(): Array<{ bar: number; name: string }>;
-  jumpToBar(bar: number): void;
+  /** Go to bar `bar` (1-based), at playback tick `tick` when given (a pass). */
+  jumpToBar(bar: number, tick?: number): void;
   /** Loop bars `first`–`last` (0-based). */
   loopBars(first: number, last: number): void;
+  /** Loop from the start of step `first` to the end of step `last`. */
+  loopSteps(first: TimelineStep, last: TimelineStep): void;
   /** The loop range (0-based bars), if any. */
   loopRange(): { firstBar: number; lastBar: number } | null;
+  /** The loop range in playback ticks, if any. */
+  loopTicks(): { startTick: number; endTick: number } | null;
   /** The tracks in the order shown (13.2). */
   order(): number[];
   /** Show the tracks in `order` (`null`: the file's) and keep it. */
@@ -45,12 +66,17 @@ export interface TimelineDeps {
 export interface TimelineView {
   /** A new score: count its notes again. */
   scoreLoaded(): void;
+  /** The tick cache is ready (played order, durations): lay out again. */
+  ticksReady(): void;
   /** Shown tracks, sections, setups, theme or loop changed: draw again. */
   refresh(): void;
   /** The panel was shown (sizes are known only then). */
   shown(): void;
-  /** The cursor at bar `bar` (1-based), `fraction` of the way through it. */
+  /** The cursor at bar `bar` (1-based), `fraction` of the way through it
+   * (its first pass, in played order). */
   showPosition(bar: number, fraction: number): void;
+  /** The cursor at playback tick `tick` (the right pass, in played order). */
+  showTick(tick: number): void;
 }
 
 const NAME_WIDTH = 150;
@@ -63,6 +89,7 @@ const BAR_ROW = 15;
 const INFO_ROW = 15;
 const HEADER_HEIGHT = SECTION_ROW + BAR_ROW + INFO_ROW;
 const PREF_HEIGHT = "timelineHeight";
+const PREF_LAYOUT = "timelineLayout";
 const MIN_HEIGHT = 90;
 
 /** Opacity of each busy level's fill (0: an empty bar's dot). */
@@ -93,6 +120,14 @@ function readHeight(): number | null {
   }
 }
 
+function readLayout(): TimelineLayout {
+  try {
+    return parseLayout(localStorage.getItem(PREF_LAYOUT));
+  } catch {
+    return parseLayout(null);
+  }
+}
+
 export function initTimelineView(deps: TimelineDeps): TimelineView {
   const panel = document.getElementById("timeline-panel")!;
   const scroller = document.getElementById("timeline-scroll")!;
@@ -105,32 +140,100 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
   const resizer = document.getElementById("timeline-resize")!;
   const resetOrder = document.getElementById("timeline-reset-order") as HTMLButtonElement;
   const dropLine = document.getElementById("timeline-drop")!;
+  const switches = {
+    played: document.getElementById("timeline-played") as HTMLButtonElement,
+    duration: document.getElementById("timeline-duration") as HTMLButtonElement,
+    collapse: document.getElementById("timeline-collapse") as HTMLButtonElement,
+  };
   resetOrder.addEventListener("click", () => deps.setOrder(null));
 
   let cells: TimelineCell[][] = [];
+  let contents: string[][] = [];
   let header: HeaderBar[] = [];
+  let signatures: string[] = [];
   let trackNames: string[] = [];
-  let cellWidth = CELL_WIDTH;
-  let position = { bar: 0, fraction: 0 };
-  /** A drag across cells: the bar it started on, and where it is now. */
+  /** Every bar as played, once the tick cache is ready. */
+  let played: TimelineStep[] | null = null;
+  /** The steps on the grid (written or played order) and their columns. */
+  let steps: TimelineStep[] = [];
+  let columns: TimelineColumn[] = [];
+  /** Collapsed runs opened by a click (their first step). */
+  let expanded = new Set<number>();
+  let layout = readLayout();
+  /** The cursor: a playback tick when known, else a written bar. */
+  let position: { tick: number | null; bar: number; fraction: number } = { tick: null, bar: 0, fraction: 0 };
+  /** A drag across columns: the column it started on, and where it is now. */
   let drag: { from: number; to: number } | null = null;
 
   const savedHeight = readHeight();
   if (savedHeight) panel.style.height = `${savedHeight}px`;
 
+  // ── Layout switches (13.3) ────────────────────────────────────────────────
+
+  function showSwitches(): void {
+    for (const key of ["played", "duration", "collapse"] as const) {
+      switches[key].setAttribute("aria-pressed", String(layout[key]));
+      switches[key].classList.toggle("active", layout[key]);
+    }
+  }
+
+  for (const key of ["played", "duration", "collapse"] as const) {
+    switches[key].addEventListener("click", () => {
+      layout = { ...layout, [key]: !layout[key] };
+      try {
+        localStorage.setItem(PREF_LAYOUT, JSON.stringify(layout));
+      } catch {
+        // Not remembered.
+      }
+      showSwitches();
+      expanded = new Set();
+      relayout();
+      draw();
+      followCursor();
+    });
+  }
+  showSwitches();
+
   function recount(): void {
     const score = deps.score();
+    played = null;
+    expanded = new Set();
     if (!score) {
       cells = [];
+      contents = [];
       header = [];
+      signatures = [];
       trackNames = [];
+      steps = [];
+      columns = [];
       return;
     }
     cells = timelineCells(score);
+    contents = barContents(score);
     header = headerBars(score);
+    signatures = barSignatures(header);
     trackNames = score.tracks.map((track, index) => track.name.trim() || t("setups.track", { number: index + 1 }));
-    cellWidth = fitCellWidth(header.length, CELL_WIDTH, MIN_CELL_WIDTH, MAX_CANVAS_WIDTH);
+    played = deps.playedSteps();
+    relayout();
   }
+
+  /** The steps and columns for the switches. */
+  function relayout(): void {
+    const score = deps.score();
+    if (!score) return;
+    steps = layout.played && played ? played : writtenSteps(score, played);
+    const marks = new Set<number>(deps.setupFlags().map((flag) => flag.bar));
+    for (const span of sectionSpans(deps.sections(), header.length)) marks.add(span.first);
+    const joins = steps.map((_, index) => layout.collapse && joinsPrevious(steps, index, header, contents, marks));
+    const groups = stepGroups(joins, expanded);
+    columns = placeColumns(groups, columnWidths(groups, steps, layout.duration, CELL_WIDTH, MIN_CELL_WIDTH, MAX_CANVAS_WIDTH));
+  }
+
+  const isRun = (column: TimelineColumn): boolean => column.last > column.first;
+  const gridWidth = (): number => {
+    const last = columns[columns.length - 1];
+    return last ? last.x + last.width : 0;
+  };
 
   // ── Drawing ───────────────────────────────────────────────────────────────
 
@@ -140,14 +243,13 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
     const text = cssVar("--text-dim", "#aaa");
     const muted = cssVar("--text-muted", "#888");
     const line = cssVar("--border-soft", "#333");
+    const accent = cssVar("--accent", "#7bc");
     context.clearRect(0, 0, width, HEADER_HEIGHT);
     context.font = "10px system-ui, sans-serif";
     context.textBaseline = "middle";
 
     // Sections (form analysis).
-    for (const span of sectionSpans(deps.sections(), header.length)) {
-      const x = span.first * cellWidth;
-      const spanWidth = (span.last - span.first + 1) * cellWidth;
+    for (const { span, x, width: spanWidth } of columnSections(columns, steps, sectionSpans(deps.sections(), header.length))) {
       context.fillStyle = formColor(span.label);
       context.globalAlpha = 0.35;
       context.fillRect(x + 0.5, 1, spanWidth - 1, SECTION_ROW - 2);
@@ -162,47 +264,75 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
       context.restore();
     }
 
-    // Bar numbers, repeats and voltas.
-    const every = cellWidth >= 18 ? 1 : cellWidth >= 10 ? 4 : 8;
+    // Bar numbers ("×N" on a collapsed run), repeats, voltas and jumps.
     const barY = SECTION_ROW + BAR_ROW / 2;
-    header.forEach((bar, index) => {
-      const x = index * cellWidth;
+    const labels: Array<{ x: number; width: number; label: string; run: boolean }> = [];
+    columns.forEach((column) => {
+      const step = steps[column.first];
+      const bar = header[step.bar];
+      if (!bar) return;
+      const lastBar = header[steps[column.last].bar] ?? bar;
+      const x = column.x;
       context.strokeStyle = line;
       context.beginPath();
       context.moveTo(x + 0.5, SECTION_ROW);
       context.lineTo(x + 0.5, SECTION_ROW + BAR_ROW);
       context.stroke();
+      if (isRun(column)) {
+        context.fillStyle = accent;
+        context.globalAlpha = 0.18;
+        context.fillRect(x + 1, SECTION_ROW + 1, column.width - 2, BAR_ROW - 2);
+        context.globalAlpha = 1;
+      }
       if (bar.endings.length > 0) {
         context.strokeStyle = muted;
         context.beginPath();
         context.moveTo(x + 1, SECTION_ROW + 2.5);
-        context.lineTo(x + cellWidth - 1, SECTION_ROW + 2.5);
+        context.lineTo(x + column.width - 1, SECTION_ROW + 2.5);
         context.stroke();
       }
-      context.fillStyle = muted;
-      if (index % every === 0 || bar.number === 1) context.fillText(String(bar.number), x + 3, barY);
       if (bar.repeatStart) {
         context.fillStyle = text;
         context.fillRect(x + 0.5, SECTION_ROW + 2, 2, BAR_ROW - 4);
       }
-      if (bar.repeatEnd !== null) {
+      if (lastBar.repeatEnd !== null) {
         context.fillStyle = text;
-        context.fillRect(x + cellWidth - 2.5, SECTION_ROW + 2, 2, BAR_ROW - 4);
+        context.fillRect(x + column.width - 2.5, SECTION_ROW + 2, 2, BAR_ROW - 4);
       }
+      if (isJump(steps, column.first)) {
+        // Played order: the bar doesn't follow the one before.
+        context.fillStyle = accent;
+        context.fillRect(x, SECTION_ROW, 2, HEADER_HEIGHT - SECTION_ROW);
+      }
+      const label = isRun(column) ? `×${column.last - column.first + 1}` : String(bar.number);
+      labels.push({ x: x + 3, width: context.measureText(label).width, label, run: isRun(column) });
     });
+    for (const item of fittingItems(labels, 4)) {
+      context.fillStyle = item.run ? text : muted;
+      context.fillText(item.label, item.x, barY);
+    }
 
-    // Markers, tempo and time signature changes, setup parts.
+    // Markers, tempo and time signature changes, setup parts: at the first
+    // step of a column (a run never has any past its first step).
     const infoY = SECTION_ROW + BAR_ROW + INFO_ROW / 2;
     const items: Array<{ x: number; width: number; label: string; color: string }> = [];
-    const add = (bar: number, label: string, color: string): void => {
-      items.push({ x: bar * cellWidth + 2, width: context.measureText(label).width, label, color });
+    const add = (x: number, label: string, color: string): void => {
+      items.push({ x: x + 2, width: context.measureText(label).width, label, color });
     };
-    header.forEach((bar, index) => {
-      if (bar.marker) add(index, `◆ ${bar.marker}`, text);
-      if (bar.tempo !== null) add(index, `♩=${bar.tempo}`, muted);
-      if (bar.timeSignature) add(index, bar.timeSignature, muted);
+    const flags = new Map<number, string[]>();
+    for (const flag of deps.setupFlags()) flags.set(flag.bar, [...(flags.get(flag.bar) ?? []), flag.name]);
+    columns.forEach((column) => {
+      const step = steps[column.first];
+      const bar = header[step.bar];
+      if (!bar) return;
+      if (bar.marker) add(column.x, `◆ ${bar.marker}`, text);
+      if (bar.tempo !== null) add(column.x, `♩=${bar.tempo}`, muted);
+      // After a jump, the time signature where it differs from the bar before.
+      const before = column.first > 0 ? signatures[steps[column.first - 1].bar] : null;
+      const signature = bar.timeSignature ?? (before !== null && before !== signatures[step.bar] ? signatures[step.bar] : null);
+      if (signature) add(column.x, signature, muted);
+      for (const name of flags.get(step.bar) ?? []) add(column.x, `▸ ${name}`, accent);
     });
-    for (const flag of deps.setupFlags()) add(flag.bar, `▸ ${flag.name}`, cssVar("--accent", "#7bc"));
     for (const item of fittingItems(items, 6)) {
       context.fillStyle = item.color;
       context.fillText(item.label, item.x, infoY);
@@ -222,22 +352,23 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
     const line = cssVar("--border-soft", "#333");
     const shown = new Set(deps.shownTracks());
     context.clearRect(0, 0, width, height);
-    rowOrder().forEach((trackIndex, position) => {
-      const row = cells[trackIndex] ?? [];
-      const y = position * ROW_HEIGHT;
+    rowOrder().forEach((trackIndex, row) => {
+      const trackCells = cells[trackIndex] ?? [];
+      const y = row * ROW_HEIGHT;
       const dim = shown.has(trackIndex) ? 1 : 0.35;
-      row.forEach((cell, bar) => {
-        const x = bar * cellWidth;
+      for (const column of columns) {
+        const cell = trackCells[steps[column.first].bar];
+        if (!cell) continue;
         if (cell.level === 0) {
           context.globalAlpha = 0.6 * dim;
           context.fillStyle = dot;
-          context.fillRect(x + cellWidth / 2 - 1, y + ROW_HEIGHT / 2 - 1, 2, 2);
+          context.fillRect(column.x + column.width / 2 - 1, y + ROW_HEIGHT / 2 - 1, 2, 2);
         } else {
           context.globalAlpha = LEVEL_ALPHA[cell.level] * dim;
           context.fillStyle = fill;
-          context.fillRect(x + 1, y + 2, cellWidth - 2, ROW_HEIGHT - 4);
+          context.fillRect(column.x + 1, y + 2, Math.max(column.width - 2, 1), ROW_HEIGHT - 4);
         }
-      });
+      }
       context.globalAlpha = 1;
       context.strokeStyle = line;
       context.beginPath();
@@ -245,7 +376,19 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
       context.lineTo(width, y + ROW_HEIGHT - 0.5);
       context.stroke();
     });
+    // A collapsed run: dashed edges down the rows.
     context.globalAlpha = 1;
+    context.strokeStyle = cssVar("--text-faint", "#777");
+    context.setLineDash([2, 3]);
+    context.beginPath();
+    for (const column of columns.filter(isRun)) {
+      context.moveTo(column.x + 0.5, 0);
+      context.lineTo(column.x + 0.5, height);
+      context.moveTo(column.x + column.width - 0.5, 0);
+      context.lineTo(column.x + column.width - 0.5, height);
+    }
+    context.stroke();
+    context.setLineDash([]);
   }
 
   /** The tracks in row order (the view's order; every track once). */
@@ -265,10 +408,10 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
   function drawNames(): void {
     names.innerHTML = "";
     const shown = new Set(deps.shownTracks());
-    rowOrder().forEach((index, position) => {
+    rowOrder().forEach((index, row) => {
       const name = trackNames[index] ?? "";
-      const row = element("div", "timeline-name");
-      row.classList.toggle("hidden-track", !shown.has(index));
+      const line = element("div", "timeline-name");
+      line.classList.toggle("hidden-track", !shown.has(index));
       const handle = element("button", "timeline-handle", "≡");
       handle.type = "button";
       handle.dataset.track = String(index);
@@ -278,17 +421,17 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
         const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
         if (step === 0) return;
         event.preventDefault();
-        const to = position + step;
+        const to = row + step;
         if (to < 0 || to >= cells.length) return;
-        moveRow(position, step > 0 ? to + 1 : to);
+        moveRow(row, step > 0 ? to + 1 : to);
         // The rows were drawn again: keep the focus on the moved track.
         names.querySelector<HTMLButtonElement>(`.timeline-handle[data-track="${index}"]`)?.focus();
       });
-      handle.addEventListener("pointerdown", (event) => startRowDrag(event, position));
+      handle.addEventListener("pointerdown", (event) => startRowDrag(event, row));
       const label = element("span", "timeline-name-text", name);
       label.title = shown.has(index) ? name : `${name} — ${t("timeline.hiddenTrack")}`;
-      row.append(handle, label);
-      names.append(row);
+      line.append(handle, label);
+      names.append(line);
     });
     resetOrder.hidden = isFileOrder(rowOrder());
   }
@@ -315,23 +458,68 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
     window.addEventListener("pointerup", up);
   }
 
+  /** The x of playback tick `tick`: its pass in played order, its written
+   * bar otherwise. */
+  function tickX(tick: number): number | null {
+    const source = played ?? steps;
+    const index = stepAtTick(source, tick);
+    if (index === null) return null;
+    const step = source[index];
+    const fraction = (tick - step.start) / Math.max(step.end - step.start, 1);
+    if (steps === source) return stepX(columns, index, fraction);
+    return stepX(columns, step.bar, fraction);
+  }
+
+  /** The x of written bar `bar` (0-based): its first step on the grid. */
+  function barX(bar: number, fraction: number): number | null {
+    const index = steps.findIndex((step) => step.bar === bar);
+    return index < 0 ? null : stepX(columns, index, fraction);
+  }
+
+  function cursorLeft(): number | null {
+    return position.tick !== null ? tickX(position.tick) ?? barX(position.bar, position.fraction) : barX(position.bar, position.fraction);
+  }
+
+  /** The loop range's left and right edges on the grid. */
+  function loopEdges(): { left: number; right: number } | null {
+    if (drag) {
+      const first = columns[Math.min(drag.from, drag.to)];
+      const last = columns[Math.max(drag.from, drag.to)];
+      return first && last ? { left: first.x, right: last.x + last.width } : null;
+    }
+    if (steps === played) {
+      const ticks = deps.loopTicks();
+      if (!ticks) return null;
+      const left = tickX(ticks.startTick);
+      const right = tickX(ticks.endTick);
+      if (left === null || right === null) return null;
+      return { left: Math.min(left, right), right: Math.max(left, right) };
+    }
+    const range = deps.loopRange();
+    if (!range) return null;
+    const left = barX(range.firstBar, 0);
+    const right = barX(range.lastBar, 1);
+    return left === null || right === null ? null : { left, right };
+  }
+
   function placeOverlays(): void {
     const height = HEADER_HEIGHT + cells.length * ROW_HEIGHT;
+    const left = cursorLeft();
     cursor.style.height = `${height}px`;
-    cursor.style.left = `${NAME_WIDTH + cursorX(position.bar, position.fraction, cellWidth)}px`;
-    cursor.hidden = header.length === 0;
-    const range = drag ? { firstBar: Math.min(drag.from, drag.to), lastBar: Math.max(drag.from, drag.to) } : deps.loopRange();
-    loop.hidden = range === null;
-    if (range) {
-      loop.style.left = `${NAME_WIDTH + range.firstBar * cellWidth}px`;
-      loop.style.width = `${(range.lastBar - range.firstBar + 1) * cellWidth}px`;
+    cursor.hidden = left === null || columns.length === 0;
+    if (left !== null) cursor.style.left = `${NAME_WIDTH + left}px`;
+    const edges = loopEdges();
+    loop.hidden = edges === null;
+    if (edges) {
+      loop.style.left = `${NAME_WIDTH + edges.left}px`;
+      loop.style.width = `${Math.max(edges.right - edges.left, 2)}px`;
       loop.style.height = `${height}px`;
     }
   }
 
   function draw(): void {
     if (panel.hidden) return;
-    const width = Math.max(header.length * cellWidth, 1);
+    const width = Math.max(gridWidth(), 1);
     const height = Math.max(cells.length * ROW_HEIGHT, 1);
     grid.style.gridTemplateColumns = `${NAME_WIDTH}px ${width}px`;
     grid.style.gridTemplateRows = `${HEADER_HEIGHT}px ${height}px`;
@@ -343,64 +531,99 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
 
   /** Keep the cursor in view (while playing, it walks off the right edge). */
   function followCursor(): void {
-    const x = cursorX(position.bar, position.fraction, cellWidth);
+    const x = cursorLeft();
     const visible = scroller.clientWidth - NAME_WIDTH;
-    if (visible <= 0) return;
-    if (x < scroller.scrollLeft || x > scroller.scrollLeft + visible - cellWidth) {
+    if (x === null || visible <= 0) return;
+    if (x < scroller.scrollLeft || x > scroller.scrollLeft + visible - CELL_WIDTH) {
       scroller.scrollLeft = Math.max(0, x - visible / 3);
     }
   }
 
   // ── Interaction ───────────────────────────────────────────────────────────
 
-  function cellAt(event: MouseEvent): { bar: number | null; track: number | null } {
-    const box = bodyCanvas.getBoundingClientRect();
-    const bar = barAt(event.clientX - box.left, cellWidth, header.length);
-    const row = Math.floor((event.clientY - box.top) / ROW_HEIGHT);
-    return { bar, track: row >= 0 && row < cells.length ? rowOrder()[row] ?? null : null };
+  function columnUnder(event: MouseEvent, canvas: HTMLCanvasElement): number | null {
+    return columnAt(columns, event.clientX - canvas.getBoundingClientRect().left);
   }
 
-  const words = {
-    bar: (number: number) => t("timeline.bar", { number }),
-    notes: (count: number) => t("timeline.notes", { count }),
-    empty: t("timeline.empty"),
-  };
+  /** "Bar 3", "Bar 3 · pass 2", or a run's "Bars 5–8 · ×4". */
+  function columnWords(column: TimelineColumn): string {
+    const first = steps[column.first];
+    if (isRun(column)) {
+      return t("timeline.run", { first: first.bar + 1, last: steps[column.last].bar + 1, count: column.last - column.first + 1 });
+    }
+    const bar = t("timeline.bar", { number: first.bar + 1 });
+    return steps === played && first.pass > 1 ? `${bar} · ${t("timeline.pass", { number: first.pass })}` : bar;
+  }
 
   bodyCanvas.addEventListener("mousemove", (event) => {
-    const { bar, track } = cellAt(event);
-    if (drag && bar !== null && bar !== drag.to) {
-      drag.to = bar;
+    const index = columnUnder(event, bodyCanvas);
+    if (drag && index !== null && index !== drag.to) {
+      drag.to = index;
       placeOverlays();
     }
-    const cell = bar !== null && track !== null ? cells[track]?.[bar] : undefined;
-    bodyCanvas.title = cell && bar !== null && track !== null ? cellLabel(trackNames[track], bar, cell, words) : "";
+    const row = Math.floor((event.clientY - bodyCanvas.getBoundingClientRect().top) / ROW_HEIGHT);
+    const track = row >= 0 && row < cells.length ? rowOrder()[row] : undefined;
+    const column = index !== null ? columns[index] : undefined;
+    const cell = column && track !== undefined ? cells[track]?.[steps[column.first].bar] : undefined;
+    if (!column || track === undefined || !cell) {
+      bodyCanvas.title = "";
+      return;
+    }
+    const label = cellLabel(trackNames[track], steps[column.first].bar, cell, {
+      bar: () => columnWords(column),
+      notes: (count) => t("timeline.notes", { count }),
+      empty: t("timeline.empty"),
+    });
+    bodyCanvas.title = isRun(column) ? `${label}\n${t("timeline.expand")}` : label;
   });
   for (const canvas of [bodyCanvas, headerCanvas]) {
     canvas.addEventListener("mousedown", (event) => {
       if (event.button !== 0) return;
-      const box = canvas.getBoundingClientRect();
-      const bar = barAt(event.clientX - box.left, cellWidth, header.length);
-      if (bar === null) return;
+      const index = columnUnder(event, canvas);
+      if (index === null) return;
       event.preventDefault();
-      drag = { from: bar, to: bar };
+      drag = { from: index, to: index };
     });
   }
   headerCanvas.addEventListener("mousemove", (event) => {
-    const box = headerCanvas.getBoundingClientRect();
-    const bar = barAt(event.clientX - box.left, cellWidth, header.length);
-    if (drag && bar !== null && bar !== drag.to) {
-      drag.to = bar;
+    const index = columnUnder(event, headerCanvas);
+    if (drag && index !== null && index !== drag.to) {
+      drag.to = index;
       placeOverlays();
     }
-    const info = bar !== null ? header[bar] : undefined;
-    headerCanvas.title = info ? [t("timeline.bar", { number: info.number }), info.marker, info.timeSignature, info.tempo !== null ? `♩=${info.tempo}` : null].filter(Boolean).join(" · ") : "";
+    const column = index !== null ? columns[index] : undefined;
+    const info = column ? header[steps[column.first].bar] : undefined;
+    if (!column || !info) {
+      headerCanvas.title = "";
+      return;
+    }
+    const words = [columnWords(column), info.marker, info.timeSignature, info.tempo !== null ? `♩=${info.tempo}` : null];
+    if (isRun(column)) words.push(t("timeline.expand"));
+    headerCanvas.title = words.filter(Boolean).join(" · ");
   });
   window.addEventListener("mouseup", () => {
     if (!drag) return;
     const { from, to } = drag;
     drag = null;
-    if (from === to) deps.jumpToBar(from + 1);
-    else deps.loopBars(Math.min(from, to), Math.max(from, to));
+    const first = columns[Math.min(from, to)];
+    const last = columns[Math.max(from, to)];
+    if (!first || !last) return;
+    if (from === to && isRun(first)) {
+      // A collapsed run opens up.
+      expanded.add(first.first);
+      relayout();
+      draw();
+      return;
+    }
+    if (from === to) {
+      const step = steps[first.first];
+      if (steps === played) deps.jumpToBar(step.bar + 1, step.start);
+      else deps.jumpToBar(step.bar + 1);
+    } else if (steps === played) {
+      deps.loopSteps(steps[first.first], steps[last.last]);
+    } else {
+      deps.loopBars(steps[first.first].bar, steps[last.last].bar);
+    }
     placeOverlays();
   });
 
@@ -427,15 +650,28 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
     window.addEventListener("pointerup", up);
   });
 
+  function moveCursor(next: typeof position): void {
+    position = next;
+    if (panel.hidden) return;
+    placeOverlays();
+    followCursor();
+  }
+
   return {
     scoreLoaded() {
       recount();
-      position = { bar: 0, fraction: 0 };
+      position = { tick: null, bar: 0, fraction: 0 };
       scroller.scrollLeft = 0;
+      draw();
+    },
+    ticksReady() {
+      played = deps.playedSteps();
+      relayout();
       draw();
     },
     refresh() {
       if (cells.length === 0) recount();
+      else relayout();
       draw();
     },
     shown() {
@@ -444,12 +680,15 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
       followCursor();
     },
     showPosition(bar, fraction) {
-      const next = { bar: Math.max(bar - 1, 0), fraction };
-      if (next.bar === position.bar && Math.abs(next.fraction - position.fraction) < 0.01) return;
-      position = next;
-      if (panel.hidden) return;
-      placeOverlays();
-      followCursor();
+      const next = { tick: null, bar: Math.max(bar - 1, 0), fraction };
+      if (position.tick === null && next.bar === position.bar && Math.abs(next.fraction - position.fraction) < 0.01) return;
+      moveCursor(next);
+    },
+    showTick(tick) {
+      if (position.tick !== null && Math.abs(tick - position.tick) < 10) return;
+      const index = played ? stepAtTick(played, tick) : null;
+      const bar = index !== null && played ? played[index].bar : position.bar;
+      moveCursor({ tick, bar, fraction: position.fraction });
     },
   };
 }

@@ -603,4 +603,13 @@ export const en = {
   "timeline.handleFor": "Move {track} (↑ ↓)",
   "timeline.resetOrder": "Back to the file's track order",
   "timeline.orderSaveFailed": "Keeping the track order failed",
+  "timeline.played.label": "Played order",
+  "timeline.played.title": "Played order: the bars as they sound, repeats and jumps unrolled",
+  "timeline.duration.label": "Width = duration",
+  "timeline.duration.title": "Width = duration: each bar as wide as it lasts (tempo and time signature)",
+  "timeline.collapse.label": "Collapse runs",
+  "timeline.collapse.title": "Collapse runs: bars playing the same in every track (or empty) as one ×N block — click it to open it",
+  "timeline.pass": "pass {number}",
+  "timeline.run": "Bars {first}–{last} · ×{count}",
+  "timeline.expand": "Click to show these bars one by one",
 } as const satisfies Catalog;

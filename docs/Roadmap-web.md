@@ -1198,16 +1198,38 @@ the score opens in it everywhere (tabs, browsers, the desktop app).
 - [x] "↺" in the timeline's corner (shown while the order isn't the file's)
       goes back to the file's order
 
-### 13.3 Layout switches
+### 13.3 Layout switches ✅
 
-- [ ] **Played order**: the bars in the order they sound (the repeats
-      analysis' sequence), a written bar appearing as often as it's played;
-      the header marks the jumps
-- [ ] **Width = duration**: each bar as wide as its length in seconds
-      (tempo and time signature), so slow or long bars take their real room
-- [ ] **Collapse runs**: consecutive bars identical in every row (the same
-      notes) or empty in every row shrink to one block labelled "×N";
-      clicking it expands it
+Rules in [`src/timeline.ts`](../web_server/frontend/src/timeline.ts)
+(vitest), panel in
+[`src/timelineView.ts`](../web_server/frontend/src/timelineView.ts).
+
+Decided with the user: runs compare every track; a run is the same notes
+with nothing the header shows in between; in played order a click goes to
+that pass and a drag loops by playback ticks; the switches are one
+preference for every score.
+
+- [x] Three toggles beside the legend in the timeline's corner (↪ ↔ ×N),
+      kept in the browser (`timelineLayout`) for every score
+- [x] **Played order**: the bars as alphaTab plays them (its tick cache —
+      the sequence playback follows, so cursor, clicks and loops agree), a
+      written bar once per pass ("Bar 3 · pass 2" on hover); a jump is an
+      accent line in the header, sections split there, and the time
+      signature shows again where a jump changes it. A click goes to that
+      exact pass; a drag loops from the start of the first pass to the end
+      of the last, and the loop label names every written bar it covers
+      (bar 2 → 1 → 2: "Bars 1–2" — for loops set elsewhere too). The cursor
+      follows the playback tick, so it sits on the right pass
+- [x] **Width = duration**: each bar as wide as it lasts in seconds (the tick
+      cache's tempo changes, else the written tempo), a typical bar at the
+      usual cell width; narrowed together for very long scores
+- [x] **Collapse runs**: consecutive bars playing the same in every track
+      (pitch, string and fret, start, length, ties) — or empty in every
+      track — shrink to one "×N" block with dashed edges; a run breaks at a
+      marker, a section or setup part, a repeat sign, another volta, a tempo
+      or time signature change, and at a jump. Clicking a block opens it
+      (until the switches change or another score loads); in played order
+      it applies to the played sequence
 
 ### Open questions
 
@@ -1216,7 +1238,8 @@ the score opens in it everywhere (tabs, browsers, the desktop app).
 2. ~~Rows~~ — settled in 13.1: every track, hidden ones greyed
 3. ~~"How busy" compared with what~~ — settled in 13.1: a fixed scale of
    notes per quarter note
-4. Collapse runs: identical in every track, or only in the tracks shown?
+4. ~~Collapse runs: identical in every track, or only in the tracks
+   shown?~~ — settled in 13.3: every track
 5. ~~A keyboard shortcut~~ — settled in 13.1: Shift+T
 
 ### Later

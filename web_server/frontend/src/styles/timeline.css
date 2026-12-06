@@ -57,6 +57,18 @@
   cursor: help;
 }
 .timeline-legend { display: flex; gap: 2px; }
+/* Layout switches (13.3) beside the legend. */
+.timeline-corner-bottom { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.timeline-switches { display: flex; gap: 2px; }
+.timeline-switch {
+  padding: 0 4px;
+  min-width: 20px;
+  font-size: 0.68rem;
+  line-height: 13px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.timeline-switch.active { background: var(--bg-raised); border-color: var(--border-active); color: var(--text-strong); }
 .timeline-legend i { width: 10px; height: 8px; background: var(--accent); }
 .timeline-legend .l1 { opacity: 0.28; }
 .timeline-legend .l2 { opacity: 0.5; }

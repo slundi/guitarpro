@@ -438,7 +438,15 @@
               <!-- Shown when the tracks aren't in the file's order (13.2) -->
               <button type="button" id="timeline-reset-order" class="gear-tool" title="Back to the file's track order" aria-label="Back to the file's track order" data-i18n-title="timeline.resetOrder" data-i18n-aria-label="timeline.resetOrder" hidden>↺</button>
             </span>
-            <span class="timeline-legend" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i></span>
+            <span class="timeline-corner-bottom">
+              <span class="timeline-legend" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i></span>
+              <!-- Layout switches (13.3), one preference for every score -->
+              <span class="timeline-switches">
+                <button type="button" id="timeline-played" class="timeline-switch" aria-pressed="false" title="Played order: the bars as they sound, repeats and jumps unrolled" aria-label="Played order" data-i18n-title="timeline.played.title" data-i18n-aria-label="timeline.played.label">↪</button>
+                <button type="button" id="timeline-duration" class="timeline-switch" aria-pressed="false" title="Width = duration: each bar as wide as it lasts (tempo and time signature)" aria-label="Width = duration" data-i18n-title="timeline.duration.title" data-i18n-aria-label="timeline.duration.label">↔</button>
+                <button type="button" id="timeline-collapse" class="timeline-switch" aria-pressed="false" title="Collapse runs: bars playing the same in every track (or empty) as one ×N block — click it to open it" aria-label="Collapse runs" data-i18n-title="timeline.collapse.title" data-i18n-aria-label="timeline.collapse.label">×N</button>
+              </span>
+            </span>
           </div>
           <div class="timeline-head"><canvas id="timeline-header"></canvas></div>
           <div id="timeline-names"></div>

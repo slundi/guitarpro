@@ -10,6 +10,7 @@ import {
   beginLoopSelection,
   clampSpeedPct,
   clickVolume,
+  coveredBarRange,
   effectiveBpm,
   formatBarRange,
   formatBpm,
@@ -74,6 +75,15 @@ describe("bar ranges", () => {
   it("orders clicks forwards", () => {
     expect(orderedBarRange(7, 4)).toEqual({ firstBar: 4, lastBar: 7 });
     expect(orderedBarRange(4, 7)).toEqual({ firstBar: 4, lastBar: 7 });
+  });
+
+  it("names every written bar a tick range plays, repeats included", () => {
+    // Bars 0, 1, back to 0, 1, then 2 — 100 ticks each.
+    const played = [0, 1, 0, 1, 2].map((index, step) => ({ start: step * 100, end: step * 100 + 100, masterBar: { index } }));
+    expect(coveredBarRange(played, 100, 290)).toEqual({ firstBar: 0, lastBar: 1 });
+    expect(coveredBarRange(played, 300, 450)).toEqual({ firstBar: 1, lastBar: 2 });
+    expect(coveredBarRange(played, 400, 410)).toEqual({ firstBar: 2, lastBar: 2 });
+    expect(coveredBarRange(played, 900, 950)).toBeNull();
   });
 
   it("formats 1-based bar numbers", () => {

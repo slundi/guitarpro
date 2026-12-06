@@ -602,4 +602,13 @@ export const fr: Translations = {
   "timeline.handleFor": "Déplacer {track} (↑ ↓)",
   "timeline.resetOrder": "Revenir à l'ordre des pistes du fichier",
   "timeline.orderSaveFailed": "L'enregistrement de l'ordre des pistes a échoué",
+  "timeline.played.label": "Ordre joué",
+  "timeline.played.title": "Ordre joué : les mesures telles qu'elles sonnent, reprises et sauts déroulés",
+  "timeline.duration.label": "Largeur = durée",
+  "timeline.duration.title": "Largeur = durée : chaque mesure aussi large qu'elle dure (tempo et chiffrage)",
+  "timeline.collapse.label": "Regrouper les séries",
+  "timeline.collapse.title": "Regrouper les séries : les mesures identiques dans toutes les pistes (ou vides) en un seul bloc ×N — cliquer dessus pour l'ouvrir",
+  "timeline.pass": "passage {number}",
+  "timeline.run": "Mesures {first} à {last} · ×{count}",
+  "timeline.expand": "Cliquer pour afficher ces mesures une à une",
 };

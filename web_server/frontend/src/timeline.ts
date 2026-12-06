@@ -18,14 +18,18 @@ export interface TimelineBeat {
   isRest: boolean;
   /** 0: not a grace note. */
   graceType: number;
+  /** Within the bar. */
   playbackStart: number;
-  notes: ReadonlyArray<{ isTieDestination: boolean }>;
+  playbackDuration?: number;
+  notes: ReadonlyArray<{ isTieDestination: boolean; realValue?: number; string?: number; fret?: number }>;
 }
 export interface TimelineTrack {
   name: string;
   staves: ReadonlyArray<{ bars: ReadonlyArray<{ voices: ReadonlyArray<{ beats: ReadonlyArray<TimelineBeat> }> } | undefined> }>;
 }
 export interface TimelineMasterBar {
+  /** The written tick (repeats not counted). */
+  start?: number;
   timeSignatureNumerator: number;
   timeSignatureDenominator: number;
   isRepeatStart: boolean;
@@ -149,18 +153,6 @@ export function sectionSpans(sections: readonly FormSection[], barCount: number)
   });
 }
 
-/** The bar under `x` pixels from the grid's left edge, or `null` outside. */
-export function barAt(x: number, cellWidth: number, barCount: number): number | null {
-  if (x < 0 || cellWidth <= 0) return null;
-  const bar = Math.floor(x / cellWidth);
-  return bar < barCount ? bar : null;
-}
-
-/** The cursor's x: bar `bar` (0-based), `fraction` of the way through it. */
-export function cursorX(bar: number, fraction: number, cellWidth: number): number {
-  return (bar + Math.min(Math.max(fraction, 0), 1)) * cellWidth;
-}
-
 /** A cell width that keeps the grid drawable (canvases cap near 32 000 px):
  * `preferred` unless there are too many bars, never under `minimum`. */
 export function fitCellWidth(barCount: number, preferred: number, minimum: number, maxWidth: number): number {
@@ -190,4 +182,294 @@ export interface CellLabelWords {
 
 export function cellLabel(trackName: string, bar: number, cell: TimelineCell, words: CellLabelWords): string {
   return [trackName, words.bar(bar + 1), cell.onsets > 0 ? words.notes(cell.onsets) : words.empty].join(" · ");
+}
+
+// ── Layout switches (Part 13.3) ─────────────────────────────────────────────
+// The grid's columns come from a list of steps: the written bars (written
+// order) or every bar as it's played, repeats and jumps unrolled (played
+// order, from alphaTab's tick cache — what playback follows). A column is a
+// step, or a run of identical steps collapsed into one "×N" block. Columns
+// are a fixed width or as wide as their bars last.
+
+/** One bar on the grid: its written bar (0-based), playback ticks, length. */
+export interface TimelineStep {
+  bar: number;
+  start: number;
+  end: number;
+  seconds: number;
+  /** 1 the first time the bar plays, 2 the second… */
+  pass: number;
+}
+
+/** The bits of alphaTab's `MasterBarTickLookup` read here. */
+export interface TickLookup {
+  start: number;
+  end: number;
+  masterBar: { index: number };
+  /** Absolute ticks; the first is at `start`. */
+  tempoChanges: ReadonlyArray<{ tick: number; tempo: number }>;
+}
+
+/** Seconds from `start` to `end` at the tempo changes given. */
+export function lookupSeconds(lookup: TickLookup, fallbackTempo = 120): number {
+  const changes = lookup.tempoChanges.length > 0 ? lookup.tempoChanges : [{ tick: lookup.start, tempo: fallbackTempo }];
+  let seconds = 0;
+  changes.forEach((change, index) => {
+    const from = Math.max(change.tick, lookup.start);
+    const to = Math.min(changes[index + 1]?.tick ?? lookup.end, lookup.end);
+    if (to > from && change.tempo > 0) seconds += ((to - from) / QUARTER_TICKS) * (60 / change.tempo);
+  });
+  return seconds;
+}
+
+/** Every bar in the order it plays (each pass numbered). */
+export function playedSteps(lookups: readonly TickLookup[]): TimelineStep[] {
+  const passes = new Map<number, number>();
+  let tempo = 120;
+  return lookups.map((lookup) => {
+    const bar = lookup.masterBar.index;
+    const pass = (passes.get(bar) ?? 0) + 1;
+    passes.set(bar, pass);
+    const seconds = lookupSeconds(lookup, tempo);
+    tempo = lookup.tempoChanges[lookup.tempoChanges.length - 1]?.tempo ?? tempo;
+    return { bar, start: lookup.start, end: lookup.end, seconds, pass };
+  });
+}
+
+/** The written bars, each at its first pass (`played`); a bar never played,
+ * or every bar without a tick cache, at its written tick and tempo. */
+export function writtenSteps(score: TimelineScore, played: readonly TimelineStep[] | null): TimelineStep[] {
+  const first = new Map<number, TimelineStep>();
+  for (const step of played ?? []) if (!first.has(step.bar)) first.set(step.bar, step);
+  let tempo = score.tempo > 0 ? score.tempo : 120;
+  let tick = 0;
+  return score.masterBars.map((masterBar, bar) => {
+    tempo = masterBar.tempoAutomations[0]?.value ?? tempo;
+    const duration = masterBar.calculateDuration();
+    const start = masterBar.start ?? tick;
+    tick = start + duration;
+    const seen = first.get(bar);
+    if (seen) return { ...seen, pass: 1 };
+    return { bar, start, end: start + duration, seconds: (duration / QUARTER_TICKS) * (60 / tempo), pass: 1 };
+  });
+}
+
+/** What a bar of a track plays — pitches (string/fret), starts, lengths, ties —
+ * as a string: two bars play the same when their strings match. */
+export function barContent(track: TimelineTrack, index: number): string {
+  const parts: string[] = [];
+  track.staves.forEach((staff, staffIndex) => {
+    (staff.bars[index]?.voices ?? []).forEach((voice, voiceIndex) => {
+      for (const beat of voice.beats) {
+        if (beat.isRest || beat.notes.length === 0) continue;
+        const notes = beat.notes
+          .map((note) => `${note.realValue ?? ""}:${note.string ?? ""}:${note.fret ?? ""}${note.isTieDestination ? "~" : ""}`)
+          .join(",");
+        parts.push(`${staffIndex}.${voiceIndex}@${beat.playbackStart}+${beat.playbackDuration ?? ""}${beat.graceType ? "g" : ""}[${notes}]`);
+      }
+    });
+  });
+  return parts.join(" ");
+}
+
+/** Every track's bar contents, bar by bar. */
+export function barContents(score: TimelineScore): string[][] {
+  return score.tracks.map((track) => score.masterBars.map((_, index) => barContent(track, index)));
+}
+
+/** The time signature in force at each bar (the header names changes only). */
+export function barSignatures(header: readonly HeaderBar[]): string[] {
+  let current = "";
+  return header.map((bar) => (current = bar.timeSignature ?? current));
+}
+
+/** Where a step comes after a jump (not the bar after the one before). */
+export function isJump(steps: readonly TimelineStep[], index: number): boolean {
+  return index > 0 && steps[index].bar !== steps[index - 1].bar + 1;
+}
+
+/** Whether step `index` can join the run before it: the next written bar
+ * (no jump), the same notes in every track (or empty in every track), and
+ * nothing in between the header would show — no marker, section or setup
+ * part starting (`marks`, written bars), no repeat sign, no other volta, no
+ * tempo or time signature change. */
+export function joinsPrevious(
+  steps: readonly TimelineStep[],
+  index: number,
+  header: readonly HeaderBar[],
+  contents: readonly string[][],
+  marks: ReadonlySet<number>,
+): boolean {
+  if (index <= 0 || isJump(steps, index)) return false;
+  const previous = header[steps[index - 1].bar];
+  const current = header[steps[index].bar];
+  if (!previous || !current) return false;
+  if (current.marker || current.timeSignature || current.tempo !== null || current.repeatStart) return false;
+  if (previous.repeatEnd !== null || previous.endings.join() !== current.endings.join()) return false;
+  if (marks.has(steps[index].bar)) return false;
+  const [before, after] = [steps[index - 1].bar, steps[index].bar];
+  return contents.every((row) => row[before] === row[after]);
+}
+
+/** Steps grouped into columns (first–last step, inclusive): runs of steps
+ * that join the one before (`joins[i]`) as one column unless the run's first
+ * step is in `expanded`; otherwise a column per step. */
+export function stepGroups(joins: readonly boolean[], expanded: ReadonlySet<number>): Array<{ first: number; last: number }> {
+  const runs: Array<{ first: number; last: number }> = [];
+  joins.forEach((joined, index) => {
+    const open = runs[runs.length - 1];
+    if (open && joined) open.last = index;
+    else runs.push({ first: index, last: index });
+  });
+  return runs.flatMap((run) => {
+    if (!expanded.has(run.first)) return [run];
+    return Array.from({ length: run.last - run.first + 1 }, (_, offset) => ({ first: run.first + offset, last: run.first + offset }));
+  });
+}
+
+/** A column of the grid: steps `first`–`last`, at `x`, `width` pixels. */
+export interface TimelineColumn {
+  first: number;
+  last: number;
+  x: number;
+  width: number;
+}
+
+/** The columns' widths: `preferred` each (narrowed for long scores), or, by
+ * duration, the bars' seconds scaled so a typical bar is `preferred` wide (a
+ * collapsed run stays `preferred`); never past `maxTotal` overall. */
+export function columnWidths(
+  groups: ReadonlyArray<{ first: number; last: number }>,
+  steps: readonly TimelineStep[],
+  byDuration: boolean,
+  preferred: number,
+  minimum: number,
+  maxTotal: number,
+): number[] {
+  if (!byDuration) {
+    const width = fitCellWidth(groups.length, preferred, minimum, maxTotal);
+    return groups.map(() => width);
+  }
+  const lengths = steps.map((step) => step.seconds).filter((seconds) => seconds > 0).sort((left, right) => left - right);
+  const typical = lengths[Math.floor(lengths.length / 2)] ?? 1;
+  const perSecond = preferred / typical;
+  const floor = Math.min(minimum, 3);
+  const widths = groups.map((group) =>
+    group.last > group.first ? preferred : Math.max(floor, steps[group.first].seconds * perSecond)
+  );
+  const total = widths.reduce((sum, width) => sum + width, 0);
+  if (total <= maxTotal) return widths;
+  const scale = maxTotal / total;
+  return widths.map((width) => Math.max(floor, width * scale));
+}
+
+/** Columns placed left to right. */
+export function placeColumns(groups: ReadonlyArray<{ first: number; last: number }>, widths: readonly number[]): TimelineColumn[] {
+  let x = 0;
+  return groups.map((group, index) => {
+    const column = { ...group, x, width: widths[index] ?? 0 };
+    x += column.width;
+    return column;
+  });
+}
+
+/** The index of the column under `x`, or `null` outside. */
+export function columnAt(columns: readonly TimelineColumn[], x: number): number | null {
+  let low = 0;
+  let high = columns.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const column = columns[middle];
+    if (x < column.x) high = middle - 1;
+    else if (x >= column.x + column.width) low = middle + 1;
+    else return middle;
+  }
+  return null;
+}
+
+/** The index of the column holding step `step`, or `null`. */
+export function columnOfStep(columns: readonly TimelineColumn[], step: number): number | null {
+  let low = 0;
+  let high = columns.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const column = columns[middle];
+    if (step < column.first) high = middle - 1;
+    else if (step > column.last) low = middle + 1;
+    else return middle;
+  }
+  return null;
+}
+
+/** The x of step `step`, `fraction` of the way through it (a step in a
+ * collapsed run gets its share of the block). */
+export function stepX(columns: readonly TimelineColumn[], step: number, fraction: number): number | null {
+  const index = columnOfStep(columns, step);
+  if (index === null) return null;
+  const column = columns[index];
+  const count = column.last - column.first + 1;
+  const within = step - column.first + Math.min(Math.max(fraction, 0), 1);
+  return column.x + (within / count) * column.width;
+}
+
+/** The step playing at `tick` (steps in tick order), or `null`. */
+export function stepAtTick(steps: readonly TimelineStep[], tick: number): number | null {
+  let low = 0;
+  let high = steps.length - 1;
+  let found: number | null = null;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (steps[middle].start <= tick) {
+      found = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  if (found === null || tick >= steps[found].end) return null;
+  return found;
+}
+
+/** The form sections over the columns: a span per stretch of columns in the
+ * same section with no jump in between. */
+export function columnSections(
+  columns: readonly TimelineColumn[],
+  steps: readonly TimelineStep[],
+  spans: readonly SectionSpan[],
+): Array<{ span: SectionSpan; x: number; width: number }> {
+  const out: Array<{ span: SectionSpan; x: number; width: number; lastBar: number }> = [];
+  for (const column of columns) {
+    const bar = steps[column.first]?.bar ?? -1;
+    const lastBar = steps[column.last]?.bar ?? bar;
+    const span = spans.find((candidate) => bar >= candidate.first && bar <= candidate.last);
+    if (!span) continue;
+    const open = out[out.length - 1];
+    if (open && open.span === span && open.lastBar + 1 === bar && open.x + open.width === column.x) {
+      open.width += column.width;
+      open.lastBar = lastBar;
+    } else {
+      out.push({ span, x: column.x, width: column.width, lastBar });
+    }
+  }
+  return out.map(({ span, x, width }) => ({ span, x, width }));
+}
+
+/** Which layout switches are on (one preference for every score). */
+export interface TimelineLayout {
+  played: boolean;
+  duration: boolean;
+  collapse: boolean;
+}
+
+export const DEFAULT_LAYOUT: TimelineLayout = { played: false, duration: false, collapse: false };
+
+/** The switches from a stored string (anything unreadable: all off). */
+export function parseLayout(raw: string | null): TimelineLayout {
+  try {
+    const value = JSON.parse(raw ?? "null") as Partial<TimelineLayout> | null;
+    if (!value || typeof value !== "object") return { ...DEFAULT_LAYOUT };
+    return { played: value.played === true, duration: value.duration === true, collapse: value.collapse === true };
+  } catch {
+    return { ...DEFAULT_LAYOUT };
+  }
 }
