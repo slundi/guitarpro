@@ -599,4 +599,8 @@ export const en = {
   "timeline.notes": { one: "{count} note struck", other: "{count} notes struck" },
   "timeline.empty": "nothing played",
   "shortcuts.timeline": "Toggle the track timeline",
+  "timeline.handle": "Drag to move this track (or ↑ ↓): the score shows its tracks in this order (the file isn't changed)",
+  "timeline.handleFor": "Move {track} (↑ ↓)",
+  "timeline.resetOrder": "Back to the file's track order",
+  "timeline.orderSaveFailed": "Keeping the track order failed",
 } as const satisfies Catalog;

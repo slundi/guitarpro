@@ -13,7 +13,7 @@ use crate::service::soundfont::SoundFont;
 use crate::service::{
     AnalysisService, FavoritesService, FileService, GearService, LibraryService,
     MusicBrainzService, PresetService, ScoreService, SessionStore, SettingsService, SetupService,
-    TransferService,
+    TrackOrderService, TransferService,
 };
 use crate::store::index::LibraryIndex;
 use crate::store::musicbrainz::MusicBrainzDb;
@@ -47,6 +47,7 @@ pub struct AppState {
     pub presets: Arc<PresetService>,
     pub setups: Arc<SetupService>,
     pub transfer: Arc<TransferService>,
+    pub track_order: Arc<TrackOrderService>,
     pub musicbrainz: Arc<MusicBrainzService>,
 }
 
@@ -64,6 +65,7 @@ impl AppState {
             presets: Arc::new(PresetService::new(None)),
             setups: Arc::new(SetupService::new(None, None, root.clone())),
             transfer: Arc::new(TransferService::new(None, root.clone())),
+            track_order: Arc::new(TrackOrderService::new(None, root.clone())),
             musicbrainz: Arc::new(MusicBrainzService::new(
                 None,
                 None,
@@ -111,6 +113,7 @@ impl AppState {
             root.clone(),
         ));
         self.transfer = Arc::new(TransferService::new(self.userdata.clone(), root.clone()));
+        self.track_order = Arc::new(TrackOrderService::new(self.userdata.clone(), root.clone()));
         self.musicbrainz = Arc::new(MusicBrainzService::new(
             self.musicbrainz_db.clone(),
             self.index.clone(),

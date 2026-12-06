@@ -24,6 +24,7 @@ pub mod presets;
 pub mod recents;
 pub mod settings;
 pub mod setups;
+pub mod track_orders;
 
 const DB_FILE: &str = "library.db";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -177,6 +178,16 @@ CREATE TABLE track_setups (
 );
 CREATE INDEX track_setups_path ON track_setups(path);
 ",
+    "
+-- The order a score's tracks are shown in (view only: the file keeps its
+-- own): JSON [{ index, name }], first shown first.
+CREATE TABLE track_orders (
+    path       TEXT    PRIMARY KEY,
+    tracks     TEXT    NOT NULL,
+    -- Milliseconds since the Unix epoch.
+    updated_at INTEGER NOT NULL
+);
+",
 ];
 
 #[derive(Error, Debug)]
@@ -289,6 +300,7 @@ pub(crate) mod tests {
             "presets",
             "setup_files",
             "track_setups",
+            "track_orders",
         ] {
             let count: i64 =
                 conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
@@ -424,6 +436,26 @@ pub(crate) mod tests {
         let setups: i64 =
             conn.query_row("SELECT count(*) FROM track_setups", [], |row| row.get(0))?;
         assert_eq!((presets, setups), (1, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_8_database_gains_track_orders_and_keeps_its_setups() -> Result<(), UserDataError> {
+        let mut conn = Connection::open_in_memory()?;
+        for step in &MIGRATIONS[..8] {
+            conn.execute_batch(step)?;
+        }
+        conn.execute_batch("PRAGMA user_version = 8")?;
+        conn.execute(
+            "INSERT INTO setup_files (path, title) VALUES ('/a.gp5', 'A')",
+            [],
+        )?;
+        migrate(&mut conn)?;
+        let files: i64 =
+            conn.query_row("SELECT count(*) FROM setup_files", [], |row| row.get(0))?;
+        let orders: i64 =
+            conn.query_row("SELECT count(*) FROM track_orders", [], |row| row.get(0))?;
+        assert_eq!((files, orders), (1, 0));
         Ok(())
     }
 

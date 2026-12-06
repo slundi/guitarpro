@@ -598,4 +598,8 @@ export const fr: Translations = {
   "timeline.notes": { one: "{count} note jouée", other: "{count} notes jouées" },
   "timeline.empty": "rien de joué",
   "shortcuts.timeline": "Afficher ou masquer la frise des pistes",
+  "timeline.handle": "Glisser pour déplacer cette piste (ou ↑ ↓) : la partition affiche ses pistes dans cet ordre (le fichier n'est pas modifié)",
+  "timeline.handleFor": "Déplacer {track} (↑ ↓)",
+  "timeline.resetOrder": "Revenir à l'ordre des pistes du fichier",
+  "timeline.orderSaveFailed": "L'enregistrement de l'ordre des pistes a échoué",
 };

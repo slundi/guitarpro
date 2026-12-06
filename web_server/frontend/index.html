@@ -433,7 +433,11 @@
       <div id="timeline-scroll">
         <div id="timeline-grid">
           <div class="timeline-corner" title="How busy a bar is: notes struck per quarter note — · none, ░ up to 1, ▒ up to 2, ▓ up to 4, █ more (a chord counts once)" data-i18n-title="timeline.legend">
-            <span data-i18n="sidebar.tracks">Tracks</span>
+            <span class="timeline-corner-top">
+              <span data-i18n="sidebar.tracks">Tracks</span>
+              <!-- Shown when the tracks aren't in the file's order (13.2) -->
+              <button type="button" id="timeline-reset-order" class="gear-tool" title="Back to the file's track order" aria-label="Back to the file's track order" data-i18n-title="timeline.resetOrder" data-i18n-aria-label="timeline.resetOrder" hidden>↺</button>
+            </span>
             <span class="timeline-legend" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i></span>
           </div>
           <div class="timeline-head"><canvas id="timeline-header"></canvas></div>
@@ -441,6 +445,7 @@
           <div class="timeline-cells"><canvas id="timeline-body"></canvas></div>
           <div id="timeline-loop" hidden></div>
           <div id="timeline-cursor" hidden></div>
+          <div id="timeline-drop" hidden></div>
         </div>
       </div>
     </section>

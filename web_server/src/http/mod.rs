@@ -30,6 +30,7 @@ mod score;
 mod setups;
 mod soundfont;
 mod sse;
+mod track_order;
 mod upload;
 mod userdata;
 
@@ -188,6 +189,11 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/setups/export", get(setups::export))
         .route("/api/setups/import", post(setups::import))
         .route("/api/setups/copy", post(setups::copy))
+        .route(
+            "/api/track-order",
+            get(track_order::get).post(track_order::set),
+        )
+        .route("/api/track-order/reset", post(track_order::reset))
         // Without it, a mistyped API URL falls through to the SPA fallback
         // and gets `index.html` with a 200, which `res.json()` can't parse.
         .route("/api/{*rest}", any(unknown_api_route))

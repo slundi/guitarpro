@@ -1172,12 +1172,31 @@ toggle and Shift+T; with the instrument view on too, one panel with tabs.
       (bar 6 of a score repeating bars 1–4 landed on bar 2); it now takes the
       bar's first playback tick from alphaTab's tick cache
 
-### 13.2 Reorder tracks (view only)
+### 13.2 Reorder tracks (view only) ✅
 
-- [ ] Drag a row by its ≡ handle; the order applies to the timeline, the
-      Tracks sidebar and the score's staves (alphaTab's track order)
-- [ ] The order is remembered (see open question 1); "Reset order" goes back
-      to the file's
+Storage in
+[`store/userdata/track_orders.rs`](../web_server/src/store/userdata/track_orders.rs),
+service in [`service/track_order.rs`](../web_server/src/service/track_order.rs),
+rules in [`src/trackOrder.ts`](../web_server/frontend/src/trackOrder.ts)
+(vitest).
+
+Decided with the user: the order is kept per file in the user database, so
+the score opens in it everywhere (tabs, browsers, the desktop app).
+
+- [x] Drag a timeline row by its ≡ handle (a line shows where it goes), or
+      ↑ ↓ on the focused handle; the order applies to the timeline, the
+      Tracks sidebar and the score's staves (alphaTab renders the tracks in
+      the order given — and so the printout); the file isn't changed (playback,
+      downloads and extracts keep the file's order)
+- [x] `track_orders(path, tracks JSON [{ index, name }], updated_at)` in
+      `library.db` (migration 9); `GET /api/track-order?path=` (`{ tracks |
+      null }`), `POST /api/track-order { path, tracks }` (each index of the
+      file once: 400 otherwise), `POST /api/track-order/reset { path }`. The
+      page finds each saved track again by index and name (name if the file's
+      tracks moved, index if renamed), tracks it doesn't name follow in the
+      file's order; it follows the file by path only
+- [x] "↺" in the timeline's corner (shown while the order isn't the file's)
+      goes back to the file's order
 
 ### 13.3 Layout switches
 
@@ -1192,9 +1211,8 @@ toggle and Shift+T; with the instrument view on too, one panel with tabs.
 
 ### Open questions
 
-1. Where the view-only order is kept: per score tab (gone when the tab
-   closes), or per file in the user database (back every time the score
-   opens)?
+1. ~~Where the view-only order is kept~~ — settled in 13.2: per file, in
+   the user database
 2. ~~Rows~~ — settled in 13.1: every track, hidden ones greyed
 3. ~~"How busy" compared with what~~ — settled in 13.1: a fixed scale of
    notes per quarter note

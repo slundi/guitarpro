@@ -21,6 +21,7 @@ import {
   sectionSpans,
   timelineCells,
 } from "./timeline";
+import { fileOrder, isFileOrder, moveTrack } from "./trackOrder";
 
 export interface TimelineDeps {
   score(): TimelineScore | null;
@@ -35,6 +36,10 @@ export interface TimelineDeps {
   loopBars(first: number, last: number): void;
   /** The loop range (0-based bars), if any. */
   loopRange(): { firstBar: number; lastBar: number } | null;
+  /** The tracks in the order shown (13.2). */
+  order(): number[];
+  /** Show the tracks in `order` (`null`: the file's) and keep it. */
+  setOrder(order: number[] | null): void;
 }
 
 export interface TimelineView {
@@ -98,6 +103,9 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
   const cursor = document.getElementById("timeline-cursor")!;
   const loop = document.getElementById("timeline-loop")!;
   const resizer = document.getElementById("timeline-resize")!;
+  const resetOrder = document.getElementById("timeline-reset-order") as HTMLButtonElement;
+  const dropLine = document.getElementById("timeline-drop")!;
+  resetOrder.addEventListener("click", () => deps.setOrder(null));
 
   let cells: TimelineCell[][] = [];
   let header: HeaderBar[] = [];
@@ -214,8 +222,9 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
     const line = cssVar("--border-soft", "#333");
     const shown = new Set(deps.shownTracks());
     context.clearRect(0, 0, width, height);
-    cells.forEach((row, trackIndex) => {
-      const y = trackIndex * ROW_HEIGHT;
+    rowOrder().forEach((trackIndex, position) => {
+      const row = cells[trackIndex] ?? [];
+      const y = position * ROW_HEIGHT;
       const dim = shown.has(trackIndex) ? 1 : 0.35;
       row.forEach((cell, bar) => {
         const x = bar * cellWidth;
@@ -239,15 +248,71 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
     context.globalAlpha = 1;
   }
 
+  /** The tracks in row order (the view's order; every track once). */
+  function rowOrder(): number[] {
+    const order = deps.order().filter((index) => index >= 0 && index < cells.length);
+    return order.length === cells.length ? order : fileOrder(cells.length);
+  }
+
+  /** Move the row at `from` to just before position `before` (0…rows). */
+  function moveRow(from: number, before: number): void {
+    const target = before > from ? before - 1 : before;
+    if (target === from) return;
+    const moved = moveTrack(rowOrder(), from, target);
+    deps.setOrder(isFileOrder(moved) ? null : moved);
+  }
+
   function drawNames(): void {
     names.innerHTML = "";
     const shown = new Set(deps.shownTracks());
-    trackNames.forEach((name, index) => {
-      const row = element("div", "timeline-name", name);
+    rowOrder().forEach((index, position) => {
+      const name = trackNames[index] ?? "";
+      const row = element("div", "timeline-name");
       row.classList.toggle("hidden-track", !shown.has(index));
-      row.title = shown.has(index) ? name : `${name} — ${t("timeline.hiddenTrack")}`;
+      const handle = element("button", "timeline-handle", "≡");
+      handle.type = "button";
+      handle.dataset.track = String(index);
+      handle.title = t("timeline.handle");
+      handle.setAttribute("aria-label", t("timeline.handleFor", { track: name }));
+      handle.addEventListener("keydown", (event) => {
+        const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+        if (step === 0) return;
+        event.preventDefault();
+        const to = position + step;
+        if (to < 0 || to >= cells.length) return;
+        moveRow(position, step > 0 ? to + 1 : to);
+        // The rows were drawn again: keep the focus on the moved track.
+        names.querySelector<HTMLButtonElement>(`.timeline-handle[data-track="${index}"]`)?.focus();
+      });
+      handle.addEventListener("pointerdown", (event) => startRowDrag(event, position));
+      const label = element("span", "timeline-name-text", name);
+      label.title = shown.has(index) ? name : `${name} — ${t("timeline.hiddenTrack")}`;
+      row.append(handle, label);
       names.append(row);
     });
+    resetOrder.hidden = isFileOrder(rowOrder());
+  }
+
+  /** Drag a row by its handle: a line shows where it goes. */
+  function startRowDrag(event: PointerEvent, from: number): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const top = names.getBoundingClientRect().top;
+    let before = from;
+    const place = (clientY: number): void => {
+      before = Math.max(0, Math.min(cells.length, Math.round((clientY - top) / ROW_HEIGHT)));
+      dropLine.hidden = false;
+      dropLine.style.top = `${HEADER_HEIGHT + before * ROW_HEIGHT - 1}px`;
+    };
+    const move = (moved: PointerEvent): void => place(moved.clientY);
+    const up = (): void => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      dropLine.hidden = true;
+      moveRow(from, before);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
   }
 
   function placeOverlays(): void {
@@ -292,7 +357,7 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
     const box = bodyCanvas.getBoundingClientRect();
     const bar = barAt(event.clientX - box.left, cellWidth, header.length);
     const row = Math.floor((event.clientY - box.top) / ROW_HEIGHT);
-    return { bar, track: row >= 0 && row < cells.length ? row : null };
+    return { bar, track: row >= 0 && row < cells.length ? rowOrder()[row] ?? null : null };
   }
 
   const words = {

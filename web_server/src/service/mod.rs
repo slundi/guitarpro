@@ -29,6 +29,7 @@ pub mod settings;
 pub mod setups;
 pub mod soundfont;
 pub mod track_info;
+pub mod track_order;
 pub mod track_style;
 pub mod transfer;
 
@@ -43,6 +44,7 @@ pub use scores::ScoreService;
 pub use sessions::SessionStore;
 pub use settings::SettingsService;
 pub use setups::SetupService;
+pub use track_order::TrackOrderService;
 pub use transfer::TransferService;
 
 /// Run parsing, encoding, analysis, file system or database work off the

@@ -347,6 +347,7 @@ import { initSetupFilesPage } from "./setupFilesPage";
 import { type ScoreLike, initSetupsView } from "./setupsView";
 import type { TimelineScore } from "./timeline";
 import { initTimelineView } from "./timelineView";
+import { type OrderedTrack, type TrackOrder, fileOrder, inOrder, isFileOrder, resolveOrder, savedOrder } from "./trackOrder";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -597,6 +598,8 @@ const timelineView = initTimelineView({
   jumpToBar: (bar) => jumpToMeasure(bar),
   loopBars: (firstBar, lastBar) => applyLoopBars({ firstBar, lastBar }),
   loopRange: () => loopBars,
+  order: () => trackOrder ?? fileOrder(api.score?.tracks.length ?? 0),
+  setOrder: (order) => applyTrackOrder(order, true),
 });
 api.scoreLoaded.on(() => timelineView.scoreLoaded());
 // A new model (another tab, a reload) gets the names back; the shown tracks
@@ -1297,6 +1300,7 @@ function loadScore(id: string): void {
   currentScoreId = id;
   currentFileName = null;
   currentScorePath = null;
+  trackOrder = null;
   setupsView.reset();
   currentFavoriteTracks = [];
   updateSaveasLinks();
@@ -2230,6 +2234,74 @@ function buildTrackList(tracks: Array<{ name: string }>): void {
     label.append(cb, body);
     trackList.appendChild(label);
   });
+  orderTrackList();
+}
+
+// ── Track order (Part 13.2): view only, kept per file on the server ──────────
+// The timeline's rows, the sidebar's tracks and the score's staves follow it.
+/** `null`: the file's order. */
+let trackOrder: TrackOrder = null;
+
+/** The sidebar's tracks in the order (their elements moved, not rebuilt). */
+function orderTrackList(): void {
+  const items = [...trackList.querySelectorAll<HTMLLabelElement>(".track-item")];
+  const byIndex = new Map(items.map((item) => [parseInt(item.dataset.index ?? "-1", 10), item]));
+  for (const index of trackOrder ?? fileOrder(items.length)) {
+    const item = byIndex.get(index);
+    if (item) trackList.appendChild(item);
+  }
+}
+
+/** Show `order` everywhere; `save`: keep it on the server for this file. */
+function applyTrackOrder(order: TrackOrder, save: boolean): void {
+  const score = api.score;
+  trackOrder = order && !isFileOrder(order) ? order : null;
+  orderTrackList();
+  if (score) {
+    const shown = api.tracks;
+    const sorted = inOrder(shown, trackOrder);
+    if (sorted.some((track, position) => track !== shown[position])) api.renderTracks(sorted);
+  }
+  timelineView.refresh();
+  if (save && currentScorePath && score) void saveTrackOrder(currentScorePath, score.tracks.map((track) => track.name));
+}
+
+async function saveTrackOrder(path: string, names: string[]): Promise<void> {
+  try {
+    const res = trackOrder
+      ? await fetch("/api/track-order", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path, tracks: savedOrder(trackOrder, names) }),
+      })
+      : await fetch("/api/track-order/reset", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+    if (!res.ok && res.status !== 503) {
+      const err = await parseApiError(res);
+      showToast("error", t("timeline.orderSaveFailed"), err.detail || err.error);
+    }
+  } catch (e) {
+    showToast("error", t("timeline.orderSaveFailed"), e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** The file's path is known: show it in the order kept for it. */
+async function loadTrackOrder(): Promise<void> {
+  const path = currentScorePath;
+  if (!path) return;
+  try {
+    const res = await fetch(`/api/track-order?${new URLSearchParams({ path })}`);
+    if (!res.ok || path !== currentScorePath) return;
+    const { tracks } = await res.json() as { tracks: OrderedTrack[] | null };
+    const score = api.score;
+    if (!score) return;
+    applyTrackOrder(resolveOrder(tracks, score.tracks.map((track) => track.name)), false);
+  } catch {
+    // The file's order stays.
+  }
 }
 
 /** The playing-style threshold in percent (Settings), the default when
@@ -2437,7 +2509,7 @@ function applyTrackSelection(changed: HTMLInputElement): void {
   ).map((cb) => parseInt(cb.dataset.index ?? "0"));
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  api.renderTracks((score as any).tracks.filter((_: unknown, i: number) => selected.includes(i)));
+  api.renderTracks(inOrder((score as any).tracks.filter((_: unknown, i: number) => selected.includes(i)), trackOrder));
 }
 
 // Track-mode radio: "all" | "current"
@@ -2449,7 +2521,7 @@ document.querySelectorAll<HTMLInputElement>('input[name="track-mode"]').forEach(
       trackList
         .querySelectorAll<HTMLInputElement>("input[type=checkbox]")
         .forEach((cb) => { cb.checked = true; });
-      if (score) api.renderTracks((score as any).tracks);
+      if (score) api.renderTracks(inOrder(score.tracks, trackOrder));
     }
   });
 });
@@ -2678,6 +2750,7 @@ async function fetchScoreInfo(id: string): Promise<void> {
     if (currentScorePath) favoritePaths = withFavorite(favoritePaths, currentScorePath, info.favorite === true);
     if (currentScorePath) onScorePathKnown(id, currentScorePath);
     void setupsView.load();
+    void loadTrackOrder();
     updateScoreStar();
     trackInfos = info.tracks ?? [];
     decorateTrackList();
@@ -6522,7 +6595,7 @@ function showTracks(indices: number[]): void {
   trackList.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((checkbox) => {
     checkbox.checked = wanted.includes(parseInt(checkbox.dataset.index ?? "-1", 10));
   });
-  api.renderTracks(wanted.map((index) => score.tracks[index]));
+  api.renderTracks(inOrder(wanted.map((index) => score.tracks[index]), trackOrder));
 }
 
 function sameTracks(left: number[], right: number[]): boolean {

@@ -80,7 +80,35 @@
   border-bottom: 1px solid var(--border-soft);
   box-sizing: border-box;
 }
+.timeline-name { display: flex; align-items: center; gap: 4px; padding-left: 2px; }
+.timeline-name-text { overflow: hidden; text-overflow: ellipsis; }
 .timeline-name.hidden-track { color: var(--text-faint); font-style: italic; }
+/* Track order (13.2): drag a row by its handle, or ↑ ↓ on it. */
+.timeline-handle {
+  flex-shrink: 0;
+  padding: 0 3px;
+  border-color: transparent;
+  background: none;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+}
+.timeline-handle:hover, .timeline-handle:focus-visible { color: var(--text-strong); border-color: var(--border); }
+.timeline-corner-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+#timeline-reset-order { padding: 0 5px; font-size: 0.72rem; cursor: pointer; }
+#timeline-reset-order[hidden] { display: none; }
+#timeline-drop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent);
+  z-index: 4;
+  pointer-events: none;
+}
+#timeline-drop[hidden] { display: none; }
 #timeline-header, #timeline-body { display: block; cursor: pointer; }
 #timeline-cursor, #timeline-loop { position: absolute; top: 0; pointer-events: none; }
 #timeline-cursor { width: 2px; margin-left: -1px; background: var(--accent); z-index: 2; }
