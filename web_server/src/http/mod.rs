@@ -27,6 +27,7 @@ mod musicbrainz;
 mod open;
 mod presets;
 mod score;
+mod setups;
 mod soundfont;
 mod sse;
 mod upload;
@@ -175,6 +176,15 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/presets/update", post(presets::update))
         .route("/api/presets/remove", post(presets::remove))
         .route("/api/presets/duplicate", post(presets::duplicate))
+        .route("/api/setups", get(setups::of_file))
+        .route("/api/setups/files", get(setups::files))
+        .route("/api/setups/add", post(setups::add))
+        .route("/api/setups/update", post(setups::update))
+        .route("/api/setups/remove", post(setups::remove))
+        .route("/api/setups/default", post(setups::set_default))
+        .route("/api/setups/find", get(setups::find))
+        .route("/api/setups/move", post(setups::relocate))
+        .route("/api/setups/forget", post(setups::forget))
         // Without it, a mistyped API URL falls through to the SPA fallback
         // and gets `index.html` with a 200, which `res.json()` can't parse.
         .route("/api/{*rest}", any(unknown_api_route))

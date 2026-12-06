@@ -26,6 +26,7 @@ import {
   sortPresets,
   valueText,
 } from "./preset";
+import { type SetupFile, presetUses } from "./setups";
 
 export interface PresetPageDeps {
   toast(kind: "success" | "error" | "info", title: string, detail?: string): void;
@@ -406,7 +407,19 @@ export function initPresetPage(deps: PresetPageDeps): PresetPage {
 
   async function removePreset(id: number): Promise<void> {
     const preset = presets.find((candidate) => candidate.id === id);
-    if (!preset || !confirm(t("gear.deleteConfirm", { name: preset.name }))) return;
+    if (!preset) return;
+    // Track setups using it block it (the server refuses anyway): say where.
+    try {
+      const res = await fetch("/api/setups/files");
+      const uses = res.ok ? presetUses(await res.json() as SetupFile[], id) : [];
+      if (uses.length > 0) {
+        deps.toast("error", t("gear.deleteFailed"), t("preset.deleteUsed", { uses: uses.join(", ") }));
+        return;
+      }
+    } catch {
+      // Unknown: the server says.
+    }
+    if (!confirm(t("gear.deleteConfirm", { name: preset.name }))) return;
     try {
       const res = await postJson("/api/presets/remove", { id });
       if (!res.ok) {

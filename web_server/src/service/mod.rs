@@ -26,6 +26,7 @@ pub mod score_info;
 pub mod scores;
 pub mod sessions;
 pub mod settings;
+pub mod setups;
 pub mod soundfont;
 pub mod track_info;
 pub mod track_style;
@@ -40,6 +41,7 @@ pub use presets::PresetService;
 pub use scores::ScoreService;
 pub use sessions::SessionStore;
 pub use settings::SettingsService;
+pub use setups::SetupService;
 
 /// Run parsing, encoding, analysis, file system or database work off the
 /// async workers, so it doesn't stall other requests.

@@ -23,6 +23,7 @@ pub mod licks;
 pub mod presets;
 pub mod recents;
 pub mod settings;
+pub mod setups;
 
 const DB_FILE: &str = "library.db";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -142,6 +143,40 @@ CREATE TABLE presets (
     added_at INTEGER NOT NULL
 );
 ",
+    "
+-- A score with track setups: what's known of it, to find it again if it
+-- moves (the duplicate-scan fingerprint, like a favorite's).
+CREATE TABLE setup_files (
+    path          TEXT    PRIMARY KEY,
+    title         TEXT    NOT NULL DEFAULT '',
+    artist        TEXT,
+    content_hash  INTEGER,
+    note_hist     BLOB,
+    measure_count INTEGER,
+    title_norm    TEXT,
+    artist_norm   TEXT
+);
+-- How a track of a score is played with the user's presets: named, one
+-- default per track; parts (JSON) say from which bar which preset plays,
+-- with the values it changes.
+CREATE TABLE track_setups (
+    id         INTEGER PRIMARY KEY,
+    path       TEXT    NOT NULL,
+    -- 0-based track index, and its name when saved (to find it again if
+    -- the tracks were reordered).
+    track      INTEGER NOT NULL,
+    track_name TEXT    NOT NULL DEFAULT '',
+    name       TEXT    NOT NULL,
+    -- The name folded: unique per track.
+    name_key   TEXT    NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    parts      TEXT    NOT NULL,
+    -- Milliseconds since the Unix epoch.
+    added_at   INTEGER NOT NULL,
+    UNIQUE (path, track, name_key)
+);
+CREATE INDEX track_setups_path ON track_setups(path);
+",
 ];
 
 #[derive(Error, Debug)]
@@ -252,6 +287,8 @@ pub(crate) mod tests {
             "settings",
             "gear",
             "presets",
+            "setup_files",
+            "track_setups",
         ] {
             let count: i64 =
                 conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
@@ -368,6 +405,25 @@ pub(crate) mod tests {
         let gear: i64 = conn.query_row("SELECT count(*) FROM gear", [], |row| row.get(0))?;
         let presets: i64 = conn.query_row("SELECT count(*) FROM presets", [], |row| row.get(0))?;
         assert_eq!((gear, presets), (1, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_7_database_gains_setups_and_keeps_its_presets() -> Result<(), UserDataError> {
+        let mut conn = Connection::open_in_memory()?;
+        for step in &MIGRATIONS[..7] {
+            conn.execute_batch(step)?;
+        }
+        conn.execute_batch("PRAGMA user_version = 7")?;
+        conn.execute(
+            "INSERT INTO presets (name, name_key, spec, added_at) VALUES ('Crunch', 'crunch', '{}', 1)",
+            [],
+        )?;
+        migrate(&mut conn)?;
+        let presets: i64 = conn.query_row("SELECT count(*) FROM presets", [], |row| row.get(0))?;
+        let setups: i64 =
+            conn.query_row("SELECT count(*) FROM track_setups", [], |row| row.get(0))?;
+        assert_eq!((presets, setups), (1, 0));
         Ok(())
     }
 

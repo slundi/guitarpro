@@ -5,7 +5,7 @@ use axum::extract::State;
 use serde::{Deserialize, Serialize};
 
 use crate::http::error::ApiError;
-use crate::service::gear::{GearView, NewGear};
+use crate::service::gear::{GearKind, GearSpec, GearView, NewGear};
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -13,11 +13,15 @@ pub struct IdRequest {
     id: i64,
 }
 
+/// Fields spelled out, like the presets' and setups' (where `flatten`
+/// can't read maps keyed by control id).
 #[derive(Deserialize)]
 pub struct UpdateRequest {
     id: i64,
-    #[serde(flatten)]
-    gear: NewGear,
+    kind: GearKind,
+    name: String,
+    #[serde(default)]
+    spec: GearSpec,
 }
 
 #[derive(Deserialize)]
@@ -50,7 +54,12 @@ pub async fn update(
     State(state): State<AppState>,
     Json(req): Json<UpdateRequest>,
 ) -> Result<Json<GearView>, ApiError> {
-    Ok(Json(state.gear.update(req.id, req.gear).await?))
+    let gear = NewGear {
+        kind: req.kind,
+        name: req.name,
+        spec: req.spec,
+    };
+    Ok(Json(state.gear.update(req.id, gear).await?))
 }
 
 /// `POST /api/gear/remove { id }`.

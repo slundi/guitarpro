@@ -108,16 +108,23 @@ async fn presets_use_the_gear_and_protect_it() {
     )
     .await;
     assert_eq!(copy["name"], "Crunch 2nd");
+    // Values keyed by control id go through an update too (they didn't
+    // through a flattened request).
     let (status, updated) = post(
         &state,
         "/api/presets/update",
         json!({
-            "id": copy["id"], "name": "Clean", "spec": { "instrument": { "gear_id": guitar["id"] } }
+            "id": copy["id"], "name": "Clean",
+            "spec": { "instrument": { "gear_id": guitar["id"], "values": { pickup.to_string(): "Neck" } } }
         }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert_eq!(updated["spec"]["chain"], json!([]));
+    assert_eq!(
+        updated["spec"]["instrument"]["values"][pickup.to_string()],
+        "Neck"
+    );
 
     let (_, list) = call(&state, Method::GET, "/api/presets", None).await;
     let names: Vec<&str> = list

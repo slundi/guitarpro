@@ -342,6 +342,8 @@ import {
 import { readLangMirror, saveLanguage } from "./serverSettings";
 import { initGearPage } from "./gearPage";
 import { initPresetPage } from "./presetPage";
+import { initSetupFilesPage } from "./setupFilesPage";
+import { type ScoreLike, initSetupsView } from "./setupsView";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -479,8 +481,15 @@ const gearPage = initGearPage({
   // Preset cards show the gear's names and controls.
   onChange: () => void presetPage.refresh(),
 });
+const setupFilesPage = initSetupFilesPage({
+  toast: showToast,
+  apiError: parseApiError,
+  open: (path) => void openFilePath(path),
+});
 initPanelNav(document.getElementById("gear-page")!, (panel) => {
-  void (panel === "presets" ? presetPage.refresh() : gearPage.refresh());
+  if (panel === "presets") void presetPage.refresh();
+  else if (panel === "setups") void setupFilesPage.refresh();
+  else void gearPage.refresh();
 });
 
 /** Insert a small spinner+label under a sidebar section while its data loads. */
@@ -553,6 +562,30 @@ const api = new alphaTab.AlphaTabApi(atContainer, {
 });
 showScorePage(initScoreTheme);
 (window as unknown as Record<string, unknown>).__api = api; // debug hook
+
+// ── Track setups (Part 12.3): Tracks sidebar › Setups, Overlays › Setups ─────
+// Its deps read state declared further down: only called once the page runs.
+const setupsView = initSetupsView({
+  toast: showToast,
+  apiError: parseApiError,
+  score: () => api.score as unknown as ScoreLike | null,
+  shownTracks: () => api.tracks.map((track) => track.index),
+  render: () => api.render(),
+  path: () => currentScorePath,
+  choices: () => activeScoreTab(tabs)?.setups ?? null,
+  setChoices: (choices) => {
+    const tab = activeScoreTab(tabs);
+    if (!tab) return;
+    tabs = updateTab(tabs, tab.key, { setups: choices });
+    persistTabs();
+  },
+  jumpToBar: (bar) => jumpToMeasure(bar),
+  loopStart: () => loopBars?.firstBar ?? null,
+});
+// A new model (another tab, a reload) gets the names back; the shown tracks
+// decide which tracks the sidebar lists.
+api.scoreLoaded.on(() => setupsView.scoreLoaded());
+api.renderStarted.on(() => setupsView.tracksChanged());
 
 // ── Sync toolbar state from localStorage ──────────────────────────────────────
 const savedMode   = localStorage.getItem(PREF_MODE)   ?? "notation-tab";
@@ -1242,6 +1275,7 @@ function loadScore(id: string): void {
   currentScoreId = id;
   currentFileName = null;
   currentScorePath = null;
+  setupsView.reset();
   currentFavoriteTracks = [];
   updateSaveasLinks();
   // Reset repeats state
@@ -2486,13 +2520,31 @@ zoomSlider.addEventListener("input", () => setZoomPct(parseInt(zoomSlider.value,
 // window, laid out at its width (Ctrl+P still prints it, see print.css).
 document.getElementById("print-btn")!.addEventListener("click", () => {
   if (!api.score) return;
+  // alphaTab opens its print window and puts its page in synchronously:
+  // catch the window to put the track setups' presets above the score
+  // (Overlays › Setups on).
+  const nativeOpen = window.open;
+  let preview: Window | null = null;
+  window.open = (...args: Parameters<typeof window.open>) => {
+    preview = nativeOpen.apply(window, args);
+    return preview;
+  };
   try {
     api.print(undefined, { display: { resources: { ...SCORE_THEMES.white.colors } } });
+    const doc = (preview as Window | null)?.document;
+    const page = doc?.body.firstElementChild as HTMLElement | null | undefined;
+    const block = doc ? setupsView.printBlock(doc) : null;
+    if (doc && page && block) {
+      block.style.width = page.style.width;
+      doc.body.insertBefore(block, page);
+    }
   } catch (e) {
     // `window.open` refused (a popup blocker): alphaTab can't fill it.
     showToast("error", "Printing failed", e instanceof Error && /null/.test(e.message)
       ? "The browser blocked the print window: allow popups for this page"
       : e instanceof Error ? e.message : String(e));
+  } finally {
+    window.open = nativeOpen;
   }
 });
 
@@ -2603,6 +2655,7 @@ async function fetchScoreInfo(id: string): Promise<void> {
     currentScorePath = info.path ?? null;
     if (currentScorePath) favoritePaths = withFavorite(favoritePaths, currentScorePath, info.favorite === true);
     if (currentScorePath) onScorePathKnown(id, currentScorePath);
+    void setupsView.load();
     updateScoreStar();
     trackInfos = info.tracks ?? [];
     decorateTrackList();
@@ -2840,6 +2893,7 @@ function setTransportTime(text: string): void {
 function showBeatPosition(beat: BeatLike): void {
   const position = positionOfBeat(beat);
   setTransportPosition(formatPosition(position));
+  setupsView.showBar(position.bar);
   if (playerPlaying && position.bar !== currentMeasure) {
     // Keep the section navigator in step with playback.
     currentMeasure = position.bar;
@@ -6277,6 +6331,7 @@ async function switchTo(active: ActiveTab, next: TabsState = tabs): Promise<void
   if (active.kind === "gear") {
     void gearPage.refresh();
     void presetPage.refresh();
+    void setupFilesPage.refresh();
     return;
   }
   if (active.kind !== "score") {

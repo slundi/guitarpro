@@ -49,6 +49,9 @@ export interface ScoreTab {
   tracks: number[] | null;
   loop: LoopState | null;
   position: PositionState | null;
+  /** By track index: the track setup shown instead of its default;
+   * `null`: the defaults. */
+  setups: Record<string, number> | null;
 }
 
 export type ActiveTab = { kind: "library" } | { kind: "favorites" } | { kind: "gear" } | { kind: "score"; key: string };
@@ -115,6 +118,7 @@ export function openScoreTab(
     tracks: null,
     loop: null,
     position: null,
+    setups: null,
   };
   return {
     state: { tabs: [...state.tabs, tab], active: { kind: "score", key: tab.key }, nextKey: state.nextKey + 1 },
@@ -152,6 +156,7 @@ interface SavedTab {
   tracks: number[] | null;
   loop: LoopState | null;
   position: PositionState | null;
+  setups: Record<string, number> | null;
 }
 
 export interface SavedTabs {
@@ -165,13 +170,14 @@ export interface SavedTabs {
  * reopened) and which tab was active. */
 export function toSaved(state: TabsState): SavedTabs {
   const kept = state.tabs.filter((tab): tab is ScoreTab & { path: string } => tab.path !== null);
-  const tabs = kept.map(({ path, title, view, tracks, loop, position }) => ({
+  const tabs = kept.map(({ path, title, view, tracks, loop, position, setups }) => ({
     path,
     title,
     view,
     tracks,
     loop,
     position,
+    setups,
   }));
   let active: SavedTabs["active"] = state.active.kind === "score" ? "library" : state.active.kind;
   if (state.active.kind === "score") {
@@ -213,6 +219,13 @@ function readTracks(raw: unknown): number[] | null {
   return Array.isArray(raw) && raw.every(isNumber) ? raw : null;
 }
 
+/** Track index → setup id; entries that aren't numbers dropped. */
+function readSetups(raw: unknown): Record<string, number> | null {
+  if (!isRecord(raw)) return null;
+  const kept = Object.fromEntries(Object.entries(raw).filter(([key, value]) => /^\d+$/.test(key) && isNumber(value)));
+  return Object.keys(kept).length > 0 ? kept as Record<string, number> : null;
+}
+
 /** The tabs saved by {@link toSaved}, not yet opened (no session); anything
  * unreadable is dropped, garbage gives no tabs. */
 export function fromSaved(raw: unknown): TabsState {
@@ -233,6 +246,7 @@ export function fromSaved(raw: unknown): TabsState {
       tracks: readTracks(saved.tracks),
       loop: readLoop(saved.loop),
       position: readPosition(saved.position),
+      setups: readSetups(saved.setups),
     });
   }
   let active: ActiveTab = raw.active === "favorites" ? FAVORITES : raw.active === "gear" ? GEAR : LIBRARY;

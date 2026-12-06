@@ -988,22 +988,68 @@ question 4 for gear).
       dropped on save. My gear's Delete and kind change say which presets
       block them (in the UI's language) before asking the server
 
-### 12.3 Track setups in the score
+### 12.3 Track setups in the score ✅
 
-- [ ] `track_setups(id, path, track, track_name, name, is_default, added_at,
-      fingerprint…)` and `setup_parts(setup_id, bar, preset_id, overrides
-      JSON)`; the track found again by index + name like favorite tracks; the
-      setups follow a moved file like favorites (Find / Move); disk files only
-- [ ] `GET /api/setups?path=` (with each part resolved), `POST
-      /api/setups/add`, `/update`, `/remove`, parts add / update / remove
-- [ ] Tracks sidebar: per track, its setups (pick which one shows, default
-      marked); the shown setup's parts as lines ("Bar 1 Clean · Bar 17 Crunch,
-      Drive 7"), clicking one goes to its bar; the part being played
-      highlighted during playback; add a part at the cursor's bar (or the loop
-      selection's first bar), edit or remove one
-- [ ] In the score: each part as text above its bar on that track's staff
-      (alphaTab beat text on the bar's first beat, the file's own text put back
-      when hidden — like the chords overlay keeps the file's chords)
+Storage in
+[`store/userdata/setups.rs`](../web_server/src/store/userdata/setups.rs),
+service in [`service/setups.rs`](../web_server/src/service/setups.rs), rules in
+[`src/setups.ts`](../web_server/frontend/src/setups.ts) (vitest), sidebar,
+dialogs, overlay and print in
+[`src/setupsView.ts`](../web_server/frontend/src/setupsView.ts), overview in
+[`src/setupFilesPage.ts`](../web_server/frontend/src/setupFilesPage.ts).
+
+Decided with the user: a part overrides values only (control values, chain
+effects on/off), stored like a preset's values; the score shows the preset's
+name only, details in the sidebar; Overlays › Setups toggles it (remembered);
+printing with it on puts the parts and the presets in full on top of the
+first page; a preset used by setups can't be removed; the default setup
+shows, another can be picked per tab; setups follow a moved file now; every
+part names a preset.
+
+- [x] `setup_files(path, title, artist, fingerprint…)` and
+      `track_setups(id, path, track, track_name, name, name_key, is_default,
+      parts JSON, added_at)`, `UNIQUE (path, track, name_key)` (migration 8).
+      The first setup of a track is its default; removing the default makes
+      the oldest left the default; the file row goes with its last setup.
+      Parts: `[{ bar (0-based), preset_id, overrides: [{ gear_id, enabled?,
+      values }] }]` — at least one, the first at bar 1, bars rising and in the
+      score (checked against the file), presets there, overrides on gear of
+      the part's preset (on/off only for chain effects), values that fit;
+      overrides changing nothing dropped
+- [x] `GET /api/setups?path=` (a score under the root), `GET
+      /api/setups/files` (scores with setups: exists, can_find, setups with
+      the presets they use), `POST /api/setups/add { path, track, name, parts
+      }` (the track's name read from the file), `/update { id, name, parts }`,
+      `/remove { id }`, `/default { id }`, `GET /api/setups/find?path=`, `POST
+      /api/setups/move { from, to }` (409 when the target has setups),
+      `/forget { path }`. Removing a preset setups use: 409 "Used by track
+      setups: Title › Track › Setup"
+- [x] Tracks sidebar › Setups, per shown track: its setups (★ default; pick
+      one for this tab, remembered with the tab), ★ make default, rename, new,
+      delete; the shown setup's parts ("Bar 17 · Crunch", the changes below),
+      clicking one goes to its bar, the part at the cursor highlighted (during
+      playback too); "＋ Part at bar N" (the loop's first bar, else the
+      cursor's: an existing part there opens instead). The part dialog: bar,
+      preset, and per gear item of the preset its on/off and values, each
+      empty / "As the preset (…)" unless changed; a value off its range or step
+      blocks saving; changes left behind by a preset edit are announced and
+      dropped on save. Disk files only (an upload says so)
+- [x] In the score (Overlays › Setups, on by default): each part's preset
+      name above its bar on its track's staff — alphaTab beat text on the
+      bar's first beat ("Crunch — let ring" when the file had text there),
+      the file's own text put back when off; a setup's track found again by
+      index + name (name if reordered, index if renamed)
+- [x] Print with Overlays › Setups on: alphaTab's print window gets a block
+      above the score — per printed track, its setup's parts (with their
+      changes), then every preset used in full (instrument and chain with all
+      values, switched-off effects marked, notes)
+- [x] 🎛 Gear › Track setups: every score with setups (tracks and setups,
+      Open); a moved one shows Find (same notes in the index) → Move, and
+      Forget
+- [x] Fixed on the way: the gear, preset and setup update endpoints read
+      `{ id, …rest }` through `#[serde(flatten)]`, which can't read the maps
+      keyed by control id: updating a preset's values (or a setup's
+      overrides) failed with 422. Their fields are now spelled out
 
 ### 12.4 Import and export
 
@@ -1018,21 +1064,15 @@ question 4 for gear).
 
 To settle before implementing each phase:
 
-1. A part's overrides: values only (on/off, control values, pickup,
-   program), or can it also add, remove or reorder effects of the chain?
-   (Else such a change means another preset)
-2. Text above the bar: always on, or an Overlays ▾ toggle like Repeats and
-   Chords?
-3. ~~Where the gear and preset editors live~~ — settled in 12.1: its own top
-   tab
-4. Removing a preset still used by track setups (12.3): refuse and list
-   where it's used, or keep the parts with a "missing" mark? (For gear used
-   by presets, settled in 12.2: refused.)
-5. How a setup reads in the score text: the preset's name only ("Crunch"),
-   or with its overrides ("Crunch · Drive 7")?
-6. Overrides in a track setup's part are stored like a preset's values (only
-   what's set, by control id), on top of the preset's — confirm when doing
-   12.3
+Questions 1–6 were settled in 12.1–12.3 (values-only overrides stored like a
+preset's values, an Overlays toggle, the Gear tab, removals refused while in
+use, the preset's name in the score). For 12.4:
+
+7. Importing a setup into another track or file: copy it as it is, or let the
+   user pick which parts (bars may not match another score)?
+8. A JSON file importing gear or a preset whose name exists with different
+   controls: reuse the existing one (values that don't fit dropped), import
+   it under another name, or ask?
 
 ### Later
 

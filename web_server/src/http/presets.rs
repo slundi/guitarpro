@@ -5,7 +5,7 @@ use axum::extract::State;
 use serde::{Deserialize, Serialize};
 
 use crate::http::error::ApiError;
-use crate::service::presets::{NewPreset, PresetView};
+use crate::service::presets::{NewPreset, PresetSpec, PresetView};
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -13,11 +13,14 @@ pub struct IdRequest {
     id: i64,
 }
 
+/// Fields spelled out: `#[serde(flatten)]` can't read the values' maps
+/// keyed by control id (serde buffers them with string keys).
 #[derive(Deserialize)]
 pub struct UpdateRequest {
     id: i64,
-    #[serde(flatten)]
-    preset: NewPreset,
+    name: String,
+    #[serde(default)]
+    spec: PresetSpec,
 }
 
 #[derive(Deserialize)]
@@ -50,7 +53,11 @@ pub async fn update(
     State(state): State<AppState>,
     Json(req): Json<UpdateRequest>,
 ) -> Result<Json<PresetView>, ApiError> {
-    Ok(Json(state.presets.update(req.id, req.preset).await?))
+    let preset = NewPreset {
+        name: req.name,
+        spec: req.spec,
+    };
+    Ok(Json(state.presets.update(req.id, preset).await?))
 }
 
 /// `POST /api/presets/remove { id }`.

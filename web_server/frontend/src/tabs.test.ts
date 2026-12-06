@@ -112,6 +112,7 @@ describe("activating, updating, closing", () => {
       tracks: null,
       loop: null,
       position: null,
+      setups: null,
     };
     expect(tabLabel(tab)).toBe("song.gp5");
     expect(tabLabel({ ...tab, path: null })).toBe("Untitled");
@@ -124,12 +125,19 @@ describe("saving and restoring", () => {
   const position = { tick: 3840, scrollTop: 600, scrollLeft: 0 };
 
   it("keeps disk tabs with their state, drops uploads", () => {
-    const state = updateTab(threeTabs(), "t3", { view, loop, position, tracks: [1] });
+    const state = updateTab(threeTabs(), "t3", { view, loop, position, tracks: [1], setups: { 1: 7 } });
     const saved = toSaved(state);
     expect(saved.tabs.map((tab) => tab.path)).toEqual(["/m/a.gp5", "/m/c.gp"]);
     // The active c.gp is now the second saved tab.
     expect(saved.active).toBe(1);
-    expect(saved.tabs[1]).toEqual({ path: "/m/c.gp", title: "C", view, tracks: [1], loop, position });
+    expect(saved.tabs[1]).toEqual({ path: "/m/c.gp", title: "C", view, tracks: [1], loop, position, setups: { 1: 7 } });
+  });
+
+  it("restores the setups shown, dropping garbage", () => {
+    const saved = { version: 1, tabs: [{ path: "/m/a.gp5", setups: { 0: 3, x: 4, 2: "five" } }], active: 0 };
+    expect(fromSaved(saved).tabs[0].setups).toEqual({ 0: 3 });
+    expect(fromSaved({ ...saved, tabs: [{ path: "/m/a.gp5", setups: { y: 1 } }] }).tabs[0].setups).toBeNull();
+    expect(fromSaved({ ...saved, tabs: [{ path: "/m/a.gp5" }] }).tabs[0].setups).toBeNull();
   });
 
   it("saves the active page, or the Library for an active upload", () => {

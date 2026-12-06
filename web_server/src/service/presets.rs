@@ -9,8 +9,8 @@ use std::sync::Arc;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use super::blocking;
 use super::gear::{ControlValue, GearView, all_gear};
+use super::{blocking, setups};
 use crate::service::error::ServiceError;
 use crate::store::index::search::fold;
 use crate::store::userdata::presets::{self, PresetFields, PresetRow};
@@ -219,6 +219,13 @@ pub(crate) fn uses_of(conn: &Connection, gear_id: i64) -> Result<Vec<PresetUse>,
     Ok(uses)
 }
 
+/// Every readable preset, by name.
+pub(crate) fn all_presets(conn: &Connection) -> Result<Vec<PresetView>, ServiceError> {
+    let mut items: Vec<PresetView> = presets::list(conn)?.into_iter().filter_map(view).collect();
+    items.sort_by_cached_key(|item| (fold(&item.name), item.id));
+    Ok(items)
+}
+
 fn gear_by_id(conn: &Connection) -> Result<HashMap<i64, GearView>, ServiceError> {
     Ok(all_gear(conn)?
         .into_iter()
@@ -258,15 +265,7 @@ impl PresetService {
     /// Every preset, by name.
     pub async fn list(&self) -> Result<Vec<PresetView>, ServiceError> {
         let userdata = self.userdata()?;
-        blocking(move || {
-            let mut items: Vec<PresetView> = presets::list(&userdata.connect()?)?
-                .into_iter()
-                .filter_map(view)
-                .collect();
-            items.sort_by_cached_key(|item| (fold(&item.name), item.id));
-            Ok(items)
-        })
-        .await
+        blocking(move || all_presets(&userdata.connect()?)).await
     }
 
     pub async fn add(&self, new: NewPreset) -> Result<PresetView, ServiceError> {
@@ -314,9 +313,22 @@ impl PresetService {
         .await
     }
 
+    /// Forget preset `id`; whether it was there. Refused while a track
+    /// setup uses it.
     pub async fn remove(&self, id: i64) -> Result<bool, ServiceError> {
         let userdata = self.userdata()?;
-        blocking(move || Ok(presets::remove(&userdata.connect()?, id)?)).await
+        blocking(move || {
+            let conn = userdata.connect()?;
+            let uses = setups::uses_of_preset(&conn, id)?;
+            if !uses.is_empty() {
+                return Err(ServiceError::Conflict(format!(
+                    "Used by track setups: {}",
+                    uses.join(", ")
+                )));
+            }
+            Ok(presets::remove(&conn, id)?)
+        })
+        .await
     }
 
     /// A copy of preset `id` named `name` (the client's "X (copy)"), with

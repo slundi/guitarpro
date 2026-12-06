@@ -220,6 +220,7 @@
       <nav class="page-nav" aria-label="Gear sections" data-i18n-aria-label="gear.sections">
         <button class="page-nav-btn active" data-panel="gear" aria-pressed="true">🎸 <span data-i18n="gear.section.gear">My gear</span></button>
         <button class="page-nav-btn" data-panel="presets" aria-pressed="false">🎚 <span data-i18n="gear.section.presets">Presets</span></button>
+        <button class="page-nav-btn" data-panel="setups" aria-pressed="false">🎼 <span data-i18n="gear.section.setups">Track setups</span></button>
       </nav>
       <div class="page-panels gear-panels">
         <div class="page-panel gear-layout" data-panel="gear">
@@ -243,6 +244,11 @@
             <p id="preset-placeholder" class="panel-note" data-i18n="preset.placeholder">Pick a preset on the left, or make one from your gear.</p>
             <div id="preset-editor" class="gear-editor" hidden></div>
           </div>
+        </div>
+        <!-- The scores with track setups (src/setupFilesPage.ts); edited in their score tab -->
+        <div class="page-panel setup-files-panel" data-panel="setups" hidden>
+          <p class="panel-note" data-i18n="setupFiles.intro">Track setups are made in a score's tab (Tracks sidebar › Setups). Here: every score that has some.</p>
+          <div id="setup-files-list"></div>
         </div>
       </div>
     </section>
@@ -288,6 +294,7 @@
           <div class="menu-panel" role="menu">
             <button id="repeats-btn" role="menuitemcheckbox" title="Toggle repeat structure overlay (r)" data-i18n="overlays.repeats" data-i18n-title="overlays.repeats.title">Repeats</button>
             <button id="form-btn"    role="menuitemcheckbox" title="Toggle form sections overlay" data-i18n="overlays.form" data-i18n-title="overlays.form.title">Form</button>
+            <button id="setups-btn"  role="menuitemcheckbox" title="Each track setup part's preset above its bar (and the presets on top of a printout)" data-i18n="overlays.setups" data-i18n-title="overlays.setups.title">Setups</button>
             <div class="menu-row" role="group" aria-label="Fingering" title="Fingering (f toggles the last style)" data-i18n-aria-label="overlays.fingering" data-i18n-title="overlays.fingering.title">
               <span class="menu-label" data-i18n="overlays.fingering">Fingering</span>
               <div class="btn-group">
@@ -362,6 +369,11 @@
             <span data-i18n="sidebar.hideEmpty">Hide empty tracks</span>
           </label>
         </div>
+
+        <!-- Track setups (Part 12.3) of the shown tracks: src/setupsView.ts -->
+        <div class="sidebar-divider" id="setups-divider" hidden></div>
+        <div class="sidebar-label" id="setups-label" data-i18n="setups.label" hidden>Setups</div>
+        <div id="setups-info"></div>
 
         <div class="sidebar-divider" id="repeats-divider" style="display:none"></div>
         <div class="sidebar-label" id="repeats-label" style="display:none" data-i18n="overlays.repeats">Repeats</div>
@@ -543,6 +555,18 @@
             <button id="mb-picker-apply" data-i18n="mbPicker.apply" disabled>Use this song</button>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Track setups: name and part dialogs, filled by src/setupsView.ts -->
+    <div id="setup-dialog" class="files-modal-overlay" role="dialog" aria-labelledby="setup-dialog-title">
+      <div class="files-modal-box setup-dialog-box">
+        <div class="files-modal-header">
+          <span class="files-modal-title" id="setup-dialog-title"></span>
+          <div style="flex:1"></div>
+          <button id="setup-dialog-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+        </div>
+        <div id="setup-dialog-body" class="gear-editor setup-dialog-body"></div>
       </div>
     </div>
 
