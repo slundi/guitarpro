@@ -21,6 +21,7 @@
       <div id="tabs" role="tablist">
         <button role="tab" class="tab tab-page" id="tab-library" data-page="library" aria-selected="true">📚 <span data-i18n="tabs.library">Library</span></button>
         <button role="tab" class="tab tab-page" id="tab-favorites" data-page="favorites" aria-selected="false">★ <span data-i18n="tabs.favorites">Favorites</span></button>
+        <button role="tab" class="tab tab-page" id="tab-gear" data-page="gear" aria-selected="false">🎛 <span data-i18n="tabs.gear">Gear</span></button>
         <div id="score-tabs"></div>
       </div>
       <label class="file-btn" id="open-file-btn" title="Open a score file from this computer (or drop one on the page)" data-i18n-title="tabs.openFile.title">
@@ -208,6 +209,39 @@
             </div>
             <!-- #library-search and #search-results move here while an artist is open -->
             <div id="artist-search-slot" class="artist-search-slot"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Gear (Part 12): the user's instruments, effects and amps (src/gearPage.ts),
+         and presets made of them (src/presetPage.ts) -->
+    <section id="gear-page" class="page" aria-label="Gear" data-i18n-aria-label="tabs.gear">
+      <nav class="page-nav" aria-label="Gear sections" data-i18n-aria-label="gear.sections">
+        <button class="page-nav-btn active" data-panel="gear" aria-pressed="true">🎸 <span data-i18n="gear.section.gear">My gear</span></button>
+        <button class="page-nav-btn" data-panel="presets" aria-pressed="false">🎚 <span data-i18n="gear.section.presets">Presets</span></button>
+      </nav>
+      <div class="page-panels gear-panels">
+        <div class="page-panel gear-layout" data-panel="gear">
+          <aside class="gear-list-pane">
+            <button type="button" id="gear-add">＋ <span data-i18n="gear.add">Add gear</span></button>
+            <p id="gear-unavailable" class="panel-note" data-i18n="gear.unavailable" hidden>Gear is unavailable: the user database couldn't be opened on the server.</p>
+            <div id="gear-list"></div>
+          </aside>
+          <div class="gear-editor-pane">
+            <p id="gear-placeholder" class="panel-note" data-i18n="gear.placeholder">Pick an item on the left, or add one.</p>
+            <div id="gear-editor" class="gear-editor" hidden></div>
+          </div>
+        </div>
+        <div class="page-panel gear-layout" data-panel="presets" hidden>
+          <aside class="gear-list-pane">
+            <button type="button" id="preset-add">＋ <span data-i18n="preset.add">New preset</span></button>
+            <p id="preset-unavailable" class="panel-note" data-i18n="gear.unavailable" hidden>Gear is unavailable: the user database couldn't be opened on the server.</p>
+            <div id="preset-list"></div>
+          </aside>
+          <div class="gear-editor-pane">
+            <p id="preset-placeholder" class="panel-note" data-i18n="preset.placeholder">Pick a preset on the left, or make one from your gear.</p>
+            <div id="preset-editor" class="gear-editor" hidden></div>
           </div>
         </div>
       </div>

@@ -51,7 +51,7 @@ export interface ScoreTab {
   position: PositionState | null;
 }
 
-export type ActiveTab = { kind: "library" } | { kind: "favorites" } | { kind: "score"; key: string };
+export type ActiveTab = { kind: "library" } | { kind: "favorites" } | { kind: "gear" } | { kind: "score"; key: string };
 
 export interface TabsState {
   tabs: ScoreTab[];
@@ -62,6 +62,7 @@ export interface TabsState {
 
 export const LIBRARY: ActiveTab = { kind: "library" };
 export const FAVORITES: ActiveTab = { kind: "favorites" };
+export const GEAR: ActiveTab = { kind: "gear" };
 export const EMPTY_TABS: TabsState = { tabs: [], active: LIBRARY, nextKey: 1 };
 export const PREF_OPEN_TABS = "openTabs";
 
@@ -156,8 +157,8 @@ interface SavedTab {
 export interface SavedTabs {
   version: 1;
   tabs: SavedTab[];
-  /** "library", "favorites", or the index of the active tab in `tabs`. */
-  active: "library" | "favorites" | number;
+  /** "library", "favorites", "gear", or the index of the active tab in `tabs`. */
+  active: "library" | "favorites" | "gear" | number;
 }
 
 /** What survives a reload: the tabs of files on disk (an upload can't be
@@ -172,7 +173,7 @@ export function toSaved(state: TabsState): SavedTabs {
     loop,
     position,
   }));
-  let active: SavedTabs["active"] = state.active.kind === "favorites" ? "favorites" : "library";
+  let active: SavedTabs["active"] = state.active.kind === "score" ? "library" : state.active.kind;
   if (state.active.kind === "score") {
     const key = state.active.key;
     const index = kept.findIndex((tab) => tab.key === key);
@@ -234,7 +235,7 @@ export function fromSaved(raw: unknown): TabsState {
       position: readPosition(saved.position),
     });
   }
-  let active: ActiveTab = raw.active === "favorites" ? FAVORITES : LIBRARY;
+  let active: ActiveTab = raw.active === "favorites" ? FAVORITES : raw.active === "gear" ? GEAR : LIBRARY;
   if (isNumber(raw.active)) {
     const key = keyAt.get(raw.active);
     if (key) active = { kind: "score", key };

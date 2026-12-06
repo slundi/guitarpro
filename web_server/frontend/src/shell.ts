@@ -14,8 +14,7 @@ export interface TabStripHandlers {
  * mark the active tab, Library and Favorites included. */
 export function renderTabStrip(state: TabsState, handlers: TabStripHandlers): void {
   document.querySelectorAll<HTMLButtonElement>(".tab-page").forEach((button) => {
-    const page = button.dataset.page === "favorites" ? "favorites" : "library";
-    const selected = state.active.kind === page;
+    const selected = state.active.kind === button.dataset.page;
     button.setAttribute("aria-selected", String(selected));
     button.classList.toggle("active", selected);
   });
@@ -63,6 +62,7 @@ export function renderTabStrip(state: TabsState, handlers: TabStripHandlers): vo
 const PAGE_IDS: Record<ActiveTab["kind"], string> = {
   library: "library-page",
   favorites: "favorites-page",
+  gear: "gear-page",
   score: "score-page",
 };
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   EMPTY_TABS,
   FAVORITES,
+  GEAR,
   LIBRARY,
   type ScoreTab,
   type TabsState,
@@ -133,6 +134,7 @@ describe("saving and restoring", () => {
 
   it("saves the active page, or the Library for an active upload", () => {
     expect(toSaved(activate(threeTabs(), FAVORITES)).active).toBe("favorites");
+    expect(toSaved(activate(threeTabs(), GEAR)).active).toBe("gear");
     expect(toSaved(activate(threeTabs(), { kind: "score", key: "t2" })).active).toBe("library");
     expect(toSaved(EMPTY_TABS)).toEqual({ version: 1, tabs: [], active: "library" });
   });
@@ -178,5 +180,7 @@ describe("saving and restoring", () => {
     expect(restored.active).toEqual({ kind: "score", key: "t2" });
     expect(fromSaved({ version: 1, tabs: [{ path: "/m/a.gp5" }], active: 7 }).active).toEqual(LIBRARY);
     expect(fromSaved({ version: 1, tabs: [], active: "favorites" }).active).toEqual(FAVORITES);
+    expect(fromSaved({ version: 1, tabs: [], active: "gear" }).active).toEqual(GEAR);
+    expect(fromSaved({ version: 1, tabs: [], active: "drums" }).active).toEqual(LIBRARY);
   });
 });

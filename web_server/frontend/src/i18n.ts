@@ -38,6 +38,8 @@ type ParamsOf<M> = M extends string
     : never;
 
 export type Params<K extends MessageKey> = Record<ParamsOf<(typeof en)[K]>, string | number>;
+/** The keys of messages without placeholders (`t(key)` alone). */
+export type PlainKey = { [K in MessageKey]: [ParamsOf<(typeof en)[K]>] extends [never] ? K : never }[MessageKey];
 /** No argument for a message without placeholders, the values otherwise. */
 type ParamArgs<K extends MessageKey> = [ParamsOf<(typeof en)[K]>] extends [never] ? [] : [params: Params<K>];
 

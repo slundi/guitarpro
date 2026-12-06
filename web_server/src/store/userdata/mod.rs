@@ -18,7 +18,9 @@ use crate::app_dirs::{Kind, app_dir};
 pub mod artists;
 pub mod favorite_tracks;
 pub mod favorites;
+pub mod gear;
 pub mod licks;
+pub mod presets;
 pub mod recents;
 pub mod settings;
 
@@ -109,6 +111,35 @@ CREATE TABLE favorite_tracks (
 CREATE TABLE settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
+);
+",
+    "
+-- Gear the user owns: an instrument, an effect, an amp…
+CREATE TABLE gear (
+    id       INTEGER PRIMARY KEY,
+    kind     TEXT    NOT NULL,
+    name     TEXT    NOT NULL,
+    -- The name folded (lower case, no accents): unique per kind.
+    name_key TEXT    NOT NULL,
+    -- JSON: the kind's fields and the controls, checked by the server.
+    spec     TEXT    NOT NULL,
+    -- Milliseconds since the Unix epoch.
+    added_at INTEGER NOT NULL,
+    UNIQUE (kind, name_key)
+);
+",
+    "
+-- Presets: an optional instrument and an effect chain from the gear, with
+-- the control values the user set (the others follow the gear's defaults).
+CREATE TABLE presets (
+    id       INTEGER PRIMARY KEY,
+    name     TEXT    NOT NULL,
+    -- The name folded (lower case, no accents): unique.
+    name_key TEXT    NOT NULL UNIQUE,
+    -- JSON: instrument, chain, notes; checked by the server.
+    spec     TEXT    NOT NULL,
+    -- Milliseconds since the Unix epoch.
+    added_at INTEGER NOT NULL
 );
 ",
 ];
@@ -219,6 +250,8 @@ pub(crate) mod tests {
             "pinned_artists",
             "favorite_tracks",
             "settings",
+            "gear",
+            "presets",
         ] {
             let count: i64 =
                 conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
@@ -297,6 +330,44 @@ pub(crate) mod tests {
         let settings: i64 =
             conn.query_row("SELECT count(*) FROM settings", [], |row| row.get(0))?;
         assert_eq!((tracks, settings), (1, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_5_database_gains_gear_and_keeps_its_settings() -> Result<(), UserDataError> {
+        let mut conn = Connection::open_in_memory()?;
+        for step in &MIGRATIONS[..5] {
+            conn.execute_batch(step)?;
+        }
+        conn.execute_batch("PRAGMA user_version = 5")?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('language', 'fr')",
+            [],
+        )?;
+        migrate(&mut conn)?;
+        let settings: i64 =
+            conn.query_row("SELECT count(*) FROM settings", [], |row| row.get(0))?;
+        let gear: i64 = conn.query_row("SELECT count(*) FROM gear", [], |row| row.get(0))?;
+        assert_eq!((settings, gear), (1, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_6_database_gains_presets_and_keeps_its_gear() -> Result<(), UserDataError> {
+        let mut conn = Connection::open_in_memory()?;
+        for step in &MIGRATIONS[..6] {
+            conn.execute_batch(step)?;
+        }
+        conn.execute_batch("PRAGMA user_version = 6")?;
+        conn.execute(
+            "INSERT INTO gear (kind, name, name_key, spec, added_at)
+             VALUES ('effect', 'DS-1', 'ds-1', '{}', 1)",
+            [],
+        )?;
+        migrate(&mut conn)?;
+        let gear: i64 = conn.query_row("SELECT count(*) FROM gear", [], |row| row.get(0))?;
+        let presets: i64 = conn.query_row("SELECT count(*) FROM presets", [], |row| row.get(0))?;
+        assert_eq!((gear, presets), (1, 0));
         Ok(())
     }
 

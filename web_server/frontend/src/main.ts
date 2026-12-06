@@ -145,6 +145,7 @@ import {
   type ActiveTab,
   EMPTY_TABS,
   FAVORITES,
+  GEAR,
   LIBRARY,
   PREF_OPEN_TABS,
   type ScoreTab,
@@ -339,6 +340,8 @@ import {
   t,
 } from "./i18n";
 import { readLangMirror, saveLanguage } from "./serverSettings";
+import { initGearPage } from "./gearPage";
+import { initPresetPage } from "./presetPage";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -465,6 +468,20 @@ function hideLoading(): void {
   loadingDepth = Math.max(0, loadingDepth - 1);
   if (loadingDepth === 0) globalLoading.classList.remove("visible");
 }
+
+// 🎛 Gear (Part 12): the gear and the presets, their own modules, refreshed
+// when the tab or a section shows. Made early: `switchTo` may run before
+// the end of this file.
+const presetPage = initPresetPage({ toast: showToast, apiError: parseApiError });
+const gearPage = initGearPage({
+  toast: showToast,
+  apiError: parseApiError,
+  // Preset cards show the gear's names and controls.
+  onChange: () => void presetPage.refresh(),
+});
+initPanelNav(document.getElementById("gear-page")!, (panel) => {
+  void (panel === "presets" ? presetPage.refresh() : gearPage.refresh());
+});
 
 /** Insert a small spinner+label under a sidebar section while its data loads. */
 function makeSidebarSpinner(text: string): HTMLElement {
@@ -6257,6 +6274,11 @@ async function switchTo(active: ActiveTab, next: TabsState = tabs): Promise<void
   // The library search follows the page shown (refreshed just below).
   placeSearch(false, false);
 
+  if (active.kind === "gear") {
+    void gearPage.refresh();
+    void presetPage.refresh();
+    return;
+  }
   if (active.kind !== "score") {
     refreshLibrary();
     return;
@@ -6404,7 +6426,8 @@ window.addEventListener("pagehide", () => {
 });
 
 document.querySelectorAll<HTMLButtonElement>(".tab-page").forEach((button) => {
-  button.addEventListener("click", () => void switchTo(button.dataset.page === "favorites" ? FAVORITES : LIBRARY));
+  const page = button.dataset.page === "favorites" ? FAVORITES : button.dataset.page === "gear" ? GEAR : LIBRARY;
+  button.addEventListener("click", () => void switchTo(page));
 });
 initPanelNav(libraryPage, (panel) => {
   placeSearch();

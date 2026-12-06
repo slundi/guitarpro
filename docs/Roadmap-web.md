@@ -908,26 +908,85 @@ Gear ──< Preset ──< Part (bar, preset, overrides) >── Track setup �
   on a value goes back to the preset's. Showing a part resolves the preset
   first, then the overrides
 
-### 12.1 Gear inventory
+### 12.1 Gear inventory ✅
 
-- [ ] `gear(id, kind, name, spec JSON, added_at)` in `library.db` (next
-      migration); `spec` holds the kind's fields and controls, validated by
-      kind on the server (a control's value range, a selector's options)
-- [ ] `GET /api/gear`, `POST /api/gear/add`, `/update`, `/remove`,
-      `/duplicate`
-- [ ] Gear editor: kind templates (2-humbucker guitar, drive pedal
-      Drive / Tone / Level, 61-key synth…), then free editing of fields and
-      controls
+Storage in [`store/userdata/gear.rs`](../web_server/src/store/userdata/gear.rs),
+service in [`service/gear.rs`](../web_server/src/service/gear.rs), rules in
+[`src/gear.ts`](../web_server/frontend/src/gear.ts) (vitest), page in
+[`src/gearPage.ts`](../web_server/frontend/src/gearPage.ts).
 
-### 12.2 Presets
+Decided with the user: its own top tab; the full list of kinds; a guitar's
+pickup selector, volume, tone and coil split are ordinary controls (one
+mechanism for every item); names unique per kind.
 
-- [ ] `presets(id, name, instrument_id, spec JSON, added_at)` — `spec`: pickup
-      or program, chain `[{ gear_id, enabled, values: { control: value } }]`,
-      notes
-- [ ] `GET /api/presets`, `POST /api/presets/add`, `/update`, `/remove`,
-      `/duplicate`
-- [ ] Preset editor beside the gear editor; a value is checked against its
-      gear's control definition
+- [x] `gear(id, kind, name, name_key, spec JSON, added_at)` in `library.db`
+      (migration 6), `UNIQUE (kind, name_key)` — `name_key` folded (case and
+      accents ignored). Kinds: electric / acoustic / classical guitar, bass,
+      bowed strings, piano / keyboard, synth, effect, amp, multi-effects,
+      other. `spec`: `strings` (stringed, 1–18), `frets` (fretted, 0–36),
+      `lowest` / `highest` (keyboards and synths, MIDI 0–127, both or
+      neither), `notes`, `controls` (at most 64, names unique): `dial { min,
+      max, step, unit, default }` (at most 10 000 steps), `switch { default }`,
+      `selector { options (2–64, unique), default }`. Fields the kind hasn't are
+      dropped; defaults are filled in (a dial's min, a selector's first
+      position); an unknown key in `spec` is refused
+- [x] `GET /api/gear` (by kind, then name), `POST /api/gear/add { kind, name,
+      spec }`, `/update { id, … }` (the kind may change), `/remove { id }`,
+      `/duplicate { id, name }` — the client sends the copy's name in its
+      language ("PRS (copy)"), the server adds " 2", " 3"… when taken. 400
+      "Invalid gear" with the reason, 409 for a name taken, 503 without the
+      user database
+- [x] 🎛 Gear tab (after ★ Favorites, restored after a reload): the items by
+      kind on the left (name, "6 strings · 22 frets · 4 controls"), the editor
+      on the right. A new item picks a kind and a template (2 humbuckers 3-way,
+      3 single coils 5-way, 2-pickup bass, 88 / 61 keys, synth bank + program,
+      drive, delay, reverb, 2-channel amp, numbered presets…; control names in
+      the UI's language). Every field and control editable (type, ↑ ↓ ✕, a
+      selector's positions one per line), a one-line summary per control;
+      problems shown as you type (the server's checks, in the UI's language;
+      a name taken is caught before saving); Save, Cancel, Duplicate, Delete
+      (confirmed); leaving unsaved changes asks first
+
+### 12.2 Presets ✅
+
+Storage in
+[`store/userdata/presets.rs`](../web_server/src/store/userdata/presets.rs),
+service in [`service/presets.rs`](../web_server/src/service/presets.rs), rules
+in [`src/preset.ts`](../web_server/frontend/src/preset.ts) (vitest), page in
+[`src/presetPage.ts`](../web_server/frontend/src/presetPage.ts).
+
+Decided with the user: the instrument is optional (an effects-only "Crunch"
+works with any guitar); a preset stores only the values the user set (the
+others follow the gear's defaults, as setups will override presets); values
+point at stable control ids; gear a preset uses can't be removed (open
+question 4 for gear).
+
+- [x] Gear controls get an `id` kept across edits (renaming or moving a
+      control keeps a preset's value on it); new ones get the gear's
+      `next_control_id`, so an id is never reused. Gear saved before ids
+      existed gets them on its next read (kept unique ids stay)
+- [x] `presets(id, name, name_key UNIQUE, spec JSON, added_at)` in
+      `library.db` (migration 7). `spec`: `instrument` (optional, a gear item
+      that can be played: not an effect, amp or multi-effects),
+      `chain` (at most 32, in signal order: effects, amps, multi-effects,
+      "other"; each item once, never the instrument too), each `{ gear_id,
+      enabled, values: { control id: value } }` — a value fits its control (a
+      dial's number in range and on a step, a switch's true/false, one of a
+      selector's positions); the instrument is always on; `notes`
+- [x] `GET /api/presets` (by name), `POST /api/presets/add { name, spec }`,
+      `/update { id, … }`, `/remove { id }`, `/duplicate { id, name }`. 400
+      "Invalid preset", 409 for a name taken. The gear endpoints answer 409
+      when removing an item a preset uses, or changing its kind to one that
+      can't hold its place (an effect may become an amp, not a guitar)
+- [x] 🎛 Gear › Presets (side menu: My gear / Presets): presets by name on the
+      left ("PRS → DS-1 → (Delay)", switched-off effects in brackets), the
+      editor on the right — instrument (or none) with its values, the chain as
+      cards (on/off, ↑ ↓ ✕, "Add to the chain…" with the gear not used yet),
+      each control a field whose empty / "Default (…)" choice leaves it to the
+      gear; a number off its range or step is outlined and blocks saving;
+      values left behind by a gear edit are announced on their card and
+      dropped on save. My gear's Delete and kind change say which presets
+      block them (in the UI's language) before asking the server
 
 ### 12.3 Track setups in the score
 
@@ -964,12 +1023,16 @@ To settle before implementing each phase:
    (Else such a change means another preset)
 2. Text above the bar: always on, or an Overlays ▾ toggle like Repeats and
    Chords?
-3. Where the gear and preset editors live: Settings is too small — a Library
-   section ("🎛 Gear"), its own top tab, or a dialog?
-4. Removing gear or a preset still in use: refuse and list where it's used,
-   or keep the parts with a "missing" mark?
+3. ~~Where the gear and preset editors live~~ — settled in 12.1: its own top
+   tab
+4. Removing a preset still used by track setups (12.3): refuse and list
+   where it's used, or keep the parts with a "missing" mark? (For gear used
+   by presets, settled in 12.2: refused.)
 5. How a setup reads in the score text: the preset's name only ("Crunch"),
    or with its overrides ("Crunch · Drive 7")?
+6. Overrides in a track setup's part are stored like a preset's values (only
+   what's set, by control id), on top of the preset's — confirm when doing
+   12.3
 
 ### Later
 

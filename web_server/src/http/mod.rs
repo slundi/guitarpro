@@ -21,9 +21,11 @@ mod analysis;
 pub mod error;
 mod extract;
 mod files;
+mod gear;
 mod library;
 mod musicbrainz;
 mod open;
+mod presets;
 mod score;
 mod soundfont;
 mod sse;
@@ -163,6 +165,16 @@ pub fn api_routes() -> Router<AppState> {
             "/api/settings",
             get(userdata::get_settings).post(userdata::update_settings),
         )
+        .route("/api/gear", get(gear::list))
+        .route("/api/gear/add", post(gear::add))
+        .route("/api/gear/update", post(gear::update))
+        .route("/api/gear/remove", post(gear::remove))
+        .route("/api/gear/duplicate", post(gear::duplicate))
+        .route("/api/presets", get(presets::list))
+        .route("/api/presets/add", post(presets::add))
+        .route("/api/presets/update", post(presets::update))
+        .route("/api/presets/remove", post(presets::remove))
+        .route("/api/presets/duplicate", post(presets::duplicate))
         // Without it, a mistyped API URL falls through to the SPA fallback
         // and gets `index.html` with a 200, which `res.json()` can't parse.
         .route("/api/{*rest}", any(unknown_api_route))

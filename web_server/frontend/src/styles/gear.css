@@ -1,0 +1,107 @@
+/* ── Gear tab (Part 12): side menu (gear, presets); each panel a list on
+ * the left and an editor on the right ── */
+.gear-panels { display: flex; overflow: hidden; }
+.gear-panels > .page-panel { flex: 1; min-height: 0; max-width: none; padding: 0; }
+.gear-layout { flex: 1; min-width: 0; display: flex; }
+.gear-list-pane {
+  width: 260px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 8px;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border-soft);
+  overflow-y: auto;
+}
+#gear-add { align-self: flex-start; }
+.gear-group { display: flex; flex-direction: column; gap: 2px; }
+.gear-group-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  padding: 6px 10px 2px;
+}
+.gear-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  text-align: left;
+  border-color: transparent;
+  padding: 5px 10px;
+}
+.gear-row.active { background: var(--bg-raised); border-color: var(--border); }
+.gear-row-name { font-size: 0.84rem; color: var(--text); }
+
+.gear-editor-pane { flex: 1; min-width: 0; overflow-y: auto; }
+.gear-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 760px;
+  padding: 14px 16px 24px;
+}
+.gear-editor[hidden] { display: none; }
+.gear-editor-title { margin: 0; font-size: 1rem; font-weight: 600; color: var(--text-strong); }
+.gear-editor-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.gear-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.76rem;
+  color: var(--text-dim);
+}
+.gear-field-wide { align-self: stretch; flex: 1 1 100%; }
+.gear-field-label { font-size: 0.74rem; color: var(--text-dim); }
+.gear-editor input[type="text"],
+.gear-editor input[type="number"],
+.gear-editor select,
+.gear-editor textarea {
+  background: var(--bg-input);
+  color: var(--text-soft);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 0.82rem;
+}
+.gear-editor input[type="number"] { width: 6.5em; }
+.gear-editor textarea { resize: vertical; min-width: 0; }
+.gear-editor :is(input, select, textarea):focus { outline: 1px solid var(--border-focus); border-color: var(--border-focus); }
+
+.gear-controls { display: flex; flex-direction: column; gap: 8px; }
+.gear-controls-head { display: flex; align-items: center; gap: 8px; }
+.gear-controls > .link-button { align-self: flex-start; }
+.gear-control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: var(--bg-panel);
+}
+.gear-control-tools { display: flex; gap: 4px; margin-left: auto; }
+.gear-tool { padding: 2px 7px; }
+.gear-check { display: flex; align-items: center; gap: 5px; font-size: 0.8rem; color: var(--text-soft); cursor: pointer; }
+.gear-control-summary { font-style: italic; }
+
+.gear-problem { margin: 0; min-height: 1.2em; font-size: 0.78rem; color: var(--error-text); }
+.gear-actions { display: flex; gap: 8px; align-items: center; }
+.gear-actions .danger { color: var(--error-text); border-color: var(--error-border); }
+
+/* Presets: a flat list (no kind groups), one card per gear item. */
+#preset-list { display: flex; flex-direction: column; gap: 2px; }
+.preset-entry-name { font-size: 0.86rem; font-weight: 600; color: var(--text); }
+.preset-entry-off { opacity: 0.6; }
+.preset-stale { color: var(--warning-text); }
+.preset-chain-add { align-self: flex-start; }
+.gear-editor input.invalid { border-color: var(--error-border); outline: 1px solid var(--error-border); }
+
+@media (max-width: 720px) {
+  .gear-layout { flex-direction: column; }
+  .gear-list-pane { width: auto; max-height: 40%; border-right: none; border-bottom: 1px solid var(--border-soft); }
+}
