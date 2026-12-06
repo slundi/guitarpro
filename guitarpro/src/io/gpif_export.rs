@@ -217,12 +217,12 @@ fn drum_kit_notes() -> Vec<i32> {
 /// names the articulation playing it, or omits the element if the kit has none.
 fn build_note_xml(note: &Note, note_id: i32, drum_kit: Option<&[i32]>) -> String {
     let mut s = format!("<Note id=\"{note_id}\">");
-    if let Some(kit) = drum_kit {
-        if let Some(articulation) = kit.iter().position(|&midi| midi == i32::from(note.value)) {
-            s.push_str(&format!(
-                "<InstrumentArticulation>{articulation}</InstrumentArticulation>"
-            ));
-        }
+    if let Some(kit) = drum_kit
+        && let Some(articulation) = kit.iter().position(|&midi| midi == i32::from(note.value))
+    {
+        s.push_str(&format!(
+            "<InstrumentArticulation>{articulation}</InstrumentArticulation>"
+        ));
     }
     s.push_str("<Properties>");
     if drum_kit.is_some() {
