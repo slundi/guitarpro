@@ -921,6 +921,8 @@ fn parse_note(reader: &mut XmlReader<&[u8]>, buffer: &mut Vec<u8>) -> GpResult<M
         fret: None,
         tie_start: false,
         tie_end: false,
+        glissando_start: false,
+        glissando_subtype: 0,
     };
 
     loop {
@@ -949,18 +951,29 @@ fn parse_note(reader: &mut XmlReader<&[u8]>, buffer: &mut Vec<u8>) -> GpResult<M
                 note.fret = text.trim().parse::<u8>().ok();
             }
             XmlEvent::Start(element) if element.name().as_ref() == "Spanner" => {
-                // `<Spanner type="Tie">` markers appear as siblings of the note's
-                // pitch data. We only care about detecting Tie start/end here;
-                // the actual span target is not required for the LoadedScore
-                // representation.
                 let spanner_type = attribute_value(&element, "type")?.unwrap_or_default();
                 drop(element);
-                let ends = scan_spanner(reader, buffer)?;
-                if spanner_type == "Tie" {
-                    if ends.has_prev {
-                        note.tie_end = true;
-                    } else {
-                        note.tie_start = true;
+                match spanner_type.as_str() {
+                    "Tie" => {
+                        let ends = scan_spanner(reader, buffer)?;
+                        if ends.has_prev {
+                            note.tie_end = true;
+                        } else {
+                            note.tie_start = true;
+                        }
+                    }
+                    "Glissando" => {
+                        let fields = read_fields(reader, buffer, "Spanner")?;
+                        let ends = SpannerEnds::of(&fields);
+                        if ends.has_next {
+                            note.glissando_start = true;
+                            note.glissando_subtype = descendant_text(&fields, "subtype")
+                                .and_then(|t| t.parse().ok())
+                                .unwrap_or(0);
+                        }
+                    }
+                    _ => {
+                        scan_spanner(reader, buffer)?;
                     }
                 }
             }
