@@ -12,7 +12,7 @@ use crate::service::musicbrainz::dump::import::DumpConfig;
 use crate::service::soundfont::SoundFont;
 use crate::service::{
     AnalysisService, FavoritesService, FileService, LibraryService, MusicBrainzService,
-    ScoreService, SessionStore,
+    ScoreService, SessionStore, SettingsService,
 };
 use crate::store::index::LibraryIndex;
 use crate::store::musicbrainz::MusicBrainzDb;
@@ -41,6 +41,7 @@ pub struct AppState {
     pub files: Arc<FileService>,
     pub library: Arc<LibraryService>,
     pub favorites: Arc<FavoritesService>,
+    pub settings: Arc<SettingsService>,
     pub musicbrainz: Arc<MusicBrainzService>,
 }
 
@@ -53,6 +54,7 @@ impl AppState {
             files: Arc::new(FileService::new(root.clone(), None)),
             library: Arc::new(LibraryService::new(None, None, None, root.clone())),
             favorites: Arc::new(FavoritesService::new(None, None, root.clone())),
+            settings: Arc::new(SettingsService::new(None)),
             musicbrainz: Arc::new(MusicBrainzService::new(
                 None,
                 None,
@@ -91,6 +93,7 @@ impl AppState {
             self.index.clone(),
             root.clone(),
         ));
+        self.settings = Arc::new(SettingsService::new(self.userdata.clone()));
         self.musicbrainz = Arc::new(MusicBrainzService::new(
             self.musicbrainz_db.clone(),
             self.index.clone(),

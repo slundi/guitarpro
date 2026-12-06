@@ -20,6 +20,7 @@ pub mod favorite_tracks;
 pub mod favorites;
 pub mod licks;
 pub mod recents;
+pub mod settings;
 
 const DB_FILE: &str = "library.db";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -100,6 +101,14 @@ CREATE TABLE favorite_tracks (
     -- Milliseconds since the Unix epoch.
     added_at INTEGER NOT NULL,
     PRIMARY KEY (path, track)
+);
+",
+    "
+-- Settings kept with the user's data (the UI language…); a missing key is
+-- its default.
+CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 ",
 ];
@@ -209,6 +218,7 @@ pub(crate) mod tests {
             "licks",
             "pinned_artists",
             "favorite_tracks",
+            "settings",
         ] {
             let count: i64 =
                 conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
@@ -266,6 +276,27 @@ pub(crate) mod tests {
         let pinned: i64 =
             conn.query_row("SELECT count(*) FROM pinned_artists", [], |row| row.get(0))?;
         assert_eq!((licks, pinned), (1, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_4_database_gains_settings_and_keeps_its_favorite_tracks()
+    -> Result<(), UserDataError> {
+        let mut conn = Connection::open_in_memory()?;
+        for step in &MIGRATIONS[..4] {
+            conn.execute_batch(step)?;
+        }
+        conn.execute_batch("PRAGMA user_version = 4")?;
+        conn.execute(
+            "INSERT INTO favorite_tracks (path, track, added_at) VALUES ('/a.gp5', 0, 1)",
+            [],
+        )?;
+        migrate(&mut conn)?;
+        let tracks: i64 =
+            conn.query_row("SELECT count(*) FROM favorite_tracks", [], |row| row.get(0))?;
+        let settings: i64 =
+            conn.query_row("SELECT count(*) FROM settings", [], |row| row.get(0))?;
+        assert_eq!((tracks, settings), (1, 0));
         Ok(())
     }
 

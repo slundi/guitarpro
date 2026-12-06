@@ -1,4 +1,4 @@
-//! Favorites and recent files endpoints.
+//! Favorites, recent files, licks and settings endpoints.
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -9,6 +9,7 @@ use crate::http::musicbrainz::{queue_in_background, row_covers, row_matches};
 use crate::service::favorites::{Candidate, FavoriteView, RecentView};
 use crate::service::licks::{LickView, NewLick};
 use crate::service::musicbrainz::FileToLookUp;
+use crate::service::settings::{Settings, SettingsUpdate};
 use crate::state::AppState;
 use crate::store::musicbrainz::data::PRIORITY_FAVORITE;
 use crate::store::userdata::favorite_tracks::FavoriteTrack;
@@ -240,4 +241,19 @@ pub async fn move_licks(
 ) -> Result<Json<Moved>, ApiError> {
     let moved = state.favorites.move_licks(req.id, &req.to).await?;
     Ok(Json(Moved { moved }))
+}
+
+/// `GET /api/settings`: the settings kept in the user database, `null` for
+/// the default (`{ language: "en" | "fr" | null }`).
+pub async fn get_settings(State(state): State<AppState>) -> Result<Json<Settings>, ApiError> {
+    Ok(Json(state.settings.get().await?))
+}
+
+/// `POST /api/settings { language? }`: change the settings given (`null`
+/// goes back to the default); the settings after it.
+pub async fn update_settings(
+    State(state): State<AppState>,
+    Json(update): Json<SettingsUpdate>,
+) -> Result<Json<Settings>, ApiError> {
+    Ok(Json(state.settings.update(update).await?))
 }

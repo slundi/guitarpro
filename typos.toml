@@ -10,7 +10,11 @@ N32nd = "N32nd"
 [files]
 # Generated frontend build (minified bundles): not prose.
 # Real MusicBrainz answers (song and album titles in any language): data.
+# UI translations other than English: typos only knows English ("mesure"
+# isn't "measure").
 extend-exclude = [
   "web_server/frontend/dist/",
   "web_server/src/service/musicbrainz/fixtures/",
+  "web_server/frontend/src/locales/*",
+  "!web_server/frontend/src/locales/en.ts",
 ]

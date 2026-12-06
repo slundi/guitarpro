@@ -328,6 +328,17 @@ import {
   tickToMs,
 } from "./highway";
 import { drawCentredText, drawGame } from "./game";
+import {
+  type LangPref,
+  LANG_NAMES,
+  detectLang,
+  lang,
+  parseLangPref,
+  resolveLang,
+  systemLanguages,
+  t,
+} from "./i18n";
+import { readLangMirror, saveLanguage } from "./serverSettings";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -5749,6 +5760,41 @@ const settingsGameColors = document.getElementById("settings-game-colors") as HT
 const settingsStyleThreshold = document.getElementById("settings-style-threshold") as HTMLInputElement;
 settingsStyleThreshold.min = String(MIN_STYLE_THRESHOLD_PCT);
 settingsStyleThreshold.max = String(MAX_STYLE_THRESHOLD_PCT);
+const settingsLanguage = document.getElementById("settings-language") as HTMLSelectElement;
+const settingsLanguageAuto = document.getElementById("settings-language-auto") as HTMLOptionElement;
+settingsLanguageAuto.textContent = t("settings.language.auto", {
+  language: LANG_NAMES[detectLang(systemLanguages())],
+});
+/** sessionStorage: a notice to show once the page has reloaded. */
+const SESSION_LANGUAGE_NOTICE = "languageNotice";
+
+/** Keep the language choice (server, else this browser); reload when the
+ * UI language changes, since nothing is re-rendered live. */
+async function applyLanguagePref(pref: LangPref): Promise<void> {
+  const storage = browserStorage();
+  if (pref === readLangMirror(storage)) return;
+  const outcome = await saveLanguage(pref, storage);
+  const reload = resolveLang(pref, systemLanguages()) !== lang();
+  if (outcome === "browser-only") {
+    if (!reload) {
+      showToast("info", t("settings.language.browserOnly"));
+    } else {
+      try { sessionStorage.setItem(SESSION_LANGUAGE_NOTICE, "browser-only"); } catch { /* no notice */ }
+    }
+  }
+  if (reload) location.reload();
+}
+
+function showPendingLanguageNotice(): void {
+  try {
+    if (sessionStorage.getItem(SESSION_LANGUAGE_NOTICE) === null) return;
+    sessionStorage.removeItem(SESSION_LANGUAGE_NOTICE);
+  } catch {
+    return;
+  }
+  showToast("info", t("settings.language.browserOnly"));
+}
+showPendingLanguageNotice();
 
 function loadSettingsFromStorage(): void {
   const mode      = localStorage.getItem(PREF_MODE)      ?? DEFAULT_MODE;
@@ -5757,6 +5803,7 @@ function loadSettingsFromStorage(): void {
   const soundfont = localStorage.getItem(PREF_SOUNDFONT) ?? "";
   const zoomPct   = Math.round((isNaN(scale) ? 1 : scale) * 100);
 
+  settingsLanguage.value   = readLangMirror(browserStorage());
   settingsUiTheme.value    = parseUiTheme(readPref(PREF_UI_THEME));
   settingsScoreTheme.value = parseScoreTheme(readPref(PREF_SCORE_THEME));
   settingsMode.value     = mode in staveProfileMap ? mode : DEFAULT_MODE;
@@ -6055,6 +6102,7 @@ function saveSettings(): void {
 
   showToast("success", "Settings saved");
   closeSettings();
+  void applyLanguagePref(parseLangPref(settingsLanguage.value));
 }
 
 function resetSettings(): void {
@@ -6082,6 +6130,7 @@ function resetSettings(): void {
   reloadSoundFontIfChanged(previousSoundfont);
 
   showToast("info", "Settings reset to defaults");
+  void applyLanguagePref("auto");
 }
 
 settingsBtn.addEventListener("click", openSettings);

@@ -23,6 +23,7 @@ pub mod score_file;
 pub mod score_info;
 pub mod scores;
 pub mod sessions;
+pub mod settings;
 pub mod soundfont;
 pub mod track_info;
 pub mod track_style;
@@ -34,6 +35,7 @@ pub use index::LibraryService;
 pub use musicbrainz::MusicBrainzService;
 pub use scores::ScoreService;
 pub use sessions::SessionStore;
+pub use settings::SettingsService;
 
 /// Run parsing, encoding, analysis, file system or database work off the
 /// async workers, so it doesn't stall other requests.

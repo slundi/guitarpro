@@ -114,7 +114,12 @@ fn query(path: &Path) -> String {
 async fn without_a_user_library_the_endpoints_say_so() {
     let dir = tempfile::tempdir().expect("temp dir");
     let state = AppState::new(dir.path().to_path_buf());
-    for uri in ["/api/favorites", "/api/recents", "/api/licks"] {
+    for uri in [
+        "/api/favorites",
+        "/api/recents",
+        "/api/licks",
+        "/api/settings",
+    ] {
         assert_eq!(
             get(&state, uri).await.0,
             StatusCode::SERVICE_UNAVAILABLE,
@@ -123,6 +128,32 @@ async fn without_a_user_library_the_endpoints_say_so() {
     }
     let (status, _) = post(&state, "/api/favorites/add", json!({ "path": "/x.gp5" })).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, _) = post(&state, "/api/settings", json!({ "language": "fr" })).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn the_language_setting_is_kept_and_reset() {
+    let setup = setup();
+    let (status, body) = get(&setup.state, "/api/settings").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({ "language": null }));
+
+    let (status, body) = post(&setup.state, "/api/settings", json!({ "language": "fr" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({ "language": "fr" }));
+    assert_eq!(get(&setup.state, "/api/settings").await.1["language"], "fr");
+
+    // Unknown languages and keys are refused, the stored value kept.
+    for bad in [json!({ "language": "de" }), json!({ "theme": "dark" })] {
+        let (status, _) = post(&setup.state, "/api/settings", bad.clone()).await;
+        assert!(status.is_client_error(), "{bad}: {status}");
+    }
+    assert_eq!(get(&setup.state, "/api/settings").await.1["language"], "fr");
+
+    // null: back to Auto.
+    let (_, body) = post(&setup.state, "/api/settings", json!({ "language": null })).await;
+    assert_eq!(body, json!({ "language": null }));
 }
 
 #[tokio::test]
