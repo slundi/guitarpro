@@ -12,6 +12,8 @@ import {
   countryName,
   formatCount,
   formatLength,
+  formatInfo,
+  lyricsUnread,
   parseSavedTunings,
   NO_INSTRUMENT_FILTER,
   parseSavedInstrument,
@@ -239,6 +241,22 @@ describe("hitTitle / hitSubtitle", () => {
   it("adds the MusicBrainz year and length when matched", () => {
     expect(hitSubtitle(hit({ year: 1988, length_ms: 446_000 }))).toBe("Metallica · …And Justice for All · 1988 · 7:26");
     expect(hitSubtitle(hit({ album: null, year: null, length_ms: 0 }))).toBe("Metallica");
+  });
+});
+
+describe("formatInfo / lyricsUnread", () => {
+  it("tags each format, GP6 and GP7+ by their extension", () => {
+    expect(formatInfo("gp5")).toEqual({ tag: "GP5", name: "Guitar Pro 5" });
+    expect(formatInfo("gpx").tag).toBe("GP6");
+    expect(formatInfo("GP").tag).toBe("GP7+");
+    expect(formatInfo("mscz")).toEqual({ tag: "MSCZ", name: "MuseScore" });
+    expect(formatInfo("xml")).toEqual({ tag: "XML", name: "XML" });
+  });
+
+  it("knows when a format leaves the lyrics unread", () => {
+    expect(lyricsUnread({ tracks: [track({ has_lyrics: false }), track({ has_lyrics: true })] })).toBe(false);
+    expect(lyricsUnread({ tracks: [track({ has_lyrics: null })] })).toBe(true);
+    expect(lyricsUnread({ tracks: [] })).toBe(false);
   });
 });
 

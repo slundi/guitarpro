@@ -689,6 +689,11 @@ duplicate-scan fingerprints moved to
       10.1 track icons (one of each, the tooltip naming the tracks; the row's
       tooltip lists every track); click opens via `POST /api/score/open`; "Show
       more" pages by 50
+- [x] Each result row tags its file's format at the right edge — GP3, GP4,
+      GP5, GP6 (`.gpx`), GP7+ (`.gp`: the extension doesn't tell 7 from 8),
+      MSCZ — what details the file can carry; the tag's tooltip names the
+      format and, when its tracks have no lyrics answer (MuseScore), says
+      lyrics aren't read from it. Display only (`format` was already sent)
 - [x] Index status ("1 234 files · 3 failed · last run …", live progress) with
       "Re-index" and "Rebuild from scratch" in Settings (9.2); after a 409 the
       status is polled until the other run ends

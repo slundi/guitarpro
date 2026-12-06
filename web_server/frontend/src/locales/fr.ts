@@ -89,6 +89,8 @@ export const fr: Translations = {
   "search.versionsOf": "{found} versions sur {count}",
   "search.versions.open": "Afficher les versions de {song}",
   "search.versionsFailed": "La liste des versions a échoué",
+  "search.format.title": "Fichier {name} (.{extension})",
+  "search.format.lyricsUnread": "Les paroles ne sont pas lues dans ce format : la recherche ne sait pas s'il y en a",
 
   // ── Regroupement ──
   "group.results.label": "Regrouper les résultats",

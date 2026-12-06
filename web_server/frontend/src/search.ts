@@ -529,6 +529,30 @@ export function matchRange(value: string, typed: string): [number, number] | nul
 }
 
 /** A result's heading: its title, else its file name. */
+/** A file format's tag and name: `.gpx` is GP6, `.gp` GP7 or later (the
+ * extension doesn't tell 7 from 8). */
+const FORMATS: Record<string, { tag: string; name: string }> = {
+  gp3: { tag: "GP3", name: "Guitar Pro 3" },
+  gp4: { tag: "GP4", name: "Guitar Pro 4" },
+  gp5: { tag: "GP5", name: "Guitar Pro 5" },
+  gpx: { tag: "GP6", name: "Guitar Pro 6" },
+  gp: { tag: "GP7+", name: "Guitar Pro 7 or later" },
+  mscz: { tag: "MSCZ", name: "MuseScore" },
+};
+
+/** The tag a result shows for its format ("GP5", "GP7+", "MSCZ"…) and
+ * the format's name; an unknown one by its extension. */
+export function formatInfo(format: string): { tag: string; name: string } {
+  const extension = format.trim().toLowerCase();
+  return FORMATS[extension] ?? { tag: extension.toUpperCase(), name: extension.toUpperCase() };
+}
+
+/** Whether the file's format leaves its lyrics unread (the index can't
+ * tell "no lyrics" there): a track without a lyrics answer. */
+export function lyricsUnread(hit: Pick<SearchHit, "tracks">): boolean {
+  return hit.tracks.some((track) => track.has_lyrics === null);
+}
+
 export function hitTitle(hit: SearchHit): string {
   return hit.title.trim() || (hit.path.split("/").pop() ?? hit.path);
 }

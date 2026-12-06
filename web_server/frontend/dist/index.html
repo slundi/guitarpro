@@ -10,35 +10,38 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-B2QL0Yy8.js"></script>
-    <link rel="modulepreload" crossorigin href="/assets/alphaTab.core-DKurLwZx.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-C2jORVcz.css">
+    <script type="module" crossorigin src="/assets/index-DDHpyRRl.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DgZVjANK.css">
   </head>
   <body>
+    <!-- Translations: data-i18n sets an element's text (a span holding only
+         that text), data-i18n-title / -placeholder / -aria-label set those
+         attributes; keys in src/locales/en.ts, applied by src/boot.ts. -->
     <!-- Tab strip: Library, Favorites, one tab per open score -->
-    <nav id="tab-strip" aria-label="Tabs">
+    <nav id="tab-strip" aria-label="Tabs" data-i18n-aria-label="tabs.label">
       <div id="tabs" role="tablist">
-        <button role="tab" class="tab tab-page" id="tab-library" data-page="library" aria-selected="true">📚 Library</button>
-        <button role="tab" class="tab tab-page" id="tab-favorites" data-page="favorites" aria-selected="false">★ Favorites</button>
+        <button role="tab" class="tab tab-page" id="tab-library" data-page="library" aria-selected="true">📚 <span data-i18n="tabs.library">Library</span></button>
+        <button role="tab" class="tab tab-page" id="tab-favorites" data-page="favorites" aria-selected="false">★ <span data-i18n="tabs.favorites">Favorites</span></button>
+        <button role="tab" class="tab tab-page" id="tab-gear" data-page="gear" aria-selected="false">🎛 <span data-i18n="tabs.gear">Gear</span></button>
         <div id="score-tabs"></div>
       </div>
-      <label class="file-btn" id="open-file-btn" title="Open a score file from this computer (or drop one on the page)">
-        ＋ Open file
+      <label class="file-btn" id="open-file-btn" title="Open a score file from this computer (or drop one on the page)" data-i18n-title="tabs.openFile.title">
+        ＋ <span data-i18n="tabs.openFile">Open file</span>
         <input type="file" id="file-input" accept=".gp3,.gp4,.gp5,.gp,.gpx,.mscz">
       </label>
-      <button id="shortcuts-btn" title="Keyboard shortcuts (?)">?</button>
-      <button id="settings-btn" title="Settings">⚙</button>
+      <button id="shortcuts-btn" title="Keyboard shortcuts (?)" data-i18n-title="tabs.shortcuts.title">?</button>
+      <button id="settings-btn" title="Settings" data-i18n-title="tabs.settings.title">⚙</button>
     </nav>
 
     <main id="pages">
     <!-- Library: browse the root, search the index, recent files, duplicates -->
-    <section id="library-page" class="page active" aria-label="Library">
-      <nav class="page-nav" aria-label="Library sections">
-        <button class="page-nav-btn active" data-panel="browse" aria-pressed="true">📁 Browse</button>
-        <button class="page-nav-btn" data-panel="search" aria-pressed="false">🔍 Search</button>
-        <button class="page-nav-btn" data-panel="recent" aria-pressed="false">🕘 Recent</button>
-        <button class="page-nav-btn" data-panel="duplicates" aria-pressed="false">⧉ Duplicates</button>
-        <button class="page-nav-btn" data-panel="review" aria-pressed="false" id="review-nav" hidden title="MusicBrainz matches to check">✓ Review <span id="review-count" class="saved-count"></span></button>
+    <section id="library-page" class="page active" aria-label="Library" data-i18n-aria-label="library.label">
+      <nav class="page-nav" aria-label="Library sections" data-i18n-aria-label="library.sections">
+        <button class="page-nav-btn active" data-panel="browse" aria-pressed="true">📁 <span data-i18n="library.browse">Browse</span></button>
+        <button class="page-nav-btn" data-panel="search" aria-pressed="false">🔍 <span data-i18n="library.search">Search</span></button>
+        <button class="page-nav-btn" data-panel="recent" aria-pressed="false">🕘 <span data-i18n="library.recent">Recent</span></button>
+        <button class="page-nav-btn" data-panel="duplicates" aria-pressed="false">⧉ <span data-i18n="library.duplicates">Duplicates</span></button>
+        <button class="page-nav-btn" data-panel="review" aria-pressed="false" id="review-nav" hidden title="MusicBrainz matches to check" data-i18n-title="library.review.title">✓ <span data-i18n="library.review">Review</span> <span id="review-count" class="saved-count"></span></button>
       </nav>
       <div class="page-panels">
         <div class="page-panel" data-panel="browse">
@@ -48,98 +51,100 @@
         <div class="page-panel" data-panel="search" hidden>
             <!-- Library search (10.3); hidden when the server has no index -->
             <div id="library-search" hidden>
-              <input type="search" id="search-input" placeholder="Search title, artist, album, track, instrument…" autocomplete="off" aria-label="Search the library">
+              <input type="search" id="search-input" placeholder="Search title, artist, album, track, instrument…" autocomplete="off" aria-label="Search the library" data-i18n-placeholder="search.input.placeholder" data-i18n-aria-label="search.input.label">
               <div class="search-filters">
                 <div class="suggest">
-                  <input type="search" id="search-artist" placeholder="Artist" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-artist-list" aria-label="Artist" title="Text anywhere in the artist, or pick one">
-                  <ul id="search-artist-list" class="suggest-list" role="listbox" aria-label="Artists" hidden></ul>
+                  <input type="search" id="search-artist" placeholder="Artist" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-artist-list" aria-label="Artist" title="Text anywhere in the artist, or pick one" data-i18n-placeholder="search.artist" data-i18n-aria-label="search.artist" data-i18n-title="search.artist.title">
+                  <ul id="search-artist-list" class="suggest-list" role="listbox" aria-label="Artists" data-i18n-aria-label="search.artists" hidden></ul>
                 </div>
                 <div class="suggest">
-                  <input type="search" id="search-album" placeholder="Album" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-album-list" aria-label="Album" title="Text anywhere in the album, or pick one (of the artist, when set)">
-                  <ul id="search-album-list" class="suggest-list" role="listbox" aria-label="Albums" hidden></ul>
+                  <input type="search" id="search-album" placeholder="Album" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-album-list" aria-label="Album" title="Text anywhere in the album, or pick one (of the artist, when set)" data-i18n-placeholder="search.album" data-i18n-aria-label="search.album" data-i18n-title="search.album.title">
+                  <ul id="search-album-list" class="suggest-list" role="listbox" aria-label="Albums" data-i18n-aria-label="search.albums" hidden></ul>
                 </div>
                 <details class="menu search-tuning-menu" id="search-tuning-menu">
-                  <summary id="search-tuning-summary" title="Tracks in any of the checked tunings (remembered)">Tuning</summary>
-                  <div class="menu-panel search-tuning-panel" role="group" aria-label="Tunings">
+                  <summary id="search-tuning-summary" title="Tracks in any of the checked tunings (remembered)" data-i18n="search.tuning" data-i18n-title="search.tuning.title">Tuning</summary>
+                  <div class="menu-panel search-tuning-panel" role="group" aria-label="Tunings" data-i18n-aria-label="search.tunings">
                     <div id="search-tuning-list" class="search-tuning-list"></div>
-                    <button type="button" id="search-tuning-clear" class="link-button">Clear</button>
+                    <button type="button" id="search-tuning-clear" class="link-button" data-i18n="common.clear">Clear</button>
                   </div>
                 </details>
-                <select id="search-family" aria-label="Instrument" title="A track of this instrument; with the tuning, strings and range, all on that same track"><option value="">Instrument</option></select>
+                <select id="search-family" aria-label="Instrument" title="A track of this instrument; with the tuning, strings and range, all on that same track" data-i18n-aria-label="search.instrument" data-i18n-title="search.instrument.title"><option value="" data-i18n="search.instrument">Instrument</option></select>
                 <!-- Filled by main.ts (STRING_CHOICES); remembered with the range -->
-                <select id="search-strings" aria-label="Strings" title="A track playable on this many strings: counts the strings its notes use, so a 7-string part never on its low B fits a 6-string (remembered)"><option value="">Strings</option></select>
-                <select id="search-lyrics" aria-label="Lyrics">
-                  <option value="">Lyrics</option>
-                  <option value="true">With lyrics</option>
-                  <option value="false">Without lyrics</option>
+                <select id="search-strings" aria-label="Strings" title="A track playable on this many strings: counts the strings its notes use, so a 7-string part never on its low B fits a 6-string (remembered)" data-i18n-aria-label="search.strings" data-i18n-title="search.strings.title"><option value="" data-i18n="search.strings">Strings</option></select>
+                <select id="search-lyrics" aria-label="Lyrics" data-i18n-aria-label="search.lyrics">
+                  <option value="" data-i18n="search.lyrics">Lyrics</option>
+                  <option value="true" data-i18n="search.lyrics.with">With lyrics</option>
+                  <option value="false" data-i18n="search.lyrics.without">Without lyrics</option>
                 </select>
                 <!-- From the files' MusicBrainz matches; hidden while none has any -->
-                <select id="search-genre" aria-label="Genre" title="Genre (MusicBrainz): the song's, else its album's, else its artist's" hidden><option value="">Genre</option></select>
-                <select id="search-artist-type" aria-label="Artist type" title="Artist type (MusicBrainz)" hidden><option value="">Artist type</option></select>
-                <select id="search-country" aria-label="Country" title="Artist's country (MusicBrainz)" hidden><option value="">Country</option></select>
-                <select id="search-group" aria-label="Group results" title="Group the results">
-                  <option value="none">No grouping</option>
-                  <option value="artist">Group: artist</option>
-                  <option value="album">Group: artist › album</option>
-                  <option value="year">Group: year</option>
+                <select id="search-genre" aria-label="Genre" title="Genre (MusicBrainz): the song's, else its album's, else its artist's" data-i18n-aria-label="search.genre" data-i18n-title="search.genre.title" hidden><option value="" data-i18n="search.genre">Genre</option></select>
+                <select id="search-artist-type" aria-label="Artist type" title="Artist type (MusicBrainz)" data-i18n-aria-label="search.artistType" data-i18n-title="search.artistType.title" hidden><option value="" data-i18n="search.artistType">Artist type</option></select>
+                <select id="search-country" aria-label="Country" title="Artist's country (MusicBrainz)" data-i18n-aria-label="search.country" data-i18n-title="search.country.title" hidden><option value="" data-i18n="search.country">Country</option></select>
+                <select id="search-group" aria-label="Group results" title="Group the results" data-i18n-aria-label="group.results.label" data-i18n-title="group.results.title">
+                  <option value="none" data-i18n="group.none">No grouping</option>
+                  <option value="artist" data-i18n="group.artist">Group: artist</option>
+                  <option value="album" data-i18n="group.album">Group: artist › album</option>
+                  <option value="year" data-i18n="group.year">Group: year</option>
                 </select>
+                <!-- A row per song: the versions of one found in several files behind its line -->
+                <button type="button" id="search-songs" class="search-songs" aria-pressed="false" title="One line per song (same artist and title): a song found in several files opens to list them" data-i18n-title="search.songs.title">≡ <span data-i18n="search.songs">Songs</span></button>
                 <label class="search-favorites" id="search-favorites-label" hidden>
-                  <input type="checkbox" id="search-favorites"> ★ only
+                  <input type="checkbox" id="search-favorites"> ★ <span data-i18n="search.favoritesOnly">only</span>
                 </label>
               </div>
               <div class="search-tempo-row" id="search-tempo-row" hidden>
-                <span class="search-tempo-label" id="search-tempo-label">Tempo: any</span>
+                <span class="search-tempo-label" id="search-tempo-label" data-i18n="search.tempoAny">Tempo: any</span>
                 <div class="search-tempo-sliders">
-                  <input type="range" id="search-tempo-min" aria-label="Slowest tempo (BPM)" step="1">
-                  <input type="range" id="search-tempo-max" aria-label="Fastest tempo (BPM)" step="1">
+                  <input type="range" id="search-tempo-min" aria-label="Slowest tempo (BPM)" data-i18n-aria-label="search.tempoMin" step="1">
+                  <input type="range" id="search-tempo-max" aria-label="Fastest tempo (BPM)" data-i18n-aria-label="search.tempoMax" step="1">
                 </div>
               </div>
               <!-- A track whose notes fit an instrument (a keyboard's keys); remembered -->
               <div class="search-range-row" id="search-range-row">
-                <span class="search-range-label" id="search-range-label">Range: any</span>
-                <select id="search-range-low" aria-label="Lowest note" title="The instrument's lowest note (C4 is middle C)"><option value="">Lowest</option></select>
+                <span class="search-range-label" id="search-range-label" data-i18n="search.rangeAny">Range: any</span>
+                <select id="search-range-low" aria-label="Lowest note" title="The instrument's lowest note (C4 is middle C)" data-i18n-aria-label="search.rangeLow" data-i18n-title="search.rangeLow.title"><option value="" data-i18n="search.rangeLow.option">Lowest</option></select>
                 <span aria-hidden="true">–</span>
-                <select id="search-range-high" aria-label="Highest note" title="The instrument's highest note (C4 is middle C)"><option value="">Highest</option></select>
-                <label class="search-octave-shift" title="Also find tracks that fit once played whole octaves up or down">
-                  <input type="checkbox" id="search-octave-shift"> Octave shift
+                <select id="search-range-high" aria-label="Highest note" title="The instrument's highest note (C4 is middle C)" data-i18n-aria-label="search.rangeHigh" data-i18n-title="search.rangeHigh.title"><option value="" data-i18n="search.rangeHigh.option">Highest</option></select>
+                <label class="search-octave-shift" title="Also find tracks that fit once played whole octaves up or down" data-i18n-title="search.octaveShift.title">
+                  <input type="checkbox" id="search-octave-shift"> <span data-i18n="search.octaveShift">Octave shift</span>
                 </label>
               </div>
               <div class="search-notes-row">
-                <input type="search" id="search-notes" placeholder="Notes, e.g. C E G or F# A C#" autocomplete="off" spellcheck="false" aria-label="Search by notes" title="Consecutive melody notes (the top note of each beat), in any octave. A lowercase b after a note is a flat: Bb, Eb.">
-                <label class="search-any-key" title="Also find the same melody transposed to any key">
-                  <input type="checkbox" id="search-any-key"> Any key
+                <input type="search" id="search-notes" placeholder="Notes, e.g. C E G or F# A C#" autocomplete="off" spellcheck="false" aria-label="Search by notes" title="Consecutive melody notes (the top note of each beat), in any octave. A lowercase b after a note is a flat: Bb, Eb." data-i18n-placeholder="search.notes.placeholder" data-i18n-aria-label="search.notes.label" data-i18n-title="search.notes.title">
+                <label class="search-any-key" title="Also find the same melody transposed to any key" data-i18n-title="search.anyKey.title">
+                  <input type="checkbox" id="search-any-key"> <span data-i18n="search.anyKey">Any key</span>
                 </label>
               </div>
               <div id="search-info" class="search-info"></div>
             </div>
-          <p id="search-unavailable" class="panel-note" hidden>Search needs the library index, which is disabled on this server (--no-index).</p>
+          <p id="search-unavailable" class="panel-note" data-i18n="search.unavailable" hidden>Search needs the library index, which is disabled on this server (--no-index).</p>
           <div id="search-results" hidden></div>
         </div>
         <!-- MusicBrainz matches it is unsure of, to confirm or correct (phase 6) -->
         <div class="page-panel" data-panel="review" hidden>
           <div class="panel-header">
-            <span class="panel-title">✓ Review MusicBrainz matches</span>
+            <span class="panel-title">✓ <span data-i18n="review.heading">Review MusicBrainz matches</span></span>
           </div>
-          <p class="panel-note">MusicBrainz is unsure of these (below 60 %): confirm the match, pick the right song, or say the score isn't on MusicBrainz. A choice also applies to the files with the same artist and title.</p>
+          <p class="panel-note" data-i18n="review.note">MusicBrainz is unsure of these (below 60 %): confirm the match, pick the right song, or say the score isn't on MusicBrainz. A choice also applies to the files with the same artist and title.</p>
           <div id="review-info" class="search-info" aria-live="polite"></div>
           <div id="review-list" class="saved-list"></div>
-          <button id="review-more" class="search-more" hidden>Show more</button>
+          <button id="review-more" class="search-more" data-i18n="common.showMore" hidden>Show more</button>
         </div>
         <div class="page-panel" data-panel="recent" hidden>
           <div class="panel-header">
-            <span class="panel-title">🕘 Recent <span id="recents-count" class="saved-count"></span></span>
-            <button id="recents-clear" class="saved-clear" title="Forget the recent files">Clear</button>
+            <span class="panel-title">🕘 <span data-i18n="recent.heading">Recent</span> <span id="recents-count" class="saved-count"></span></span>
+            <button id="recents-clear" class="saved-clear" title="Forget the recent files" data-i18n="common.clear" data-i18n-title="recent.clear.title">Clear</button>
           </div>
           <div id="recents-list" class="saved-list"></div>
         </div>
         <div class="page-panel dup-pane" data-panel="duplicates" hidden>
-            <div class="dup-pane-label">Duplicate scanner</div>
+            <div class="dup-pane-label" data-i18n="dup.heading">Duplicate scanner</div>
             <label>
-              Directory
-              <input type="text" id="dup-dir-input" placeholder="Directory path…" autocomplete="off">
+              <span data-i18n="dup.directory">Directory</span>
+              <input type="text" id="dup-dir-input" placeholder="Directory path…" data-i18n-placeholder="dup.directory.placeholder" autocomplete="off">
             </label>
             <label>
-              Threshold
+              <span data-i18n="dup.threshold">Threshold</span>
               <div class="dup-threshold-row">
                 <input type="range" id="dup-threshold-input" min="0" max="1" step="0.01" value="0.85">
                 <span id="dup-threshold-val">85%</span>
@@ -147,9 +152,9 @@
             </label>
             <label class="dup-checkbox-label">
               <input type="checkbox" id="dup-recursive-input">
-              Recursive
+              <span data-i18n="dup.recursive">Recursive</span>
             </label>
-            <button id="dup-scan-btn">Scan for duplicates</button>
+            <button id="dup-scan-btn" data-i18n="dup.scan">Scan for duplicates</button>
             <div id="dup-progress"></div>
             <div id="dup-results"></div>
         </div>
@@ -157,21 +162,21 @@
     </section>
 
     <!-- Favorites: starred files, licks & riffs -->
-    <section id="favorites-page" class="page" aria-label="Favorites">
-      <nav class="page-nav" aria-label="Favorites sections">
-        <button class="page-nav-btn active" data-panel="files" aria-pressed="true">★ Files <span id="favorites-count" class="saved-count"></span></button>
-        <button class="page-nav-btn" data-panel="licks" aria-pressed="false">🎸 Licks &amp; riffs <span id="licks-count" class="saved-count"></span></button>
-        <button class="page-nav-btn" data-panel="artists" aria-pressed="false">🎤 Artists <span id="artists-count" class="saved-count"></span></button>
+    <section id="favorites-page" class="page" aria-label="Favorites" data-i18n-aria-label="favorites.label">
+      <nav class="page-nav" aria-label="Favorites sections" data-i18n-aria-label="favorites.sections">
+        <button class="page-nav-btn active" data-panel="files" aria-pressed="true">★ <span data-i18n="favorites.files">Files</span> <span id="favorites-count" class="saved-count"></span></button>
+        <button class="page-nav-btn" data-panel="licks" aria-pressed="false">🎸 <span data-i18n="favorites.licks">Licks &amp; riffs</span> <span id="licks-count" class="saved-count"></span></button>
+        <button class="page-nav-btn" data-panel="artists" aria-pressed="false">🎤 <span data-i18n="favorites.artists">Artists</span> <span id="artists-count" class="saved-count"></span></button>
       </nav>
       <div class="page-panels">
-        <p id="userdata-unavailable" class="panel-note" hidden>Favorites are unavailable: their database couldn't be opened on the server.</p>
+        <p id="userdata-unavailable" class="panel-note" data-i18n="favorites.unavailable" hidden>Favorites are unavailable: their database couldn't be opened on the server.</p>
         <div id="favorites-search">
-          <input type="search" id="favorites-search-input" placeholder="Search favorites, licks & riffs…" autocomplete="off" aria-label="Search favorites, licks and riffs">
-          <select id="favorites-group" aria-label="Group favorites" title="Group the files and licks">
-            <option value="none">No grouping</option>
-            <option value="artist">Group: artist</option>
-            <option value="album">Group: artist › album</option>
-            <option value="year">Group: year</option>
+          <input type="search" id="favorites-search-input" placeholder="Search favorites, licks & riffs…" autocomplete="off" aria-label="Search favorites, licks and riffs" data-i18n-placeholder="favorites.search.placeholder" data-i18n-aria-label="favorites.search.label">
+          <select id="favorites-group" aria-label="Group favorites" title="Group the files and licks" data-i18n-aria-label="group.favorites.label" data-i18n-title="group.favorites.title">
+            <option value="none" data-i18n="group.none">No grouping</option>
+            <option value="artist" data-i18n="group.artist">Group: artist</option>
+            <option value="album" data-i18n="group.album">Group: artist › album</option>
+            <option value="year" data-i18n="group.year">Group: year</option>
           </select>
         </div>
         <div class="page-panel" data-panel="files">
@@ -179,10 +184,10 @@
         </div>
         <div class="page-panel" data-panel="licks" hidden>
           <div class="panel-header">
-            <span class="licks-filter" role="radiogroup" aria-label="Show">
-              <button type="button" data-filter="all" aria-pressed="true">All</button>
-              <button type="button" data-filter="lick" aria-pressed="false">Licks</button>
-              <button type="button" data-filter="riff" aria-pressed="false">Riffs</button>
+            <span class="licks-filter" role="radiogroup" aria-label="Show" data-i18n-aria-label="licks.show">
+              <button type="button" data-filter="all" aria-pressed="true" data-i18n="licks.filter.all">All</button>
+              <button type="button" data-filter="lick" aria-pressed="false" data-i18n="licks.filter.lick">Licks</button>
+              <button type="button" data-filter="riff" aria-pressed="false" data-i18n="licks.filter.riff">Riffs</button>
             </span>
           </div>
           <div id="licks-list" class="saved-list"></div>
@@ -192,15 +197,15 @@
           <div id="artists-list-view" class="artists-view">
             <div class="artists-add">
               <div class="suggest">
-                <input type="search" id="artists-add-input" placeholder="Find a pinned artist, or pick one from the library to pin…" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="artists-add-list" aria-label="Find or pin an artist" title="Typing filters the pinned artists; pick a suggestion (or press Enter) to pin it">
-                <ul id="artists-add-list" class="suggest-list" role="listbox" aria-label="Library artists" hidden></ul>
+                <input type="search" id="artists-add-input" placeholder="Find a pinned artist, or pick one from the library to pin…" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="artists-add-list" aria-label="Find or pin an artist" title="Typing filters the pinned artists; pick a suggestion (or press Enter) to pin it" data-i18n-placeholder="artists.add.placeholder" data-i18n-aria-label="artists.add.label" data-i18n-title="artists.add.title">
+                <ul id="artists-add-list" class="suggest-list" role="listbox" aria-label="Library artists" data-i18n-aria-label="artists.library" hidden></ul>
               </div>
             </div>
             <div id="artists-list" class="saved-list"></div>
           </div>
           <div id="artist-view" class="artists-view" hidden>
             <div class="artist-view-header">
-              <button type="button" id="artist-back" class="link-button" title="Back to the pinned artists">‹ Artists</button>
+              <button type="button" id="artist-back" class="link-button" title="Back to the pinned artists" data-i18n-title="artists.back.title">‹ <span data-i18n="artists.back">Artists</span></button>
               <span id="artist-view-name" class="artist-view-name"></span>
               <span id="artist-view-files" class="saved-sub"></span>
               <button type="button" id="artist-view-pin" class="pin-btn" aria-pressed="true">📌</button>
@@ -212,154 +217,202 @@
       </div>
     </section>
 
+    <!-- Gear (Part 12): the user's instruments, effects and amps (src/gearPage.ts),
+         and presets made of them (src/presetPage.ts) -->
+    <section id="gear-page" class="page" aria-label="Gear" data-i18n-aria-label="tabs.gear">
+      <nav class="page-nav" aria-label="Gear sections" data-i18n-aria-label="gear.sections">
+        <button class="page-nav-btn active" data-panel="gear" aria-pressed="true">🎸 <span data-i18n="gear.section.gear">My gear</span></button>
+        <button class="page-nav-btn" data-panel="presets" aria-pressed="false">🎚 <span data-i18n="gear.section.presets">Presets</span></button>
+        <button class="page-nav-btn" data-panel="setups" aria-pressed="false">🎼 <span data-i18n="gear.section.setups">Track setups</span></button>
+      </nav>
+      <div class="page-panels gear-panels">
+        <div class="page-panel gear-layout" data-panel="gear">
+          <aside class="gear-list-pane">
+            <button type="button" id="gear-add">＋ <span data-i18n="gear.add">Add gear</span></button>
+            <p id="gear-unavailable" class="panel-note" data-i18n="gear.unavailable" hidden>Gear is unavailable: the user database couldn't be opened on the server.</p>
+            <div id="gear-list"></div>
+          </aside>
+          <div class="gear-editor-pane">
+            <p id="gear-placeholder" class="panel-note" data-i18n="gear.placeholder">Pick an item on the left, or add one.</p>
+            <div id="gear-editor" class="gear-editor" hidden></div>
+          </div>
+        </div>
+        <div class="page-panel gear-layout" data-panel="presets" hidden>
+          <aside class="gear-list-pane">
+            <button type="button" id="preset-add">＋ <span data-i18n="preset.add">New preset</span></button>
+            <p id="preset-unavailable" class="panel-note" data-i18n="gear.unavailable" hidden>Gear is unavailable: the user database couldn't be opened on the server.</p>
+            <div id="preset-list"></div>
+          </aside>
+          <div class="gear-editor-pane">
+            <p id="preset-placeholder" class="panel-note" data-i18n="preset.placeholder">Pick a preset on the left, or make one from your gear.</p>
+            <div id="preset-editor" class="gear-editor" hidden></div>
+          </div>
+        </div>
+        <!-- The scores with track setups (src/setupFilesPage.ts); edited in their score tab -->
+        <div class="page-panel setup-files-panel" data-panel="setups" hidden>
+          <p class="panel-note" data-i18n="setupFiles.intro">Track setups are made in a score's tab (Tracks sidebar › Setups). Here: every score that has some.</p>
+          <div id="setup-files-list"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- A score tab: its bar, tracks, score and instrument view -->
-    <section id="score-page" class="page" aria-label="Score">
+    <section id="score-page" class="page" aria-label="Score" data-i18n-aria-label="score.label">
       <div id="score-bar">
-        <button id="sidebar-toggle" title="Show or hide the track list">Tracks ›</button>
-        <button id="favorite-btn" class="star-btn" hidden aria-pressed="false" title="Add to favorites">☆</button>
+        <button id="sidebar-toggle" title="Show or hide the track list" data-i18n="score.tracksToggle" data-i18n-title="score.tracksToggle.title">Tracks ›</button>
+        <button id="favorite-btn" class="star-btn" hidden aria-pressed="false" title="Add to favorites" data-i18n-title="score.favorite.title">☆</button>
         <details class="menu" id="mb-menu" hidden>
-          <summary id="mb-summary" title="MusicBrainz: artist, album and song"><img id="mb-cover" class="mb-cover" alt="" hidden><span id="mb-cover-none" class="mb-cover mb-cover-none" aria-hidden="true">♪</span></summary>
+          <summary id="mb-summary" title="MusicBrainz: artist, album and song" data-i18n-title="score.musicbrainz.title"><img id="mb-cover" class="mb-cover" alt="" hidden><span id="mb-cover-none" class="mb-cover mb-cover-none" aria-hidden="true">♪</span></summary>
           <div class="menu-panel mb-panel" id="mb-panel" role="dialog" aria-label="MusicBrainz"></div>
         </details>
-        <span id="score-title">Guitar Score Viewer</span>
+        <span id="score-title" data-i18n="app.title">Guitar Score Viewer</span>
 
-        <div class="btn-group" role="group" aria-label="Notation">
-          <button class="mode-btn active" data-mode="notation-tab" title="Notation + Tab (t cycles)">N+T</button>
-          <button class="mode-btn"        data-mode="notation"     title="Notation only">Notation</button>
-          <button class="mode-btn"        data-mode="tab"          title="Tab only">Tab</button>
+        <div class="btn-group" role="group" aria-label="Notation" data-i18n-aria-label="score.notation">
+          <button class="mode-btn active" data-mode="notation-tab" title="Notation + Tab (t cycles)" data-i18n="score.mode.notationTab" data-i18n-title="score.mode.notationTab.title">N+T</button>
+          <button class="mode-btn"        data-mode="notation"     title="Notation only" data-i18n="score.mode.notation" data-i18n-title="score.mode.notation.title">Notation</button>
+          <button class="mode-btn"        data-mode="tab"          title="Tab only" data-i18n="score.mode.tab" data-i18n-title="score.mode.tab.title">Tab</button>
         </div>
 
-        <div class="btn-group" role="group" aria-label="Layout">
-          <button class="layout-btn active" data-layout="page"       title="Page layout">Page</button>
-          <button class="layout-btn"        data-layout="horizontal" title="Horizontal layout">Horiz</button>
+        <div class="btn-group" role="group" aria-label="Layout" data-i18n-aria-label="score.layout">
+          <button class="layout-btn active" data-layout="page"       title="Page layout" data-i18n="score.layout.page" data-i18n-title="score.layout.page.title">Page</button>
+          <button class="layout-btn"        data-layout="horizontal" title="Horizontal layout" data-i18n="score.layout.horizontal" data-i18n-title="score.layout.horizontal.title">Horiz</button>
         </div>
 
-        <label class="zoom-wrap" title="Zoom (+ / −)">
+        <label class="zoom-wrap" title="Zoom (+ / −)" data-i18n-title="score.zoom.title">
           🔍
           <input type="range" id="zoom-slider" min="50" max="200" value="100" step="10">
           <output id="zoom-value">100%</output>
         </label>
 
         <!-- Transpose (view only): tab keeps its shapes, capo/tuning hint beside -->
-        <div class="btn-group transpose-group" role="group" aria-label="Transpose" id="transpose-group">
-          <button id="transpose-down" title="Transpose down a semitone">−</button>
-          <button id="transpose-value" title="Transpose the score (view only): − / + a semitone">Key 0</button>
-          <button id="transpose-up" title="Transpose up a semitone">+</button>
+        <div class="btn-group transpose-group" role="group" aria-label="Transpose" data-i18n-aria-label="transpose.label" id="transpose-group">
+          <button id="transpose-down" title="Transpose down a semitone" data-i18n-title="transpose.down.title">−</button>
+          <button id="transpose-value" title="Transpose the score (view only): − / + a semitone" data-i18n="transpose.value" data-i18n-title="transpose.value.title">Key 0</button>
+          <button id="transpose-up" title="Transpose up a semitone" data-i18n-title="transpose.up.title">+</button>
         </div>
         <span id="transpose-hint" class="transpose-hint" hidden></span>
 
         <details class="menu" id="overlays-menu">
-          <summary title="Analysis overlays on the score">Overlays ▾</summary>
+          <summary title="Analysis overlays on the score" data-i18n-title="overlays.menu.title"><span data-i18n="overlays.menu">Overlays</span> ▾</summary>
           <div class="menu-panel" role="menu">
-            <button id="repeats-btn" role="menuitemcheckbox" title="Toggle repeat structure overlay (r)">Repeats</button>
-            <button id="form-btn"    role="menuitemcheckbox" title="Toggle form sections overlay">Form</button>
-            <div class="menu-row" role="group" aria-label="Fingering" title="Fingering (f toggles the last style)">
-              <span class="menu-label">Fingering</span>
+            <button id="repeats-btn" role="menuitemcheckbox" title="Toggle repeat structure overlay (r)" data-i18n="overlays.repeats" data-i18n-title="overlays.repeats.title">Repeats</button>
+            <button id="form-btn"    role="menuitemcheckbox" title="Toggle form sections overlay" data-i18n="overlays.form" data-i18n-title="overlays.form.title">Form</button>
+            <button id="setups-btn"  role="menuitemcheckbox" title="Each track setup part's preset above its bar (and the presets on top of a printout)" data-i18n="overlays.setups" data-i18n-title="overlays.setups.title">Setups</button>
+            <div class="menu-row" role="group" aria-label="Fingering" title="Fingering (f toggles the last style)" data-i18n-aria-label="overlays.fingering" data-i18n-title="overlays.fingering.title">
+              <span class="menu-label" data-i18n="overlays.fingering">Fingering</span>
               <div class="btn-group">
-                <button class="fingering-btn active" data-fingering="off" aria-pressed="true" title="No fingering">Off</button>
-                <button class="fingering-btn" data-fingering="beside" aria-pressed="false" title="A colored finger badge beside each note">Beside</button>
-                <button class="fingering-btn" data-fingering="colored" aria-pressed="false" title="Note heads and fret numbers in the finger's color, the number beside the notation head">Colored</button>
+                <button class="fingering-btn active" data-fingering="off" aria-pressed="true" title="No fingering" data-i18n="common.off" data-i18n-title="fingering.off.title">Off</button>
+                <button class="fingering-btn" data-fingering="beside" aria-pressed="false" title="A colored finger badge beside each note" data-i18n="fingering.beside" data-i18n-title="fingering.beside.title">Beside</button>
+                <button class="fingering-btn" data-fingering="colored" aria-pressed="false" title="Note heads and fret numbers in the finger's color, the number beside the notation head" data-i18n="fingering.colored" data-i18n-title="fingering.colored.title">Colored</button>
               </div>
             </div>
-            <div class="menu-row" role="group" aria-label="Chords" title="Chords found in each shown track's notes, struck together or as an arpeggio (the file's own chord symbols are hidden meanwhile)">
-              <span class="menu-label">Chords</span>
+            <div class="menu-row" role="group" aria-label="Chords" title="Chords found in each shown track's notes, struck together or as an arpeggio (the file's own chord symbols are hidden meanwhile)" data-i18n-aria-label="overlays.chords" data-i18n-title="overlays.chords.title">
+              <span class="menu-label" data-i18n="overlays.chords">Chords</span>
               <div class="btn-group">
-                <button class="chords-btn active" data-chords="off" aria-pressed="true" title="No chords (the file's own chord symbols show)">Off</button>
-                <button class="chords-btn" data-chords="names" aria-pressed="false" title="Chord names above the staff: F5, Am, Dm/A">Names</button>
-                <button class="chords-btn" data-chords="diagrams" aria-pressed="false" title="A chord diagram with its name above the staff (stringed tracks; names elsewhere)">Diagrams</button>
+                <button class="chords-btn active" data-chords="off" aria-pressed="true" title="No chords (the file's own chord symbols show)" data-i18n="common.off" data-i18n-title="chords.off.title">Off</button>
+                <button class="chords-btn" data-chords="names" aria-pressed="false" title="Chord names above the staff: F5, Am, Dm/A" data-i18n="chords.names" data-i18n-title="chords.names.title">Names</button>
+                <button class="chords-btn" data-chords="diagrams" aria-pressed="false" title="A chord diagram with its name above the staff (stringed tracks; names elsewhere)" data-i18n="chords.diagrams" data-i18n-title="chords.diagrams.title">Diagrams</button>
               </div>
             </div>
           </div>
         </details>
 
         <details class="menu" id="instrument-menu">
-          <summary title="Instrument view at the bottom: the notes being played on a fretboard or a piano (i)">Instrument ▾</summary>
+          <summary title="Instrument view at the bottom: the notes being played on a fretboard or a piano (i)" data-i18n-title="instrument.menu.title"><span data-i18n="instrument.menu">Instrument</span> ▾</summary>
           <div class="menu-panel" role="menu">
-            <div class="btn-group" role="group" aria-label="Instrument view">
-              <button class="instrument-btn active" data-instrument="off"     aria-pressed="true"  title="No instrument view">Off</button>
-              <button class="instrument-btn"        data-instrument="auto"    aria-pressed="false" title="Fretboard for stringed tracks, piano otherwise">Auto</button>
-              <button class="instrument-btn"        data-instrument="strings" aria-pressed="false" title="Fretboard">Strings</button>
-              <button class="instrument-btn"        data-instrument="piano"   aria-pressed="false" title="Piano keyboard">Piano</button>
+            <div class="btn-group" role="group" aria-label="Instrument view" data-i18n-aria-label="instrument.view">
+              <button class="instrument-btn active" data-instrument="off"     aria-pressed="true"  title="No instrument view" data-i18n="common.off" data-i18n-title="instrument.off.title">Off</button>
+              <button class="instrument-btn"        data-instrument="auto"    aria-pressed="false" title="Fretboard for stringed tracks, piano otherwise" data-i18n="common.auto" data-i18n-title="instrument.auto.title">Auto</button>
+              <button class="instrument-btn"        data-instrument="strings" aria-pressed="false" title="Fretboard" data-i18n="instrument.strings" data-i18n-title="instrument.strings.title">Strings</button>
+              <button class="instrument-btn"        data-instrument="piano"   aria-pressed="false" title="Piano keyboard" data-i18n="instrument.piano" data-i18n-title="instrument.piano.title">Piano</button>
             </div>
-            <button id="game-btn" aria-pressed="false" disabled title="Game mode: the score makes way for notes sliding onto the fretboard or keyboard (Shift+G, Esc leaves)">🎮 Game mode</button>
+            <button id="game-btn" aria-pressed="false" disabled title="Game mode: the score makes way for notes sliding onto the fretboard or keyboard (Shift+G, Esc leaves)" data-i18n-title="game.button.title">🎮 <span data-i18n="game.button">Game mode</span></button>
           </div>
         </details>
 
-        <div id="section-nav" title="Section navigation ([ / ])">
-          <button id="prev-section-btn" title="Previous section ([)">‹</button>
+        <!-- Track timeline (Part 13.1) in the bottom panel: src/timelineView.ts -->
+        <button id="timeline-btn" aria-pressed="false" title="Track timeline at the bottom: every track × every bar, how busy each bar is (Shift+T)" data-i18n-title="timeline.button.title">▤ <span data-i18n="timeline.button">Timeline</span></button>
+
+        <div id="section-nav" title="Section navigation ([ / ])" data-i18n-title="sections.title">
+          <button id="prev-section-btn" title="Previous section ([)" data-i18n-title="sections.previous.title">‹</button>
           <span   id="section-indicator">–</span>
-          <button id="next-section-btn" title="Next section (])">›</button>
+          <button id="next-section-btn" title="Next section (])" data-i18n-title="sections.next.title">›</button>
         </div>
-        <button id="jump-btn" title="Go to a bar (g)">Go to bar</button>
+        <button id="jump-btn" title="Go to a bar (g)" data-i18n="jump.button" data-i18n-title="jump.button.title">Go to bar</button>
 
         <span id="status-bar"></span>
 
         <details class="menu menu-right" id="actions-menu">
-          <summary title="Download, extract, print" aria-label="More actions">⋯</summary>
+          <summary title="Download, extract, print" aria-label="More actions" data-i18n-title="actions.title" data-i18n-aria-label="actions.label">⋯</summary>
           <div class="menu-panel" role="menu">
-            <a id="saveas-gp5" class="menu-item" role="menuitem" href="#" download>Download as GP5</a>
-            <a id="saveas-gpx" class="menu-item" role="menuitem" href="#" download>Download as GPX</a>
-            <button id="saveas-svg" class="menu-item" role="menuitem" disabled title="Render must complete before export">Download as SVG</button>
+            <a id="saveas-gp5" class="menu-item" role="menuitem" href="#" download data-i18n="actions.gp5">Download as GP5</a>
+            <a id="saveas-gpx" class="menu-item" role="menuitem" href="#" download data-i18n="actions.gpx">Download as GPX</a>
+            <button id="saveas-svg" class="menu-item" role="menuitem" disabled title="Render must complete before export" data-i18n="actions.svg" data-i18n-title="actions.svg.title">Download as SVG</button>
             <div class="menu-sep"></div>
-            <button id="extract-btn" class="menu-item" role="menuitem" title="Extract selected tracks">Extract tracks…</button>
-            <button id="print-btn" class="menu-item" role="menuitem" title="Print score">Print</button>
+            <button id="extract-btn" class="menu-item" role="menuitem" title="Extract selected tracks" data-i18n="actions.extract" data-i18n-title="actions.extract.title">Extract tracks…</button>
+            <button id="print-btn" class="menu-item" role="menuitem" title="Print score" data-i18n="actions.print" data-i18n-title="actions.print.title">Print</button>
           </div>
         </details>
       </div>
 
     <div id="main">
       <aside id="sidebar">
-        <div class="sidebar-label">Tracks</div>
+        <div class="sidebar-label" data-i18n="sidebar.tracks">Tracks</div>
         <div id="track-list"></div>
         <div class="sidebar-divider"></div>
-        <div class="sidebar-label">Selection</div>
+        <div class="sidebar-label" data-i18n="sidebar.selection">Selection</div>
         <div class="track-mode-group">
           <label>
             <input type="radio" name="track-mode" value="all" checked>
-            All tracks
+            <span data-i18n="sidebar.allTracks">All tracks</span>
           </label>
           <label>
             <input type="radio" name="track-mode" value="current">
-            Current track only
+            <span data-i18n="sidebar.currentTrack">Current track only</span>
           </label>
-          <label title="List only the tracks that play at least one measure">
+          <label title="List only the tracks that play at least one measure" data-i18n-title="sidebar.hideEmpty.title">
             <input type="checkbox" id="hide-empty-tracks">
-            Hide empty tracks
+            <span data-i18n="sidebar.hideEmpty">Hide empty tracks</span>
           </label>
         </div>
 
+        <!-- Track setups (Part 12.3) of the shown tracks: src/setupsView.ts -->
+        <div class="sidebar-divider" id="setups-divider" hidden></div>
+        <div class="sidebar-label" id="setups-label" data-i18n="setups.label" hidden>Setups</div>
+        <div id="setups-info"></div>
+
         <div class="sidebar-divider" id="repeats-divider" style="display:none"></div>
-        <div class="sidebar-label" id="repeats-label" style="display:none">Repeats</div>
+        <div class="sidebar-label" id="repeats-label" style="display:none" data-i18n="overlays.repeats">Repeats</div>
         <div id="repeats-info"></div>
-        <button id="expand-sequence-btn">Show sequence</button>
+        <button id="expand-sequence-btn" data-i18n="sidebar.showSequence">Show sequence</button>
         <div id="sequence-list"></div>
-        <button id="repeats-json-btn" class="json-dl-btn" style="display:none" title="Download repeats analysis as JSON">↓ JSON</button>
+        <button id="repeats-json-btn" class="json-dl-btn" style="display:none" title="Download repeats analysis as JSON" data-i18n-title="common.downloadJson.repeats">↓ JSON</button>
 
         <div class="sidebar-divider" id="form-divider" style="display:none"></div>
-        <div class="sidebar-label" id="form-sidebar-label" style="display:none">Form</div>
+        <div class="sidebar-label" id="form-sidebar-label" style="display:none" data-i18n="overlays.form">Form</div>
         <div id="form-track-select-wrap" style="display:none">
           <select id="form-track-select"></select>
         </div>
         <div id="form-info"></div>
-        <button id="form-json-btn" class="json-dl-btn" style="display:none" title="Download form analysis as JSON">↓ JSON</button>
+        <button id="form-json-btn" class="json-dl-btn" style="display:none" title="Download form analysis as JSON" data-i18n-title="common.downloadJson.form">↓ JSON</button>
 
         <div class="sidebar-divider" id="find-divider" style="display:none"></div>
-        <div class="sidebar-label" id="find-label" style="display:none">Fingering</div>
+        <div class="sidebar-label" id="find-label" style="display:none" data-i18n="overlays.fingering">Fingering</div>
         <div id="find-info"></div>
-        <button id="find-json-btn" class="json-dl-btn" style="display:none" title="Download fingering analysis as JSON">↓ JSON</button>
+        <button id="find-json-btn" class="json-dl-btn" style="display:none" title="Download fingering analysis as JSON" data-i18n-title="common.downloadJson.fingering">↓ JSON</button>
 
         <div class="sidebar-divider" id="markers-divider" style="display:none"></div>
-        <div class="sidebar-label" id="markers-label" style="display:none">Markers</div>
+        <div class="sidebar-label" id="markers-label" style="display:none" data-i18n="sidebar.markers">Markers</div>
         <div id="markers-search-wrap" style="display:none">
-          <input id="markers-search" type="text" placeholder="Filter markers…" autocomplete="off">
+          <input id="markers-search" type="text" placeholder="Filter markers…" data-i18n-placeholder="sidebar.markers.placeholder" autocomplete="off">
         </div>
         <div id="markers-list"></div>
       </aside>
 
       <div id="score-container">
         <div id="placeholder">
-          <p>Drop a file here or click Open file</p>
-          <small>Supports GP3 · GP4 · GP5 · GP · GPX</small>
+          <p data-i18n="placeholder.drop">Drop a file here or click Open file</p>
+          <small data-i18n="placeholder.formats">Supports GP3 · GP4 · GP5 · GP · GPX</small>
         </div>
         <div id="form-legend" style="display:none"></div>
         <div id="alphatab"></div>
@@ -367,29 +420,66 @@
 
       <!-- Game mode: replaces the score while on -->
       <div id="game-view" hidden>
-        <canvas id="game-canvas" role="img" aria-label="Notes sliding toward the instrument"></canvas>
+        <canvas id="game-canvas" role="img" aria-label="Notes sliding toward the instrument" data-i18n-aria-label="game.canvas"></canvas>
       </div>
     </div>
 
+    <!-- Bottom panel tabs, shown when the instrument view and the timeline are both on -->
+    <div id="bottom-tabs" role="tablist" aria-label="Bottom panel" data-i18n-aria-label="timeline.tabs" hidden>
+      <button role="tab" data-bottom="instrument" aria-selected="true">🎸 <span data-i18n="instrument.menu">Instrument</span></button>
+      <button role="tab" data-bottom="timeline" aria-selected="false">▤ <span data-i18n="timeline.button">Timeline</span></button>
+    </div>
+
+    <!-- Track timeline: tracks × bars (names fixed on the left, header on top) -->
+    <section id="timeline-panel" hidden aria-label="Track timeline" data-i18n-aria-label="timeline.label">
+      <div id="timeline-resize" role="separator" aria-orientation="horizontal" title="Drag to resize" data-i18n-title="timeline.resize"></div>
+      <div id="timeline-scroll">
+        <div id="timeline-grid">
+          <div class="timeline-corner" title="How busy a bar is: notes struck per quarter note — · none, ░ up to 1, ▒ up to 2, ▓ up to 4, █ more (a chord counts once)" data-i18n-title="timeline.legend">
+            <span class="timeline-corner-top">
+              <span data-i18n="sidebar.tracks">Tracks</span>
+              <!-- Shown when the tracks aren't in the file's order (13.2) -->
+              <button type="button" id="timeline-reset-order" class="gear-tool" title="Back to the file's track order" aria-label="Back to the file's track order" data-i18n-title="timeline.resetOrder" data-i18n-aria-label="timeline.resetOrder" hidden>↺</button>
+            </span>
+            <span class="timeline-corner-bottom">
+              <span class="timeline-legend" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i></span>
+              <!-- Layout switches (13.3), one preference for every score -->
+              <span class="timeline-switches">
+                <button type="button" id="timeline-played" class="timeline-switch" aria-pressed="false" title="Played order: the bars as they sound, repeats and jumps unrolled" aria-label="Played order" data-i18n-title="timeline.played.title" data-i18n-aria-label="timeline.played.label">↪</button>
+                <button type="button" id="timeline-duration" class="timeline-switch" aria-pressed="false" title="Width = duration: each bar as wide as it lasts (tempo and time signature)" aria-label="Width = duration" data-i18n-title="timeline.duration.title" data-i18n-aria-label="timeline.duration.label">↔</button>
+                <button type="button" id="timeline-collapse" class="timeline-switch" aria-pressed="false" title="Collapse runs: bars playing the same in every track (or empty) as one ×N block — click it to open it" aria-label="Collapse runs" data-i18n-title="timeline.collapse.title" data-i18n-aria-label="timeline.collapse.label">×N</button>
+              </span>
+            </span>
+          </div>
+          <div class="timeline-head"><canvas id="timeline-header"></canvas></div>
+          <div id="timeline-names"></div>
+          <div class="timeline-cells"><canvas id="timeline-body"></canvas></div>
+          <div id="timeline-loop" hidden></div>
+          <div id="timeline-cursor" hidden></div>
+          <div id="timeline-drop" hidden></div>
+        </div>
+      </div>
+    </section>
+
     <!-- Instrument view: the notes being played, on strings or a piano -->
-    <section id="instrument-panel" hidden aria-label="Instrument view">
+    <section id="instrument-panel" hidden aria-label="Instrument view" data-i18n-aria-label="instrument.view">
       <div id="instrument-header">
         <span id="instrument-kind"></span>
-        <select id="instrument-track" title="Track shown on the instrument" aria-label="Track shown on the instrument"></select>
-        <div class="btn-group" role="group" aria-label="Instrument size">
-          <button class="instrument-range-btn" data-range="fit"  aria-pressed="false" title="Fit the instrument to the notes of the track">Fit</button>
-          <button class="instrument-range-btn" data-range="full" aria-pressed="false" title="Whole instrument: 24 frets, or the 88 piano keys">Full</button>
+        <select id="instrument-track" title="Track shown on the instrument" aria-label="Track shown on the instrument" data-i18n-title="instrumentPanel.track" data-i18n-aria-label="instrumentPanel.track"></select>
+        <div class="btn-group" role="group" aria-label="Instrument size" data-i18n-aria-label="instrumentPanel.size">
+          <button class="instrument-range-btn" data-range="fit"  aria-pressed="false" title="Fit the instrument to the notes of the track" data-i18n="instrumentPanel.fit" data-i18n-title="instrumentPanel.fit.title">Fit</button>
+          <button class="instrument-range-btn" data-range="full" aria-pressed="false" title="Whole instrument: 24 frets, or the 88 piano keys" data-i18n="instrumentPanel.full" data-i18n-title="instrumentPanel.full.title">Full</button>
         </div>
-        <label id="game-lookahead-wrap" hidden title="How far ahead the highway shows: more seconds, slower notes with more room between them">
-          Ahead
+        <label id="game-lookahead-wrap" hidden title="How far ahead the highway shows: more seconds, slower notes with more room between them" data-i18n-title="instrumentPanel.ahead.title">
+          <span data-i18n="instrumentPanel.ahead">Ahead</span>
           <input type="range" id="game-lookahead" min="1" max="8" step="0.5" value="3">
           <output id="game-lookahead-value">3 s</output>
         </label>
-        <span id="instrument-notes" title="Notes sounding now"></span>
+        <span id="instrument-notes" title="Notes sounding now" data-i18n-title="instrumentPanel.notes"></span>
       </div>
       <div id="instrument-body">
         <p id="instrument-notice" hidden></p>
-        <svg id="instrument-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Notes sounding now">
+        <svg id="instrument-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Notes sounding now" data-i18n-aria-label="instrumentPanel.notes">
           <g id="instrument-base"></g>
           <g id="instrument-overlay"></g>
         </svg>
@@ -401,16 +491,16 @@
 
     <!-- Playback: at the bottom, shown while a score is loaded -->
     <footer id="transport-bar" hidden>
-      <button id="play-btn" title="Play / pause (Space)" disabled>▶ Play</button>
-      <button id="stop-btn" title="Stop and rewind (Escape)" aria-label="Stop" disabled>■</button>
+      <button id="play-btn" title="Play / pause (Space)" data-i18n-title="transport.play.title" disabled>▶ <span data-i18n="transport.play">Play</span></button>
+      <button id="stop-btn" title="Stop and rewind (Escape)" aria-label="Stop" data-i18n-title="transport.stop.title" data-i18n-aria-label="transport.stop" disabled>■</button>
       <span id="transport-readout" role="timer" aria-live="off">
-        <span id="transport-pos" title="Bar : beat">– : –</span>
-        <span id="transport-time" title="Elapsed / total"></span>
+        <span id="transport-pos" title="Bar : beat" data-i18n-title="transport.position.title">– : –</span>
+        <span id="transport-time" title="Elapsed / total" data-i18n-title="transport.time.title"></span>
       </span>
 
       <div class="sep"></div>
 
-      <label class="zoom-wrap" title="Playback speed (, / .) — double-click to reset to 100%">
+      <label class="zoom-wrap" title="Playback speed (, / .) — double-click to reset to 100%" data-i18n-title="transport.speed.title">
         ♩
         <input type="range" id="tempo-slider" min="20" max="200" step="5" value="100">
         <output id="tempo-value">100%</output>
@@ -418,18 +508,18 @@
       </label>
 
       <div class="btn-group">
-        <button id="loop-btn" title="Toggle looping (l)" aria-pressed="false">⟲ Loop</button>
-        <button id="loop-set-btn" title="Set loop range: click the first and last bar (Shift+L)" aria-pressed="false" disabled>Set loop</button>
+        <button id="loop-btn" title="Toggle looping (l)" data-i18n-title="transport.loop.title" aria-pressed="false">⟲ <span data-i18n="transport.loop">Loop</span></button>
+        <button id="loop-set-btn" title="Set loop range: click the first and last bar (Shift+L)" data-i18n="transport.setLoop" data-i18n-title="transport.setLoop.title" aria-pressed="false" disabled>Set loop</button>
       </div>
       <span id="loop-range" hidden>
         <span id="loop-range-label"></span>
-        <button id="loop-save-btn" title="Save these bars of the track as a lick or riff" hidden>★ Save…</button>
-        <button id="loop-clear-btn" title="Clear loop range" aria-label="Clear loop range">✕</button>
+        <button id="loop-save-btn" title="Save these bars of the track as a lick or riff" data-i18n-title="transport.saveLick.title" hidden>★ <span data-i18n="transport.saveLick">Save…</span></button>
+        <button id="loop-clear-btn" title="Clear loop range" aria-label="Clear loop range" data-i18n-title="transport.clearLoop" data-i18n-aria-label="transport.clearLoop">✕</button>
       </span>
 
       <div class="btn-group">
-        <button id="count-in-btn" title="One-bar metronome count-in before playback" aria-pressed="false">Count-in</button>
-        <button id="metronome-btn" title="Metronome click on every beat during playback (m)" aria-pressed="false">Metronome</button>
+        <button id="count-in-btn" title="One-bar metronome count-in before playback" data-i18n="transport.countIn" data-i18n-title="transport.countIn.title" aria-pressed="false">Count-in</button>
+        <button id="metronome-btn" title="Metronome click on every beat during playback (m)" data-i18n="transport.metronome" data-i18n-title="transport.metronome.title" aria-pressed="false">Metronome</button>
       </div>
 
       <div class="sep"></div>
@@ -441,102 +531,115 @@
     </footer>
 
     <!-- Extract dialog -->
-    <div id="extract-dialog" role="dialog" aria-label="Extract tracks">
+    <div id="extract-dialog" role="dialog" aria-label="Extract tracks" data-i18n-aria-label="extract.label">
       <div class="extract-row">
-        <span class="extract-label">Format</span>
+        <span class="extract-label" data-i18n="extract.format">Format</span>
         <div class="btn-group">
           <button id="extract-fmt-gp5" class="active">GP5</button>
           <button id="extract-fmt-gpx">GPX</button>
         </div>
       </div>
       <div class="extract-row">
-        <label><input type="checkbox" id="extract-invert"> Invert selection</label>
+        <label><input type="checkbox" id="extract-invert"> <span data-i18n="extract.invert">Invert selection</span></label>
       </div>
       <div id="extract-summary"></div>
       <div class="extract-row">
-        <button id="extract-download-btn" style="flex:1">Download</button>
-        <button id="extract-close-btn" style="color:var(--text-muted)">✕</button>
+        <button id="extract-download-btn" style="flex:1" data-i18n="common.download">Download</button>
+        <button id="extract-close-btn" style="color:var(--text-muted)" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
       </div>
     </div>
 
     <!-- Jump-to-measure dialog (opened with 'g') -->
-    <div id="jump-dialog" role="dialog" aria-label="Jump to measure">
-      <label for="jump-input">Go to measure</label>
+    <div id="jump-dialog" role="dialog" aria-label="Jump to measure" data-i18n-aria-label="jump.label">
+      <label for="jump-input" data-i18n="jump.input">Go to measure</label>
       <input id="jump-input" type="number" min="1" step="1" placeholder="1">
-      <span id="jump-hint">Enter · Esc</span>
+      <span id="jump-hint" data-i18n="jump.hint">Enter · Esc</span>
     </div>
 
     <!-- Save the looped bars of a track as a lick or riff -->
-    <form id="lick-dialog" role="dialog" aria-label="Save as lick or riff">
+    <form id="lick-dialog" role="dialog" aria-label="Save as lick or riff" data-i18n-aria-label="lick.label">
       <span id="lick-place"></span>
-      <span class="lick-kinds" role="radiogroup" aria-label="Kind">
-        <label><input type="radio" name="lick-kind" value="lick" checked> Lick</label>
-        <label><input type="radio" name="lick-kind" value="riff"> Riff</label>
+      <span class="lick-kinds" role="radiogroup" aria-label="Kind" data-i18n-aria-label="lick.kind">
+        <label><input type="radio" name="lick-kind" value="lick" checked> <span data-i18n="lick.kind.lick">Lick</span></label>
+        <label><input type="radio" name="lick-kind" value="riff"> <span data-i18n="lick.kind.riff">Riff</span></label>
       </span>
-      <input id="lick-name" type="text" maxlength="120" autocomplete="off" aria-label="Name (optional)">
-      <button type="submit" id="lick-save">Save</button>
-      <button type="button" id="lick-cancel">Cancel</button>
+      <input id="lick-name" type="text" maxlength="120" autocomplete="off" aria-label="Name (optional)" data-i18n-aria-label="lick.name">
+      <button type="submit" id="lick-save" data-i18n="common.save">Save</button>
+      <button type="button" id="lick-cancel" data-i18n="common.cancel">Cancel</button>
     </form>
 
     <!-- MusicBrainz: which song a score is, chosen by hand (phase 6) -->
-    <div id="mb-picker" class="files-modal-overlay" role="dialog" aria-label="Which song is it?">
+    <div id="mb-picker" class="files-modal-overlay" role="dialog" aria-label="Which song is it?" data-i18n-aria-label="mbPicker.title">
       <div class="files-modal-box mb-picker-box">
         <div class="files-modal-header">
-          <span class="files-modal-title">Which song is it?</span>
+          <span class="files-modal-title" data-i18n="mbPicker.title">Which song is it?</span>
           <div style="flex:1"></div>
-          <button id="mb-picker-close" aria-label="Close">✕</button>
+          <button id="mb-picker-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
         </div>
         <div class="mb-picker-body">
           <div id="mb-picker-file" class="mb-picker-file"></div>
           <form id="mb-picker-search" class="mb-picker-search">
-            <input id="mb-picker-artist" placeholder="Artist" aria-label="Artist" autocomplete="off" spellcheck="false">
-            <input id="mb-picker-title" placeholder="Title" aria-label="Title" autocomplete="off" spellcheck="false">
-            <button type="submit" id="mb-picker-remote" title="Ask MusicBrainz (a few seconds, longer when it's busy)">Search MusicBrainz</button>
+            <input id="mb-picker-artist" placeholder="Artist" aria-label="Artist" data-i18n-placeholder="search.artist" data-i18n-aria-label="search.artist" autocomplete="off" spellcheck="false">
+            <input id="mb-picker-title" placeholder="Title" aria-label="Title" data-i18n-placeholder="mbPicker.songTitle" data-i18n-aria-label="mbPicker.songTitle" autocomplete="off" spellcheck="false">
+            <button type="submit" id="mb-picker-remote" title="Ask MusicBrainz (a few seconds, longer when it's busy)" data-i18n="mbPicker.remote" data-i18n-title="mbPicker.remote.title">Search MusicBrainz</button>
           </form>
           <div id="mb-picker-info" class="settings-hint" aria-live="polite"></div>
-          <div id="mb-picker-songs" class="mb-picker-list" role="radiogroup" aria-label="Songs"></div>
-          <label id="mb-picker-album-row" class="mb-picker-album" hidden>Album <select id="mb-picker-album"></select></label>
+          <div id="mb-picker-songs" class="mb-picker-list" role="radiogroup" aria-label="Songs" data-i18n-aria-label="mbPicker.songs"></div>
+          <label id="mb-picker-album-row" class="mb-picker-album" hidden><span data-i18n="mbPicker.album">Album</span> <select id="mb-picker-album"></select></label>
           <details id="mb-picker-artists" class="mb-picker-artists">
-            <summary>Only the artist (the song isn't listed)</summary>
+            <summary data-i18n="mbPicker.onlyArtist">Only the artist (the song isn't listed)</summary>
             <div id="mb-picker-artist-list" class="mb-picker-list"></div>
           </details>
           <div id="mb-picker-scope" class="settings-hint"></div>
           <div class="mb-picker-actions">
-            <button id="mb-picker-none" class="secondary" title="Never looked up again for these files">Not on MusicBrainz</button>
+            <button id="mb-picker-none" class="secondary" title="Never looked up again for these files" data-i18n="mbPicker.none" data-i18n-title="mbPicker.none.title">Not on MusicBrainz</button>
             <div style="flex:1"></div>
-            <button id="mb-picker-cancel" class="secondary">Cancel</button>
-            <button id="mb-picker-apply" disabled>Use this song</button>
+            <button id="mb-picker-cancel" class="secondary" data-i18n="common.cancel">Cancel</button>
+            <button id="mb-picker-apply" data-i18n="mbPicker.apply" disabled>Use this song</button>
           </div>
         </div>
       </div>
     </div>
 
+    <!-- Track setups: name and part dialogs, filled by src/setupsView.ts -->
+    <div id="setup-dialog" class="files-modal-overlay" role="dialog" aria-labelledby="setup-dialog-title">
+      <div class="files-modal-box setup-dialog-box">
+        <div class="files-modal-header">
+          <span class="files-modal-title" id="setup-dialog-title"></span>
+          <div style="flex:1"></div>
+          <button id="setup-dialog-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+        </div>
+        <div id="setup-dialog-body" class="gear-editor setup-dialog-body"></div>
+      </div>
+    </div>
+
     <!-- Keyboard shortcuts modal -->
-    <div id="shortcuts-modal" class="files-modal-overlay" role="dialog" aria-label="Keyboard shortcuts">
+    <div id="shortcuts-modal" class="files-modal-overlay" role="dialog" aria-label="Keyboard shortcuts" data-i18n-aria-label="shortcuts.title">
       <div class="files-modal-box" style="width:min(90vw, 420px)">
         <div class="files-modal-header">
-          <span class="files-modal-title">Keyboard shortcuts</span>
+          <span class="files-modal-title" data-i18n="shortcuts.title">Keyboard shortcuts</span>
           <div style="flex:1"></div>
-          <button id="shortcuts-close">✕</button>
+          <button id="shortcuts-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
         </div>
         <div class="shortcuts-body">
           <table class="shortcuts-table">
             <tbody>
-              <tr><td><kbd>Space</kbd></td><td>Play / Pause</td></tr>
-              <tr><td><kbd>Esc</kbd></td><td>Stop / dismiss dialog</td></tr>
-              <tr><td><kbd>g</kbd></td><td>Jump to measure</td></tr>
-              <tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td>Previous / Next section</td></tr>
-              <tr><td><kbd>+</kbd> / <kbd>-</kbd></td><td>Zoom in / out</td></tr>
-              <tr><td><kbd>t</kbd></td><td>Cycle rendering mode (N+T / Notation / Tab)</td></tr>
-              <tr><td><kbd>f</kbd></td><td>Toggle fingering overlay</td></tr>
-              <tr><td><kbd>r</kbd></td><td>Toggle repeats overlay</td></tr>
-              <tr><td><kbd>i</kbd></td><td>Cycle instrument view (Off / Auto / Strings / Piano)</td></tr>
-              <tr><td><kbd>Shift</kbd>+<kbd>G</kbd></td><td>Toggle game mode (Esc leaves)</td></tr>
-              <tr><td><kbd>,</kbd> / <kbd>.</kbd></td><td>Tempo −5 % / +5 %</td></tr>
-              <tr><td><kbd>l</kbd></td><td>Toggle looping</td></tr>
-              <tr><td><kbd>m</kbd></td><td>Toggle metronome</td></tr>
-              <tr><td><kbd>Shift</kbd>+<kbd>L</kbd></td><td>Set loop range (click first and last bar; Esc cancels)</td></tr>
-              <tr><td><kbd>?</kbd></td><td>Show this help</td></tr>
+              <tr><td><kbd>Space</kbd></td><td data-i18n="shortcuts.playPause">Play / Pause</td></tr>
+              <tr><td><kbd>Esc</kbd></td><td data-i18n="shortcuts.stop">Stop / dismiss dialog</td></tr>
+              <tr><td><kbd>g</kbd></td><td data-i18n="shortcuts.jump">Jump to measure</td></tr>
+              <tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td data-i18n="shortcuts.sections">Previous / Next section</td></tr>
+              <tr><td><kbd>+</kbd> / <kbd>-</kbd></td><td data-i18n="shortcuts.zoom">Zoom in / out</td></tr>
+              <tr><td><kbd>t</kbd></td><td data-i18n="shortcuts.mode">Cycle rendering mode (N+T / Notation / Tab)</td></tr>
+              <tr><td><kbd>f</kbd></td><td data-i18n="shortcuts.fingering">Toggle fingering overlay</td></tr>
+              <tr><td><kbd>r</kbd></td><td data-i18n="shortcuts.repeats">Toggle repeats overlay</td></tr>
+              <tr><td><kbd>i</kbd></td><td data-i18n="shortcuts.instrument">Cycle instrument view (Off / Auto / Strings / Piano)</td></tr>
+              <tr><td><kbd>Shift</kbd>+<kbd>G</kbd></td><td data-i18n="shortcuts.game">Toggle game mode (Esc leaves)</td></tr>
+              <tr><td><kbd>Shift</kbd>+<kbd>T</kbd></td><td data-i18n="shortcuts.timeline">Toggle the track timeline</td></tr>
+              <tr><td><kbd>,</kbd> / <kbd>.</kbd></td><td data-i18n="shortcuts.tempo">Tempo −5 % / +5 %</td></tr>
+              <tr><td><kbd>l</kbd></td><td data-i18n="shortcuts.loop">Toggle looping</td></tr>
+              <tr><td><kbd>m</kbd></td><td data-i18n="shortcuts.metronome">Toggle metronome</td></tr>
+              <tr><td><kbd>Shift</kbd>+<kbd>L</kbd></td><td data-i18n="shortcuts.setLoop">Set loop range (click first and last bar; Esc cancels)</td></tr>
+              <tr><td><kbd>?</kbd></td><td data-i18n="shortcuts.help">Show this help</td></tr>
             </tbody>
           </table>
         </div>
@@ -544,52 +647,64 @@
     </div>
 
     <!-- Settings modal -->
-    <div id="settings-modal" class="files-modal-overlay" role="dialog" aria-label="Settings">
+    <div id="settings-modal" class="files-modal-overlay" role="dialog" aria-label="Settings" data-i18n-aria-label="settings.title">
       <div class="files-modal-box" style="width:min(90vw, 460px)">
         <div class="files-modal-header">
-          <span class="files-modal-title">Settings</span>
+          <span class="files-modal-title" data-i18n="settings.title">Settings</span>
           <div style="flex:1"></div>
-          <button id="settings-close">✕</button>
+          <button id="settings-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
         </div>
         <div class="settings-body">
+          <!-- Kept on the server (user database), see src/serverSettings.ts -->
           <label class="settings-field">
-            <span>UI theme</span>
+            <span data-i18n="settings.language">Language</span>
+            <select id="settings-language">
+              <option value="auto" id="settings-language-auto">Automatic</option>
+              <!-- Each language's own name, not translated -->
+              <option value="en" lang="en">English</option>
+              <option value="fr" lang="fr">Français</option>
+            </select>
+            <span class="settings-hint" data-i18n="settings.language.hint">Changing it reloads the page (tabs opened from an upload are closed).</span>
+          </label>
+
+          <label class="settings-field">
+            <span data-i18n="settings.uiTheme">UI theme</span>
             <select id="settings-ui-theme">
-              <option value="dark">Dark</option>
-              <option value="light">Light</option>
+              <option value="dark" data-i18n="settings.theme.dark">Dark</option>
+              <option value="light" data-i18n="settings.theme.light">Light</option>
             </select>
           </label>
 
           <label class="settings-field">
-            <span>Score / tab theme</span>
+            <span data-i18n="settings.scoreTheme">Score / tab theme</span>
             <select id="settings-score-theme">
-              <option value="white">White</option>
-              <option value="light">Light gray</option>
-              <option value="warm">Warm paper</option>
-              <option value="dark">Dark</option>
+              <option value="white" data-i18n="settings.scoreTheme.white">White</option>
+              <option value="light" data-i18n="settings.scoreTheme.light">Light gray</option>
+              <option value="warm" data-i18n="settings.scoreTheme.warm">Warm paper</option>
+              <option value="dark" data-i18n="settings.scoreTheme.dark">Dark</option>
             </select>
-            <span class="settings-hint">Always printed black on white.</span>
+            <span class="settings-hint" data-i18n="settings.scoreTheme.hint">Always printed black on white.</span>
           </label>
 
           <label class="settings-field">
-            <span>Default rendering mode</span>
+            <span data-i18n="settings.mode">Default rendering mode</span>
             <select id="settings-mode">
-              <option value="notation-tab">Notation + Tab</option>
-              <option value="notation">Notation only</option>
-              <option value="tab">Tab only</option>
+              <option value="notation-tab" data-i18n="settings.mode.notationTab">Notation + Tab</option>
+              <option value="notation" data-i18n="settings.mode.notation">Notation only</option>
+              <option value="tab" data-i18n="settings.mode.tab">Tab only</option>
             </select>
           </label>
 
           <label class="settings-field">
-            <span>Default layout</span>
+            <span data-i18n="settings.layout">Default layout</span>
             <select id="settings-layout">
-              <option value="page">Page (vertical)</option>
-              <option value="horizontal">Horizontal</option>
+              <option value="page" data-i18n="settings.layout.page">Page (vertical)</option>
+              <option value="horizontal" data-i18n="settings.layout.horizontal">Horizontal</option>
             </select>
           </label>
 
           <label class="settings-field">
-            <span>Default zoom</span>
+            <span data-i18n="settings.zoom">Default zoom</span>
             <div class="settings-zoom-row">
               <input type="range" id="settings-zoom" min="50" max="200" step="10">
               <output id="settings-zoom-val">100%</output>
@@ -597,68 +712,68 @@
           </label>
 
           <label class="settings-field">
-            <span>Game mode note colors</span>
+            <span data-i18n="settings.gameColors">Game mode note colors</span>
             <select id="settings-game-colors">
-              <option value="off">Off (one color)</option>
-              <option value="string">By string</option>
-              <option value="pitch">By pitch (note name)</option>
-              <option value="finger">By finger (fingering analysis)</option>
+              <option value="off" data-i18n="settings.gameColors.off">Off (one color)</option>
+              <option value="string" data-i18n="settings.gameColors.string">By string</option>
+              <option value="pitch" data-i18n="settings.gameColors.pitch">By pitch (note name)</option>
+              <option value="finger" data-i18n="settings.gameColors.finger">By finger (fingering analysis)</option>
             </select>
           </label>
 
           <label class="settings-field">
-            <span>Playing-style icons (♪ single notes, ≣ chords, ⌇ arpeggios, 👍 thumb bass)</span>
+            <span data-i18n="settings.styleIcons">Playing-style icons (♪ single notes, ≣ chords, ⌇ arpeggios, 👍 thumb bass)</span>
             <span class="settings-threshold-row">
-              Show from
+              <span data-i18n="settings.styleIcons.from">Show from</span>
               <input type="number" id="settings-style-threshold" min="1" max="100" step="1" inputmode="numeric">
-              % of a track
+              <span data-i18n="settings.styleIcons.ofTrack">% of a track</span>
             </span>
-            <span class="settings-hint">Of its played beats (of its bars for the thumb bass). Tracks, Files and search.</span>
+            <span class="settings-hint" data-i18n="settings.styleIcons.hint">Of its played beats (of its bars for the thumb bass). Tracks, Files and search.</span>
           </label>
 
           <label class="settings-field">
-            <span>SoundFont URL override (playback)</span>
-            <input type="text" id="settings-soundfont" placeholder="Automatic: server SoundFont, else bundled Sonivox">
+            <span data-i18n="settings.soundfont">SoundFont URL override (playback)</span>
+            <input type="text" id="settings-soundfont" placeholder="Automatic: server SoundFont, else bundled Sonivox" data-i18n-placeholder="settings.soundfont.placeholder">
             <span id="settings-soundfont-current" class="settings-hint"></span>
           </label>
 
           <div class="settings-field">
-            <span>Library index (search)</span>
+            <span data-i18n="settings.index">Library index (search)</span>
             <span id="index-status" class="settings-hint" aria-live="polite">…</span>
             <div class="settings-index-actions">
-              <button id="index-reindex" title="Index new and changed files under the root">Re-index</button>
-              <button id="index-rebuild" class="secondary" title="Parse every file again">Rebuild from scratch</button>
+              <button id="index-reindex" title="Index new and changed files under the root" data-i18n="settings.index.reindex" data-i18n-title="settings.index.reindex.title">Re-index</button>
+              <button id="index-rebuild" class="secondary" title="Parse every file again" data-i18n="settings.index.rebuild" data-i18n-title="settings.index.rebuild.title">Rebuild from scratch</button>
             </div>
           </div>
 
           <div class="settings-field">
-            <span>MusicBrainz metadata (covers, artists, songs)</span>
+            <span data-i18n="settings.musicbrainz">MusicBrainz metadata (covers, artists, songs)</span>
             <span id="musicbrainz-status" class="settings-hint" aria-live="polite">…</span>
-            <button id="musicbrainz-review" class="link-button" hidden title="Library › Review: confirm or correct them"></button>
+            <button id="musicbrainz-review" class="link-button" hidden title="Library › Review: confirm or correct them" data-i18n-title="settings.musicbrainz.review.title"></button>
             <span id="musicbrainz-crawler" class="settings-hint" aria-live="polite"></span>
             <div class="settings-index-actions">
-              <button id="musicbrainz-start" title="Look up every indexed score not matched yet, one request per second">Look up the whole library</button>
-              <button id="musicbrainz-stop" class="secondary" title="Stop looking up the library (opened, starred and searched scores still are)">Stop</button>
+              <button id="musicbrainz-start" title="Look up every indexed score not matched yet, one request per second" data-i18n="settings.musicbrainz.start" data-i18n-title="settings.musicbrainz.start.title">Look up the whole library</button>
+              <button id="musicbrainz-stop" class="secondary" title="Stop looking up the library (opened, starred and searched scores still are)" data-i18n="settings.musicbrainz.stop" data-i18n-title="settings.musicbrainz.stop.title">Stop</button>
             </div>
             <span id="musicbrainz-import" class="settings-hint" aria-live="polite"></span>
             <div class="settings-index-actions">
-              <button id="musicbrainz-import-btn" title="Stream MusicBrainz's newest JSON dump (about 27 GB, an hour or more) and keep what this library needs: no request per score">Import the MusicBrainz dump</button>
+              <button id="musicbrainz-import-btn" title="Stream MusicBrainz's newest JSON dump (about 27 GB, an hour or more) and keep what this library needs: no request per score" data-i18n="settings.musicbrainz.import" data-i18n-title="settings.musicbrainz.import.title">Import the MusicBrainz dump</button>
             </div>
           </div>
 
           <div class="settings-actions">
-            <button id="settings-reset" title="Restore defaults">Reset</button>
+            <button id="settings-reset" title="Restore defaults" data-i18n="settings.reset" data-i18n-title="settings.reset.title">Reset</button>
             <div style="flex:1"></div>
-            <button id="settings-save">Save</button>
+            <button id="settings-save" data-i18n="common.save">Save</button>
           </div>
         </div>
       </div>
     </div>
 
     <!-- Global loading overlay -->
-    <div id="global-loading" role="status" aria-live="polite" aria-label="Loading">
+    <div id="global-loading" role="status" aria-live="polite" aria-label="Loading" data-i18n-aria-label="loading.label">
       <div class="spinner"></div>
-      <div id="global-loading-msg">Loading…</div>
+      <div id="global-loading-msg" data-i18n="loading.message">Loading…</div>
     </div>
 
     <!-- Toast notifications -->

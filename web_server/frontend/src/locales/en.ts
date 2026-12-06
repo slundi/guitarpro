@@ -90,6 +90,8 @@ export const en = {
   "search.versionsOf": "{found} of {count} versions",
   "search.versions.open": "Show the versions of {song}",
   "search.versionsFailed": "Listing the versions failed",
+  "search.format.title": "{name} file (.{extension})",
+  "search.format.lyricsUnread": "Lyrics aren't read from this format: the search can't tell whether it has any",
 
   // ── Grouping ──
   "group.results.label": "Group results",

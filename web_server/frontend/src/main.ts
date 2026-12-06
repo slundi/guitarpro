@@ -139,6 +139,8 @@ import {
   tempoLabel,
   tuningSummary,
   hitTitle,
+  formatInfo,
+  lyricsUnread,
   hitTooltip,
   isSearchActive,
   notesProblem,
@@ -4691,6 +4693,19 @@ async function loadSongVersions(song: SongRow, list: HTMLElement): Promise<void>
   }
 }
 
+/** The file's format as a tag ("GP5", "GP7+", "MSCZ"), its tooltip naming
+ * the format and what it leaves unread. */
+function buildFormatTag(hit: SearchHit): HTMLSpanElement {
+  const { tag, name } = formatInfo(hit.format);
+  const span = document.createElement("span");
+  span.className = "search-hit-format";
+  span.textContent = tag;
+  const lines = [t("search.format.title", { name, extension: hit.format.toLowerCase() })];
+  if (lyricsUnread(hit)) lines.push(t("search.format.lyricsUnread"));
+  span.title = lines.join("\n");
+  return span;
+}
+
 /** A result row: the hit (opens it) and its star. */
 function buildSearchHit(hit: SearchHit): HTMLElement {
   favoritePaths = withFavorite(favoritePaths, hit.path, hit.favorite);
@@ -4712,7 +4727,7 @@ function buildSearchHitButton(hit: SearchHit): HTMLButtonElement {
   const title = document.createElement("span");
   title.className = "search-hit-title";
   title.textContent = hitTitle(hit);
-  head.append(title, buildIconSpan("search-hit-icons", hitIcons(hit.tracks, styleThreshold())));
+  head.append(title, buildIconSpan("search-hit-icons", hitIcons(hit.tracks, styleThreshold())), buildFormatTag(hit));
   row.append(head);
 
   const sub = document.createElement("div");
