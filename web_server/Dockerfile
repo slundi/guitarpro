@@ -36,8 +36,12 @@ WORKDIR /build
 # below (target/ + ~/.cargo/registry), so we skip the stub-build trick and
 # accept a full copy up front.
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+# Every workspace member must be present for the workspace to resolve, even
+# though only web_server is built (desktop/ is never compiled here).
 COPY guitarpro/ ./guitarpro/
 COPY cli/ ./cli/
+COPY ffi/ ./ffi/
+COPY desktop/ ./desktop/
 COPY web_server/ ./web_server/
 
 # Replace any host-built frontend dist with the one produced in stage 1 so
