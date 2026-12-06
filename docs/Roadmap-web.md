@@ -854,3 +854,133 @@ in [`src/shell.ts`](../web_server/frontend/src/shell.ts), styles in
       clock before it was declared, which stopped the page at startup (since the
       game mode commit); the Vite dev server served alphaTab's font as
       `index.html` (alphaTab is now kept out of dependency pre-bundling)
+
+## Part 12 — Gear and track setups
+
+Goal: say how each track is played on the user's own gear — which
+instrument, pickup or synth program, which effects with which settings — with
+several named setups per track, and changes during the song (clean verse,
+overdriven chorus, lead solo).
+
+Comes before the namespaced tags (Part 13) and a later band management
+(bands, members, per-band song status, setlists per gig): a band member will
+play a track with one of their setups, and the `instrument:` tag namespace
+isn't needed once setups exist.
+
+Decided with the user (2026-12-06):
+
+- No catalogue of real products: the user defines the gear they own,
+  starting from kind templates
+- Two levels: **presets** (defined once) and **track setups** whose parts
+  inherit a preset and override some of its values; an inherited value
+  follows later edits of the preset
+- A setup can change during the song, at a bar
+- Text only in this first version (drawn knobs later)
+- In the score: the setup change as text above its bar; the setups listed in
+  the Tracks sidebar (left)
+- A synth program is a note to read, not sent anywhere (MIDI: see Later)
+
+### Model
+
+```
+Gear ──< Preset ──< Part (bar, preset, overrides) >── Track setup ── (file, track)
+```
+
+- **Gear**: one item the user owns — a name ("PRS Custom 24"), a kind, and
+  kind-specific fields:
+  - electric guitar / bass: strings, frets, pickups and selector positions
+    ("1 neck HB" … "5 bridge HB", coil split as a switch)
+  - acoustic guitar, violin…: strings, frets (none for a violin)
+  - piano / keyboard / synth: keys or lowest–highest note, how programs are
+    named (bank + number, or names)
+  - effect / amp / multi-effects: its **controls**, each a dial (min, max,
+    step, unit: 0–10, dB, a clock position), a switch (on/off) or a selector
+    (named options); a multi-effects preset is a selector or a number
+  - "Duplicate" makes a second similar item quickly
+- **Preset**: a name ("Crunch rhythm"), one instrument, its pickup position or
+  program, an ordered **effect chain** (each effect on/off with its control
+  values), free notes
+- **Track setup**: a name ("Studio", "Live – small amp") on one track of one
+  file; one per track is the default. It holds **parts**: from bar N, a preset
+  and the values it overrides (a pickup position, a program, an effect on/off,
+  a control value, notes). Bar 1 always has a part
+- **Override rule**: a part stores only what differs from its preset; "Reset"
+  on a value goes back to the preset's. Showing a part resolves the preset
+  first, then the overrides
+
+### 12.1 Gear inventory
+
+- [ ] `gear(id, kind, name, spec JSON, added_at)` in `library.db` (next
+      migration); `spec` holds the kind's fields and controls, validated by
+      kind on the server (a control's value range, a selector's options)
+- [ ] `GET /api/gear`, `POST /api/gear/add`, `/update`, `/remove`,
+      `/duplicate`
+- [ ] Gear editor: kind templates (2-humbucker guitar, drive pedal
+      Drive / Tone / Level, 61-key synth…), then free editing of fields and
+      controls
+
+### 12.2 Presets
+
+- [ ] `presets(id, name, instrument_id, spec JSON, added_at)` — `spec`: pickup
+      or program, chain `[{ gear_id, enabled, values: { control: value } }]`,
+      notes
+- [ ] `GET /api/presets`, `POST /api/presets/add`, `/update`, `/remove`,
+      `/duplicate`
+- [ ] Preset editor beside the gear editor; a value is checked against its
+      gear's control definition
+
+### 12.3 Track setups in the score
+
+- [ ] `track_setups(id, path, track, track_name, name, is_default, added_at,
+      fingerprint…)` and `setup_parts(setup_id, bar, preset_id, overrides
+      JSON)`; the track found again by index + name like favorite tracks; the
+      setups follow a moved file like favorites (Find / Move); disk files only
+- [ ] `GET /api/setups?path=` (with each part resolved), `POST
+      /api/setups/add`, `/update`, `/remove`, parts add / update / remove
+- [ ] Tracks sidebar: per track, its setups (pick which one shows, default
+      marked); the shown setup's parts as lines ("Bar 1 Clean · Bar 17 Crunch,
+      Drive 7"), clicking one goes to its bar; the part being played
+      highlighted during playback; add a part at the cursor's bar (or the loop
+      selection's first bar), edit or remove one
+- [ ] In the score: each part as text above its bar on that track's staff
+      (alphaTab beat text on the bar's first beat, the file's own text put back
+      when hidden — like the chords overlay keeps the file's chords)
+
+### 12.4 Import and export
+
+- [ ] Import into a track setup: copy another named setup (same track,
+      another track, another file)
+- [ ] Export / import a JSON file `{ format: "guitar-io-setups", version: 1,
+      gear, presets, setups }` carrying the gear and presets the setups use;
+      on import, gear and presets are matched by kind + name, missing ones
+      created
+
+### Open questions
+
+To settle before implementing each phase:
+
+1. A part's overrides: values only (on/off, control values, pickup,
+   program), or can it also add, remove or reorder effects of the chain?
+   (Else such a change means another preset)
+2. Text above the bar: always on, or an Overlays ▾ toggle like Repeats and
+   Chords?
+3. Where the gear and preset editors live: Settings is too small — a Library
+   section ("🎛 Gear"), its own top tab, or a dialog?
+4. Removing gear or a preset still in use: refuse and list where it's used,
+   or keep the parts with a "missing" mark?
+5. How a setup reads in the score text: the preset's name only ("Crunch"),
+   or with its overrides ("Crunch · Drive 7")?
+
+### Later
+
+- Drawn knobs and switches instead of text
+- MIDI: send a part's synth program to the keyboard (Web MIDI program change)
+  when playback reaches its bar, or on demand
+- Fit / Full of the instrument view and the search's strings / range filters
+  following the user's gear (22 frets, a 61-key keyboard); "fits my gear"
+- Band management: bands, members, per-band song status (proposal → testing
+  → approved), setlists per gig (venue, length, songs in order, total time
+  from MusicBrainz lengths); a member plays a track with one of their setups
+- Part 13 — namespaced tags (per file and per track, a color per namespace,
+  tagging from the score bar, list rows and several selected files; typed
+  `namespace:value` search)
