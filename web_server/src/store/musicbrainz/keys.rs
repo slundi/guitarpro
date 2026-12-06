@@ -141,7 +141,7 @@ fn strip_decorations(title: &str) -> String {
 
 /// "01 - Title", "1. Title", "07) Title" → "Title"; "1979" and
 /// "99 Problems" stay as they are (no separator after the number).
-fn strip_track_number(text: &str) -> &str {
+pub fn strip_track_number(text: &str) -> &str {
     let digits = text
         .bytes()
         .take_while(|byte| byte.is_ascii_digit())

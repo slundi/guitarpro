@@ -83,6 +83,12 @@ export const fr: Translations = {
   "search.anyKey": "Toute tonalité",
   "search.anyKey.title": "Trouver aussi la même mélodie transposée dans n'importe quelle tonalité",
   "search.unavailable": "La recherche a besoin de l'index de la bibliothèque, désactivé sur ce serveur (--no-index).",
+  "search.songs": "Morceaux",
+  "search.songs.title": "Une ligne par morceau (même artiste et même titre) : un morceau présent dans plusieurs fichiers s'ouvre pour les lister",
+  "search.versions": { one: "{count} version", other: "{count} versions" },
+  "search.versionsOf": "{found} versions sur {count}",
+  "search.versions.open": "Afficher les versions de {song}",
+  "search.versionsFailed": "La liste des versions a échoué",
 
   // ── Regroupement ──
   "group.results.label": "Regrouper les résultats",

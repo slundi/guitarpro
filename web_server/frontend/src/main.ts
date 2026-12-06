@@ -108,6 +108,11 @@ import {
   type IndexStatus,
   type PinnedArtist,
   type SearchHit,
+  type SearchRow,
+  type SongRow,
+  pageRows,
+  songSubtitle,
+  songVersionsQueryString,
   type SearchResults,
   type SearchState,
   SEARCH_DEBOUNCE_MS,
@@ -206,6 +211,7 @@ import {
   type GroupBy,
   PREF_FAVORITES_GROUP,
   PREF_SEARCH_GROUP,
+  PREF_SEARCH_SONGS,
   chunkGroups,
   groupItems,
   parseGroupBy,
@@ -4197,6 +4203,7 @@ const searchGenre   = document.getElementById("search-genre") as HTMLSelectEleme
 const searchArtistType = document.getElementById("search-artist-type") as HTMLSelectElement;
 const searchCountry = document.getElementById("search-country") as HTMLSelectElement;
 const searchGroup   = document.getElementById("search-group") as HTMLSelectElement;
+const searchSongs   = document.getElementById("search-songs") as HTMLButtonElement;
 const searchFavorites = document.getElementById("search-favorites") as HTMLInputElement;
 const searchFavoritesLabel = document.getElementById("search-favorites-label")!;
 const searchNotes   = document.getElementById("search-notes") as HTMLInputElement;
@@ -4418,6 +4425,7 @@ function readSearchState(): SearchState {
     notes: searchNotes.value,
     any_key: searchAnyKey.checked,
     group: parseGroupBy(searchGroup.value),
+    songs: searchSongs.getAttribute("aria-pressed") === "true",
   };
 }
 
@@ -4580,33 +4588,106 @@ function renderSearchResults(data: SearchResults, offset: number): void {
   searchResults.querySelector(".search-more")?.remove();
   searchInfo.textContent = formatResultCount(data.total);
   const group = parseGroupBy(searchGroup.value);
+  // Files, or by song: files (a song found once) and song lines.
+  const rows = pageRows(data);
   if (group === "none") {
-    for (const hit of data.results) searchResults.append(buildSearchHit(hit));
+    for (const row of rows) appendSearchRow(searchResults, row);
   } else {
     const counts = new Map((data.groups ?? []).map((entry) => [entry.key, entry.count]));
     // Each group under the name most of its files write.
     const names = new Map((data.groups ?? []).map((entry) => [entry.key, entry.name]));
-    for (const chunk of chunkGroups(data.results, group, names)) {
+    for (const chunk of chunkGroups(rows, group, names)) {
       let body = lastSearchGroup?.key === chunk.key ? lastSearchGroup.body : null;
       if (!body) {
         // An artist's group can pin them (who its first file says they are).
-        const artist = group === "artist" && userdataAvailable ? chunk.items[0]?.artist_ref : null;
+        const first = chunk.items.find((row) => row.kind === "file" && row.artist_ref);
+        const artist = group === "artist" && userdataAvailable && first?.kind === "file" ? first.artist_ref : null;
         const pin = artist ? buildPinButton(artist) : undefined;
         const section = buildGroupSection(chunk.key, chunk.label, counts.get(chunk.key) ?? chunk.items.length, foldedSearchGroups, pin);
         searchResults.append(section.element);
         body = section.body;
       }
-      for (const hit of chunk.items) body.append(buildSearchHit(hit));
+      for (const row of chunk.items) appendSearchRow(body, row);
       lastSearchGroup = { key: chunk.key, body };
     }
   }
-  const shown = offset + data.results.length;
-  if (shown < data.total && data.results.length > 0) {
+  const shown = offset + rows.length;
+  if (shown < data.total && rows.length > 0) {
     const more = document.createElement("button");
     more.className = "search-more";
     more.textContent = `Show more (${formatCount(shown)} of ${formatCount(data.total)})`;
     more.addEventListener("click", () => void runSearch(shown));
     searchResults.append(more);
+  }
+}
+
+/** A row of the results in `list`: a file, or a song line (its versions
+ * open under it). */
+function appendSearchRow(list: HTMLElement, row: SearchRow): void {
+  if (row.kind === "song") list.append(...buildSongLine(row));
+  else list.append(buildSearchHit(row));
+}
+
+/** A song found in several files: its line (title, artist, year, length,
+ * how many versions) and, under it, its versions once opened. */
+function buildSongLine(song: SongRow): [HTMLElement, HTMLElement] {
+  const wrapper = document.createElement("div");
+  wrapper.className = "search-row song-row";
+  const button = document.createElement("button");
+  button.className = "search-hit song-hit";
+  button.setAttribute("aria-expanded", "false");
+  button.title = t("search.versions.open", { song: song.title });
+
+  const head = document.createElement("div");
+  head.className = "search-hit-head";
+  const arrow = document.createElement("span");
+  arrow.className = "song-arrow";
+  arrow.setAttribute("aria-hidden", "true");
+  arrow.textContent = "▸";
+  const title = document.createElement("span");
+  title.className = "search-hit-title";
+  title.textContent = song.title;
+  const count = document.createElement("span");
+  count.className = "song-count";
+  count.textContent = song.versions === song.total_versions
+    ? t("search.versions", { count: song.versions })
+    : t("search.versionsOf", { found: song.versions, count: song.total_versions });
+  head.append(arrow, title, count);
+  const sub = document.createElement("div");
+  sub.className = "search-hit-sub";
+  sub.textContent = songSubtitle(song);
+  button.append(head, sub);
+  wrapper.append(rowCover(song.cover), button);
+
+  const versions = document.createElement("div");
+  versions.className = "song-versions";
+  versions.hidden = true;
+  let loaded = false;
+  button.addEventListener("click", () => {
+    const open = versions.hidden;
+    versions.hidden = !open;
+    button.setAttribute("aria-expanded", String(open));
+    arrow.textContent = open ? "▾" : "▸";
+    if (open && !loaded) {
+      loaded = true;
+      void loadSongVersions(song, versions);
+    }
+  });
+  return [wrapper, versions];
+}
+
+/** The versions of `song` the shown search finds, as file rows in `list`. */
+async function loadSongVersions(song: SongRow, list: HTMLElement): Promise<void> {
+  list.textContent = "…";
+  try {
+    const res = await fetch(`/api/search?${songVersionsQueryString(readSearchState(), song.key)}`);
+    if (!res.ok) throw new Error((await parseApiError(res)).error);
+    const data = await res.json() as SearchResults;
+    list.textContent = "";
+    for (const hit of data.results) list.append(buildSearchHit(hit));
+  } catch (e) {
+    list.textContent = "";
+    showToast("error", t("search.versionsFailed"), e instanceof Error ? e.message : String(e));
   }
 }
 
@@ -4676,6 +4757,19 @@ searchGroup.addEventListener("change", () => {
   // The artist view's grouping is its own (by album to start with).
   if (searchOwner === "library") writePref(PREF_SEARCH_GROUP, searchGroup.value);
   // Not a filter: an active search is sorted again, the folds forgotten.
+  if (isSearchActive(readSearchState())) void runSearch(0);
+});
+// A row per song: a song found in several files is one line, opened on
+// click (not a filter: an active search is listed again).
+function showSongsToggle(on: boolean): void {
+  searchSongs.setAttribute("aria-pressed", String(on));
+  searchSongs.classList.toggle("active", on);
+}
+showSongsToggle(readPref(PREF_SEARCH_SONGS) === "true");
+searchSongs.addEventListener("click", () => {
+  const on = searchSongs.getAttribute("aria-pressed") !== "true";
+  showSongsToggle(on);
+  writePref(PREF_SEARCH_SONGS, String(on));
   if (isSearchActive(readSearchState())) void runSearch(0);
 });
 searchFavorites.addEventListener("change", () => onSearchChange(true));

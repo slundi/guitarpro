@@ -36,6 +36,9 @@ import {
   parseNotes,
   runSummary,
   searchQueryString,
+  pageRows,
+  songSubtitle,
+  songVersionsQueryString,
   snippetSegments,
   suggestQueryString,
 } from "./search";
@@ -111,6 +114,25 @@ describe("isSearchActive / searchQueryString", () => {
 
   it("encodes special characters", () => {
     expect(searchQueryString({ ...EMPTY_SEARCH, album: "Rock & Roll", album_exact: true })).toBe("album=Rock+%26+Roll&limit=50");
+  });
+
+  it("asks for a row per song, and for one song's versions", () => {
+    const state = { ...EMPTY_SEARCH, q: "aces", group: "artist" as const, songs: true };
+    expect(searchQueryString(state)).toBe("q=aces&group=artist&songs=true&limit=50");
+    expect(isSearchActive({ ...EMPTY_SEARCH, songs: true })).toBe(false);
+    // The versions: the same search and grouping, by file, of that song.
+    expect(songVersionsQueryString(state, "ironmaiden\u001facesHigh")).toBe(
+      "q=aces&group=artist&limit=200&song=ironmaiden%1FacesHigh",
+    );
+  });
+
+  it("reads a page's rows: by song as given, else a row per file", () => {
+    const hit = { title: "One", path: "/a.gp5" } as SearchHit;
+    expect(pageRows({ total: 1, results: [hit] })).toEqual([{ kind: "file", ...hit }]);
+    const song = { kind: "song" as const, key: "k", title: "T", artist: "A", year: 1991, length_ms: 331_000, versions: 2, total_versions: 4 };
+    expect(pageRows({ total: 1, results: [], rows: [song] })).toEqual([song]);
+    expect(songSubtitle(song)).toBe("A · 1991 · 5:31");
+    expect(songSubtitle({ ...song, artist: null, year: null, length_ms: null })).toBe("");
   });
 
   it("asks for a grouping, which alone searches nothing", () => {

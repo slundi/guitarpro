@@ -646,6 +646,19 @@ duplicate-scan fingerprints moved to
       hit carries its `group`, and `groups: [{ key, count, name }]` names a
       group by its most written artist (and album). Favorites group by the
       same keys in the page (`artistGroupKey` / `albumGroupKey`)
+- [x] `songs=true` on `/api/search`: a row per song — the same artist (key,
+      the matched artist's as grouping) and title (`files.song_key`: folded,
+      without a leading track number; "(Live)" stays apart; added in place
+      and filled from the stored titles), within its group when grouped (a
+      song on two albums is a line under each). A song found in one file is
+      that file's row (`rows: [{ kind: "file", … }]`); found in several, a
+      song line (`kind: "song"`): its sure MusicBrainz song's title, year and
+      length (the song most versions are matched to, the earliest on a tie),
+      else the most written title and the files' earliest year; the most
+      written artist; `versions` found of `total_versions`. Filters pick
+      versions; `total` counts rows. `song=<key>` lists a song's versions
+      (with the same filters and grouping). A file without an artist or a
+      title is a song of its own
 - [x] `/api/favorites` and `/api/licks` carry `album` from the index (by
       path; none without one); `year` from MusicBrainz since phase 5
 - [x] Duplicate scan (7.2) reads fingerprints from the index for unchanged files
@@ -667,6 +680,11 @@ duplicate-scan fingerprints moved to
 - [x] Artist and album: text fields with suggestions (`src/suggest.ts`):
       typed text filters anywhere, a picked suggestion exactly; ↑/↓, Enter,
       Escape; the match highlighted; album suggestions of the artist set
+- [x] "≡ Songs" beside the grouping (remembered, `searchSongs`; works with
+      any grouping): a song found in several files is one line — ▸ title,
+      artist · year · length, "4 versions" (or "2 of 4 versions" when filters
+      pick some); a click opens its versions under it (file rows), a second
+      closes them
 - [x] Result rows show title / artist · album, the matched snippet and the
       10.1 track icons (one of each, the tooltip naming the tracks; the row's
       tooltip lists every track); click opens via `POST /api/score/open`; "Show

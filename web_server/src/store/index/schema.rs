@@ -5,7 +5,7 @@
 use rusqlite::Connection;
 
 use super::IndexError;
-use super::search::{album_group_key, artist_group_key};
+use super::search::{album_group_key, artist_group_key, song_group_key};
 
 /// Bump when the tables change.
 pub const SCHEMA_VERSION: i32 = 4;
@@ -37,6 +37,9 @@ CREATE TABLE files (
     -- (see `search::artist_group_key`, `search::album_group_key`).
     artist_key    TEXT,
     album_key     TEXT,
+    -- The versions of a song (with the artist) group under it: the title
+    -- without a track number, folded (see `search::song_group_key`).
+    song_key      TEXT,
     -- Lowercase extension: gp3, gp4, gp5, gp, gpx, mscz.
     format        TEXT    NOT NULL,
     indexed_at    INTEGER NOT NULL,
@@ -115,27 +118,31 @@ CREATE INDEX IF NOT EXISTS files_album ON files(album);
 CREATE INDEX IF NOT EXISTS files_year ON files(year);
 CREATE INDEX IF NOT EXISTS files_artist_key ON files(artist_key);
 CREATE INDEX IF NOT EXISTS files_album_key ON files(album_key);
+CREATE INDEX IF NOT EXISTS files_song_key ON files(song_key);
 ";
 
-/// Give every row its artist and album keys, from the names already stored
-/// (no file is read again): for a database from before the key columns.
+/// Give every row its artist, album and song keys, from the names already
+/// stored (no file is read again): for a database from before a key column.
 fn fill_keys(conn: &Connection) -> Result<(), IndexError> {
-    let rows: Vec<(i64, Option<String>, Option<String>)> = {
-        let mut statement = conn.prepare(
-            "SELECT id, artist, album FROM files WHERE artist IS NOT NULL OR album IS NOT NULL",
-        )?;
-        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    type Names = (i64, Option<String>, Option<String>, String);
+    let rows: Vec<Names> = {
+        let mut statement = conn.prepare("SELECT id, artist, album, title FROM files")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
         rows.collect::<Result<_, _>>()?
     };
     let transaction = conn.unchecked_transaction()?;
     {
-        let mut update = transaction
-            .prepare("UPDATE files SET artist_key = ?2, album_key = ?3 WHERE id = ?1")?;
-        for (id, artist, album) in &rows {
+        let mut update = transaction.prepare(
+            "UPDATE files SET artist_key = ?2, album_key = ?3, song_key = ?4 WHERE id = ?1",
+        )?;
+        for (id, artist, album, title) in &rows {
             update.execute(rusqlite::params![
                 id,
                 artist.as_deref().and_then(artist_group_key),
                 album.as_deref().and_then(album_group_key),
+                song_group_key(title),
             ])?;
         }
     }
@@ -178,11 +185,14 @@ pub fn prepare(conn: &Connection) -> Result<(), IndexError> {
         conn.execute_batch("ALTER TABLE files ADD COLUMN year INTEGER")?;
     }
     // Added to version 4 in place, filled from the stored names.
-    if !has_column(conn, "files", "artist_key")? {
-        conn.execute_batch(
-            "ALTER TABLE files ADD COLUMN artist_key TEXT;
-             ALTER TABLE files ADD COLUMN album_key TEXT;",
-        )?;
+    let mut added = false;
+    for column in ["artist_key", "album_key", "song_key"] {
+        if !has_column(conn, "files", column)? {
+            conn.execute_batch(&format!("ALTER TABLE files ADD COLUMN {column} TEXT"))?;
+            added = true;
+        }
+    }
+    if added {
         fill_keys(conn)?;
     }
     conn.execute_batch(INDEXES)?;
@@ -275,38 +285,42 @@ mod tests {
             CREATE
                 .replace("    artist_key    TEXT,\n", "")
                 .replace("    album_key     TEXT,\n", "")
+                .replace("    song_key      TEXT,\n", "")
         ))?;
         assert!(!has_column(&conn, "files", "artist_key")?);
         conn.execute_batch(
-            "INSERT INTO files (path, size, mtime, format, indexed_at, artist, album)
-                 VALUES ('/a.gp5', 1, 2, 'gp5', 3, 'The Iron Maiden', 'Piece  of MIND'),
-                        ('/b.gp5', 1, 2, 'gp5', 3, '  ', NULL),
-                        ('/c.gp5', 1, 2, 'gp5', 3, NULL, NULL);",
+            "INSERT INTO files (path, size, mtime, format, indexed_at, artist, album, title)
+                 VALUES ('/a.gp5', 1, 2, 'gp5', 3, 'The Iron Maiden', 'Piece  of MIND',
+                         '03 - The Trooper'),
+                        ('/b.gp5', 1, 2, 'gp5', 3, '  ', NULL, ''),
+                        ('/c.gp5', 1, 2, 'gp5', 3, NULL, NULL, '1979');",
         )?;
         prepare(&conn)?;
         let mut statement =
-            conn.prepare("SELECT artist_key, album_key FROM files ORDER BY path")?;
-        let keys: Vec<(Option<String>, Option<String>)> = statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            conn.prepare("SELECT artist_key, album_key, song_key FROM files ORDER BY path")?;
+        let keys: Vec<(Option<String>, Option<String>, Option<String>)> = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<Result<_, _>>()?;
+        let some = |text: &str| Some(text.to_owned());
         assert_eq!(
             keys,
             [
                 (
-                    Some("ironmaiden".to_owned()),
-                    Some("piece of mind".to_owned())
+                    some("ironmaiden"),
+                    some("piece of mind"),
+                    some("the trooper")
                 ),
-                (None, None),
-                (None, None),
+                (None, None, None),
+                (None, None, some("1979")),
             ]
         );
         let indexes: i64 = conn.query_row(
             "SELECT count(*) FROM sqlite_master WHERE type = 'index'
-             AND name IN ('files_artist_key', 'files_album_key')",
+             AND name IN ('files_artist_key', 'files_album_key', 'files_song_key')",
             [],
             |row| row.get(0),
         )?;
-        assert_eq!(indexes, 2);
+        assert_eq!(indexes, 3);
         Ok(())
     }
 

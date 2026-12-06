@@ -84,6 +84,12 @@ export const en = {
   "search.anyKey": "Any key",
   "search.anyKey.title": "Also find the same melody transposed to any key",
   "search.unavailable": "Search needs the library index, which is disabled on this server (--no-index).",
+  "search.songs": "Songs",
+  "search.songs.title": "One line per song (same artist and title): a song found in several files opens to list them",
+  "search.versions": { one: "{count} version", other: "{count} versions" },
+  "search.versionsOf": "{found} of {count} versions",
+  "search.versions.open": "Show the versions of {song}",
+  "search.versionsFailed": "Listing the versions failed",
 
   // ── Grouping ──
   "group.results.label": "Group results",

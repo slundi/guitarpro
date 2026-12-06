@@ -17,7 +17,7 @@ use super::record::TrackRecord;
 use super::store::style_from_row;
 use super::{IndexError, root_range};
 use crate::store::musicbrainz::data::{match_details, sure_match_sql};
-use crate::store::musicbrainz::keys::artist_key;
+use crate::store::musicbrainz::keys::{artist_key, strip_track_number};
 use crate::store::userdata::artists::{ArtistId, ArtistRef};
 
 pub const DEFAULT_LIMIT: u32 = 50;
@@ -71,6 +71,12 @@ pub struct SearchParams {
     pub notes: Option<NotePattern>,
     /// Sorted by group first (relevance inside), with the groups' counts.
     pub group: Option<GroupBy>,
+    /// A row per song (the same artist and title, within its group): a
+    /// song found in several files is one line ([`SearchResults::rows`]).
+    pub songs: bool,
+    /// Only the versions of this song ([`SongRow::key`], with the same
+    /// grouping).
+    pub song: Option<String>,
     pub limit: u32,
     pub offset: u32,
 }
@@ -160,12 +166,56 @@ pub struct NoteMatch {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SearchResults {
-    /// Matches in all, beyond this page.
+    /// Matches in all, beyond this page: files, or with
+    /// [`SearchParams::songs`] rows (songs).
     pub total: u64,
+    /// The page's files; empty with [`SearchParams::songs`].
     pub results: Vec<SearchHit>,
+    /// With [`SearchParams::songs`]: the page's rows.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<SearchRow>,
     /// With a grouping: how many matches each group of this page has in
     /// all (beyond the page); empty without one.
     pub groups: Vec<GroupCount>,
+}
+
+/// A row of a search by song: a song found in one file is that file's
+/// row, one found in several a song line.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum SearchRow {
+    File(SearchHit),
+    Song(SongRow),
+}
+
+/// A song found in several files (versions, tab writers): opened, it
+/// lists them (`song=` its key).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SongRow {
+    /// Which song ([`SearchParams::song`]).
+    pub key: String,
+    /// Its sure MusicBrainz song's title, else the most written one
+    /// (without a track number).
+    pub title: String,
+    /// The most written artist name.
+    pub artist: Option<String>,
+    /// Its MusicBrainz song's first release year and length, else the
+    /// earliest year of the files' own (no length).
+    pub year: Option<u16>,
+    pub length_ms: Option<i64>,
+    /// The versions the search found, and all its versions.
+    pub versions: u64,
+    pub total_versions: u64,
+    /// With a grouping: the group's key ([`GroupCount::key`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The album whose cover the line shows (MusicBrainz), set by the HTTP
+    /// layer from [`SongRow::sample_path`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    /// A version standing for the song: its cover's.
+    #[serde(skip)]
+    pub sample_path: String,
 }
 
 /// How results are grouped: by the sure MusicBrainz match's artist, album
@@ -341,6 +391,20 @@ pub fn album_group_key(title: &str) -> Option<String> {
     (!key.is_empty()).then_some(key)
 }
 
+/// A song's title as the song line shows it: without a leading track
+/// number ("01 - Enter Sandman" → "Enter Sandman"), trimmed.
+pub fn song_title(title: &str) -> &str {
+    strip_track_number(title.trim()).trim()
+}
+
+/// The key a title groups versions of a song under (`files.song_key`):
+/// [`song_title`] [`fold`]ed, spaces collapsed ("01 - Enter Sandman" and
+/// "enter  sandman" meet; "Enter Sandman (Live)" doesn't); `None` for no
+/// title.
+pub fn song_group_key(title: &str) -> Option<String> {
+    album_group_key(song_title(title))
+}
+
 /// Make [`fold`], [`fold_words`], [`artist_key`], [`artist_group_key`] and
 /// [`album_group_key`] callable from SQL (NULL stays NULL).
 pub fn register_functions(conn: &Connection) -> Result<(), IndexError> {
@@ -381,7 +445,7 @@ CREATE TABLE mb.mb_artist (mbid TEXT PRIMARY KEY, name TEXT NOT NULL, name_key T
 CREATE TABLE mb.mb_artist_alias (artist_mbid TEXT NOT NULL, alias_key TEXT NOT NULL);
 CREATE TABLE mb.mb_album (mbid TEXT PRIMARY KEY, title TEXT NOT NULL,
     genres TEXT NOT NULL DEFAULT '[]');
-CREATE TABLE mb.mb_song (mbid TEXT PRIMARY KEY, length_ms INTEGER, year INTEGER,
+CREATE TABLE mb.mb_song (mbid TEXT PRIMARY KEY, title TEXT, length_ms INTEGER, year INTEGER,
     genres TEXT NOT NULL DEFAULT '[]');
 ";
 
@@ -891,12 +955,19 @@ pub fn search(
             serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_owned()),
         ));
     }
+    if let Some(song) = &params.song {
+        clauses.push(format!("{} = ?", song_identity_sql(params.group)));
+        values.push(Value::Text(song.clone()));
+    }
     let condition = clauses.join(" AND ");
 
-    // The matches are joined only when a filter or the grouping reads them;
-    // the total only needs them for a filter.
-    let filtered_by_match =
-        params.genre.is_some() || params.artist_type.is_some() || params.country.is_some();
+    // The matches are joined only when a filter, the grouping or the songs
+    // read them; the total only needs them for a filter or the songs.
+    let filtered_by_match = params.genre.is_some()
+        || params.artist_type.is_some()
+        || params.country.is_some()
+        || params.songs
+        || params.song.is_some();
     let joins_when = |needed: bool| if needed { mb_joins() } else { String::new() };
     let count_joins = joins_when(filtered_by_match);
     let page_joins = joins_when(filtered_by_match || params.group.is_some());
@@ -947,11 +1018,16 @@ pub fn search(
     let mut count_values = count_from_values;
     count_values.extend(values.iter().cloned());
 
-    let total: i64 = conn.query_row(
-        &format!("SELECT count(*) FROM {count_from} WHERE {condition}"),
-        params_from_iter(count_values.iter()),
-        |row| row.get(0),
-    )?;
+    // Songs count their own way (below).
+    let total: i64 = if params.songs {
+        0
+    } else {
+        conn.query_row(
+            &format!("SELECT count(*) FROM {count_from} WHERE {condition}"),
+            params_from_iter(count_values.iter()),
+            |row| row.get(0),
+        )?
+    };
 
     let (order, group_key) = match params.group {
         Some(group) => (
@@ -965,41 +1041,118 @@ pub fn search(
     page_values.extend(values);
     page_values.push(Value::Integer(i64::from(limit)));
     page_values.push(Value::Integer(i64::from(params.offset)));
-    let mut statement = conn.prepare(&format!(
-        "SELECT f.id, f.path, f.title, f.artist, f.album, f.format, f.measure_count, {snippet},
-                {group_key}
-         FROM {page_from} WHERE {condition} ORDER BY {order} LIMIT ? OFFSET ?"
-    ))?;
-    let rows = statement.query_map(params_from_iter(page_values.iter()), |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, Option<String>>(8)?,
-            SearchHit {
-                path: row.get(1)?,
-                title: row.get(2)?,
-                artist: row.get(3)?,
-                album: row.get(4)?,
-                year: None,
-                length_ms: None,
-                mb_artist: None,
-                mb_album: None,
-                artist_ref: None,
-                format: row.get(5)?,
-                measure_count: row.get(6)?,
-                tracks: Vec::new(),
-                snippet: row.get(7)?,
-                favorite: false,
-                note_matches: Vec::new(),
-                cover: None,
-                group: None,
-            },
-        ))
-    })?;
-    let hits: Vec<(i64, Option<String>, SearchHit)> = rows.collect::<Result<_, _>>()?;
+    let page = HitsPage {
+        full_text: full_text.as_deref(),
+        // The page's own snippets: only a full text join has them.
+        snippets_in_rows: text_only,
+        favorites,
+    };
+    let (total, results, rows, keys) = if params.songs {
+        let identity = song_identity_sql(params.group);
+        let songs: i64 = conn.query_row(
+            &format!("SELECT count(DISTINCT {identity}) FROM {count_from} WHERE {condition}"),
+            params_from_iter(count_values.iter()),
+            |row| row.get(0),
+        )?;
+        let (rows, keys) = song_rows(
+            conn,
+            root,
+            params,
+            &page,
+            &format!(
+                "WITH ranked AS MATERIALIZED (
+                     SELECT f.id AS id, f.song_key AS song_key, {identity} AS song,
+                            {group_key} AS grp, row_number() OVER (ORDER BY {order}) AS rank
+                     FROM {page_from} WHERE {condition}),
+                 songs AS (
+                     SELECT song, min(rank) AS rank, count(*) AS versions, min(id) AS one_id,
+                            min(song_key) AS song_key, min(grp) AS grp
+                     FROM ranked GROUP BY song)
+                 SELECT song, versions, one_id, song_key, grp FROM songs
+                 ORDER BY rank LIMIT ? OFFSET ?"
+            ),
+            &page_values,
+        )?;
+        (songs, Vec::new(), rows, keys)
+    } else {
+        let mut statement = conn.prepare(&format!(
+            "SELECT f.id, f.path, f.title, f.artist, f.album, f.format, f.measure_count, {snippet},
+                    {group_key}
+             FROM {page_from} WHERE {condition} ORDER BY {order} LIMIT ? OFFSET ?"
+        ))?;
+        let rows = statement.query_map(params_from_iter(page_values.iter()), hit_from_row)?;
+        let hits: Vec<(i64, Option<String>, SearchHit)> = rows.collect::<Result<_, _>>()?;
+        let (results, keys) = complete_hits(conn, root, params, &page, hits)?;
+        (total, results, Vec::new(), keys)
+    };
+    let groups = match params.group {
+        Some(group) => group_counts(
+            conn,
+            group,
+            keys,
+            &format!("{count_base}{page_joins}"),
+            &condition,
+            count_values,
+        )?,
+        None => Vec::new(),
+    };
+    Ok(SearchResults {
+        total: u64::try_from(total).unwrap_or(0),
+        results,
+        rows,
+        groups,
+    })
+}
+
+/// How a page's hits are completed: the full text (for snippets), whether
+/// the rows carry their snippets already, the user's favorites.
+struct HitsPage<'a> {
+    full_text: Option<&'a str>,
+    snippets_in_rows: bool,
+    favorites: &'a HashSet<String>,
+}
+
+/// A hit from a row `id, path, title, artist, album, format,
+/// measure_count, snippet, group key`, with its id and group key.
+fn hit_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, Option<String>, SearchHit)> {
+    Ok((
+        row.get::<_, i64>(0)?,
+        row.get::<_, Option<String>>(8)?,
+        SearchHit {
+            path: row.get(1)?,
+            title: row.get(2)?,
+            artist: row.get(3)?,
+            album: row.get(4)?,
+            year: None,
+            length_ms: None,
+            mb_artist: None,
+            mb_album: None,
+            artist_ref: None,
+            format: row.get(5)?,
+            measure_count: row.get(6)?,
+            tracks: Vec::new(),
+            snippet: row.get(7)?,
+            favorite: false,
+            note_matches: Vec::new(),
+            cover: None,
+            group: None,
+        },
+    ))
+}
+
+/// The hits with their matches, snippets, tracks, notes and favorites, and
+/// their groups' keys in order.
+fn complete_hits(
+    conn: &Connection,
+    root: &Path,
+    params: &SearchParams,
+    page: &HitsPage<'_>,
+    hits: Vec<(i64, Option<String>, SearchHit)>,
+) -> Result<(Vec<SearchHit>, Vec<String>), IndexError> {
     let ids: Vec<i64> = hits.iter().map(|(id, _, _)| *id).collect();
     let paths: Vec<&str> = hits.iter().map(|(_, _, hit)| hit.path.as_str()).collect();
     let mut details = match_details(conn, "mb", &paths)?;
-    let mut snippets = match (&full_text, text_only) {
+    let mut snippets = match (page.full_text, page.snippets_in_rows) {
         (Some(text), false) => snippets_of(conn, &ids, text)?,
         _ => HashMap::new(),
     };
@@ -1032,27 +1185,274 @@ pub fn search(
             hit.snippet = Some(snippet);
         }
         hit.tracks = tracks.remove(&id).unwrap_or_default();
-        hit.favorite = favorites.contains(&hit.path);
+        hit.favorite = page.favorites.contains(&hit.path);
         hit.note_matches = note_matches.remove(&id).unwrap_or_default();
         results.push(hit);
     }
     fill_text_artists(conn, root, &mut results)?;
-    let groups = match params.group {
-        Some(group) => group_counts(
-            conn,
-            group,
-            keys,
-            &format!("{count_base}{page_joins}"),
-            &condition,
-            count_values,
-        )?,
-        None => Vec::new(),
+    Ok((results, keys))
+}
+
+/// SQL: which song a file is a version of (with [`mb_joins`]) — its
+/// artist's key (the matched artist's, as grouping) and its title's
+/// (`files.song_key`), within its group when grouped (a song's versions on
+/// two albums are two lines, one under each). A file without an artist or a
+/// title is a song of its own.
+fn song_identity_sql(group: Option<GroupBy>) -> String {
+    let song = format!(
+        "CASE WHEN {GROUP_ARTIST_KEY} = '' OR f.song_key IS NULL THEN 'file:' || f.id
+              ELSE {GROUP_ARTIST_KEY} || char(31) || f.song_key END"
+    );
+    match group {
+        Some(group) => format!("{} || char(30) || {song}", group.key_sql()),
+        None => song,
+    }
+}
+
+/// A song of the page, as `song_rows`' query lists it.
+struct PageSong {
+    identity: String,
+    versions: u64,
+    one_id: i64,
+    song_key: Option<String>,
+    group: Option<String>,
+}
+
+/// The page of songs `page_sql` lists (with `page_values`): a song found
+/// in one file as that file's row, one found in several as a song line;
+/// and the groups' keys in order.
+fn song_rows(
+    conn: &Connection,
+    root: &Path,
+    params: &SearchParams,
+    page: &HitsPage<'_>,
+    page_sql: &str,
+    page_values: &[Value],
+) -> Result<(Vec<SearchRow>, Vec<String>), IndexError> {
+    let songs: Vec<PageSong> = {
+        let mut statement = conn.prepare(page_sql)?;
+        let rows = statement.query_map(params_from_iter(page_values.iter()), |row| {
+            Ok(PageSong {
+                identity: row.get(0)?,
+                versions: u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+                one_id: row.get(2)?,
+                song_key: row.get(3)?,
+                group: row.get(4)?,
+            })
+        })?;
+        rows.collect::<Result<_, _>>()?
     };
-    Ok(SearchResults {
-        total: u64::try_from(total).unwrap_or(0),
-        results,
-        groups,
-    })
+    let mut keys: Vec<String> = Vec::new();
+    for song in &songs {
+        if let Some(group) = &song.group
+            && !keys.contains(group)
+        {
+            keys.push(group.clone());
+        }
+    }
+
+    // The songs found in one file: those files' rows.
+    let single_ids: Vec<i64> = songs
+        .iter()
+        .filter(|song| song.versions == 1)
+        .map(|song| song.one_id)
+        .collect();
+    let group_key = params
+        .group
+        .map_or_else(|| "NULL".to_owned(), GroupBy::key_sql);
+    let mut statement = conn.prepare(&format!(
+        "SELECT f.id, f.path, f.title, f.artist, f.album, f.format, f.measure_count, NULL,
+                {group_key}
+         FROM files f{} WHERE f.id IN (SELECT value FROM json_each(?))",
+        mb_joins()
+    ))?;
+    let ids_json = serde_json::to_string(&single_ids).unwrap_or_else(|_| "[]".to_owned());
+    let rows = statement.query_map([ids_json], hit_from_row)?;
+    let hits: Vec<(i64, Option<String>, SearchHit)> = rows.collect::<Result<_, _>>()?;
+    let page_ids: Vec<i64> = hits.iter().map(|(id, _, _)| *id).collect();
+    let (hits, _) = complete_hits(
+        conn,
+        root,
+        params,
+        &HitsPage {
+            snippets_in_rows: false,
+            ..*page
+        },
+        hits,
+    )?;
+    let mut by_id: HashMap<i64, SearchHit> = page_ids.into_iter().zip(hits).collect();
+
+    // The songs found in several: their lines, from all their versions.
+    let several: Vec<&PageSong> = songs.iter().filter(|song| song.versions > 1).collect();
+    let mut lines = song_lines(conn, root, params.group, &several)?;
+    let rows = songs
+        .iter()
+        .filter_map(|song| {
+            if song.versions == 1 {
+                by_id.remove(&song.one_id).map(SearchRow::File)
+            } else {
+                lines.remove(&song.identity).map(SearchRow::Song)
+            }
+        })
+        .collect();
+    Ok((rows, keys))
+}
+
+/// One version of a song, as `song_lines` reads it.
+struct Version {
+    title: String,
+    artist: Option<String>,
+    year: Option<i64>,
+    song_mbid: Option<String>,
+    mb_title: Option<String>,
+    mb_year: Option<i64>,
+    length_ms: Option<i64>,
+    path: String,
+}
+
+/// The song lines of `songs` (by identity), from all their versions under
+/// `root` (not only those the search found).
+fn song_lines(
+    conn: &Connection,
+    root: &Path,
+    group: Option<GroupBy>,
+    songs: &[&PageSong],
+) -> Result<HashMap<String, SongRow>, IndexError> {
+    if songs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (lower, upper) = root_range(root);
+    let song_keys: Vec<&str> = songs
+        .iter()
+        .filter_map(|song| song.song_key.as_deref())
+        .collect();
+    let mut statement = conn.prepare(&format!(
+        "SELECT {}, f.title, coalesce(ma.name, f.artist), f.year, fm.song_mbid, ms.title, ms.year,
+                ms.length_ms, f.path
+         FROM files f{}
+         WHERE f.error IS NULL AND f.path >= ?1 AND f.path < ?2
+           AND f.song_key IN (SELECT value FROM json_each(?3))",
+        song_identity_sql(group),
+        mb_joins()
+    ))?;
+    let keys_json = serde_json::to_string(&song_keys).unwrap_or_else(|_| "[]".to_owned());
+    let rows = statement.query_map(params![lower, upper, keys_json], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            Version {
+                title: row.get(1)?,
+                artist: row.get(2)?,
+                year: row.get(3)?,
+                song_mbid: row.get(4)?,
+                mb_title: row.get(5)?,
+                mb_year: row.get(6)?,
+                length_ms: row.get(7)?,
+                path: row.get(8)?,
+            },
+        ))
+    })?;
+    let mut versions: HashMap<String, Vec<Version>> = HashMap::new();
+    for row in rows {
+        let (identity, version) = row?;
+        versions.entry(identity).or_default().push(version);
+    }
+    Ok(songs
+        .iter()
+        .filter_map(|song| {
+            let found = versions.remove(&song.identity)?;
+            Some((song.identity.clone(), song_line(song, &found)))
+        })
+        .collect())
+}
+
+/// A song's line from its versions: its sure MusicBrainz song's title,
+/// year and length (the song most versions are matched to, the earliest
+/// on a tie), else the most written title and the earliest year of the
+/// files' own; the most written artist.
+fn song_line(song: &PageSong, versions: &[Version]) -> SongRow {
+    let mut matched: HashMap<&str, (usize, &Version)> = HashMap::new();
+    for version in versions {
+        if let Some(mbid) = version.song_mbid.as_deref() {
+            matched.entry(mbid).or_insert((0, version)).0 += 1;
+        }
+    }
+    let chosen = matched
+        .into_iter()
+        .max_by(
+            |(left_mbid, (left_count, left)), (right_mbid, (right_count, right))| {
+                left_count
+                    .cmp(right_count)
+                    // Earlier first (a year beats none), then the mbid.
+                    .then_with(|| {
+                        right
+                            .mb_year
+                            .unwrap_or(i64::MAX)
+                            .cmp(&left.mb_year.unwrap_or(i64::MAX))
+                    })
+                    .then_with(|| right_mbid.cmp(left_mbid))
+            },
+        )
+        .map(|(_, (_, version))| version);
+    let written_title =
+        most_written(versions.iter().map(|version| song_title(&version.title))).unwrap_or_default();
+    let artist = most_written(
+        versions
+            .iter()
+            .filter_map(|version| version.artist.as_deref()),
+    );
+    let (title, year, length_ms, sample) = match chosen {
+        Some(version) => (
+            version
+                .mb_title
+                .clone()
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or(written_title),
+            version.mb_year,
+            version.length_ms,
+            version.path.clone(),
+        ),
+        None => (
+            written_title,
+            versions.iter().filter_map(|version| version.year).min(),
+            None,
+            versions
+                .iter()
+                .map(|version| version.path.clone())
+                .min()
+                .unwrap_or_default(),
+        ),
+    };
+    SongRow {
+        key: song.identity.clone(),
+        title,
+        artist,
+        year: year.and_then(|year| u16::try_from(year).ok()),
+        length_ms,
+        versions: song.versions,
+        total_versions: u64::try_from(versions.len()).unwrap_or(0),
+        group: song.group.clone(),
+        cover: None,
+        sample_path: sample,
+    }
+}
+
+/// The most written of `names` (blank ones left out): mixed case before
+/// all lower or upper case on a tie, then the first in byte order.
+fn most_written<'a>(names: impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for name in names.filter(|name| !name.trim().is_empty()) {
+        *counts.entry(name).or_default() += 1;
+    }
+    let flat = |name: &str| name == name.to_lowercase() || name == name.to_uppercase();
+    counts
+        .into_iter()
+        .min_by(|(left, left_count), (right, right_count)| {
+            right_count
+                .cmp(left_count)
+                .then_with(|| flat(left).cmp(&flat(right)))
+                .then_with(|| left.cmp(right))
+        })
+        .map(|(name, _)| name.to_owned())
 }
 
 /// How many matches the groups `keys` (a page's, in order) have in all:
@@ -1614,6 +2014,220 @@ mod tests {
             (piece.count, piece.name.as_str()),
             (3, "Iron Maiden\u{1f}Piece Of Mind")
         );
+    }
+
+    /// `spelled_library` with Aces High in three files (one numbered) and
+    /// two "Intro"s without an artist.
+    fn versions_library() -> Connection {
+        let conn = spelled_library();
+        let rows = [
+            entry("/music/im/5.gp5", "01 - Aces High", "iron maiden", vec![]),
+            entry("/music/im/6.gp5", "aces  high", "Iron Maiden", vec![]),
+            entry("/music/none/1.gp5", "Intro", " ", vec![]),
+            entry("/music/none/2.gp5", "Intro", " ", vec![]),
+        ];
+        for row in &rows {
+            write_entry(&conn, row, 1).expect("write");
+        }
+        conn
+    }
+
+    fn by_song(
+        conn: &Connection,
+        params: SearchParams,
+        favorites: &HashSet<String>,
+    ) -> SearchResults {
+        let params = SearchParams {
+            songs: true,
+            limit: DEFAULT_LIMIT,
+            ..params
+        };
+        search(conn, Path::new("/music"), &params, favorites).expect("search")
+    }
+
+    /// Each row as ("song" | "file", title, versions found / all).
+    fn row_summary(results: &SearchResults) -> Vec<(&'static str, String, String)> {
+        results
+            .rows
+            .iter()
+            .map(|row| match row {
+                SearchRow::File(hit) => ("file", hit.title.clone(), String::new()),
+                SearchRow::Song(song) => (
+                    "song",
+                    song.title.clone(),
+                    format!("{}/{}", song.versions, song.total_versions),
+                ),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn songs_found_in_several_files_are_one_line() {
+        let conn = versions_library();
+        let all = by_song(&conn, SearchParams::default(), &HashSet::new());
+        let rows = row_summary(&all);
+        // 7 songs + 2 lone Intros (no artist) = 9 rows, of 11 files.
+        assert_eq!(all.total, 9);
+        assert!(all.results.is_empty());
+        assert!(rows.contains(&("song", "Aces High".to_owned(), "3/3".to_owned())));
+        assert_eq!(rows.iter().filter(|row| row.1 == "Intro").count(), 2);
+        assert_eq!(rows.iter().filter(|row| row.0 == "song").count(), 1);
+        let Some(SearchRow::Song(aces)) = all
+            .rows
+            .iter()
+            .find(|row| matches!(row, SearchRow::Song(_)))
+        else {
+            panic!("a song line")
+        };
+        assert_eq!(aces.artist.as_deref(), Some("Iron Maiden"));
+        assert_eq!((aces.year, aces.length_ms), (None, None));
+
+        // Filters pick versions: the song shows what they found of all.
+        let favorites: HashSet<String> = ["/music/im/1.gp5", "/music/im/5.gp5", "/music/im/2.gp5"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let starred = by_song(
+            &conn,
+            SearchParams {
+                only_favorites: true,
+                ..SearchParams::default()
+            },
+            &favorites,
+        );
+        assert_eq!(
+            row_summary(&starred),
+            [
+                ("song", "Aces High".to_owned(), "2/3".to_owned()),
+                ("file", "Wasted Years".to_owned(), String::new()),
+            ]
+        );
+
+        // Opened: the song's versions the search finds.
+        let versions = find(
+            &conn,
+            SearchParams {
+                song: Some(aces.key.clone()),
+                ..SearchParams::default()
+            },
+        );
+        assert_eq!(versions, ["01 - Aces High", "aces  high", "Aces High"]);
+    }
+
+    #[test]
+    fn songs_stay_within_their_group() {
+        let conn = versions_library();
+        let by_album = by_song(
+            &conn,
+            SearchParams {
+                group: Some(GroupBy::Album),
+                ..SearchParams::default()
+            },
+            &HashSet::new(),
+        );
+        // Aces High: one version on Piece of Mind (a file row), two on the
+        // default album (a line).
+        let aces: Vec<(&'static str, String, String)> = row_summary(&by_album)
+            .into_iter()
+            .filter(|row| row.1.to_lowercase().contains("aces"))
+            .collect();
+        assert_eq!(
+            aces,
+            [
+                ("song", "Aces High".to_owned(), "2/2".to_owned()),
+                ("file", "Aces High".to_owned(), String::new()),
+            ]
+        );
+        assert!(by_album.groups.iter().all(|group| group.count > 0));
+        let Some(SearchRow::Song(line)) = by_album
+            .rows
+            .iter()
+            .find(|row| matches!(row, SearchRow::Song(_)))
+        else {
+            panic!("a song line")
+        };
+        assert_eq!(
+            line.group.as_deref(),
+            Some("ironmaiden\u{1f}iron maiden album")
+        );
+        let opened = find(
+            &conn,
+            SearchParams {
+                group: Some(GroupBy::Album),
+                song: Some(line.key.clone()),
+                ..SearchParams::default()
+            },
+        );
+        assert_eq!(opened, ["01 - Aces High", "aces  high"]);
+    }
+
+    #[test]
+    fn a_song_line_reads_its_musicbrainz_song_else_the_files() {
+        let version =
+            |title: &str, year: Option<i64>, mbid: Option<&str>, mb_year: Option<i64>| Version {
+                title: title.to_owned(),
+                artist: Some("Queen".to_owned()),
+                year,
+                song_mbid: mbid.map(str::to_owned),
+                mb_title: mbid.map(|mbid| format!("Song {mbid}")),
+                mb_year,
+                length_ms: mbid.map(|_| 200_000),
+                path: format!("/music/{title}"),
+            };
+        let song = PageSong {
+            identity: "queen\u{1f}x".to_owned(),
+            versions: 3,
+            one_id: 1,
+            song_key: Some("x".to_owned()),
+            group: None,
+        };
+        // Two versions matched to "b" (1980), one to "a" (1975): "b" wins.
+        let line = song_line(
+            &song,
+            &[
+                version("1", None, Some("a"), Some(1975)),
+                version("2", None, Some("b"), Some(1980)),
+                version("3", None, Some("b"), Some(1980)),
+            ],
+        );
+        assert_eq!(
+            (
+                line.title.as_str(),
+                line.year,
+                line.length_ms,
+                line.sample_path.as_str()
+            ),
+            ("Song b", Some(1980), Some(200_000), "/music/2")
+        );
+        // A tie: the earlier one.
+        let tie = song_line(
+            &song,
+            &[
+                version("1", None, Some("a"), Some(1975)),
+                version("2", None, Some("b"), Some(1980)),
+            ],
+        );
+        assert_eq!(tie.title, "Song a");
+        // No match: the most written title, the earliest year, no length.
+        let unmatched = song_line(
+            &song,
+            &[
+                version("02 - Bohemian Rhapsody", Some(1977), None, None),
+                version("Bohemian Rhapsody", None, None, None),
+                version("bohemian rhapsody", Some(1975), None, None),
+            ],
+        );
+        assert_eq!(
+            (
+                unmatched.title.as_str(),
+                unmatched.year,
+                unmatched.length_ms
+            ),
+            ("Bohemian Rhapsody", Some(1975), None)
+        );
+        assert_eq!(most_written(["", " "].into_iter()), None);
+        assert_eq!(song_title(" 07) Intro "), "Intro");
+        assert_eq!(song_group_key("1979").as_deref(), Some("1979"));
     }
 
     #[test]

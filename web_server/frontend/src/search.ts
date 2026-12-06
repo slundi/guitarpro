@@ -97,10 +97,45 @@ export interface NoteMatch {
 }
 
 export interface SearchResults {
+  /** Files, or with `songs=true` rows. */
   total: number;
+  /** The page's files; empty with `songs=true`. */
   results: SearchHit[];
+  /** With `songs=true`: the page's rows. */
+  rows?: SearchRow[];
   /** With a grouping: each group of the page and its matches in all. */
   groups?: GroupCount[];
+}
+
+/** A song found in several files (versions, tab writers). */
+export interface SongRow {
+  /** Which song: `song=` lists its versions. */
+  key: string;
+  /** Its MusicBrainz song's title, else the most written one. */
+  title: string;
+  artist: string | null;
+  year: number | null;
+  length_ms: number | null;
+  /** The versions the search found, of all its versions. */
+  versions: number;
+  total_versions: number;
+  group?: string;
+  cover?: string;
+}
+
+/** A row of a search by song: a file (a song found once) or a song line. */
+export type SearchRow = ({ kind: "file" } & SearchHit) | ({ kind: "song" } & SongRow);
+
+/** The rows of a page: by song as given, else each file a row. */
+export function pageRows(data: SearchResults): SearchRow[] {
+  return data.rows ?? data.results.map((hit): SearchRow => ({ kind: "file", ...hit }));
+}
+
+/** "Artist · 1991 · 5:31", leaving out what's missing. */
+export function songSubtitle(song: SongRow): string {
+  return [song.artist, song.year ? String(song.year) : "", formatLength(song.length_ms)]
+    .filter((part): part is string => !!part && part.trim() !== "")
+    .join(" · ");
 }
 
 export interface GroupCount {
@@ -178,6 +213,9 @@ export interface SearchState {
   any_key: boolean;
   /** Results sorted and headed by group; not a filter. */
   group: GroupBy;
+  /** A row per song, the versions of one found in several files behind
+   * its line; not a filter. */
+  songs: boolean;
 }
 
 export const EMPTY_SEARCH: SearchState = {
@@ -203,6 +241,7 @@ export const EMPTY_SEARCH: SearchState = {
   notes: "",
   any_key: false,
   group: "none",
+  songs: false,
 };
 
 /** Bounds of a note search (as the server's). */
@@ -424,8 +463,20 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
     if (state.any_key) params.set("any_key", "true");
   }
   if (state.group !== "none") params.set("group", state.group);
+  if (state.songs) params.set("songs", "true");
   params.set("limit", String(limit));
   if (offset > 0) params.set("offset", String(offset));
+  return params.toString();
+}
+
+/** The most versions a song line lists when opened. */
+export const SONG_VERSIONS_LIMIT = 200;
+
+/** `/api/search`'s query string for the versions of the song `key` that
+ * the search `state` finds (its grouping kept: the key is within it). */
+export function songVersionsQueryString(state: SearchState, key: string): string {
+  const params = new URLSearchParams(searchQueryString({ ...state, songs: false }, 0, SONG_VERSIONS_LIMIT));
+  params.set("song", key);
   return params.toString();
 }
 

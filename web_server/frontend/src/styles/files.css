@@ -389,6 +389,15 @@
 .file-row > .file-entry, .search-row > .search-hit { flex: 1; min-width: 0; }
 .file-row > .star-btn, .search-row > .star-btn { margin-right: 6px; }
 .search-favorites { display: flex; align-items: center; gap: 3px; font-size: 0.74rem; color: var(--text-dim); cursor: pointer; }
+/* "≡ Songs": a row per song; a song found in several files opens. */
+.search-songs { font-size: 0.74rem; padding: 2px 8px; color: var(--text-dim); }
+.search-songs.active { background: var(--bg-raised); border-color: var(--border-active); color: var(--text-strong); }
+.song-arrow { flex-shrink: 0; width: 0.9em; color: var(--text-muted); }
+.song-count { margin-left: auto; flex-shrink: 0; font-size: 0.7rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.song-row > .song-hit { padding-right: 12px; }
+.song-row .search-hit-sub { padding-left: calc(0.9em + 6px); }
+.song-versions { margin-left: 22px; border-left: 2px solid var(--border-soft); }
+.song-versions[hidden] { display: none; }
 .search-favorites[hidden] { display: none; }
 .search-favorites input { accent-color: var(--star); }
 #saved-lists { border-bottom: 1px solid var(--border-soft); padding: 2px 0 4px; }

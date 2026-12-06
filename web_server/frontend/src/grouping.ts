@@ -10,6 +10,8 @@ export type GroupBy = "none" | "artist" | "album" | "year";
 
 export const PREF_SEARCH_GROUP = "searchGroup";
 export const PREF_FAVORITES_GROUP = "favoritesGroup";
+/** The search's "Songs" toggle (a row per song). */
+export const PREF_SEARCH_SONGS = "searchSongs";
 
 export function parseGroupBy(value: string | null): GroupBy {
   return value === "artist" || value === "album" || value === "year" ? value : "none";

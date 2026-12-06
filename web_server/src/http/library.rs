@@ -12,7 +12,7 @@ use crate::http::musicbrainz::{queue_in_background, row_covers};
 use crate::service::index::artists::PinnedArtistView;
 use crate::service::index::{
     DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, GroupBy, IndexStatus, NotePattern,
-    NoteRange, SearchParams, SearchResults, SuggestField, SuggestParams, clean,
+    NoteRange, SearchParams, SearchResults, SearchRow, SuggestField, SuggestParams, clean,
 };
 use crate::service::musicbrainz::{FileToLookUp, PRIORITY_SEARCH};
 use crate::state::AppState;
@@ -74,6 +74,10 @@ pub struct SearchQuery {
     any_key: Option<String>,
     /// `artist`, `album` (artist then album) or `year`; empty for none.
     group: Option<String>,
+    /// `true`: a row per song, a song found in several files as one line.
+    songs: Option<String>,
+    /// Only the versions of this song (a song line's `key`).
+    song: Option<String>,
     /// Of the file's sure MusicBrainz match: a genre (the song's, else the
     /// album's, else the artist's), the artist's type and country.
     genre: Option<String>,
@@ -214,6 +218,8 @@ impl SearchQuery {
             max_strings: parse_number("strings", self.strings, 1..=12, "a string count")?,
             range: parse_range(self.range_low, self.range_high, self.octave_shift)?,
             group: parse_group(self.group)?,
+            songs: parse_flag("songs", self.songs)?.unwrap_or(false),
+            song: clean(self.song),
             has_lyrics: parse_flag("has_lyrics", self.has_lyrics)?,
             only_favorites: parse_flag("favorite", self.favorite)?.unwrap_or(false),
             genre: clean(self.genre),
@@ -232,18 +238,33 @@ pub async fn search(
 ) -> Result<Json<SearchResults>, ApiError> {
     let params = query.into_params()?;
     let mut results = state.library.search(params).await?;
-    let covers = row_covers(
-        &state,
-        results.results.iter().map(|hit| hit.path.clone()).collect(),
-    )
-    .await;
+    // The files shown (a song line by one of its versions) get covers.
+    let mut paths: Vec<String> = results.results.iter().map(|hit| hit.path.clone()).collect();
+    for row in &results.rows {
+        paths.push(match row {
+            SearchRow::File(hit) => hit.path.clone(),
+            SearchRow::Song(song) => song.sample_path.clone(),
+        });
+    }
+    let covers = row_covers(&state, paths).await;
     for hit in &mut results.results {
         hit.cover = covers.get(&hit.path).cloned();
     }
+    for row in &mut results.rows {
+        match row {
+            SearchRow::File(hit) => hit.cover = covers.get(&hit.path).cloned(),
+            SearchRow::Song(song) => song.cover = covers.get(&song.sample_path).cloned(),
+        }
+    }
     // The hits shown get looked up (unmatched ones; the crawler is told).
+    let file_rows = results.rows.iter().filter_map(|row| match row {
+        SearchRow::File(hit) => Some(hit),
+        SearchRow::Song(_) => None,
+    });
     let shown = results
         .results
         .iter()
+        .chain(file_rows)
         .map(|hit| FileToLookUp {
             path: std::path::PathBuf::from(&hit.path),
             artist: hit.artist.clone(),
