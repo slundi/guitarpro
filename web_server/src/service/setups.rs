@@ -232,7 +232,7 @@ pub fn checked_parts(
     Ok(checked)
 }
 
-fn view(row: SetupRow) -> Option<SetupView> {
+pub(crate) fn view(row: SetupRow) -> Option<SetupView> {
     match serde_json::from_str::<Vec<Part>>(&row.parts) {
         Ok(parts) => Some(SetupView {
             id: row.id,
@@ -253,7 +253,10 @@ fn view(row: SetupRow) -> Option<SetupView> {
 
 /// The score at `path`: track `track`'s name, its bar count, what's
 /// recorded of it. Call from blocking code.
-fn read_track(path: &Path, track: u8) -> Result<(String, usize, FavoriteInfo), ServiceError> {
+pub(crate) fn read_track(
+    path: &Path,
+    track: u8,
+) -> Result<(String, usize, FavoriteInfo), ServiceError> {
     let (ext, bytes) = read_score_file(path)?;
     let song = parse_song(&ext, &bytes)?;
     let found = song.tracks.get(usize::from(track)).ok_or_else(|| {
@@ -269,25 +272,25 @@ fn read_track(path: &Path, track: u8) -> Result<(String, usize, FavoriteInfo), S
     ))
 }
 
-fn presets_by_id(conn: &Connection) -> Result<HashMap<i64, PresetView>, ServiceError> {
+pub(crate) fn presets_by_id(conn: &Connection) -> Result<HashMap<i64, PresetView>, ServiceError> {
     Ok(all_presets(conn)?
         .into_iter()
         .map(|preset| (preset.id, preset))
         .collect())
 }
 
-fn gear_by_id(conn: &Connection) -> Result<HashMap<i64, GearView>, ServiceError> {
+pub(crate) fn gear_by_id(conn: &Connection) -> Result<HashMap<i64, GearView>, ServiceError> {
     Ok(all_gear(conn)?
         .into_iter()
         .map(|item| (item.id, item))
         .collect())
 }
 
-fn to_json(parts: &[Part]) -> Result<String, ServiceError> {
+pub(crate) fn to_json(parts: &[Part]) -> Result<String, ServiceError> {
     serde_json::to_string(parts).map_err(|err| ServiceError::Internal(err.to_string()))
 }
 
-fn stored(conn: &Connection, id: i64) -> Result<SetupView, ServiceError> {
+pub(crate) fn stored(conn: &Connection, id: i64) -> Result<SetupView, ServiceError> {
     setups::get(conn, id)?
         .and_then(view)
         .ok_or_else(|| ServiceError::Internal("setup not stored".to_owned()))

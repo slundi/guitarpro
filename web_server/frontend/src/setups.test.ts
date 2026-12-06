@@ -8,6 +8,10 @@ import {
   type Setup,
   type SetupFile,
   cleanPart,
+  copyChoices,
+  exportFileName,
+  importStamp,
+  importSummary,
   legend,
   overridesSummary,
   partIndexAt,
@@ -205,5 +209,31 @@ describe("presetUses", () => {
     expect(presetUses(files, 11)).toEqual(["Song › Lead › Live"]);
     expect(presetUses(files, 10)).toEqual(["Song › Lead › Live", "Song › 3 › Studio"]);
     expect(presetUses(files, 12)).toEqual([]);
+  });
+});
+
+describe("import and export", () => {
+  it("stamps imports with the local time", () => {
+    expect(importStamp(new Date(2026, 11, 6, 9, 5, 3))).toBe("2026-12-06 09:05:03");
+  });
+
+  it("names the export file safely", () => {
+    expect(exportFileName("Song", "Lead", "Live")).toBe("Song - Lead - Live.guitar-io-setups.json");
+    expect(exportFileName("AC/DC: Back?", " ", "Live*")).toBe("AC_DC_ Back_ - Live_.guitar-io-setups.json");
+    expect(exportFileName("", "", "")).toBe("setup.guitar-io-setups.json");
+  });
+
+  it("says what an import did", () => {
+    const report = { gear_added: 1, gear_reused: 1, presets_added: 0, presets_reused: 1, setups: [setup(9, 0, "Lead", "Live")], parts_dropped: 2 };
+    expect(importSummary(report)).toBe("\"Live\" added · 2 gear items (1 reused) · 1 preset (1 reused) · 2 parts left out");
+    expect(importSummary({ gear_added: 0, gear_reused: 0, presets_added: 0, presets_reused: 0, setups: [], parts_dropped: 0 })).toBe("");
+  });
+
+  it("lists the setups to copy", () => {
+    const files: SetupFile[] = [{
+      path: "/m/a.gp5", title: "Song", artist: null, exists: true, can_find: false,
+      setups: [{ id: 4, track: 1, track_name: "", name: "Live", is_default: true, parts: 1, presets: [] }],
+    }];
+    expect(copyChoices(files)).toEqual([{ id: 4, label: "Song › 2 › Live" }]);
   });
 });

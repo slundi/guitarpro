@@ -4,16 +4,22 @@
 // Setups, alphaTab beat text, the file's own text kept) and the block the
 // print window gets above the score. Rules in setups.ts.
 
-import { element, labelled, postJson, textInput, toolButton } from "./domKit";
+import { downloadText, element, labelled, postJson, textInput, toolButton } from "./domKit";
 import { type Control, type ControlValue, type GearItem, controlAccepts } from "./gear";
 import { t } from "./i18n";
 import { type Preset, valueText } from "./preset";
 import {
+  type ImportReport,
   type Part,
   type PartOverride,
   SETUP_LIMITS,
   type Setup,
+  type SetupFile,
   cleanPart,
+  copyChoices,
+  exportFileName,
+  importStamp,
+  importSummary,
   legend,
   overridesSummary,
   partIndexAt,
@@ -44,6 +50,8 @@ export interface SetupsViewDeps {
   render(): void;
   /** The score's file on disk; `null` for an upload. */
   path(): string | null;
+  /** The score's title (export file names). */
+  title(): string;
   /** The tab's choices: track index → setup shown instead of the default. */
   choices(): Record<string, number> | null;
   setChoices(choices: Record<string, number> | null): void;
@@ -215,7 +223,12 @@ export function initSetupsView(deps: SetupsViewDeps): SetupsView {
       create.disabled = presetList.length === 0;
       create.title = presetList.length === 0 ? t("setups.needPreset") : "";
       create.addEventListener("click", () => openNameDialog(index, null));
-      box.append(create);
+      const importButton = element("button", "link-button", `⤓ ${t("transfer.import")}`);
+      importButton.type = "button";
+      importButton.addEventListener("click", () => void openImportDialog(index));
+      const row = element("div", "setup-tools");
+      row.append(create, importButton);
+      box.append(row);
       if (presetList.length === 0) box.append(element("p", "setups-note", t("setups.needPreset")));
       return box;
     }
@@ -241,6 +254,8 @@ export function initSetupsView(deps: SetupsViewDeps): SetupsView {
     tools.append(
       toolButton("✎", t("setups.rename"), false, () => openNameDialog(index, setup)),
       toolButton("＋", t("setups.new"), false, () => openNameDialog(index, null)),
+      toolButton("⤓", t("transfer.import"), false, () => void openImportDialog(index)),
+      toolButton("⤒", t("transfer.export"), false, () => void exportSetup(setup, names[index] ?? "")),
       toolButton("✕", t("setups.delete"), false, () => void removeSetup(setup)),
     );
     box.append(tools);
@@ -628,6 +643,117 @@ export function initSetupsView(deps: SetupsViewDeps): SetupsView {
       await load();
     } catch (error) {
       deps.toast("error", t("gear.deleteFailed"), message(error));
+    }
+  }
+
+  // ── Import / export (Part 12.4) ───────────────────────────────────────────
+
+  /** Save `setup` with its presets and gear as a JSON file. */
+  async function exportSetup(setup: Setup, trackName: string): Promise<void> {
+    try {
+      const res = await fetch(`/api/setups/export?${new URLSearchParams({ id: String(setup.id) })}`);
+      if (!res.ok) {
+        await failed(res, t("transfer.exportFailed"));
+        return;
+      }
+      const document = await res.json() as unknown;
+      const title = deps.title();
+      downloadText(exportFileName(title, trackName, setup.name), `${JSON.stringify(document, null, 2)}\n`);
+    } catch (error) {
+      deps.toast("error", t("transfer.exportFailed"), message(error));
+    }
+  }
+
+  /** After an import or a copy: say what came, show the new setup. */
+  async function imported(res: Response, index: number): Promise<void> {
+    if (!res.ok) {
+      await failed(res, t("transfer.importFailed"));
+      return;
+    }
+    const report = await res.json() as ImportReport;
+    const created = report.setups[0];
+    if (created) setChoice(index, created);
+    deps.toast(created ? "success" : "info", created ? t("transfer.done") : t("transfer.nothing"), importSummary(report));
+    await load();
+  }
+
+  /** Copy a setup of the library onto track `index`, or import a file. */
+  async function openImportDialog(index: number): Promise<void> {
+    const path = deps.path();
+    if (!path) return;
+    openDialog(t("transfer.importFor", { track: trackNames()[index] || String(index + 1) }));
+    dialogBody.append(element("p", "settings-hint", t("transfer.hint")));
+
+    // From the library.
+    const copyRow = element("div", "gear-editor-row");
+    const choose = element("select");
+    choose.append(new Option(t("transfer.loading"), ""));
+    choose.disabled = true;
+    const copyButton = element("button", undefined, t("transfer.copy"));
+    copyButton.type = "button";
+    copyButton.disabled = true;
+    copyRow.append(labelled(t("transfer.fromLibrary"), choose, "gear-field gear-field-wide"), copyButton);
+    dialogBody.append(copyRow);
+    copyButton.addEventListener("click", () => {
+      if (!choose.value) return;
+      closeDialog();
+      void (async () => {
+        try {
+          const res = await postJson("/api/setups/copy", { id: Number(choose.value), path, track: index, stamp: importStamp(new Date()) });
+          await imported(res, index);
+        } catch (error) {
+          deps.toast("error", t("transfer.importFailed"), message(error));
+        }
+      })();
+    });
+
+    // From a file.
+    const file = element("input");
+    file.type = "file";
+    file.accept = ".json,application/json";
+    dialogBody.append(labelled(t("transfer.fromFile"), file, "gear-field gear-field-wide"));
+    file.addEventListener("change", () => {
+      const picked = file.files?.[0];
+      if (!picked) return;
+      void (async () => {
+        let document: unknown;
+        try {
+          document = JSON.parse(await picked.text()) as unknown;
+        } catch {
+          deps.toast("error", t("transfer.importFailed"), t("transfer.notJson"));
+          return;
+        }
+        closeDialog();
+        try {
+          const res = await postJson("/api/setups/import", { document, path, track: index, stamp: importStamp(new Date()) });
+          await imported(res, index);
+        } catch (error) {
+          deps.toast("error", t("transfer.importFailed"), message(error));
+        }
+      })();
+    });
+
+    const actions = element("div", "gear-actions");
+    const cancel = element("button", "secondary", t("common.cancel"));
+    cancel.type = "button";
+    cancel.addEventListener("click", closeDialog);
+    actions.append(cancel);
+    dialogBody.append(actions);
+
+    try {
+      const res = await fetch("/api/setups/files");
+      const choices = res.ok ? copyChoices(await res.json() as SetupFile[]) : [];
+      choose.innerHTML = "";
+      if (choices.length === 0) {
+        choose.append(new Option(t("transfer.noneToCopy"), ""));
+        return;
+      }
+      for (const choice of choices) choose.append(new Option(choice.label, String(choice.id)));
+      choose.disabled = false;
+      copyButton.disabled = false;
+    } catch {
+      choose.innerHTML = "";
+      choose.append(new Option(t("transfer.noneToCopy"), ""));
     }
   }
 

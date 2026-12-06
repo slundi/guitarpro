@@ -267,6 +267,51 @@ export function legend(
   return { tracks, presets: details };
 }
 
+// ── Import / export (Part 12.4) ──────────────────────────────────────────────
+
+/** What an import (or a copy) did. */
+export interface ImportReport {
+  gear_added: number;
+  gear_reused: number;
+  presets_added: number;
+  presets_reused: number;
+  setups: Setup[];
+  parts_dropped: number;
+}
+
+const pad = (value: number): string => String(value).padStart(2, "0");
+
+/** The local time imports name things with: "2026-12-06 15:40:12". */
+export function importStamp(date: Date): string {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+/** The export's file name: "Song - Lead - Live.guitar-io-setups.json",
+ * without characters file systems refuse. */
+export function exportFileName(title: string, track: string, setup: string): string {
+  const parts = [title, track, setup].map((part) => part.trim()).filter((part) => part !== "");
+  const base = parts.join(" - ").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").slice(0, 150) || "setup";
+  return `${base}.guitar-io-setups.json`;
+}
+
+/** What an import did, in a line: "Live added · 2 gear (1 reused) · …". */
+export function importSummary(report: ImportReport): string {
+  const said: string[] = report.setups.map((setup) => t("transfer.setupAdded", { name: setup.name }));
+  const gear = report.gear_added + report.gear_reused;
+  if (gear > 0) said.push(t("transfer.gear", { count: gear, reused: report.gear_reused }));
+  const presets = report.presets_added + report.presets_reused;
+  if (presets > 0) said.push(t("transfer.presets", { count: presets, reused: report.presets_reused }));
+  if (report.parts_dropped > 0) said.push(t("transfer.partsDropped", { count: report.parts_dropped }));
+  return said.join(" · ");
+}
+
+/** The setups that can be copied, labelled "Title › Track › Setup". */
+export function copyChoices(files: readonly SetupFile[]): Array<{ id: number; label: string }> {
+  return files.flatMap((file) =>
+    file.setups.map((setup) => ({ id: setup.id, label: `${file.title} › ${setup.track_name || setup.track + 1} › ${setup.name}` })),
+  );
+}
+
 /** Where preset `presetId` is used: "Title › Track › Setup". */
 export function presetUses(files: readonly SetupFile[], presetId: number): string[] {
   return files.flatMap((file) =>

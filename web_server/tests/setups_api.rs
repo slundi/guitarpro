@@ -186,6 +186,87 @@ async fn setups_of_a_score_with_find_move_and_forget() {
 }
 
 #[tokio::test]
+async fn export_import_and_copy_a_setup() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root: PathBuf = dir.path().canonicalize().expect("canonical").join("root");
+    std::fs::create_dir_all(&root).expect("root");
+    let score = root.join("demo.gp5");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/Demo v5.gp5"),
+        &score,
+    )
+    .expect("copy");
+    let library = UserLibrary::open(&dir.path().join("library.db")).expect("library");
+    let state = AppState::new(root.clone()).with_userdata(Some(library));
+    let (_, pedal) = post(
+        &state,
+        "/api/gear/add",
+        json!({ "kind": "effect", "name": "DS-1" }),
+    )
+    .await;
+    let (_, crunch) = post(
+        &state,
+        "/api/presets/add",
+        json!({
+            "name": "Crunch", "spec": { "chain": [{ "gear_id": pedal["id"] }] }
+        }),
+    )
+    .await;
+    let (_, live) = post(
+        &state,
+        "/api/setups/add",
+        json!({
+            "path": score.to_string_lossy(), "track": 0, "name": "Live",
+            "parts": [{ "bar": 0, "preset_id": crunch["id"] }]
+        }),
+    )
+    .await;
+
+    let (status, document) = call(
+        &state,
+        Method::GET,
+        &format!("/api/setups/export?id={}", live["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{document}");
+    assert_eq!(document["format"], "guitar-io-setups");
+    assert_eq!(document["setups"][0]["name"], "Live");
+
+    // Back into another track: everything reused, the setup added.
+    let (status, report) = post(&state, "/api/setups/import", json!({
+        "document": document, "path": score.to_string_lossy(), "track": 1, "stamp": "2026-12-06 17:00:00"
+    }))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(
+        (
+            report["gear_reused"].clone(),
+            report["presets_reused"].clone()
+        ),
+        (json!(1), json!(1))
+    );
+    assert_eq!(report["setups"][0]["track"], 1);
+
+    // A copy onto the first track: its name is taken there, stamped.
+    let (status, report) = post(&state, "/api/setups/copy", json!({
+        "id": live["id"], "path": score.to_string_lossy(), "track": 0, "stamp": "2026-12-06 17:00:01"
+    }))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(
+        report["setups"][0]["name"],
+        "Live (imported 2026-12-06 17:00:01)"
+    );
+
+    let (status, _) = post(&state, "/api/setups/import", json!({
+        "document": { "format": "something-else", "version": 1 }, "path": score.to_string_lossy(), "track": 0, "stamp": "now"
+    }))
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn without_a_user_library_setups_are_unavailable() {
     let dir = tempfile::tempdir().expect("temp dir");
     let state = AppState::new(dir.path().to_path_buf());

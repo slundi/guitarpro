@@ -193,7 +193,7 @@ impl Control {
         }
     }
 
-    fn set_id(&mut self, new: u32) {
+    pub(crate) fn set_id(&mut self, new: u32) {
         match self {
             Self::Dial { id, .. } | Self::Switch { id, .. } | Self::Selector { id, .. } => {
                 *id = new;

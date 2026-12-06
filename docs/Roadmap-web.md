@@ -1051,32 +1051,51 @@ part names a preset.
       keyed by control id: updating a preset's values (or a setup's
       overrides) failed with 422. Their fields are now spelled out
 
-### 12.4 Import and export
+### 12.4 Import and export ✅
 
-- [ ] Import into a track setup: copy another named setup (same track,
-      another track, another file)
-- [ ] Export / import a JSON file `{ format: "guitar-io-setups", version: 1,
-      gear, presets, setups }` carrying the gear and presets the setups use;
-      on import, gear and presets are matched by kind + name, missing ones
-      created
+Service in [`service/transfer.rs`](../web_server/src/service/transfer.rs),
+helpers in [`src/setups.ts`](../web_server/frontend/src/setups.ts) (vitest),
+sidebar and dialog in
+[`src/setupsView.ts`](../web_server/frontend/src/setupsView.ts).
+
+Decided with the user: a setup is copied as it is, the parts whose bar the
+target score hasn't left out; gear or a preset whose name exists with other
+contents comes as "name (imported YYYY-MM-DD HH:MM:SS)".
+
+- [x] `GET /api/setups/export?id=` → `{ format: "guitar-io-setups",
+      version: 1, gear, presets, setups }`: the setup with the presets its
+      parts use and the gear of those presets (ids only link them inside the
+      document). The sidebar's ⤒ saves it as "Title - Track -
+      Setup.guitar-io-setups.json"
+- [x] `POST /api/setups/import { document, path, track, stamp }` — one
+      transaction: gear matched by kind + name (or an earlier "… (imported …)"
+      of it) and reused when its controls are the same (names, types, ranges,
+      positions, defaults; any order), else added under the stamped name;
+      presets the same way (same gear and values); control ids mapped by
+      control name, values that don't fit left out; every setup of the
+      document added to the target track (a name taken there stamped too),
+      parts past the score's end or whose preset couldn't come left out. 400
+      for another format or a newer version. `stamp` is the client's local
+      time (the server has no time zone of the user)
+- [x] `POST /api/setups/copy { id, path, track, stamp }`: export + import in
+      the same library (gear and presets come out the same: reused)
+- [x] Sidebar › Setups: ⤓ on every track (with "New setup" on a track
+      without one) opens "Import a setup": copy one of the library's
+      ("Title › Track › Setup") or pick a `.json` file; the new setup shows,
+      a toast says what came ("2 gear items (1 reused) · 1 part left out")
 
 ### Open questions
 
-To settle before implementing each phase:
-
-Questions 1–6 were settled in 12.1–12.3 (values-only overrides stored like a
+Questions 1–8 were settled in 12.1–12.4 (values-only overrides stored like a
 preset's values, an Overlays toggle, the Gear tab, removals refused while in
-use, the preset's name in the score). For 12.4:
-
-7. Importing a setup into another track or file: copy it as it is, or let the
-   user pick which parts (bars may not match another score)?
-8. A JSON file importing gear or a preset whose name exists with different
-   controls: reuse the existing one (values that don't fit dropped), import
-   it under another name, or ask?
+use, the preset's name in the score, copies as they are, stamped names on
+import).
 
 ### Later
 
 - Drawn knobs and switches instead of text
+- Back up / restore all gear and presets (the same document format, without
+  setups) from the 🎛 Gear tab
 - MIDI: send a part's synth program to the keyboard (Web MIDI program change)
   when playback reaches its bar, or on demand
 - Fit / Full of the instrument view and the search's strings / range filters

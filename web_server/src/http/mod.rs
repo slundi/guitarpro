@@ -185,6 +185,9 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/setups/find", get(setups::find))
         .route("/api/setups/move", post(setups::relocate))
         .route("/api/setups/forget", post(setups::forget))
+        .route("/api/setups/export", get(setups::export))
+        .route("/api/setups/import", post(setups::import))
+        .route("/api/setups/copy", post(setups::copy))
         // Without it, a mistyped API URL falls through to the SPA fallback
         // and gets `index.html` with a 200, which `res.json()` can't parse.
         .route("/api/{*rest}", any(unknown_api_route))

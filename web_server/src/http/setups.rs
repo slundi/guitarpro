@@ -7,7 +7,67 @@ use serde::{Deserialize, Serialize};
 use crate::http::error::ApiError;
 use crate::service::favorites::Candidate;
 use crate::service::setups::{NewSetup, Part, SetupFileView, SetupUpdate, SetupView};
+use crate::service::transfer::{Document, ImportReport};
 use crate::state::AppState;
+
+#[derive(Deserialize)]
+pub struct IdQuery {
+    id: i64,
+}
+
+#[derive(Deserialize)]
+pub struct ImportRequest {
+    document: Document,
+    path: String,
+    track: u8,
+    /// The client's local time, for the names of what's imported under
+    /// another name ("Crunch (imported 2026-12-06 15:40:12)").
+    stamp: String,
+}
+
+#[derive(Deserialize)]
+pub struct CopyRequest {
+    id: i64,
+    path: String,
+    track: u8,
+    stamp: String,
+}
+
+/// `GET /api/setups/export?id=`: the setup with its presets and gear, as a
+/// `guitar-io-setups` document.
+pub async fn export(
+    State(state): State<AppState>,
+    Query(query): Query<IdQuery>,
+) -> Result<Json<Document>, ApiError> {
+    Ok(Json(state.transfer.export(query.id).await?))
+}
+
+/// `POST /api/setups/import { document, path, track, stamp }`.
+pub async fn import(
+    State(state): State<AppState>,
+    Json(req): Json<ImportRequest>,
+) -> Result<Json<ImportReport>, ApiError> {
+    Ok(Json(
+        state
+            .transfer
+            .import(req.document, &req.path, req.track, req.stamp)
+            .await?,
+    ))
+}
+
+/// `POST /api/setups/copy { id, path, track, stamp }`: a setup onto another
+/// track (of this score or another).
+pub async fn copy(
+    State(state): State<AppState>,
+    Json(req): Json<CopyRequest>,
+) -> Result<Json<ImportReport>, ApiError> {
+    Ok(Json(
+        state
+            .transfer
+            .copy(req.id, &req.path, req.track, req.stamp)
+            .await?,
+    ))
+}
 
 #[derive(Deserialize)]
 pub struct PathQuery {

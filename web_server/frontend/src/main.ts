@@ -572,6 +572,7 @@ const setupsView = initSetupsView({
   shownTracks: () => api.tracks.map((track) => track.index),
   render: () => api.render(),
   path: () => currentScorePath,
+  title: () => api.score?.title || currentFileName || "",
   choices: () => activeScoreTab(tabs)?.setups ?? null,
   setChoices: (choices) => {
     const tab = activeScoreTab(tabs);
