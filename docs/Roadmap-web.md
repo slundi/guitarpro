@@ -862,7 +862,7 @@ instrument, pickup or synth program, which effects with which settings — with
 several named setups per track, and changes during the song (clean verse,
 overdriven chorus, lead solo).
 
-Comes before the namespaced tags (Part 13) and a later band management
+Comes before the namespaced tags (Part 14) and a later band management
 (bands, members, per-band song status, setlists per gig): a band member will
 play a track with one of their setups, and the `instrument:` tag namespace
 isn't needed once setups exist.
@@ -1103,6 +1103,112 @@ import).
 - Band management: bands, members, per-band song status (proposal → testing
   → approved), setlists per gig (venue, length, songs in order, total time
   from MusicBrainz lengths); a member plays a track with one of their setups
-- Part 13 — namespaced tags (per file and per track, a color per namespace,
+- Part 14 — namespaced tags (per file and per track, a color per namespace,
   tagging from the score bar, list rows and several selected files; typed
   `namespace:value` search)
+
+## Part 13 — Track timeline
+
+Goal: see a whole score at once as tracks × bars — what plays where, how
+busy, in which section — and reorder the tracks; later, merge tracks (a lead
+and its solo track) from the same view.
+
+Decided with the user (2026-12-06):
+
+- A grid like Guitar Pro's (one row per track, one cell per bar), but a cell
+  is shaded by **how busy** the bar is (notes in it; empty bars a faint dot)
+- Three switches on the timeline: **played order** (repeats and jumps
+  unrolled), **width = duration** (a bar as wide as it lasts), **collapse
+  runs** (identical or empty bars as one "×8" block)
+- In the **bottom panel**, a tab beside the instrument view (Instrument |
+  Timeline), resizable
+- Reordering is **view only** for now (the file isn't changed); merging comes
+  later and will need writing a file
+
+### Layout
+
+```
+          │ Intro   │ Verse A          │ Chorus B    │ Solo        │   ← form sections
+          │ 𝄆1  2   3│ 4   5   6   7   8│ 9  10  11 12│13 14 15 16 │   ← bars, repeats, markers
+          │ ♩=120       4/4      ▸Crunch            ⏵                 ← tempo, time sig., setups, cursor
+──────────┼──────────────────────────────────────────────────────
+≡ Lead    │ ·   ·   · │ ░▒  ▒▓  ▒▒  ░▒ ▒▓│ ▓█ ▓█ ▓▓ ██ │ ·  ·  ·  · │
+≡ Solo    │ ·   ·   · │ ·   ·   ·   ·  · │ ·  ·  ·  · │ ▓█ ██ ██ ▓█│
+≡ Bass    │ ░░  ░░  ░░│ ░▒  ░▒  ░▒  ░▒ ░▒│ ▒▒ ▒▒ ▒▒ ▒▒│ ▒▒ ▒▒ ▒▒ ▒▒│
+```
+
+### 13.1 The grid in the bottom panel ✅
+
+Rules in [`src/timeline.ts`](../web_server/frontend/src/timeline.ts)
+(vitest), panel in
+[`src/timelineView.ts`](../web_server/frontend/src/timelineView.ts), styles in
+[`src/styles/timeline.css`](../web_server/frontend/src/styles/timeline.css).
+
+Decided with the user: every track has a row (the hidden ones greyed); a
+fixed scale of notes struck per quarter note; a "▤ Timeline" score bar
+toggle and Shift+T; with the instrument view on too, one panel with tabs.
+
+- [x] "▤ Timeline" in the score bar (and Shift+T) opens the bottom panel on
+      the timeline; with the instrument view on too, tabs (Instrument |
+      Timeline) pick which shows (the other keeps its state; game mode
+      needs the instrument); the panel closes when both are off. Open/closed
+      and the tab are part of the score tab's view (restored with it); the
+      panel's height drags from its top edge (remembered)
+- [x] Rows: every track (a hidden one greyed, in italics); a cell per bar
+      shaded by the notes struck per quarter note — counted in the page from
+      the loaded model: distinct note starts of all staves and voices (a
+      chord once, tied and grace notes not), ░ up to 1, ▒ up to 2, ▓ up to 4,
+      █ more; an empty bar a faint dot. Drawn on canvases (names fixed on the
+      left, the header on top); long scores get narrower cells
+- [x] Header: the form sections (analysis colors and names), bar numbers,
+      repeat signs and volta lines, markers, tempo and time-signature
+      changes, the shown setups' parts (12.3) — items that would overlap
+      give way; the loop range and the playback cursor as overlays
+- [x] Click a cell or the header: go to that bar; drag across: loop those
+      bars; hover: "Lead · Bar 13 · 14 notes struck"; the cursor follows
+      playback and the grid scrolls to keep it in view
+- [x] Fixed on the way: "Go to bar" (and the section ‹ ›, a setup part's
+      bar) put the cursor at the bar's written tick, wrong after a repeat
+      (bar 6 of a score repeating bars 1–4 landed on bar 2); it now takes the
+      bar's first playback tick from alphaTab's tick cache
+
+### 13.2 Reorder tracks (view only)
+
+- [ ] Drag a row by its ≡ handle; the order applies to the timeline, the
+      Tracks sidebar and the score's staves (alphaTab's track order)
+- [ ] The order is remembered (see open question 1); "Reset order" goes back
+      to the file's
+
+### 13.3 Layout switches
+
+- [ ] **Played order**: the bars in the order they sound (the repeats
+      analysis' sequence), a written bar appearing as often as it's played;
+      the header marks the jumps
+- [ ] **Width = duration**: each bar as wide as its length in seconds
+      (tempo and time signature), so slow or long bars take their real room
+- [ ] **Collapse runs**: consecutive bars identical in every row (the same
+      notes) or empty in every row shrink to one block labelled "×N";
+      clicking it expands it
+
+### Open questions
+
+1. Where the view-only order is kept: per score tab (gone when the tab
+   closes), or per file in the user database (back every time the score
+   opens)?
+2. ~~Rows~~ — settled in 13.1: every track, hidden ones greyed
+3. ~~"How busy" compared with what~~ — settled in 13.1: a fixed scale of
+   notes per quarter note
+4. Collapse runs: identical in every track, or only in the tracks shown?
+5. ~~A keyboard shortcut~~ — settled in 13.1: Shift+T
+
+### Later
+
+- **Merge tracks** (lead + solo): select two rows, a preview row shows the
+  merge — green where only one plays, red where both play in the same bar
+  (pick per bar or per section which wins, or keep both as two voices), a
+  warning when the notes don't fit one instrument (strings, range). The
+  result is a new track, so it needs writing a file (a download, or the
+  server's copy of the score)
+- Reordering written into the file (export with the new order)
+- Per-bar playing style in the cells (♪ ≣ ⌇: the style analysis per bar),
+  and each bar's pitch range as a line inside its cell

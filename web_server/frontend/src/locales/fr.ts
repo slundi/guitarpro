@@ -585,4 +585,17 @@ export const fr: Translations = {
   "transfer.gear": { one: "{count} élément de matériel (réutilisés : {reused})", other: "{count} éléments de matériel (réutilisés : {reused})" },
   "transfer.presets": { one: "{count} preset (réutilisés : {reused})", other: "{count} presets (réutilisés : {reused})" },
   "transfer.partsDropped": { one: "{count} partie ignorée", other: "{count} parties ignorées" },
+
+  // ── Frise des pistes (partie 13) ──
+  "timeline.button": "Frise",
+  "timeline.button.title": "Frise des pistes en bas : chaque piste × chaque mesure, l'activité de chaque mesure (Maj+T)",
+  "timeline.tabs": "Panneau du bas",
+  "timeline.label": "Frise des pistes",
+  "timeline.resize": "Glisser pour redimensionner",
+  "timeline.legend": "Activité d'une mesure : notes jouées par noire — · aucune, ░ jusqu'à 1, ▒ jusqu'à 2, ▓ jusqu'à 4, █ plus (un accord compte pour une)",
+  "timeline.hiddenTrack": "masquée dans la partition",
+  "timeline.bar": "Mesure {number}",
+  "timeline.notes": { one: "{count} note jouée", other: "{count} notes jouées" },
+  "timeline.empty": "rien de joué",
+  "shortcuts.timeline": "Afficher ou masquer la frise des pistes",
 };

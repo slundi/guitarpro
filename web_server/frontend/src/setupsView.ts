@@ -59,6 +59,8 @@ export interface SetupsViewDeps {
   /** The loop's first bar (0-based), where "Add a part" starts when there
    * is one; else it's the cursor's bar. */
   loopStart(): number | null;
+  /** The setups or what they show changed (the timeline flags them). */
+  changed?(): void;
 }
 
 export interface SetupsView {
@@ -74,6 +76,9 @@ export interface SetupsView {
   showBar(bar: number): void;
   /** The block for the print window, or `null` (overlay off, no setups). */
   printBlock(doc: Document): HTMLElement | null;
+  /** The shown setups' parts (every track's), one flag per bar: the
+   * timeline's header. */
+  flags(): Array<{ bar: number; name: string }>;
 }
 
 const PREF_OVERLAY = "setupsOverlay";
@@ -160,6 +165,7 @@ export function initSetupsView(deps: SetupsViewDeps): SetupsView {
   }
 
   function refreshText(): void {
+    deps.changed?.();
     const score = deps.score();
     if (!score) return;
     const before = textShown;
@@ -857,5 +863,20 @@ export function initSetupsView(deps: SetupsViewDeps): SetupsView {
       showCurrentParts();
     },
     printBlock,
+    flags() {
+      const names = trackNames();
+      const choices = deps.choices() ?? {};
+      const byBar = new Map<number, string[]>();
+      names.forEach((_, index) => {
+        const setup = shownSetup(setupsOfTrack(setups, index, names), choices[String(index)]);
+        for (const part of setup?.parts ?? []) {
+          const name = presetName(presets, part.preset_id);
+          const at = byBar.get(part.bar) ?? [];
+          if (!at.includes(name)) at.push(name);
+          byBar.set(part.bar, at);
+        }
+      });
+      return [...byBar].sort(([left], [right]) => left - right).map(([at, list]) => ({ bar: at, name: list.join(" / ") }));
+    },
   };
 }

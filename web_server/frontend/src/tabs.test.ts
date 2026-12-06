@@ -120,7 +120,7 @@ describe("activating, updating, closing", () => {
 });
 
 describe("saving and restoring", () => {
-  const view = { mode: "tab", layout: "horizontal", zoomPct: 120, instrument: "strings", transpose: -2 };
+  const view = { mode: "tab", layout: "horizontal", zoomPct: 120, instrument: "strings", transpose: -2, timeline: true, bottomTab: "timeline" as const };
   const loop = { firstBar: 4, lastBar: 7, looping: true };
   const position = { tick: 3840, scrollTop: 600, scrollLeft: 0 };
 
@@ -153,6 +153,14 @@ describe("saving and restoring", () => {
     expect(fromSaved(saved).tabs[0].view).toEqual({ ...older, transpose: 0 });
     const wild = { ...saved, tabs: [{ path: "/m/a.gp5", title: "A", view: { ...view, transpose: 99 } }] };
     expect(fromSaved(wild).tabs[0].view?.transpose).toBe(12);
+  });
+
+  it("restores a view saved before the timeline with it closed", () => {
+    const { timeline: _, bottomTab: __, ...older } = view;
+    const saved = { version: 1, tabs: [{ path: "/m/a.gp5", title: "A", view: older }], active: 0 };
+    expect(fromSaved(saved).tabs[0].view).toMatchObject({ timeline: false, bottomTab: "instrument" });
+    const odd = { ...saved, tabs: [{ path: "/m/a.gp5", title: "A", view: { ...view, timeline: "yes", bottomTab: "drums" } }] };
+    expect(fromSaved(odd).tabs[0].view).toMatchObject({ timeline: false, bottomTab: "instrument" });
   });
 
   it("round-trips into unopened tabs", () => {

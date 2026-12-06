@@ -327,6 +327,9 @@
           </div>
         </details>
 
+        <!-- Track timeline (Part 13.1) in the bottom panel: src/timelineView.ts -->
+        <button id="timeline-btn" aria-pressed="false" title="Track timeline at the bottom: every track × every bar, how busy each bar is (Shift+T)" data-i18n-title="timeline.button.title">▤ <span data-i18n="timeline.button">Timeline</span></button>
+
         <div id="section-nav" title="Section navigation ([ / ])" data-i18n-title="sections.title">
           <button id="prev-section-btn" title="Previous section ([)" data-i18n-title="sections.previous.title">‹</button>
           <span   id="section-indicator">–</span>
@@ -417,6 +420,30 @@
         <canvas id="game-canvas" role="img" aria-label="Notes sliding toward the instrument" data-i18n-aria-label="game.canvas"></canvas>
       </div>
     </div>
+
+    <!-- Bottom panel tabs, shown when the instrument view and the timeline are both on -->
+    <div id="bottom-tabs" role="tablist" aria-label="Bottom panel" data-i18n-aria-label="timeline.tabs" hidden>
+      <button role="tab" data-bottom="instrument" aria-selected="true">🎸 <span data-i18n="instrument.menu">Instrument</span></button>
+      <button role="tab" data-bottom="timeline" aria-selected="false">▤ <span data-i18n="timeline.button">Timeline</span></button>
+    </div>
+
+    <!-- Track timeline: tracks × bars (names fixed on the left, header on top) -->
+    <section id="timeline-panel" hidden aria-label="Track timeline" data-i18n-aria-label="timeline.label">
+      <div id="timeline-resize" role="separator" aria-orientation="horizontal" title="Drag to resize" data-i18n-title="timeline.resize"></div>
+      <div id="timeline-scroll">
+        <div id="timeline-grid">
+          <div class="timeline-corner" title="How busy a bar is: notes struck per quarter note — · none, ░ up to 1, ▒ up to 2, ▓ up to 4, █ more (a chord counts once)" data-i18n-title="timeline.legend">
+            <span data-i18n="sidebar.tracks">Tracks</span>
+            <span class="timeline-legend" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i></span>
+          </div>
+          <div class="timeline-head"><canvas id="timeline-header"></canvas></div>
+          <div id="timeline-names"></div>
+          <div class="timeline-cells"><canvas id="timeline-body"></canvas></div>
+          <div id="timeline-loop" hidden></div>
+          <div id="timeline-cursor" hidden></div>
+        </div>
+      </div>
+    </section>
 
     <!-- Instrument view: the notes being played, on strings or a piano -->
     <section id="instrument-panel" hidden aria-label="Instrument view" data-i18n-aria-label="instrument.view">
@@ -591,6 +618,7 @@
               <tr><td><kbd>r</kbd></td><td data-i18n="shortcuts.repeats">Toggle repeats overlay</td></tr>
               <tr><td><kbd>i</kbd></td><td data-i18n="shortcuts.instrument">Cycle instrument view (Off / Auto / Strings / Piano)</td></tr>
               <tr><td><kbd>Shift</kbd>+<kbd>G</kbd></td><td data-i18n="shortcuts.game">Toggle game mode (Esc leaves)</td></tr>
+              <tr><td><kbd>Shift</kbd>+<kbd>T</kbd></td><td data-i18n="shortcuts.timeline">Toggle the track timeline</td></tr>
               <tr><td><kbd>,</kbd> / <kbd>.</kbd></td><td data-i18n="shortcuts.tempo">Tempo −5 % / +5 %</td></tr>
               <tr><td><kbd>l</kbd></td><td data-i18n="shortcuts.loop">Toggle looping</td></tr>
               <tr><td><kbd>m</kbd></td><td data-i18n="shortcuts.metronome">Toggle metronome</td></tr>

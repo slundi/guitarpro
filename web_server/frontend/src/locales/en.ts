@@ -586,4 +586,17 @@ export const en = {
   "transfer.gear": { one: "{count} gear item ({reused} reused)", other: "{count} gear items ({reused} reused)" },
   "transfer.presets": { one: "{count} preset ({reused} reused)", other: "{count} presets ({reused} reused)" },
   "transfer.partsDropped": { one: "{count} part left out", other: "{count} parts left out" },
+
+  // ── Track timeline (Part 13) ──
+  "timeline.button": "Timeline",
+  "timeline.button.title": "Track timeline at the bottom: every track × every bar, how busy each bar is (Shift+T)",
+  "timeline.tabs": "Bottom panel",
+  "timeline.label": "Track timeline",
+  "timeline.resize": "Drag to resize",
+  "timeline.legend": "How busy a bar is: notes struck per quarter note — · none, ░ up to 1, ▒ up to 2, ▓ up to 4, █ more (a chord counts once)",
+  "timeline.hiddenTrack": "hidden in the score",
+  "timeline.bar": "Bar {number}",
+  "timeline.notes": { one: "{count} note struck", other: "{count} notes struck" },
+  "timeline.empty": "nothing played",
+  "shortcuts.timeline": "Toggle the track timeline",
 } as const satisfies Catalog;

@@ -118,7 +118,7 @@
   font-size: 0.76rem;
   padding: 2px 4px;
 }
-.setup-tools { display: flex; gap: 3px; }
+.setup-tools { display: flex; flex-wrap: wrap; gap: 3px 8px; }
 .setup-tools .gear-tool, .setup-part-tools .gear-tool { padding: 0 5px; font-size: 0.72rem; }
 .setup-parts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .setup-part { display: flex; align-items: flex-start; gap: 4px; border-left: 2px solid transparent; padding-left: 4px; }

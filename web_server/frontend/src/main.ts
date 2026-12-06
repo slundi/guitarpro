@@ -143,6 +143,7 @@ import {
 } from "./search";
 import {
   type ActiveTab,
+  type BottomTab,
   EMPTY_TABS,
   FAVORITES,
   GEAR,
@@ -344,6 +345,8 @@ import { initGearPage } from "./gearPage";
 import { initPresetPage } from "./presetPage";
 import { initSetupFilesPage } from "./setupFilesPage";
 import { type ScoreLike, initSetupsView } from "./setupsView";
+import type { TimelineScore } from "./timeline";
+import { initTimelineView } from "./timelineView";
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -582,11 +585,28 @@ const setupsView = initSetupsView({
   },
   jumpToBar: (bar) => jumpToMeasure(bar),
   loopStart: () => loopBars?.firstBar ?? null,
+  changed: () => timelineView.refresh(),
 });
+
+// ── Track timeline (Part 13.1): bottom panel, beside the instrument view ─────
+const timelineView = initTimelineView({
+  score: () => api.score as unknown as TimelineScore | null,
+  shownTracks: () => api.tracks.map((track) => track.index),
+  sections: () => activeFormTrack()?.sections ?? [],
+  setupFlags: () => setupsView.flags(),
+  jumpToBar: (bar) => jumpToMeasure(bar),
+  loopBars: (firstBar, lastBar) => applyLoopBars({ firstBar, lastBar }),
+  loopRange: () => loopBars,
+});
+api.scoreLoaded.on(() => timelineView.scoreLoaded());
 // A new model (another tab, a reload) gets the names back; the shown tracks
 // decide which tracks the sidebar lists.
 api.scoreLoaded.on(() => setupsView.scoreLoaded());
-api.renderStarted.on(() => setupsView.tracksChanged());
+api.renderStarted.on(() => {
+  setupsView.tracksChanged();
+  // Hidden tracks are greyed in the timeline.
+  timelineView.refresh();
+});
 
 // ── Sync toolbar state from localStorage ──────────────────────────────────────
 const savedMode   = localStorage.getItem(PREF_MODE)   ?? "notation-tab";
@@ -859,6 +879,7 @@ async function fetchForm(id: string): Promise<void> {
     formData = await res.json() as FormReport;
     renderFormSidebar();
     updateSectionNav();
+    timelineView.refresh();
     if (formVisible) {
       renderFormLegend();
       drawFormOverlay();
@@ -2788,9 +2809,11 @@ function jumpToMeasure(n: number): void {
   const masterBars: unknown[] = score.masterBars ?? [];
   if (n < 1 || n > masterBars.length) return;
 
-  // Set tick position (scrolls cursor when player is active; no-op when disabled)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const barTick = (masterBars[n - 1] as any)?.start;
+  // Set tick position (scrolls cursor when player is active; no-op when disabled).
+  // Playback ticks count the repeats: a bar after one isn't at its written
+  // tick (`start`), the tick cache knows where it first plays.
+  const masterBar = score.masterBars[n - 1] as alphaTab.model.MasterBar | undefined;
+  const barTick = masterBar ? (api.tickCache?.getMasterBarStart(masterBar) ?? masterBar.start) : undefined;
   if (barTick !== undefined) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (api as any).tickPosition = barTick;
@@ -2895,6 +2918,7 @@ function showBeatPosition(beat: BeatLike): void {
   const position = positionOfBeat(beat);
   setTransportPosition(formatPosition(position));
   setupsView.showBar(position.bar);
+  timelineView.showPosition(position.bar, (position.beat - 1) / position.beatsPerBar);
   if (playerPlaying && position.bar !== currentMeasure) {
     // Keep the section navigator in step with playback.
     currentMeasure = position.bar;
@@ -2976,6 +3000,54 @@ let instrumentDrawnKey: string | null = null;
  * score's: don't read it. */
 let tickCacheStale = false;
 
+// ── Bottom panel: Instrument | Timeline (Part 13.1) ──────────────────────────
+// One panel: with both on, its tabs pick which shows (the other keeps its
+// state); it closes when both are off. Game mode needs the instrument.
+const timelinePanel = document.getElementById("timeline-panel")!;
+const timelineBtn = document.getElementById("timeline-btn") as HTMLButtonElement;
+const bottomTabs = document.getElementById("bottom-tabs")!;
+const bottomTabButtons = bottomTabs.querySelectorAll<HTMLButtonElement>("[data-bottom]");
+let timelineOpen = false;
+let bottomTab: BottomTab = "instrument";
+
+/** The bottom panel's tab to show, or `null` when it's closed. */
+function activeBottomTab(): BottomTab | null {
+  const instrument = effectiveInstrumentPref() !== "off" && instrumentTracks.length > 0;
+  const timeline = timelineOpen && api.score !== null;
+  if (instrument && (gameMode || !timeline)) return "instrument";
+  if (instrument && timeline) return bottomTab;
+  return timeline ? "timeline" : null;
+}
+
+/** Show the tabs (both on) and the timeline (its tab active). */
+function layoutBottomPanel(active: BottomTab | null): void {
+  const both = effectiveInstrumentPref() !== "off" && instrumentTracks.length > 0 && timelineOpen && api.score !== null && !gameMode;
+  bottomTabs.hidden = !both;
+  bottomTabButtons.forEach((button) => {
+    const selected = button.dataset.bottom === active;
+    button.setAttribute("aria-selected", String(selected));
+    button.classList.toggle("active", selected);
+  });
+  const wasHidden = timelinePanel.hidden;
+  timelinePanel.hidden = active !== "timeline";
+  if (wasHidden && !timelinePanel.hidden) timelineView.shown();
+}
+
+function setTimelineOpen(open: boolean): void {
+  timelineOpen = open;
+  if (open) bottomTab = "timeline";
+  reflectToggle(timelineBtn, open);
+  refreshInstrument();
+}
+
+timelineBtn.addEventListener("click", () => setTimelineOpen(!timelineOpen));
+bottomTabButtons.forEach((button) =>
+  button.addEventListener("click", () => {
+    bottomTab = button.dataset.bottom === "timeline" ? "timeline" : "instrument";
+    refreshInstrument();
+  })
+);
+
 function currentInstrumentTrack(): InstrumentTrack | null {
   return instrumentTracks.find((track) => track.index === instrumentTrackIndex) ?? null;
 }
@@ -3008,6 +3080,8 @@ api.postRenderFinished.on(followShownTracks);
 
 function setInstrumentPref(pref: InstrumentPref): void {
   instrumentPref = pref;
+  // Asked for the instrument view: show it (the timeline keeps its tab).
+  if (pref !== "off") bottomTab = "instrument";
   writePref(PREF_INSTRUMENT, pref);
   if (!instrumentTrackChosen) pickDefaultInstrumentTrack();
   reflectInstrumentButtons();
@@ -3066,7 +3140,9 @@ function instrumentScoreChanged(score: alphaTab.model.Score): void {
 function refreshInstrument(): void {
   const track = currentInstrumentTrack();
   const pref = effectiveInstrumentPref();
-  instrumentPanel.hidden = pref === "off" || instrumentTracks.length === 0;
+  const active = activeBottomTab();
+  instrumentPanel.hidden = active !== "instrument";
+  layoutBottomPanel(active);
   instrumentResolved = instrumentPanel.hidden ? { view: "off", notice: null } : resolveView(pref, track);
   refreshGame();
   if (instrumentPanel.hidden) return;
@@ -3460,7 +3536,10 @@ function showLoopRange(range: { startTick: number; endTick: number } | null): vo
   updateLickSave();
 }
 
-api.playbackRangeChanged.on((e) => showLoopRange(e.playbackRange));
+api.playbackRangeChanged.on((e) => {
+  showLoopRange(e.playbackRange);
+  timelineView.refresh();
+});
 
 loopClearBtn.addEventListener("click", () => {
   cancelLoopSelection();
@@ -3704,6 +3783,12 @@ document.addEventListener("keydown", (e) => {
     case "G":
       e.preventDefault();
       setGameMode(!gameMode);
+      return;
+    case "T":
+      if (api.score) {
+        e.preventDefault();
+        setTimelineOpen(!timelineOpen);
+      }
       return;
     case "?":
       e.preventDefault();
@@ -6084,6 +6169,8 @@ indexRebuildBtn.addEventListener("click", () => void startIndexRun(true));
 /** Show the UI in `theme` (the colors: styles/theme.css). */
 function applyUiTheme(theme: UiTheme): void {
   document.documentElement.dataset.theme = theme;
+  // The timeline's canvas takes its colors from the theme.
+  timelineView.refresh();
 }
 
 /** Push the score's theme into alphaTab and its page. The caller updates
@@ -6277,7 +6364,15 @@ function renderTabs(): void {
 function currentView(): ViewState {
   const mode = document.querySelector<HTMLButtonElement>(".mode-btn.active")?.dataset.mode ?? DEFAULT_MODE;
   const layout = document.querySelector<HTMLButtonElement>(".layout-btn.active")?.dataset.layout ?? DEFAULT_LAYOUT;
-  return { mode, layout, zoomPct: currentZoomPct(), instrument: instrumentPref, transpose: transposeSemitones };
+  return {
+    mode,
+    layout,
+    zoomPct: currentZoomPct(),
+    instrument: instrumentPref,
+    transpose: transposeSemitones,
+    timeline: timelineOpen,
+    bottomTab,
+  };
 }
 
 /** Put a tab's view back, before its score loads (the load renders it). */
@@ -6295,7 +6390,12 @@ function applyView(view: ViewState): void {
   zoomValue.textContent = `${zoom}%`;
   api.settings.display.scale = zoom / 100;
   api.updateSettings();
+  timelineOpen = view.timeline;
+  reflectToggle(timelineBtn, timelineOpen);
   setInstrumentPref(parseInstrumentPref(view.instrument));
+  // After the instrument (asking for it picks its tab): the tab's own.
+  bottomTab = view.bottomTab;
+  refreshInstrument();
   // Put on the model once it's loaded (the `scoreLoaded` handler above).
   transposeSemitones = clampTranspose(view.transpose);
 }

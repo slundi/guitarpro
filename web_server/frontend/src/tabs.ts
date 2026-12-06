@@ -19,7 +19,14 @@ export interface ViewState {
   instrument: string;
   /** Semitones the score is transposed by (view only; 0: as written). */
   transpose: number;
+  /** The track timeline is open (bottom panel). */
+  timeline: boolean;
+  /** The bottom panel's tab shown when the instrument view and the
+   * timeline are both on. */
+  bottomTab: BottomTab;
 }
+
+export type BottomTab = "instrument" | "timeline";
 
 export interface LoopState {
   /** 0-based bar indexes. */
@@ -193,12 +200,20 @@ const isNumber = (value: unknown): value is number => typeof value === "number" 
 
 function readView(raw: unknown): ViewState | null {
   if (!isRecord(raw)) return null;
-  const { mode, layout, zoomPct, instrument, transpose } = raw;
+  const { mode, layout, zoomPct, instrument, transpose, timeline, bottomTab } = raw;
   if (typeof mode !== "string" || typeof layout !== "string" || !isNumber(zoomPct) || typeof instrument !== "string") {
     return null;
   }
-  // Saved before transposing existed: as written.
-  return { mode, layout, zoomPct, instrument, transpose: clampTranspose(transpose) };
+  // Saved before transposing existed: as written; before the timeline: closed.
+  return {
+    mode,
+    layout,
+    zoomPct,
+    instrument,
+    transpose: clampTranspose(transpose),
+    timeline: timeline === true,
+    bottomTab: bottomTab === "timeline" ? "timeline" : "instrument",
+  };
 }
 
 function readLoop(raw: unknown): LoopState | null {
