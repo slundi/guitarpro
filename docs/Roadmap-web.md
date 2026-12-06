@@ -621,6 +621,15 @@ duplicate-scan fingerprints moved to
       — up to 20 values with the text anywhere (starting with it first, then
       the most used); albums follow the artist. Indexes on `files(artist)` and
       `files(album)`, added in place (no re-index). On 100k files: ~60–90 ms
+- [x] Every spelling of a name is one: `files.artist_key` (the MusicBrainz
+      `artist_key`: folded, no "The", letters and digits only — "Iron Maiden",
+      "iron maiden", "The Iron Maiden" meet) and `files.album_key` (folded,
+      spaces collapsed; "Alive (Live)" stays its own), indexed, added in place
+      and filled from the stored names (no re-index). A suggestion per key,
+      named by its most used spelling (mixed case first on a tie) with the
+      files of all of them; a picked `artist=` / `album=` filters by key;
+      pinned artists stored as text read the key column (no scan of every
+      name)
 - [x] `files.year`: the song's year from its metadata only — the year field
       (MuseScore), else the first year 1900–now in the date (MusicXML) or the
       copyright ("© 1986 …"); NULL otherwise. Added in place to a version 3
@@ -631,7 +640,12 @@ duplicate-scan fingerprints moved to
       group of the page its total. Hits carry `year`. ~130–170 ms on 100k files.
       Since MusicBrainz phase 5 ([Roadmap-musicbrainz.md](Roadmap-musicbrainz.md)):
       groups by the matched artist / album names and the song's first release
-      year only (`files.year` no longer groups); ~210–290 ms on 100k files
+      year only (`files.year` no longer groups); ~210–290 ms on 100k files.
+      Groups key on the names' keys (the matched artist's `name_key`, else
+      `files.artist_key`; albums likewise), so spellings share a group; each
+      hit carries its `group`, and `groups: [{ key, count, name }]` names a
+      group by its most written artist (and album). Favorites group by the
+      same keys in the page (`artistGroupKey` / `albumGroupKey`)
 - [x] `/api/favorites` and `/api/licks` carry `album` from the index (by
       path; none without one); `year` from MusicBrainz since phase 5
 - [x] Duplicate scan (7.2) reads fingerprints from the index for unchanged files

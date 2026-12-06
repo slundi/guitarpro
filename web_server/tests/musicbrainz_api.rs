@@ -598,7 +598,7 @@ async fn search_and_rows_read_the_sure_matches() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         by_year["groups"],
-        json!([{ "key": "1991", "count": 1 }, { "key": "", "count": 1 }])
+        json!([{ "key": "1991", "count": 1, "name": "1991" }, { "key": "", "count": 1, "name": "" }])
     );
     let queen = &by_year["results"][0];
     assert_eq!(

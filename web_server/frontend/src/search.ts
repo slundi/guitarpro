@@ -67,6 +67,8 @@ export interface SearchHit {
   note_matches: NoteMatch[];
   /** The album whose cover the row shows (MusicBrainz), when known. */
   cover?: string;
+  /** With a grouping: its group's key (every spelling of a name meets). */
+  group?: string;
 }
 
 /** An artist as the server tells them apart: their MusicBrainz artist when
@@ -102,9 +104,11 @@ export interface SearchResults {
 }
 
 export interface GroupCount {
-  /** As `groupKey` (grouping.ts). */
+  /** As `groupKey` (grouping.ts): the hits' `group`. */
   key: string;
   count: number;
+  /** The name most of its matches write (an album's "artist␟album"). */
+  name: string;
 }
 
 export interface FacetCount {

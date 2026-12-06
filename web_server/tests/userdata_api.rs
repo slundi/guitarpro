@@ -542,7 +542,10 @@ async fn favorites_and_licks_carry_the_index_album_and_no_year_without_a_match()
     // Without MusicBrainz, every file is in "Unknown year".
     let (_, grouped) = get(&setup.state, "/api/search?group=year").await;
     assert_eq!(grouped["results"][0]["year"], Value::Null);
-    assert_eq!(grouped["groups"][0], json!({ "key": "", "count": 3 }));
+    assert_eq!(
+        grouped["groups"][0],
+        json!({ "key": "", "count": 3, "name": "" })
+    );
     let (status, _) = get(&setup.state, "/api/search?group=decade").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }

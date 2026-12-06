@@ -144,6 +144,9 @@ pub struct SearchHit {
     /// layer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cover: Option<String>,
+    /// With a grouping: the group's key ([`GroupCount::key`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// Where a track first plays the searched notes.
@@ -179,26 +182,40 @@ pub enum GroupBy {
 /// The name a file groups under (with [`mb_joins`]).
 const GROUP_ARTIST: &str = "coalesce(ma.name, f.artist)";
 const GROUP_ALBUM: &str = "coalesce(mal.title, f.album)";
+/// The key it groups under: every spelling of a name meets (`''`: none).
+const GROUP_ARTIST_KEY: &str = "coalesce(nullif(ma.name_key, ''), f.artist_key, '')";
+const GROUP_ALBUM_KEY: &str = "coalesce(album_group_key(mal.title), f.album_key, '')";
 
 impl GroupBy {
     /// The group of a file, as SQL: `""` for none (an album's key is
-    /// "artist␟album", U+001F between).
+    /// "artist␟album", U+001F between). Keys, not names: "Iron Maiden" and
+    /// "iron maiden" are one group.
     fn key_sql(self) -> String {
         match self {
-            Self::Artist => format!("coalesce({GROUP_ARTIST}, '')"),
-            Self::Album => {
-                format!("coalesce({GROUP_ARTIST}, '') || char(31) || coalesce({GROUP_ALBUM}, '')")
-            }
+            Self::Artist => GROUP_ARTIST_KEY.to_owned(),
+            Self::Album => format!("{GROUP_ARTIST_KEY} || char(31) || {GROUP_ALBUM_KEY}"),
             Self::Year => "coalesce(CAST(ms.year AS TEXT), '')".to_owned(),
+        }
+    }
+
+    /// What a file's group is called, as SQL: the artist's name (the year)
+    /// and, for an album, its title — the group shows the most used of
+    /// each.
+    fn name_sql(self) -> (String, Option<String>) {
+        let artist = format!("coalesce({GROUP_ARTIST}, '')");
+        match self {
+            Self::Artist => (artist, None),
+            Self::Album => (artist, Some(format!("coalesce({GROUP_ALBUM}, '')"))),
+            Self::Year => (self.key_sql(), None),
         }
     }
 
     /// The order of the groups (those without a value last).
     fn order_sql(self) -> String {
-        let by_name = |name: &str| format!("{name} IS NULL, {name} COLLATE NOCASE, {name}");
+        let by_key = |key: &str| format!("{key} = '', {key}");
         match self {
-            Self::Artist => by_name(GROUP_ARTIST),
-            Self::Album => format!("{}, {}", by_name(GROUP_ARTIST), by_name(GROUP_ALBUM)),
+            Self::Artist => by_key(GROUP_ARTIST_KEY),
+            Self::Album => format!("{}, {}", by_key(GROUP_ARTIST_KEY), by_key(GROUP_ALBUM_KEY)),
             Self::Year => "ms.year IS NULL, ms.year DESC".to_owned(),
         }
     }
@@ -206,10 +223,13 @@ impl GroupBy {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GroupCount {
-    /// The group's key: its artist name; "artist␟album"; its year; `""`
-    /// for none.
+    /// The group's key ([`SearchHit::group`]): its artist key; "artist
+    /// key␟album key"; its year; `""` for none.
     pub key: String,
     pub count: u64,
+    /// What the group is called: the name most of its matches write (an
+    /// album's "artist␟album"); `""` for none.
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -255,6 +275,14 @@ impl SuggestField {
             Self::Album => "album",
         }
     }
+
+    /// The column its spellings group under.
+    fn key_column(self) -> &'static str {
+        match self {
+            Self::Artist => "artist_key",
+            Self::Album => "album_key",
+        }
+    }
 }
 
 /// What to suggest: values of `field` with `text` anywhere in them.
@@ -292,10 +320,41 @@ pub fn fold_words(text: &str) -> String {
         .join(" ")
 }
 
-/// Make [`fold`], [`fold_words`] and [`artist_key`] callable from SQL (NULL
-/// stays NULL).
+/// The key an artist name groups under (`files.artist_key`): its
+/// [`artist_key`] ("Iron Maiden", "iron maiden" and "The Iron Maiden"
+/// meet), or the folded name when that leaves nothing ("!!!"); `None` for
+/// no name.
+pub fn artist_group_key(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let key = artist_key(trimmed);
+    Some(if key.is_empty() { fold(trimmed) } else { key })
+}
+
+/// The key an album title groups under (`files.album_key`): [`fold`]ed,
+/// spaces collapsed ("Master of Puppets", "MASTER OF  PUPPETS" meet; "Alive"
+/// and "Alive (Live)" don't); `None` for no title.
+pub fn album_group_key(title: &str) -> Option<String> {
+    let key = fold(title).split_whitespace().collect::<Vec<_>>().join(" ");
+    (!key.is_empty()).then_some(key)
+}
+
+/// Make [`fold`], [`fold_words`], [`artist_key`], [`artist_group_key`] and
+/// [`album_group_key`] callable from SQL (NULL stays NULL).
 pub fn register_functions(conn: &Connection) -> Result<(), IndexError> {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    conn.create_scalar_function("artist_group_key", 1, flags, |context| {
+        Ok(context
+            .get::<Option<String>>(0)?
+            .and_then(|text| artist_group_key(&text)))
+    })?;
+    conn.create_scalar_function("album_group_key", 1, flags, |context| {
+        Ok(context
+            .get::<Option<String>>(0)?
+            .and_then(|text| album_group_key(&text)))
+    })?;
     conn.create_scalar_function("artist_key", 1, flags, |context| {
         Ok(context
             .get::<Option<String>>(0)?
@@ -375,6 +434,16 @@ fn key_or_none(key: String) -> String {
     } else {
         key
     }
+}
+
+/// A picked artist's `files.artist_key` ([`NO_KEY`] for a blank name).
+fn key_of_artist(name: &str) -> String {
+    artist_group_key(name).unwrap_or_else(|| NO_KEY.to_owned())
+}
+
+/// A picked album's `files.album_key` ([`NO_KEY`] for a blank title).
+fn key_of_album(title: &str) -> String {
+    album_group_key(title).unwrap_or_else(|| NO_KEY.to_owned())
 }
 
 /// SQL: the MusicBrainz artists with the folded text (placeholder `typed`)
@@ -520,13 +589,10 @@ fn contains_filter(
     ))
 }
 
-/// `f.artist`'s [`artist_key`] is among `keys` (SQL listing keys): each
-/// distinct name keyed once (its index lists them), not each file's.
+/// `f.artist`'s [`artist_key`] is among `keys` (SQL listing keys): the
+/// stored key, through its index.
 fn artist_key_in(keys: &str) -> String {
-    format!(
-        "f.artist IN (SELECT value FROM (SELECT DISTINCT artist AS value FROM files
-         WHERE artist IS NOT NULL) WHERE artist_key(value) IN ({keys}))"
-    )
+    format!("f.artist_key IN ({keys})")
 }
 
 /// The files of the artist `id`, as SQL with its values. A MusicBrainz
@@ -569,13 +635,11 @@ pub fn resolve_text_keys(
     let (lower, upper) = root_range(root);
     let mut statement = conn.prepare(&format!(
         "WITH wanted(key) AS (SELECT value FROM json_each(?1)),
-         names AS (SELECT value AS artist, artist_key(value) AS key
-                   FROM (SELECT DISTINCT artist AS value FROM files WHERE artist IS NOT NULL)
-                   WHERE artist_key(value) IN (SELECT key FROM wanted)),
-         matched AS (SELECT names.key, fm.artist_mbid AS mbid, count(*) AS files
-                     FROM names JOIN files f ON f.artist = names.artist
+         matched AS (SELECT f.artist_key AS key, fm.artist_mbid AS mbid, count(*) AS files
+                     FROM files f
                      JOIN mb.file_match fm ON fm.path = f.path AND {}
-                     WHERE f.error IS NULL AND f.path >= ?2 AND f.path < ?3
+                     WHERE f.artist_key IN (SELECT key FROM wanted)
+                       AND f.error IS NULL AND f.path >= ?2 AND f.path < ?3
                        AND fm.artist_mbid IS NOT NULL
                      GROUP BY 1, 2)
          SELECT matched.key, matched.mbid, ma.name FROM matched
@@ -763,8 +827,15 @@ pub fn search(
             values.push(Value::Text(value.clone()));
         }
     };
-    filter("f.artist = ?".to_owned(), &params.artist);
-    filter("f.album = ?".to_owned(), &params.album);
+    // A picked name finds every spelling of it (its key).
+    filter(
+        "f.artist_key = ?".to_owned(),
+        &params.artist.as_deref().map(key_of_artist),
+    );
+    filter(
+        "f.album_key = ?".to_owned(),
+        &params.album.as_deref().map(key_of_album),
+    );
     filter(
         format!("EXISTS (SELECT 1 FROM json_each({GENRES_SQL}) WHERE value = ?)"),
         &params.genre,
@@ -920,6 +991,7 @@ pub fn search(
                 favorite: false,
                 note_matches: Vec::new(),
                 cover: None,
+                group: None,
             },
         ))
     })?;
@@ -939,11 +1011,12 @@ pub fn search(
     let mut keys: Vec<String> = Vec::new();
     let mut results = Vec::with_capacity(hits.len());
     for (id, key, mut hit) in hits {
-        if let Some(key) = key
-            && !keys.contains(&key)
+        if let Some(key) = &key
+            && !keys.contains(key)
         {
-            keys.push(key);
+            keys.push(key.clone());
         }
+        hit.group = key;
         if let Some(found) = details.remove(&hit.path) {
             hit.year = found.year;
             hit.length_ms = found.length_ms;
@@ -996,26 +1069,54 @@ fn group_counts(
         return Ok(Vec::new());
     }
     let key_sql = group.key_sql();
+    let (first_sql, second_sql) = group.name_sql();
+    let has_second = second_sql.is_some();
+    let second_sql = second_sql.unwrap_or_else(|| "''".to_owned());
     values.push(Value::Text(
         serde_json::to_string(&keys).unwrap_or_else(|_| "[]".to_owned()),
     ));
+    // The most written of a name part per group (mixed case before all
+    // lower or upper case on a tie).
+    let most_written = |part: &str| {
+        format!(
+            "SELECT key, {part} AS name, row_number() OVER (PARTITION BY key
+                 ORDER BY count(*) DESC, {part} = lower({part}) OR {part} = upper({part}), {part})
+                 AS rank
+             FROM found GROUP BY key, {part}"
+        )
+    };
+    let (firsts, seconds) = (most_written("first"), most_written("second"));
+    // Per group: its matches, and its most written names.
     let mut statement = conn.prepare(&format!(
-        "SELECT {key_sql}, count(*) FROM {from}
-         WHERE {condition} AND {key_sql} IN (SELECT value FROM json_each(?))
-         GROUP BY 1"
+        "WITH found AS MATERIALIZED (
+             SELECT {key_sql} AS key, {first_sql} AS first, {second_sql} AS second FROM {from}
+             WHERE {condition} AND {key_sql} IN (SELECT value FROM json_each(?))),
+         firsts AS ({firsts}),
+         seconds AS ({seconds})
+         SELECT found.key, count(*), firsts.name, seconds.name FROM found
+         JOIN firsts ON firsts.key = found.key AND firsts.rank = 1
+         JOIN seconds ON seconds.key = found.key AND seconds.rank = 1
+         GROUP BY found.key"
     ))?;
     let rows = statement.query_map(params_from_iter(values.iter()), |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        let (first, second) = (row.get::<_, String>(2)?, row.get::<_, String>(3)?);
+        let name = if has_second {
+            format!("{first}\u{1f}{second}")
+        } else {
+            first
+        };
+        Ok((row.get::<_, String>(0)?, (row.get::<_, i64>(1)?, name)))
     })?;
-    let counts: HashMap<String, i64> = rows.collect::<Result<_, _>>()?;
+    let mut found: HashMap<String, (i64, String)> = rows.collect::<Result<_, _>>()?;
     Ok(keys
         .into_iter()
-        .map(|key| GroupCount {
-            count: counts
-                .get(&key)
-                .and_then(|count| u64::try_from(*count).ok())
-                .unwrap_or(0),
-            key,
+        .map(|key| {
+            let (count, name) = found.remove(&key).unwrap_or_default();
+            GroupCount {
+                count: u64::try_from(count).unwrap_or(0),
+                name,
+                key,
+            }
         })
         .collect())
 }
@@ -1197,8 +1298,8 @@ pub fn suggest(
     let mut clauses = String::new();
     if params.field == SuggestField::Album {
         if let Some(artist) = &params.artist {
-            values.push(Value::Text(artist.clone()));
-            clauses.push_str(" AND f.artist = ?");
+            values.push(Value::Text(key_of_artist(artist)));
+            clauses.push_str(" AND f.artist_key = ?");
         }
         if let Some(artist) = &params.artist_contains {
             let (clause, filter_values) = contains_filter(conn, SuggestField::Artist, artist)?;
@@ -1211,32 +1312,45 @@ pub fn suggest(
             clauses.push_str(&format!(" AND {clause}"));
         }
     }
-    // Each distinct value folded once (materialized, so the position isn't
-    // computed again for the order); nothing to fold when nothing is typed.
-    let position = if typed.is_empty() {
+    // Each distinct spelling folded once (materialized, so the score isn't
+    // computed again): 2 starting with the text, 1 containing it (or by a
+    // MusicBrainz name), 0 neither; nothing to fold when nothing is typed.
+    let score = if typed.is_empty() {
         "1".to_owned()
     } else {
         values.push(Value::Text(typed.clone()));
         values.push(Value::Text(typed));
-        "CASE WHEN instr(fold(value), ?) > 0 THEN instr(fold(value), ?)
-              WHEN by_name THEN 1000000 ELSE 0 END"
+        "CASE WHEN instr(fold(value), ?) = 1 THEN 2
+              WHEN instr(fold(value), ?) > 0 OR by_name THEN 1 ELSE 0 END"
             .to_owned()
     };
     values.push(Value::Integer(i64::from(
         params.limit.clamp(1, MAX_SUGGEST_LIMIT),
     )));
+    let key_column = params.field.key_column();
+    // One suggestion per key ("Iron Maiden", "iron maiden"…): its most
+    // used spelling (mixed case before all lower or upper case on a tie),
+    // with the files of every spelling, scored by its best spelling.
     let sql = format!(
         "WITH {named}
-         grouped AS (
-             SELECT f.{column} AS value, count(*) AS files, {by_name_sql} AS by_name
+         spellings AS (
+             SELECT f.{key_column} AS key, f.{column} AS value, count(*) AS files,
+                    {by_name_sql} AS by_name
              FROM files f{join}
              WHERE f.error IS NULL AND f.path >= ? AND f.path < ?
-               AND f.{column} IS NOT NULL AND f.{column} != ''{clauses}
-             GROUP BY f.{column}),
-         matched AS MATERIALIZED (
-             SELECT value, files, {position} AS position FROM grouped)
-         SELECT value, files FROM matched WHERE position > 0
-         ORDER BY position = 1 DESC, files DESC, value COLLATE NOCASE
+               AND f.{key_column} IS NOT NULL{clauses}
+             GROUP BY f.{key_column}, f.{column}),
+         scored AS MATERIALIZED (
+             SELECT key, value, files, {score} AS score FROM spellings),
+         ranked AS (
+             SELECT value,
+                    sum(files) OVER (PARTITION BY key) AS total,
+                    max(score) OVER (PARTITION BY key) AS best,
+                    row_number() OVER (PARTITION BY key ORDER BY files DESC,
+                        value = lower(value) OR value = upper(value), value) AS rank
+             FROM scored)
+         SELECT value, total FROM ranked WHERE rank = 1 AND best > 0
+         ORDER BY best DESC, total DESC, value COLLATE NOCASE
          LIMIT ?"
     );
     let mut statement = conn.prepare(&sql)?;
@@ -1404,6 +1518,127 @@ mod tests {
         }
     }
 
+    /// Iron Maiden written three ways (most often "Iron Maiden"), an album
+    /// two ways.
+    fn spelled_library() -> Connection {
+        let conn = searchable_db();
+        let rows = [
+            entry("/music/im/1.gp5", "Aces High", "Iron Maiden", vec![]),
+            entry("/music/im/2.gp5", "Wasted Years", "Iron Maiden", vec![]),
+            entry("/music/im/3.gp5", "The Trooper", "iron maiden", vec![]),
+            entry("/music/im/4.gp5", "Flight of Icarus", "Iron maiden", vec![]),
+            entry("/music/beatles/1.gp5", "Help", "The Beatles", vec![]),
+            entry("/music/beatles/2.gp5", "Yesterday", "Beatles", vec![]),
+            entry("/music/beatles/3.gp5", "Let It Be", "BEATLES", vec![]),
+        ];
+        for row in &rows {
+            write_entry(&conn, row, 1).expect("write");
+        }
+        conn.execute_batch(
+            "UPDATE files SET album = 'Piece Of Mind', album_key = 'piece of mind'
+                 WHERE path IN ('/music/im/3.gp5', '/music/im/4.gp5');
+             UPDATE files SET album = 'piece of  mind', album_key = 'piece of mind'
+                 WHERE path = '/music/im/1.gp5';",
+        )
+        .expect("albums");
+        conn
+    }
+
+    #[test]
+    fn every_spelling_of_a_name_is_one_suggestion_named_by_the_most_used() {
+        let conn = spelled_library();
+        assert_eq!(
+            suggested(&conn, artists("iron")),
+            [("Iron Maiden".to_owned(), 4)]
+        );
+        // "The Beatles", "Beatles" and "BEATLES" meet; on a tie the mixed
+        // case wins; "the b" finds them by one spelling.
+        assert_eq!(
+            suggested(&conn, artists("beat")),
+            [("Beatles".to_owned(), 3)]
+        );
+        assert_eq!(
+            suggested(&conn, artists("the b")),
+            [("Beatles".to_owned(), 3)]
+        );
+        let albums = SuggestParams {
+            field: SuggestField::Album,
+            text: "piece".to_owned(),
+            artist: Some("IRON MAIDEN".to_owned()),
+            artist_contains: None,
+            artist_id: None,
+            limit: DEFAULT_SUGGEST_LIMIT,
+        };
+        assert_eq!(suggested(&conn, albums), [("Piece Of Mind".to_owned(), 3)]);
+    }
+
+    #[test]
+    fn a_picked_name_finds_every_spelling_and_groups_as_one() {
+        let conn = spelled_library();
+        let picked = |artist: &str, album: Option<&str>| {
+            find(
+                &conn,
+                SearchParams {
+                    artist: Some(artist.to_owned()),
+                    album: album.map(str::to_owned),
+                    ..SearchParams::default()
+                },
+            )
+            .len()
+        };
+        assert_eq!(picked("iron maiden", None), 4);
+        assert_eq!(picked("Beatles, The", None), 3);
+        assert_eq!(picked("Iron Maiden", Some("PIECE OF MIND")), 3);
+        assert_eq!(picked("  ", None), 0);
+        let by_artist = grouped(&conn, GroupBy::Artist, DEFAULT_LIMIT);
+        assert_eq!(
+            counts(&by_artist),
+            [("Beatles".to_owned(), 3), ("Iron Maiden".to_owned(), 4)]
+        );
+        let keys: Vec<Option<&str>> = by_artist
+            .results
+            .iter()
+            .map(|hit| hit.group.as_deref())
+            .collect();
+        assert_eq!(keys[..3], [Some("beatles"); 3]);
+        assert_eq!(keys[3..], [Some("ironmaiden"); 4]);
+        let by_album = grouped(&conn, GroupBy::Album, DEFAULT_LIMIT);
+        // The artist's and the album's most written spellings, each on
+        // its own ("Iron Maiden" on a three-way tie, "Piece Of Mind" twice).
+        let piece = by_album
+            .groups
+            .iter()
+            .find(|group| group.key == "ironmaiden\u{1f}piece of mind")
+            .expect("one album group");
+        assert_eq!(
+            (piece.count, piece.name.as_str()),
+            (3, "Iron Maiden\u{1f}Piece Of Mind")
+        );
+    }
+
+    #[test]
+    fn group_keys_ignore_case_accents_spaces_and_the() {
+        assert_eq!(
+            artist_group_key("The Iron Maiden").as_deref(),
+            Some("ironmaiden")
+        );
+        assert_eq!(
+            artist_group_key("Mötley Crüe").as_deref(),
+            Some("motleycrue")
+        );
+        assert_eq!(artist_group_key("!!!").as_deref(), Some("!!!"));
+        assert_eq!(artist_group_key("   "), None);
+        assert_eq!(
+            album_group_key(" Piece  Of\tMind ").as_deref(),
+            Some("piece of mind")
+        );
+        assert_eq!(
+            album_group_key("Alive (Live)").as_deref(),
+            Some("alive (live)")
+        );
+        assert_eq!(album_group_key(""), None);
+    }
+
     fn grouped(conn: &Connection, group: GroupBy, limit: u32) -> SearchResults {
         let params = SearchParams {
             group: Some(group),
@@ -1417,7 +1652,7 @@ mod tests {
         results
             .groups
             .iter()
-            .map(|group| (group.key.clone(), group.count))
+            .map(|group| (group.name.clone(), group.count))
             .collect()
     }
 
@@ -1440,7 +1675,9 @@ mod tests {
         let first_page = grouped(&conn, GroupBy::Artist, 2);
         assert_eq!(counts(&first_page)[1], ("Metallica".to_owned(), 2));
         let by_album = grouped(&conn, GroupBy::Album, DEFAULT_LIMIT);
-        assert_eq!(by_album.groups[0].key, "Beyoncé\u{1f}Beyoncé album");
+        assert_eq!(by_album.groups[0].name, "Beyoncé\u{1f}Beyoncé album");
+        assert_eq!(by_album.groups[0].key, "beyonce\u{1f}beyonce album");
+        assert_eq!(by_artist.results[1].group.as_deref(), Some("metallica"));
         assert!(grouped_none_has_no_counts(&conn));
     }
 
@@ -1834,8 +2071,8 @@ mod tests {
         conn.execute_batch(
             "INSERT INTO mb.mb_artist (mbid, name, name_key, genres) VALUES
                  ('a-bb', 'Bobby Brown', 'bobbybrown', '[]');
-             INSERT INTO files (path, title, artist, format, size, mtime, indexed_at)
-                 SELECT '/music/b/b2.gp', 'Two', 'Bobby', format, size, mtime, indexed_at
+             INSERT INTO files (path, title, artist, format, size, mtime, indexed_at, artist_key)
+                 SELECT '/music/b/b2.gp', 'Two', 'Bobby', format, size, mtime, indexed_at, 'bobby'
                  FROM files WHERE title = 'Halo';
              INSERT INTO mb.file_match (path, artist_mbid, confidence, chosen_by)
                  VALUES ('/music/b/b2.gp', 'a-bb', 90, 'auto');",

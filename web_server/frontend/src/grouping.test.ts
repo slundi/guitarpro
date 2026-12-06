@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { chunkGroups, groupItems, groupKey, groupLabel, parseGroupBy } from "./grouping";
+import {
+  albumGroupKey,
+  artistGroupKey,
+  chunkGroups,
+  fold,
+  groupItems,
+  groupKey,
+  groupLabel,
+  mostWritten,
+  namedLabel,
+  parseGroupBy,
+} from "./grouping";
 
 const song = (artist: string | null, album: string | null, year: number | null, title = "") => ({
   artist,
@@ -16,13 +27,28 @@ describe("grouping", () => {
     expect(parseGroupBy(null)).toBe("none");
   });
 
-  it("keys groups as the server does", () => {
+  it("keys every spelling of a name alike, as the server does", () => {
+    expect(fold("MÖTLEY Crüe")).toBe("motley crue");
+    expect(artistGroupKey("The Iron Maiden")).toBe("ironmaiden");
+    expect(artistGroupKey("iron maiden")).toBe("ironmaiden");
+    expect(artistGroupKey("Beatles, The")).toBe("beatles");
+    expect(artistGroupKey("Simon & Garfunkel")).toBe("simonandgarfunkel");
+    expect(artistGroupKey("!!!")).toBe("!!!");
+    expect(artistGroupKey("  ")).toBeNull();
+    expect(artistGroupKey(null)).toBeNull();
+    expect(albumGroupKey(" Piece  Of\tMind ")).toBe("piece of mind");
+    expect(albumGroupKey("Alive (Live)")).toBe("alive (live)");
+    expect(albumGroupKey("")).toBeNull();
+  });
+
+  it("keys groups as the server does, its own key first", () => {
     const one = song("Metallica", "…And Justice for All", 1988);
-    expect(groupKey(one, "artist")).toBe("Metallica");
-    expect(groupKey(one, "album")).toBe("Metallica\u001f…And Justice for All");
+    expect(groupKey(one, "artist")).toBe("metallica");
+    expect(groupKey(one, "album")).toBe("metallica\u001f...and justice for all");
     expect(groupKey(one, "year")).toBe("1988");
     expect(groupKey(song(null, null, null), "album")).toBe("\u001f");
     expect(groupKey(song(null, null, null), "year")).toBe("");
+    expect(groupKey({ ...one, group: "from-the-server" }, "artist")).toBe("from-the-server");
   });
 
   it("labels groups, unknown ones too", () => {
@@ -30,39 +56,51 @@ describe("grouping", () => {
     expect(groupLabel(song(" ", null, null), "album")).toBe("Unknown artist — Unknown album");
     expect(groupLabel(song("Queen", null, null), "artist")).toBe("Queen");
     expect(groupLabel(song("Queen", null, null), "year")).toBe("Unknown year");
+    expect(namedLabel("Queen\u001fInnuendo", "album")).toBe("Queen — Innuendo");
+    expect(namedLabel("\u001f", "album")).toBe("Unknown artist — Unknown album");
+    expect(namedLabel("Queen", "artist")).toBe("Queen");
+    expect(namedLabel("", "year")).toBe("Unknown year");
   });
 
-  it("chunks consecutive items of one group", () => {
-    const items = [song("A", null, null, "1"), song("A", null, null, "2"), song("B", null, null, "3"), song("A", null, null, "4")];
+  it("picks the most written name, mixed case first on a tie", () => {
+    expect(mostWritten(["iron maiden", "Iron Maiden", "Iron Maiden", "Iron maiden"])).toBe("Iron Maiden");
+    expect(mostWritten(["BEATLES", "beatles", "Beatles"])).toBe("Beatles");
+    expect(mostWritten([null, " ", undefined])).toBeNull();
+  });
+
+  it("chunks consecutive items of one group, named by the server when it says", () => {
+    const items = [song("A", null, null, "1"), song("a", null, null, "2"), song("B", null, null, "3"), song("A", null, null, "4")];
     expect(chunkGroups(items, "artist").map((group) => [group.label, group.items.length])).toEqual([
       ["A", 2],
       ["B", 1],
       ["A", 1],
     ]);
+    const names = new Map([["a", "A (most written)"]]);
+    expect(chunkGroups(items, "artist", names)[0].label).toBe("A (most written)");
   });
 
-  it("sorts artists A→Z, albums inside, the unknown last, keeping the order within", () => {
+  it("sorts artists by key, albums inside, the unknown last, keeping the order within", () => {
     const items = [
       song("metallica", "Ride", null, "first"),
       song(null, null, null, "nobody"),
       song("Beyoncé", "B'Day", null, "halo"),
       song("Metallica", "Load", null, "second"),
-      song("Metallica", "Ride", null, "third"),
+      song("Metallica", "ride", null, "third"),
+      song("The Metallica", "Load", null, "fourth"),
     ];
     const byAlbum = groupItems(items, "album");
-    expect(byAlbum.map((group) => group.label)).toEqual([
-      "Beyoncé — B'Day",
-      "Metallica — Load",
-      "metallica — Ride",
-      "Metallica — Ride",
-      "Unknown artist — Unknown album",
+    expect(byAlbum.map((group) => [group.label, group.items.length])).toEqual([
+      ["Beyoncé — B'Day", 1],
+      ["Metallica — Load", 2],
+      // "metallica" and "Metallica" tie: mixed case; "Ride" and "ride" too.
+      ["Metallica — Ride", 2],
+      ["Unknown artist — Unknown album", 1],
     ]);
-    // "metallica" and "Metallica" are one artist when sorting, two groups by key.
-    expect(groupItems(items, "artist").map((group) => group.items.map((item) => item.title))).toEqual([
-      ["halo"],
-      ["first"],
-      ["second", "third"],
-      ["nobody"],
+    // Every spelling of Metallica is one group.
+    expect(groupItems(items, "artist").map((group) => [group.label, group.items.map((item) => item.title)])).toEqual([
+      ["Beyoncé", ["halo"]],
+      ["Metallica", ["first", "second", "third", "fourth"]],
+      ["Unknown artist", ["nobody"]],
     ]);
   });
 
@@ -79,15 +117,13 @@ describe("grouping", () => {
     const filed = { ...song("GNR", "Use Your Illusion 1", 1991), mb_artist: "Guns N’ Roses", mb_album: "Use Your Illusion I" };
     const other = song("Guns n Roses", null, null);
     const artistOnly = { ...song("guns", "Live", null), mb_artist: "Guns N’ Roses", mb_album: null };
-    expect(groupKey(filed, "artist")).toBe("Guns N’ Roses");
-    expect(groupKey(filed, "album")).toBe("Guns N’ Roses\u001fUse Your Illusion I");
-    expect(groupKey(artistOnly, "album")).toBe("Guns N’ Roses\u001fLive");
+    expect(groupKey(filed, "artist")).toBe("gunsnroses");
+    expect(groupKey(filed, "album")).toBe("gunsnroses\u001fuse your illusion i");
+    expect(groupKey(artistOnly, "album")).toBe("gunsnroses\u001flive");
     expect(groupLabel(filed, "album")).toBe("Guns N’ Roses — Use Your Illusion I");
+    // "Guns n Roses" as written meets the MusicBrainz name.
     const groups = groupItems([other, filed, artistOnly], "artist");
-    expect(groups.map((group) => [group.label, group.items.length])).toEqual([
-      ["Guns n Roses", 1],
-      ["Guns N’ Roses", 2],
-    ]);
+    expect(groups.map((group) => [group.label, group.items.length])).toEqual([["Guns N’ Roses", 3]]);
   });
 
   it("is one plain group without grouping", () => {

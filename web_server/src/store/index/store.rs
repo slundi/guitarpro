@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::melody::bar_marks_to_blob;
 use super::record::{IndexEntry, PlayingStyle};
+use super::search::{album_group_key, artist_group_key};
 use super::{IndexError, root_range};
 use crate::store::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
 use serde::Serialize;
@@ -52,14 +53,16 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
     let error = entry.outcome.as_ref().err();
     let file_id: i64 = conn.query_row(
         "INSERT INTO files (path, size, mtime, title, artist, album, author, tempo,
-                            measure_count, format, indexed_at, error, year)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                            measure_count, format, indexed_at, error, year,
+                            artist_key, album_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
          ON CONFLICT(path) DO UPDATE SET
             size = excluded.size, mtime = excluded.mtime, title = excluded.title,
             artist = excluded.artist, album = excluded.album, author = excluded.author,
             tempo = excluded.tempo, measure_count = excluded.measure_count,
             format = excluded.format, indexed_at = excluded.indexed_at, error = excluded.error,
-            year = excluded.year
+            year = excluded.year, artist_key = excluded.artist_key,
+            album_key = excluded.album_key
          RETURNING id",
         params![
             path,
@@ -75,6 +78,12 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
             now,
             error,
             record.and_then(|record| record.year),
+            record
+                .and_then(|record| record.artist.as_deref())
+                .and_then(artist_group_key),
+            record
+                .and_then(|record| record.album.as_deref())
+                .and_then(album_group_key),
         ],
         |row| row.get(0),
     )?;

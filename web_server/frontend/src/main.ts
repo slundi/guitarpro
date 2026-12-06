@@ -4584,7 +4584,9 @@ function renderSearchResults(data: SearchResults, offset: number): void {
     for (const hit of data.results) searchResults.append(buildSearchHit(hit));
   } else {
     const counts = new Map((data.groups ?? []).map((entry) => [entry.key, entry.count]));
-    for (const chunk of chunkGroups(data.results, group)) {
+    // Each group under the name most of its files write.
+    const names = new Map((data.groups ?? []).map((entry) => [entry.key, entry.name]));
+    for (const chunk of chunkGroups(data.results, group, names)) {
       let body = lastSearchGroup?.key === chunk.key ? lastSearchGroup.body : null;
       if (!body) {
         // An artist's group can pin them (who its first file says they are).

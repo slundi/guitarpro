@@ -5,6 +5,7 @@
 use rusqlite::Connection;
 
 use super::IndexError;
+use super::search::{album_group_key, artist_group_key};
 
 /// Bump when the tables change.
 pub const SCHEMA_VERSION: i32 = 4;
@@ -32,6 +33,10 @@ CREATE TABLE files (
     measure_count INTEGER,
     -- The song's year, from its metadata (see `service::index::record`).
     year          INTEGER,
+    -- What artist and album group under: every spelling of a name meets
+    -- (see `search::artist_group_key`, `search::album_group_key`).
+    artist_key    TEXT,
+    album_key     TEXT,
     -- Lowercase extension: gp3, gp4, gp5, gp, gpx, mscz.
     format        TEXT    NOT NULL,
     indexed_at    INTEGER NOT NULL,
@@ -102,12 +107,41 @@ CREATE TABLE meta (
 ";
 
 /// Indexes added after their tables: created where missing, so a database
-/// keeps its rows. Artist and album are grouped for suggestions.
+/// keeps its rows. Artist and album are listed for "text anywhere"; their
+/// keys group suggestions and results, and filter a picked name.
 const INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS files_artist ON files(artist);
 CREATE INDEX IF NOT EXISTS files_album ON files(album);
 CREATE INDEX IF NOT EXISTS files_year ON files(year);
+CREATE INDEX IF NOT EXISTS files_artist_key ON files(artist_key);
+CREATE INDEX IF NOT EXISTS files_album_key ON files(album_key);
 ";
+
+/// Give every row its artist and album keys, from the names already stored
+/// (no file is read again): for a database from before the key columns.
+fn fill_keys(conn: &Connection) -> Result<(), IndexError> {
+    let rows: Vec<(i64, Option<String>, Option<String>)> = {
+        let mut statement = conn.prepare(
+            "SELECT id, artist, album FROM files WHERE artist IS NOT NULL OR album IS NOT NULL",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let transaction = conn.unchecked_transaction()?;
+    {
+        let mut update = transaction
+            .prepare("UPDATE files SET artist_key = ?2, album_key = ?3 WHERE id = ?1")?;
+        for (id, artist, album) in &rows {
+            update.execute(rusqlite::params![
+                id,
+                artist.as_deref().and_then(artist_group_key),
+                album.as_deref().and_then(album_group_key),
+            ])?;
+        }
+    }
+    transaction.commit()?;
+    Ok(())
+}
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, IndexError> {
     let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
@@ -142,6 +176,14 @@ pub fn prepare(conn: &Connection) -> Result<(), IndexError> {
     // next full rebuild, an index needs none).
     if !has_column(conn, "files", "year")? {
         conn.execute_batch("ALTER TABLE files ADD COLUMN year INTEGER")?;
+    }
+    // Added to version 4 in place, filled from the stored names.
+    if !has_column(conn, "files", "artist_key")? {
+        conn.execute_batch(
+            "ALTER TABLE files ADD COLUMN artist_key TEXT;
+             ALTER TABLE files ADD COLUMN album_key TEXT;",
+        )?;
+        fill_keys(conn)?;
     }
     conn.execute_batch(INDEXES)?;
     Ok(())
@@ -221,6 +263,50 @@ mod tests {
         assert!(has_column(&conn, "files", "year")?);
         let year: Option<i64> = conn.query_row("SELECT year FROM files", [], |row| row.get(0))?;
         assert_eq!(year, None, "kept, filled by the next full rebuild");
+        Ok(())
+    }
+
+    #[test]
+    fn a_database_without_keys_gains_them_filled_in_place() -> Result<(), IndexError> {
+        let conn = Connection::open_in_memory()?;
+        // `files` as it was before the keys, with rows.
+        conn.execute_batch(&format!(
+            "{} PRAGMA user_version = {SCHEMA_VERSION};",
+            CREATE
+                .replace("    artist_key    TEXT,\n", "")
+                .replace("    album_key     TEXT,\n", "")
+        ))?;
+        assert!(!has_column(&conn, "files", "artist_key")?);
+        conn.execute_batch(
+            "INSERT INTO files (path, size, mtime, format, indexed_at, artist, album)
+                 VALUES ('/a.gp5', 1, 2, 'gp5', 3, 'The Iron Maiden', 'Piece  of MIND'),
+                        ('/b.gp5', 1, 2, 'gp5', 3, '  ', NULL),
+                        ('/c.gp5', 1, 2, 'gp5', 3, NULL, NULL);",
+        )?;
+        prepare(&conn)?;
+        let mut statement =
+            conn.prepare("SELECT artist_key, album_key FROM files ORDER BY path")?;
+        let keys: Vec<(Option<String>, Option<String>)> = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        assert_eq!(
+            keys,
+            [
+                (
+                    Some("ironmaiden".to_owned()),
+                    Some("piece of mind".to_owned())
+                ),
+                (None, None),
+                (None, None),
+            ]
+        );
+        let indexes: i64 = conn.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index'
+             AND name IN ('files_artist_key', 'files_album_key')",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(indexes, 2);
         Ok(())
     }
 
