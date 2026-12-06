@@ -20,6 +20,7 @@ let
       ../Cargo.toml
       ../Cargo.lock
       ../cli
+      ../desktop
       ../ffi
       ../guitarpro
       ../test

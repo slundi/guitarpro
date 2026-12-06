@@ -59,6 +59,23 @@ build-web: frontend-build
 build-web-dev: frontend-build
     cargo build -p web_server --features embed
 
+# --- Desktop app (Tauri, desktop/) ---
+
+# Run the desktop app (debug). Pass a score path to open it on launch.
+# The frontend is read from web_server/frontend/dist/: run `just frontend-build` after frontend changes.
+desktop *args:
+    cargo run -p desktop -- {{args}}
+
+# Build the installers for this OS into target/release/bundle/
+# (Linux: .deb, .rpm, .AppImage; macOS: .app, .dmg; Windows: .msi, NSIS .exe)
+desktop-bundle: frontend-build
+    cd desktop && cargo tauri build
+
+# Regenerate every app icon size from desktop/icons/app-icon.svg
+desktop-icons:
+    cd desktop && cargo tauri icon icons/app-icon.svg -o icons
+    rm -rf desktop/icons/android desktop/icons/ios desktop/icons/Square*Logo.png desktop/icons/StoreLogo.png
+
 # Watch for changes and run (requires cargo-watch)
 watch:
     cargo watch -x run

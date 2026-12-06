@@ -55,11 +55,11 @@ jobs:
 
       - name: Build with cross
         if: matrix.use_cross
-        run: cross build --release --target ${{ matrix.target }}
+        run: cross build --release --workspace --exclude desktop --target ${{ matrix.target }}
 
       - name: Build native
         if: "!matrix.use_cross"
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --workspace --exclude desktop --target ${{ matrix.target }}
 
       - name: Package binary
         run: |
@@ -95,7 +95,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build
-        run: cargo build --release
+        run: cargo build --release --workspace --exclude desktop
 
       - name: Package binary
         shell: pwsh
@@ -140,7 +140,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --workspace --exclude desktop --target ${{ matrix.target }}
 
       - name: Package binary
         run: |

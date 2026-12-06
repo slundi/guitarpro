@@ -4,6 +4,7 @@ version = "0.1.0"
 authors = ["slundi"]
 edition = "2024"
 license = "MIT"
+publish = false
 readme = "README.md"
 repository = "https://codeberg.org/slundi/scorelib"
 description = "C ABI bindings for the guitarpro score library (Guitar Pro, MuseScore, MusicXML)."

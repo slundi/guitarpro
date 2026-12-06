@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Placeholder app icon: a guitar pick with an eighth note. Regenerate
+       every size with `just desktop-icons` after changing it. -->
+  <rect x="32" y="32" width="960" height="960" rx="200" fill="#1e293b"/>
+  <path d="M512 880 C 420 780, 236 572, 214 404 C 192 236, 336 152, 512 152 C 688 152, 832 236, 810 404 C 788 572, 604 780, 512 880 Z"
+        fill="#f59e0b"/>
+  <g fill="#1e293b">
+    <ellipse cx="462" cy="604" rx="82" ry="60" transform="rotate(-22 462 604)"/>
+    <rect x="522" y="300" width="34" height="300" rx="10"/>
+    <path d="M540 300 C 600 330, 660 360, 664 450 C 666 500, 640 530, 624 548 C 640 500, 640 440, 556 410 Z"/>
+  </g>
+</svg>

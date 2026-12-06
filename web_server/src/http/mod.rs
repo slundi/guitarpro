@@ -16,6 +16,7 @@ use crate::http::error::ApiError;
 use crate::service::score_file::{MAX_MSCZ_FILE_SIZE, panic_message};
 use crate::state::AppState;
 
+pub mod access_token;
 mod analysis;
 pub mod error;
 mod extract;

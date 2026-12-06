@@ -1,0 +1,31 @@
+[package]
+name = "desktop"
+version = "0.1.0"
+authors = ["slundi"]
+edition = "2024"
+license = "MIT"
+publish = false
+repository = "https://gitlab.com/slundi/guitar-io"
+description = "guitar-io desktop app: the web viewer in a native window (Tauri)"
+
+[[bin]]
+name = "guitar-io"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1"
+argh = "0.1"
+axum = "0.8"
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["net"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = "1"
+web_server = { path = "../web_server", features = ["embed"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "rt-multi-thread"] }

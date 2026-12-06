@@ -9,6 +9,7 @@ This workspace is divided into several crates:
 - **[lib](guitarpro/README.md)** (`guitarpro`): The core library to read and write **Guitar Pro** files (GP3, GP4, GP5, GPX, GP7) and **MuseScore** files (MSCZ). It provides a unified data model for musical scores.
 - **[cli](cli/README.md)** (`score_tool`): A command-line interface to inspect files, view metadata, and generate ASCII tablatures.
 - **web_server**: (Experimental) A web server to search and browse music scores through an API.
+- **desktop** (`guitar-io`): (Experimental) The web viewer in a native window (Tauri 2) for Linux, macOS and Windows, sharing `score_server`'s config and databases.
 - **[ffi](ffi/README.md)** (`guitarpro-ffi`): A C ABI over the core library, so C, C++, Swift, Kotlin or Python `ctypes` can parse and convert scores. Ships `libguitarpro_ffi.{so,a}` and a generated `guitarpro.h`.
 
 ## Supported formats
@@ -42,6 +43,17 @@ Inspect a MuseScore file:
 cargo run -p cli -- info -i path/to/song.mscz
 cargo run -p cli -- mscz list -i path/to/song.mscz
 ```
+
+### Desktop app
+
+```bash
+just desktop path/to/song.gp5   # run it (debug), optionally opening a score
+just desktop-bundle             # installers for this OS in target/release/bundle/
+```
+
+On Linux it needs WebKitGTK 4.1 (in the `nix develop` shell; on Debian/Ubuntu
+`libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev`). See
+[`docs/Roadmap-desktop.md`](docs/Roadmap-desktop.md).
 
 ### Web viewer on NixOS
 
@@ -103,6 +115,7 @@ favorites and MusicBrainz metadata live in `/var/lib/guitar-io`, the search inde
 ## Documentation
 
 - [Web-server roadmap](docs/Roadmap-web.md)
+- [Desktop app roadmap](docs/Roadmap-desktop.md)
 - [MSCZ (MuseScore) roadmap](docs/Roadmap-mscz.md)
 
 ## License

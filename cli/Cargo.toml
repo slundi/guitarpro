@@ -4,6 +4,7 @@ version = "0.0.3"
 authors = ["slundi"]
 edition = "2024"
 license = "MIT"
+publish = false
 readme = "README.md"
 repository = "https://gitlab.com/slundi/guitar-io"
 description = "Rust command line interface (CLI) for guitar tab files."

@@ -3,4 +3,4 @@ authors = ["slundi"]
 
 [workspace]
 resolver = "2"
-members = ["cli", "ffi", "guitarpro", "web_server"]
+members = ["cli", "desktop", "ffi", "guitarpro", "web_server"]

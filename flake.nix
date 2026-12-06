@@ -11,18 +11,16 @@
     rust-overlay.url = "github:oxalica/rust-overlay";
   };
 
-  outputs =
-    {
-      self,
-      nixpkgs,
-      flake-utils,
-      rust-overlay,
-    }:
+  outputs = {
+    self,
+    nixpkgs,
+    flake-utils,
+    rust-overlay,
+  }:
     flake-utils.lib.eachDefaultSystem (
-      system:
-      let
-        overlays = [ (import rust-overlay) ];
-        pkgs = import nixpkgs { inherit system overlays; };
+      system: let
+        overlays = [(import rust-overlay)];
+        pkgs = import nixpkgs {inherit system overlays;};
         inherit (pkgs) lib;
 
         vscodeExtensions = with pkgs.vscode-extensions; [
@@ -44,7 +42,7 @@
           pkgs.buildEnv {
             name = "guitar-io-vscode-extensions";
             paths = vscodeExtensions;
-            pathsToLink = [ "/share/vscode/extensions" ];
+            pathsToLink = ["/share/vscode/extensions"];
           }
           + "/share/vscode/extensions";
 
@@ -75,16 +73,15 @@
 
           (
             export PATH=${
-              lib.makeBinPath (
-                with pkgs;
-                [
-                  coreutils
-                  jq
-                  gnugrep
-                  findutils
-                ]
-              )
-            }:$PATH
+            lib.makeBinPath (
+              with pkgs; [
+                coreutils
+                jq
+                gnugrep
+                findutils
+              ]
+            )
+          }:$PATH
             mkdir -p "$merged_dir"
 
             # Drop the symlinks we manage; keep real directories, which is where
@@ -179,9 +176,28 @@
         # Define the rust toolchain from your toml
         rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
 
-        scoreServer = pkgs.callPackage ./nix/package.nix { };
-      in
-      {
+        scoreServer = pkgs.callPackage ./nix/package.nix {};
+
+        # The Tauri desktop app (desktop/) links the system webview on Linux:
+        # WebKitGTK 4.1 + GTK 3 + libsoup 3. GStreamer gives WebKitGTK its
+        # Web Audio, which alphaTab plays through.
+        desktopLinuxInputs = with pkgs; [
+          webkitgtk_4_1
+          gtk3
+          libsoup_3
+          glib
+          cairo
+          pango
+          gdk-pixbuf
+          atk
+          harfbuzz
+          librsvg
+          gsettings-desktop-schemas
+          gst_all_1.gstreamer
+          gst_all_1.gst-plugins-base
+          gst_all_1.gst-plugins-good
+        ];
+      in {
         # `nix build` and `nix run` — the web server, frontend embedded
         packages = {
           score-server = scoreServer;
@@ -197,34 +213,56 @@
         };
 
         devShells.default = pkgs.mkShell {
-          buildInputs = with pkgs; [
-            rustToolchain
-            cargo-dist
-            cargo-nextest
-            cargo-cross
-            cargo-machete
-            cargo-audit
-            cargo-deny
-            cargo-outdated # Reports dependencies with newer releases available
-            cargo-llvm-cov # Coverage instrumentation via LLVM
-            grcov # Coverage report formatter (lcov, html, cobertura)
-            jaq # JSON processor (used by coverage-check)
-            prek # pre-commit
-            gitleaks # The compiled secret scanner or trufflehog or ripgrep
-            just # Command runner
-            bacon # Background checker (cargo check/clippy/test on save)
-            git-cliff # Changelog generator from conventional commits
-            mold # Fast linker (referenced in .cargo/config.toml)
-            nil # Nix language server (referenced in .vscode/settings.json)
-            nodejs # Required by pnpm and Vite
-            pnpm # Frontend package manager (web_server/frontend/)
-            # `codium` shim — a no-op unless a system VSCodium is on PATH.
-            codiumShim
+          buildInputs = with pkgs;
+            [
+              rustToolchain
+              cargo-dist
+              cargo-nextest
+              cargo-cross
+              cargo-machete
+              cargo-audit
+              cargo-deny
+              cargo-outdated # Reports dependencies with newer releases available
+              cargo-llvm-cov # Coverage instrumentation via LLVM
+              grcov # Coverage report formatter (lcov, html, cobertura)
+              jaq # JSON processor (used by coverage-check)
+              prek # pre-commit
+              gitleaks # The compiled secret scanner or trufflehog or ripgrep
+              just # Command runner
+              bacon # Background checker (cargo check/clippy/test on save)
+              git-cliff # Changelog generator from conventional commits
+              mold # Fast linker (referenced in .cargo/config.toml)
+              nil # Nix language server (referenced in .vscode/settings.json)
+              nodejs # Required by pnpm and Vite
+              pnpm # Frontend package manager (web_server/frontend/)
+              # `codium` shim — a no-op unless a system VSCodium is on PATH.
+              codiumShim
+            ]
+            ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux desktopLinuxInputs;
+
+          nativeBuildInputs = with pkgs; [
+            pkg-config # finds WebKitGTK & co. for the desktop app (desktop/)
+            cargo-tauri # `cargo tauri icon` / `cargo tauri build` (installers)
           ];
 
           # This runs when the shell starts
           shellHook = ''
             echo "Rust Dev Shell Loaded"
+
+            ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+              # `cargo run -p desktop` outside a wrapped package: GTK needs its
+              # GSettings schemas, WebKitGTK its GStreamer plugins (audio).
+              export XDG_DATA_DIRS="${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+              export GST_PLUGIN_SYSTEM_PATH_1_0="${
+                lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" (
+                  with pkgs.gst_all_1; [
+                    gstreamer
+                    gst-plugins-base
+                    gst-plugins-good
+                  ]
+                )
+              }"
+            ''}
 
             # Nothing is copied into the user's profile: `codium` is a shim that
             # execs the system VSCodium against a merged extension directory.
