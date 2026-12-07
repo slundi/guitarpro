@@ -11,6 +11,7 @@ import {
   fileName,
   hasChanges,
   matchedCount,
+  movedName,
   musicBrainzValues,
   summarizeSave,
   valueProblem,
@@ -114,6 +115,7 @@ describe("buildSaveRequest", () => {
       stamps: { "/m/a.gp5": "/m/a.gp5:1", "/m/b.gp5": "/m/b.gp5:1" },
       musicbrainz_names: false,
       dry_run: true,
+      move_to_place: false,
     });
   });
 
@@ -174,6 +176,8 @@ describe("summarizeSave", () => {
         changes: [{ field: "artist", from: "Metalica", to: "Metallica" }],
         skipped: [],
         warnings: [],
+        companions: [],
+        alsoMoved: [],
       },
       {
         path: "/m/b.gp3",
@@ -182,6 +186,8 @@ describe("summarizeSave", () => {
         changes: [{ field: "artist", from: "Metalica", to: "Metallica" }],
         skipped: ["words"],
         warnings: ["careful"],
+        companions: [],
+        alsoMoved: [],
       },
     ]);
     expect(summary.unchanged).toBe(1);
@@ -191,5 +197,39 @@ describe("summarizeSave", () => {
   it("names files on either separator", () => {
     expect(fileName("/m/a b.gp5")).toBe("a b.gp5");
     expect(fileName("C:\\m\\c.gp")).toBe("c.gp");
+  });
+});
+
+describe("moving to its place", () => {
+  const model = buildModel([file("/lib/pack/a.gp5", "gp5", {})]);
+
+  it("asks for the move instead of a rename", () => {
+    const request = buildSaveRequest(model, {}, { rename: true, musicbrainzNames: false, dryRun: true, moveToPlace: true });
+    expect(request.move_to_place).toBe(true);
+    expect(request.rename).toBe(false);
+    expect(hasChanges({}, false, false, true)).toBe(true);
+  });
+
+  it("shows the folders that change", () => {
+    expect(movedName("/lib/pack/a.gp5", "/lib/M/Metallica/One.gp5")).toBe("M/Metallica/One.gp5");
+    expect(movedName("/lib/M/Metallica/a.gp5", "/lib/M/Metallica/One.gp5")).toBe("One.gp5");
+    expect(movedName("C:\\lib\\a.gp5", "C:\\lib\\M\\Mew\\Snow.gp5")).toBe("M/Mew/Snow.gp5");
+    expect(movedName("/lib/M/Mew/deep/a.gp5", "/lib/M/Mew/a.gp5")).toBe("a.gp5");
+  });
+
+  it("lists what moves with it", () => {
+    const companion = { path: "/lib/pack/a.pdf", new_path: "/lib/M/Mew/Snow.pdf" };
+    const orphan = { path: "/lib/M/_Orphan-tracks/Mew - Wide.gp5", new_path: "/lib/M/Mew/Wide.gp5" };
+    const summary = summarizeSave(model, [
+      {
+        path: "/lib/pack/a.gp5",
+        status: "saved",
+        new_path: "/lib/M/Mew/Snow.gp5",
+        companions: [companion],
+        also_moved: [orphan],
+        metadata: { format: "gp5", fields: ALL, values: {}, stamp: "" },
+      },
+    ]);
+    expect(summary.changed[0]).toMatchObject({ newName: "M/Mew/Snow.gp5", companions: [companion], alsoMoved: [orphan] });
   });
 });

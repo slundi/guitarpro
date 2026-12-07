@@ -232,6 +232,8 @@ kbd {
 .meta-field-hint { grid-column: 2; margin-top: -3px; font-size: 0.7rem; color: var(--text-muted); }
 .meta-check { display: flex; align-items: center; gap: 6px; color: var(--text-soft); cursor: pointer; }
 .meta-rename { display: flex; flex-direction: column; gap: 3px; }
+.meta-check.disabled { opacity: 0.5; cursor: default; }
+.meta-change-note.meta-moves-with { padding-left: 10px; color: var(--text-dim); }
 .meta-preview { min-height: 1em; padding-left: 22px; font-size: 0.76rem; color: var(--accent-text); overflow-wrap: anywhere; }
 .meta-mb { align-self: flex-start; }
 .meta-status { min-height: 1em; font-size: 0.76rem; color: var(--text-dim); }

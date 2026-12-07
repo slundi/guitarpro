@@ -19,6 +19,7 @@ import {
   hasChanges,
   isMultiline,
   matchedCount,
+  movedName,
   musicBrainzValues,
   NAME_FIELDS,
   summarizeSave,
@@ -31,6 +32,8 @@ export interface EditorHooks {
   toast(kind: ToastKind, title: string, detail?: string): void;
   /** The rename pattern from the settings (the default without one). */
   renamePattern(): Promise<string>;
+  /** The organizer's folder layout from the settings (the default without one). */
+  layoutPattern(): Promise<string>;
   /** Files were saved: the page brings its lists and tabs up to date. */
   saved(items: SaveItem[]): void;
 }
@@ -121,9 +124,9 @@ export async function openMetadataEditor(paths: string[], hooks: EditorHooks): P
     return;
   }
   if (seq !== openSeq) return;
-  const pattern = await hooks.renamePattern();
+  const [pattern, layout] = await Promise.all([hooks.renamePattern(), hooks.layoutPattern()]);
   if (seq !== openSeq) return;
-  new Editor(buildModel(items), pattern, hooks, paths).show();
+  new Editor(buildModel(items), pattern, layout, hooks, paths).show();
 }
 
 /** One open of the dialog: the form, then (a batch) its review and results. */
@@ -132,6 +135,7 @@ class Editor {
   private readonly edits = new Map<MetadataField, string>();
   private readonly inputs = new Map<MetadataField, HTMLInputElement | HTMLTextAreaElement>();
   private rename = false;
+  private moveToPlace = false;
   private musicbrainzNames = false;
   private readonly status = element("div", "meta-status");
   private readonly preview = element("div", "meta-preview");
@@ -142,6 +146,7 @@ class Editor {
   constructor(
     private readonly model: EditModel,
     private readonly pattern: string,
+    private readonly layout: string,
     private readonly hooks: EditorHooks,
     private readonly asked: string[],
   ) {}
@@ -281,20 +286,47 @@ class Editor {
     return [label];
   }
 
+  /** Rename the file, or move it to its place (which names it too: one or
+   * the other). */
   private renameControls(): HTMLElement {
     const wrapper = element("div", "meta-rename");
-    const label = element("label", "meta-check");
-    const box = element("input");
-    box.type = "checkbox";
-    box.checked = this.rename;
-    box.addEventListener("change", () => {
-      this.rename = box.checked;
+    const check = (text: string, title: string, checked: boolean): [HTMLLabelElement, HTMLInputElement] => {
+      const label = element("label", "meta-check");
+      const box = element("input");
+      box.type = "checkbox";
+      box.checked = checked;
+      label.append(box, element("span", "", text));
+      label.title = title;
+      return [label, box];
+    };
+    const [renameLabel, renameBox] = check(
+      this.single ? t("meta.renameOne", { pattern: this.pattern }) : t("meta.renameMany", { pattern: this.pattern }),
+      t("meta.rename.title"),
+      this.rename,
+    );
+    const [moveLabel, moveBox] = check(
+      this.single ? t("meta.moveOne", { layout: this.layout }) : t("meta.moveMany", { layout: this.layout }),
+      t("meta.move.title"),
+      this.moveToPlace,
+    );
+    moveLabel.classList.add("meta-move");
+    const sync = (): void => {
+      renameBox.disabled = this.moveToPlace;
+      renameBox.checked = this.rename && !this.moveToPlace;
+      renameLabel.classList.toggle("disabled", this.moveToPlace);
+    };
+    renameBox.addEventListener("change", () => {
+      this.rename = renameBox.checked;
       this.schedulePreview();
     });
-    const text = this.single ? t("meta.renameOne", { pattern: this.pattern }) : t("meta.renameMany", { pattern: this.pattern });
-    label.append(box, element("span", "", text));
-    label.title = t("meta.rename.title");
-    wrapper.append(label, this.preview);
+    moveBox.addEventListener("change", () => {
+      this.moveToPlace = moveBox.checked;
+      if (this.moveToPlace) this.rename = false;
+      sync();
+      this.schedulePreview();
+    });
+    sync();
+    wrapper.append(renameLabel, moveLabel, this.preview);
     return wrapper;
   }
 
@@ -324,17 +356,35 @@ class Editor {
 
   private request(dryRun: boolean): ReturnType<typeof buildSaveRequest> | null {
     const set = changedValues(this.model, this.edits);
-    if (!hasChanges(set, this.rename, this.musicbrainzNames)) return null;
-    return buildSaveRequest(this.model, set, { rename: this.rename, musicbrainzNames: this.musicbrainzNames, dryRun });
+    if (!hasChanges(set, this.rename, this.musicbrainzNames, this.moveToPlace)) return null;
+    return buildSaveRequest(this.model, set, {
+      rename: this.rename,
+      musicbrainzNames: this.musicbrainzNames,
+      dryRun,
+      moveToPlace: this.moveToPlace,
+    });
   }
 
-  /** One file: the new name, from a dry run, a moment after typing stops. */
+  /** One file: the new name (or place), from a dry run, a moment after
+   * typing stops. */
   private schedulePreview(): void {
     if (!this.single) return;
     if (this.previewTimer) clearTimeout(this.previewTimer);
     this.preview.textContent = "";
-    if (!this.rename) return;
+    if (!this.rename && !this.moveToPlace) return;
     this.previewTimer = setTimeout(() => void this.showPreview(), 300);
+  }
+
+  /** The lines telling what moves with a file. */
+  private movesWith(item: Pick<SaveItem, "companions" | "also_moved">): HTMLElement[] {
+    const lines: HTMLElement[] = [];
+    for (const moved of item.companions ?? []) {
+      lines.push(element("div", "meta-change-note meta-moves-with", t("meta.movesWith", { from: fileName(moved.path), to: movedName(moved.path, moved.new_path) })));
+    }
+    for (const moved of item.also_moved ?? []) {
+      lines.push(element("div", "meta-change-note meta-moves-with", t("meta.alsoMoves", { from: fileName(moved.path), to: movedName(moved.path, moved.new_path) })));
+    }
+    return lines;
   }
 
   private async showPreview(): Promise<void> {
@@ -349,7 +399,12 @@ class Editor {
         return;
       }
       const item = (await res.json() as { files: SaveItem[] }).files[0];
-      this.preview.textContent = item?.new_path ? `→ ${fileName(item.new_path)}` : t("meta.nameKept");
+      const kept = this.moveToPlace ? t("meta.inPlace") : t("meta.nameKept");
+      this.preview.textContent = item?.new_path ? `→ ${movedName(item.path, item.new_path)}` : kept;
+      if (item) {
+        this.preview.append(...this.movesWith(item));
+        for (const warning of item.warnings ?? []) this.preview.append(element("div", "meta-change-note", warning));
+      }
     } catch {
       // A preview is a convenience.
     }
@@ -419,10 +474,14 @@ class Editor {
     closeDialog();
     this.hooks.saved(items);
     if (item.status === "unchanged") {
-      this.hooks.toast("info", t("meta.unchanged"));
+      this.hooks.toast("info", t("meta.unchanged"), (item.warnings ?? []).join("\n") || undefined);
       return;
     }
-    const details = [item.new_path ? `→ ${fileName(item.new_path)}` : "", ...(item.warnings ?? [])].filter(Boolean);
+    const details = [
+      item.new_path ? `→ ${movedName(item.path, item.new_path)}` : "",
+      ...this.movesWith(item).map((line) => line.textContent ?? ""),
+      ...(item.warnings ?? []),
+    ].filter(Boolean);
     if (item.skipped?.length) {
       details.push(t("meta.skipped", { fields: item.skipped.map((field) => fieldLabel(field)).join(", ") }));
     }
@@ -482,6 +541,7 @@ class Editor {
       if (file.skipped.length > 0) {
         entry.append(element("div", "meta-change-note", t("meta.skipped", { fields: file.skipped.map((field) => fieldLabel(field)).join(", ") })));
       }
+      entry.append(...this.movesWith({ companions: file.companions, also_moved: file.alsoMoved }));
       for (const warning of file.warnings) entry.append(element("div", "meta-change-note", warning));
       list.append(entry);
     }

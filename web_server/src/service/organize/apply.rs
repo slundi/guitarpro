@@ -257,7 +257,10 @@ fn renamed_with(companion: &CompanionMove, planned: &Path, target: &Path) -> Com
     }
 }
 
-fn move_companion(root: &Path, companion: &CompanionMove) -> Result<CompanionMove, String> {
+pub(crate) fn move_companion(
+    root: &Path,
+    companion: &CompanionMove,
+) -> Result<CompanionMove, String> {
     let source = RootedPath::resolve(root, &companion.path)
         .map_err(|err| err.to_string())?
         .into_path_buf();
@@ -300,7 +303,7 @@ fn checked_target(root: &Path, source: &Path, raw: &str) -> Result<PathBuf, Stri
 
 /// Make the folder `target` goes in, and check it is under the root once
 /// made (a symlinked folder could lead elsewhere).
-fn make_folder(root: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn make_folder(root: &Path, target: &Path) -> Result<(), String> {
     let folder = target.parent().ok_or("no folder")?;
     fs::create_dir_all(folder).map_err(|err| format!("{}: {err}", folder.display()))?;
     let real = folder

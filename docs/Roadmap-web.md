@@ -1667,9 +1667,9 @@ next free one (said in the result); the edit-dialog move is 16.4.
       `changed`) → new path checked (absolute, under the root, no `..`,
       not hidden, same extension: else `invalid`) → folder made (and
       checked under the root once made) → moved under the planned name or
-      the next free one (` (n)` counted again from the plain name; never
+      the next free one (`(n)` counted again from the plain name; never
       over a file) → `.bak` follows → companions follow (one named like the
-      score keeps matching a new ` (n)` name) → what the server knows
+      score keeps matching a new `(n)` name) → what the server knows
       follows (`MetadataService::follow_move`: index row, favorites,
       recents, licks, setups, MusicBrainz match, open sessions)
 - [x] A move is a rename; across disks a copy to a hidden temporary file,
@@ -1690,10 +1690,36 @@ next free one (said in the result); the edit-dialog move is 16.4.
       moved files: tabs, stars, checked files, Browse leaves a removed
       folder, lists refresh
 
-### 16.4 Move from the edit dialog
+### 16.4 Move from the edit dialog ✅
 
-- [ ] Edit dialog: "Move to its place in the layout" next to "Rename the
-      file", in the dry-run preview too (open point 4 to decide then)
+`move_to_place` on `POST /api/files/metadata`; `organize::place_files`
+places the files through the organizer's own placement (`place_all`, now
+shared with the plan). Decided with the user: placed as the organizer does
+(MusicBrainz names first, then the info being saved); Move replaces Rename;
+its artist's file waiting in the orphan folder moves too; same-name
+companions follow; a folder left empty is removed.
+
+- [x] Edit info: "Move it to its place in the library: {layout}" under
+      "Rename the file"; ticking it unticks and disables Rename. One file:
+      the preview shows where it goes (the folders that change: `→
+      M/Mew/Comforting Sounds.gp5`), what moves with it (`+ a.pdf → …`,
+      `also moves: Mew - Snow.gp5 → …`), and why it can't be placed; "It
+      is in its place already" when so. A batch: the same lines per file in
+      the review and the result
+- [x] Server: the save reads and patches each file in memory first, then
+      places the batch together with the names each file will hold (two
+      files of one artist in a batch aren't orphans), then writes and moves
+      each one (folder made and checked under the root, `.bak` follows),
+      its same-name companions and its artist's orphans (`also_moved`,
+      stamp checked, their companions too); what the server knows follows
+      for all of them; emptied folders are removed up to the root
+      (`removed_folders`). 400 for `rename` with `move_to_place`; no artist
+      → it stays, with a warning
+- [x] Placement (organizer too): an artist whose folder in the layout
+      already holds another score isn't an orphan, even when those files
+      aren't in the index (or the index is off)
+- [x] Page: the orphans that moved follow (tabs, stars, checked files);
+      Browse leaves a removed folder
 
 ### Open points (my proposals, to confirm)
 
@@ -1702,8 +1728,8 @@ next free one (said in the result); the edit-dialog move is 16.4.
 2. ~~Orphans' companions~~ — decided: the artist in front
 3. ~~System files~~ — decided: never moved; a folder holding only them is
    kept (listed in the result)
-4. A one-file move from the edit dialog that ends an orphan (the artist's
-   second file) also moves the first file out of the orphan folder, shown
+4. ~~The orphan sibling~~ — decided: a move from the edit dialog that
+   ends an orphan moves the first file out of the orphan folder too, shown
    in the preview
 5. Files of the scope still waiting for a MusicBrainz match: the modal
    says how many and offers to match them first (queued at priority

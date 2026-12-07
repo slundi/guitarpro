@@ -10,8 +10,8 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-DDHpyRRl.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DgZVjANK.css">
+    <script type="module" crossorigin src="/assets/index-CijZuDqL.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-C-KXKMOP.css">
   </head>
   <body>
     <!-- Translations: data-i18n sets an element's text (a span holding only
@@ -41,6 +41,7 @@
         <button class="page-nav-btn" data-panel="search" aria-pressed="false">🔍 <span data-i18n="library.search">Search</span></button>
         <button class="page-nav-btn" data-panel="recent" aria-pressed="false">🕘 <span data-i18n="library.recent">Recent</span></button>
         <button class="page-nav-btn" data-panel="duplicates" aria-pressed="false">⧉ <span data-i18n="library.duplicates">Duplicates</span></button>
+        <button class="page-nav-btn edit-only" id="organize-nav" type="button" title="Sort the whole library's scores into artist folders" data-i18n-title="organize.library.title">🗂 <span data-i18n="organize.library">Organize library</span></button>
         <button class="page-nav-btn" data-panel="review" aria-pressed="false" id="review-nav" hidden title="MusicBrainz matches to check" data-i18n-title="library.review.title">✓ <span data-i18n="library.review">Review</span> <span id="review-count" class="saved-count"></span></button>
       </nav>
       <div class="page-panels">
@@ -349,6 +350,7 @@
             <a id="saveas-gpx" class="menu-item" role="menuitem" href="#" download data-i18n="actions.gpx">Download as GPX</a>
             <button id="saveas-svg" class="menu-item" role="menuitem" disabled title="Render must complete before export" data-i18n="actions.svg" data-i18n-title="actions.svg.title">Download as SVG</button>
             <div class="menu-sep"></div>
+            <button id="edit-info-btn" class="menu-item edit-only" role="menuitem" hidden title="Edit the title, artist, album… in the file (e)" data-i18n="actions.editInfo" data-i18n-title="actions.editInfo.title">Edit info…</button>
             <button id="extract-btn" class="menu-item" role="menuitem" title="Extract selected tracks" data-i18n="actions.extract" data-i18n-title="actions.extract.title">Extract tracks…</button>
             <button id="print-btn" class="menu-item" role="menuitem" title="Print score" data-i18n="actions.print" data-i18n-title="actions.print.title">Print</button>
           </div>
@@ -613,6 +615,31 @@
       </div>
     </div>
 
+    <!-- Organize: where a folder's scores go in the layout (src/organizeDialog.ts).
+         Before Edit info: "Fix in editor…" opens that one on top. -->
+    <div id="organize-dialog" class="files-modal-overlay" role="dialog" aria-labelledby="organize-dialog-title">
+      <div class="files-modal-box organize-dialog-box">
+        <div class="files-modal-header">
+          <span class="files-modal-title" id="organize-dialog-title"></span>
+          <div style="flex:1"></div>
+          <button id="organize-dialog-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+        </div>
+        <div id="organize-dialog-body" class="meta-dialog-body organize-dialog-body"></div>
+      </div>
+    </div>
+
+    <!-- Edit info: a file's metadata, or several files' (src/metadataDialog.ts) -->
+    <div id="meta-dialog" class="files-modal-overlay" role="dialog" aria-labelledby="meta-dialog-title">
+      <div class="files-modal-box meta-dialog-box">
+        <div class="files-modal-header">
+          <span class="files-modal-title" id="meta-dialog-title"></span>
+          <div style="flex:1"></div>
+          <button id="meta-dialog-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+        </div>
+        <div id="meta-dialog-body" class="meta-dialog-body"></div>
+      </div>
+    </div>
+
     <!-- Keyboard shortcuts modal -->
     <div id="shortcuts-modal" class="files-modal-overlay" role="dialog" aria-label="Keyboard shortcuts" data-i18n-aria-label="shortcuts.title">
       <div class="files-modal-box" style="width:min(90vw, 420px)">
@@ -627,6 +654,7 @@
               <tr><td><kbd>Space</kbd></td><td data-i18n="shortcuts.playPause">Play / Pause</td></tr>
               <tr><td><kbd>Esc</kbd></td><td data-i18n="shortcuts.stop">Stop / dismiss dialog</td></tr>
               <tr><td><kbd>g</kbd></td><td data-i18n="shortcuts.jump">Jump to measure</td></tr>
+              <tr class="edit-only"><td><kbd>e</kbd></td><td data-i18n="shortcuts.editInfo">Edit the score's info (title, artist…)</td></tr>
               <tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td data-i18n="shortcuts.sections">Previous / Next section</td></tr>
               <tr><td><kbd>+</kbd> / <kbd>-</kbd></td><td data-i18n="shortcuts.zoom">Zoom in / out</td></tr>
               <tr><td><kbd>t</kbd></td><td data-i18n="shortcuts.mode">Cycle rendering mode (N+T / Notation / Tab)</td></tr>
@@ -729,6 +757,14 @@
               <span data-i18n="settings.styleIcons.ofTrack">% of a track</span>
             </span>
             <span class="settings-hint" data-i18n="settings.styleIcons.hint">Of its played beats (of its bars for the thumb bass). Tracks, Files and search.</span>
+          </label>
+
+          <!-- Kept on the server; shown where files may be edited -->
+          <label class="settings-field edit-only" id="settings-rename-field">
+            <span data-i18n="settings.renamePattern">File names when renaming</span>
+            <input type="text" id="settings-rename-pattern" maxlength="200" spellcheck="false" placeholder="{artist} - {title}">
+            <span class="settings-hint" data-i18n="settings.renamePattern.hint">"Rename" in Edit info names files from this: {artist}, {title}, {album}. A name already taken gets (2), (3)…</span>
+            <span id="settings-rename-error" class="settings-hint settings-error" hidden></span>
           </label>
 
           <label class="settings-field">

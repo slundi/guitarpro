@@ -526,3 +526,208 @@ async fn moving_needs_editing_files_and_one_run_at_a_time() -> Result<(), Box<dy
     assert!(paths.iter().filter(|path| path.exists()).count() >= paths.len() - 1);
     Ok(())
 }
+
+/// Edit info's save of `paths` with `artist` and `title`, moving them to
+/// their place.
+fn move_request(
+    paths: &[&Path],
+    values: &[(MetadataField, &str)],
+    dry_run: bool,
+) -> crate::service::metadata::SaveRequest {
+    crate::service::metadata::SaveRequest {
+        paths: paths.iter().map(|path| text(path)).collect(),
+        set: values
+            .iter()
+            .map(|(field, value)| (*field, (*value).to_owned()))
+            .collect(),
+        move_to_place: true,
+        dry_run,
+        ..crate::service::metadata::SaveRequest::default()
+    }
+}
+
+fn index_row(
+    index: &LibraryIndex,
+    path: &Path,
+    artist: &str,
+    title: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let conn = index.connect()?;
+    let candidate = Candidate::stat(path)?;
+    conn.execute(
+        "INSERT INTO files (path, size, mtime, title, artist, format, indexed_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'gp5', 0)",
+        rusqlite::params![
+            text(path),
+            candidate.size as i64,
+            candidate.mtime,
+            title,
+            artist
+        ],
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn edit_info_moves_a_file_to_its_place_with_its_artists_orphan()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::service::metadata::SaveStatus;
+    let lib = library()?;
+    let root = &lib.root;
+    let snow = score(root, "M/_Orphan-tracks/Mew - Snow.gp5", "Mew", "Snow");
+    let snow_notes = write(root, "M/_Orphan-tracks/Mew - Snow.txt", b"capo 2");
+    let file = score(root, "pack/a.gp5", "", "");
+    let lyrics = write(root, "pack/a.pdf", b"lyrics");
+    let other_notes = write(root, "pack/notes.txt", b"not named like it");
+    let index = LibraryIndex::open(&lib.data.join("index.db"))?;
+    index_row(&index, &snow, "Mew", "Snow")?;
+    let userdata = UserLibrary::open(&lib.data.join("library.db"))?;
+    let state = AppState::new(root.clone())
+        .with_index(Some(index))
+        .with_userdata(Some(userdata))
+        .with_allow_edit(true);
+    state.favorites.add(&text(&snow)).await?;
+    let names = [
+        (MetadataField::Artist, "Mew"),
+        (MetadataField::Title, "Comforting Sounds"),
+    ];
+
+    // The preview: where it goes, what goes with it; nothing moves.
+    let preview = state
+        .metadata
+        .save(move_request(&[&file], &names, true))
+        .await?;
+    let item = &preview[0];
+    let target = root.join("M/Mew/Comforting Sounds.gp5");
+    assert_eq!(item.new_path, Some(text(&target)), "{item:#?}");
+    assert_eq!(item.companions.len(), 1);
+    assert_eq!(
+        item.companions[0].new_path,
+        text(&root.join("M/Mew/Comforting Sounds.pdf"))
+    );
+    assert_eq!(item.also_moved.len(), 1);
+    assert_eq!(
+        item.also_moved[0].new_path,
+        text(&root.join("M/Mew/Snow.gp5"))
+    );
+    assert!(file.exists() && snow.exists(), "a dry run moves nothing");
+
+    let saved = state
+        .metadata
+        .save(move_request(&[&file], &names, false))
+        .await?;
+    let item = &saved[0];
+    assert_eq!(item.status, SaveStatus::Saved, "{item:#?}");
+    assert!(item.warnings.is_empty(), "{:?}", item.warnings);
+    assert!(target.is_file() && !file.exists());
+    assert!(root.join("M/Mew/Comforting Sounds.pdf").is_file() && !lyrics.exists());
+    assert!(other_notes.exists(), "only same-name companions follow");
+    assert!(root.join("M/Mew/Snow.gp5").is_file() && !snow.exists());
+    assert!(
+        root.join("M/Mew/Snow.txt").is_file() && !snow_notes.exists(),
+        "the orphan's companion too"
+    );
+    assert!(root.join("pack").exists(), "still holds notes.txt");
+    assert_eq!(item.removed_folders, [text(&root.join("M/_Orphan-tracks"))]);
+    let favorites = state.favorites.list().await?;
+    assert_eq!(
+        favorites
+            .iter()
+            .map(|favorite| favorite.path.clone())
+            .collect::<Vec<_>>(),
+        [text(&root.join("M/Mew/Snow.gp5"))],
+        "the orphan's favorite followed"
+    );
+
+    // Saved again: in place, nothing to do.
+    let again = state
+        .metadata
+        .save(move_request(&[&target], &[], false))
+        .await?;
+    assert_eq!(again[0].status, SaveStatus::Unchanged, "{:#?}", again[0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn edit_info_moves_by_the_organizers_rules() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::service::metadata::{SaveRequest, SaveStatus};
+    let lib = library()?;
+    let root = &lib.root;
+    let state = AppState::new(root.clone()).with_allow_edit(true);
+    let file = score(root, "pack/a.gp5", "", "");
+
+    // Not with a rename.
+    let both = SaveRequest {
+        rename: true,
+        ..move_request(&[&file], &[], false)
+    };
+    assert!(matches!(
+        state.metadata.save(both).await,
+        Err(ServiceError::Invalid { .. })
+    ));
+
+    // No artist: it stays, said so.
+    let nameless = write(root, "track01.gp5", b"no info, no folder");
+    let stays = state
+        .metadata
+        .save(move_request(&[&nameless], &[], false))
+        .await?;
+    assert_eq!(
+        stays[0].status,
+        SaveStatus::Failed,
+        "unreadable: {:#?}",
+        stays[0]
+    );
+    let untitled = score(root, "untitled.gp5", "", "");
+    let stays = state
+        .metadata
+        .save(move_request(&[&untitled], &[], false))
+        .await?;
+    assert_eq!(stays[0].status, SaveStatus::Unchanged, "{:#?}", stays[0]);
+    assert!(
+        stays[0]
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("can't be placed"))
+    );
+
+    // Without the index, an artist folder holding scores already: no orphan.
+    write(root, "M/Metallica/Fade to Black.gp5", b"already sorted");
+    let one = [
+        (MetadataField::Artist, "Metallica"),
+        (MetadataField::Title, "One"),
+    ];
+    let saved = state
+        .metadata
+        .save(move_request(&[&file], &one, false))
+        .await?;
+    assert_eq!(
+        saved[0].new_path,
+        Some(text(&root.join("M/Metallica/One.gp5"))),
+        "{:#?}",
+        saved[0]
+    );
+    assert_eq!(
+        saved[0].removed_folders,
+        [text(&root.join("pack"))],
+        "emptied: removed"
+    );
+    assert!(root.exists());
+
+    // MusicBrainz-less, two files of a batch: the second one isn't an orphan.
+    let first = score(root, "drop/x.gp5", "Mansun", "Wide Open Space");
+    let second = score(root, "drop/y.gp5", "Mansun", "Taxloss");
+    let batch = state
+        .metadata
+        .save(move_request(&[&first, &second], &[], true))
+        .await?;
+    let targets: Vec<Option<String>> = batch.iter().map(|item| item.new_path.clone()).collect();
+    assert_eq!(
+        targets,
+        [
+            Some(text(&root.join("M/Mansun/Wide Open Space.gp5"))),
+            Some(text(&root.join("M/Mansun/Taxloss.gp5")))
+        ]
+    );
+    Ok(())
+}

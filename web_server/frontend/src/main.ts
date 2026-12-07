@@ -353,7 +353,7 @@ import { readLangMirror, saveLanguage } from "./serverSettings";
 import { DEFAULT_RENAME_PATTERN, type SaveItem } from "./metadataEdit";
 import { isMetadataEditorOpen, openMetadataEditor } from "./metadataDialog";
 import { isOrganizerOpen, openOrganizer, type OrganizerHooks, resumeOrganizer } from "./organizeDialog";
-import { type ApplyResult, folderLeft, movedPaths } from "./organizePlan";
+import { type ApplyResult, DEFAULT_LAYOUT as DEFAULT_FOLDER_LAYOUT, folderLeft, movedPaths } from "./organizePlan";
 import { Selection, capFiles } from "./selection";
 import { attachSelection, editButton, rowCheckbox } from "./selectionView";
 import { initGearPage } from "./gearPage";
@@ -5357,6 +5357,7 @@ function editFiles(paths: string[]): void {
   void openMetadataEditor(shown, {
     toast: (kind, title, detail) => showToast(kind, title, detail),
     renamePattern,
+    layoutPattern,
     saved: afterMetadataSaved,
   });
 }
@@ -5372,6 +5373,20 @@ async function renamePattern(): Promise<string> {
     // The default, then.
   }
   return DEFAULT_RENAME_PATTERN;
+}
+
+/** The organizer's folder layout from the settings (Edit info › Move). */
+async function layoutPattern(): Promise<string> {
+  try {
+    const res = await fetch("/api/settings");
+    if (res.ok) {
+      const body = await res.json() as { layout_pattern?: string | null };
+      return body.layout_pattern || DEFAULT_FOLDER_LAYOUT;
+    }
+  } catch {
+    // The default, then.
+  }
+  return DEFAULT_FOLDER_LAYOUT;
 }
 
 /** Every file a search finds (`query`: its parameters), at most what one
@@ -5424,6 +5439,10 @@ function afterMetadataSaved(items: SaveItem[]): void {
   let reloadOpen = false;
   for (const item of items) {
     if (item.status !== "saved") continue;
+    // Moved to its place: its artist's orphans moved too; emptied folders
+    // are gone.
+    for (const moved of item.also_moved ?? []) followMovedPath(moved.path, moved.new_path);
+    currentDir = folderLeft(currentDir, item.removed_folders ?? []);
     const newPath = item.new_path ?? item.path;
     if (newPath !== item.path) {
       for (const selection of fileSelections) selection.rename(item.path, newPath);
@@ -5505,6 +5524,7 @@ const organizerHooks: OrganizerHooks = {
     void openMetadataEditor(paths, {
       toast: (kind, title, detail) => showToast(kind, title, detail),
       renamePattern,
+      layoutPattern,
       saved: (items) => {
         afterMetadataSaved(items);
         saved();
@@ -5520,20 +5540,25 @@ function organize(folder: string | null): void {
   openOrganizer(folder, organizerHooks);
 }
 
+/** A score moved (its content as it was): the checked files, the stars and
+ * its tab follow it (the server moved its session: nothing reloads). The
+ * caller persists and renders. */
+function followMovedPath(oldPath: string, newPath: string): void {
+  for (const selection of fileSelections) selection.rename(oldPath, newPath);
+  if (favoritePaths.has(oldPath)) {
+    favoritePaths = withFavorite(withFavorite(favoritePaths, oldPath, false), newPath, true);
+  }
+  const tab = findByPath(tabs, oldPath);
+  if (!tab) return;
+  tabs = updateTab(tabs, tab.key, { path: newPath });
+  if (tab.sessionId !== null && tab.sessionId === currentScoreId) currentScorePath = newPath;
+}
+
 /** After an organizer run (16.3): the open tabs, the stars and the checked
  * files follow the moved files (the server moved its sessions too: nothing
  * reloads); Browse leaves a folder the run removed; the lists refresh. */
 function afterFilesMoved(result: ApplyResult): void {
-  for (const [oldPath, newPath] of movedPaths(result)) {
-    for (const selection of fileSelections) selection.rename(oldPath, newPath);
-    if (favoritePaths.has(oldPath)) {
-      favoritePaths = withFavorite(withFavorite(favoritePaths, oldPath, false), newPath, true);
-    }
-    const tab = findByPath(tabs, oldPath);
-    if (!tab) continue;
-    tabs = updateTab(tabs, tab.key, { path: newPath });
-    if (tab.sessionId !== null && tab.sessionId === currentScoreId) currentScorePath = newPath;
-  }
+  for (const [oldPath, newPath] of movedPaths(result)) followMovedPath(oldPath, newPath);
   currentDir = folderLeft(currentDir, result.removed_folders);
   persistTabs();
   renderTabs();

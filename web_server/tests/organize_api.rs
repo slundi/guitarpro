@@ -199,3 +199,51 @@ async fn a_plan_is_applied_in_the_background() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["running"], false);
 }
+
+#[tokio::test]
+async fn edit_info_previews_a_move_to_its_place() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path().canonicalize().expect("canonical");
+    let pack = root.join("pack");
+    std::fs::create_dir(&pack).expect("pack");
+    let file = pack.join("a.gp5");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/Demo v5.gp5"),
+        &file,
+    )
+    .expect("score");
+    std::fs::write(pack.join("a.txt"), b"notes").expect("notes");
+    let state = AppState::new(root.clone()).with_allow_edit(true);
+    let (status, body) = call(
+        &state,
+        Method::POST,
+        "/api/files/metadata",
+        json!({
+            "paths": [text(&file)],
+            "set": { "artist": "Mew", "title": "Snow" },
+            "move_to_place": true,
+            "dry_run": true,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let item = &body["files"][0];
+    assert_eq!(
+        item["new_path"],
+        text(&root.join("M/_Orphan-tracks/Mew - Snow.gp5"))
+    );
+    assert_eq!(
+        item["companions"][0]["new_path"],
+        text(&root.join("M/_Orphan-tracks/Mew - Snow.txt"))
+    );
+    assert!(item.get("also_moved").is_none());
+
+    let (status, _) = call(
+        &state,
+        Method::POST,
+        "/api/files/metadata",
+        json!({ "paths": [text(&file)], "move_to_place": true, "rename": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

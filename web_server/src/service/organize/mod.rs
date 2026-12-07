@@ -390,13 +390,125 @@ fn build_plan(
 ) -> Result<OrganizePlan, ServiceError> {
     let layout = Layout::parse(&settings.layout).unwrap_or_else(|_| Layout::default_layout());
     let folders = scan(scope)?;
+    let organized = folders
+        .values()
+        .flat_map(|files| files.scores.iter().cloned())
+        .map(|candidate| (candidate, None))
+        .collect();
+    let (mut placed, mut planner) = place_all(root, settings, &layout, lookups, organized)?;
+    let left_behind = if settings.move_companions {
+        planner.companions(&folders, &mut placed)
+    } else {
+        Vec::new()
+    };
+    Ok(summarize(
+        root,
+        scope,
+        settings,
+        placed,
+        left_behind,
+        lookups.index.is_some(),
+    ))
+}
+
+/// Where Edit info's "Move to its place in the layout" puts a file (16.4).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PlacedFile {
+    /// `None`: it can't be placed (no artist): it stays.
+    pub target: Option<PathBuf>,
+    /// Files next to it named like it (`One.pdf` by `One.gp5`): they follow.
+    pub companions: Vec<CompanionMove>,
+    /// Its artist's file waiting in the orphan folder: it leaves it too.
+    pub siblings: Vec<MoveRequest>,
+}
+
+/// Where each of `files` (with the names it will hold) goes in the layout,
+/// placed as the organizer does (MusicBrainz names first, the library
+/// counted): its same-name companions and its artist's orphans follow.
+pub(crate) fn place_files(
+    root: &Path,
+    settings: &OrganizeSettings,
+    index: Option<&LibraryIndex>,
+    musicbrainz: Option<&MusicBrainzDb>,
+    files: Vec<(PathBuf, Known)>,
+) -> Result<HashMap<PathBuf, PlacedFile>, ServiceError> {
+    let layout = Layout::parse(&settings.layout).unwrap_or_else(|_| Layout::default_layout());
+    let lookups = Lookups { index, musicbrainz };
+    let organized = files
+        .into_iter()
+        .filter_map(|(path, own)| Some((Candidate::stat(&path).ok()?, Some(own))))
+        .collect();
+    let (placed, mut planner) = place_all(root, settings, &layout, &lookups, organized)?;
+    let artist_of = |entry: &Placed| {
+        entry
+            .score
+            .names
+            .artist
+            .as_deref()
+            .and_then(artist_group_key)
+    };
+
+    let mut result: HashMap<PathBuf, PlacedFile> = HashMap::new();
+    let mut by_artist: HashMap<String, PathBuf> = HashMap::new();
+    let mut leaving = Vec::new();
+    for entry in placed {
+        if entry.score.outside_scope {
+            leaving.push(entry);
+            continue;
+        }
+        let path = entry.path().to_path_buf();
+        if let Some(key) = artist_of(&entry) {
+            by_artist.entry(key).or_insert_with(|| path.clone());
+        }
+        let companions = planner.same_name_companions(&entry);
+        let file = PlacedFile {
+            target: entry.target,
+            companions,
+            siblings: Vec::new(),
+        };
+        result.insert(path, file);
+    }
+    for entry in leaving {
+        let (Some(target), Some(owner)) = (
+            entry.target.clone(),
+            artist_of(&entry).and_then(|key| by_artist.get(&key)),
+        ) else {
+            continue;
+        };
+        if !entry.moves() {
+            continue;
+        }
+        let sibling = MoveRequest {
+            path: entry.path().to_string_lossy().into_owned(),
+            new_path: target.to_string_lossy().into_owned(),
+            stamp: stamp_of(&entry.score.candidate),
+            companions: planner.same_name_companions(&entry),
+        };
+        if let Some(file) = result.get_mut(owner) {
+            file.siblings.push(sibling);
+        }
+    }
+    Ok(result)
+}
+
+/// Name and place the scores `organized` (with their own names when the
+/// caller knows them, else read) over the library: an artist's files are
+/// counted with the index's other rows, an orphan elsewhere whose artist
+/// gains a file is placed too (`outside_scope`).
+fn place_all<'a>(
+    root: &'a Path,
+    settings: &'a OrganizeSettings,
+    layout: &'a Layout,
+    lookups: &Lookups<'_>,
+    organized: Vec<(Candidate, Option<Known>)>,
+) -> Result<(Vec<Placed>, Planner<'a>), ServiceError> {
     let indexed = match lookups.index {
         Some(index) => indexed_files(index, root)?,
         None => HashMap::new(),
     };
-    let in_scope: HashSet<&Path> = folders
-        .values()
-        .flat_map(|files| files.scores.iter().map(|score| score.path.as_path()))
+    let in_scope: HashSet<&Path> = organized
+        .iter()
+        .map(|(candidate, _)| candidate.path.as_path())
         .collect();
     let mut asked: Vec<&str> = indexed.keys().map(String::as_str).collect();
     asked.extend(in_scope.iter().filter_map(|path| path.to_str()));
@@ -423,26 +535,26 @@ fn build_plan(
         orphan_folder: &settings.orphan_folder,
     };
     let mut scores = Vec::new();
-    for files in folders.values() {
-        for candidate in &files.scores {
-            let own = own_names(
+    for (candidate, own) in &organized {
+        let own = own.clone().unwrap_or_else(|| {
+            own_names(
                 candidate,
                 candidate.path.to_str().and_then(|key| indexed.get(key)),
-            );
-            let musicbrainz = musicbrainz_of(&candidate.path);
-            let (names, sources) = resolve(
-                &candidate.path,
-                musicbrainz.as_ref().map(|(known, year)| (known, *year)),
-                &own,
-                Some(&guessing),
-            );
-            scores.push(Score {
-                candidate: candidate.clone(),
-                names,
-                sources,
-                outside_scope: false,
-            });
-        }
+            )
+        });
+        let musicbrainz = musicbrainz_of(&candidate.path);
+        let (names, sources) = resolve(
+            &candidate.path,
+            musicbrainz.as_ref().map(|(known, year)| (known, *year)),
+            &own,
+            Some(&guessing),
+        );
+        scores.push(Score {
+            candidate: candidate.clone(),
+            names,
+            sources,
+            outside_scope: false,
+        });
     }
     // The rest of the library, as the index and MusicBrainz name it.
     let outside: Vec<(PathBuf, Names)> = indexed
@@ -483,7 +595,7 @@ fn build_plan(
 
     let mut planner = Planner {
         root,
-        layout: &layout,
+        layout,
         orphan_folder: &settings.orphan_folder,
         folders: Folders::default(),
         taken: HashSet::new(),
@@ -491,7 +603,9 @@ fn build_plan(
     let mut placed: Vec<Placed> = Vec::with_capacity(scores.len());
     let mut gaining: HashSet<String> = HashSet::new();
     for score in scores {
-        let orphan = is_orphan(&score.names);
+        // Its artist's folder holding other scores already (not all in the
+        // index): not an orphan.
+        let orphan = is_orphan(&score.names) && !planner.artist_folder_has_others(&score);
         if !orphan && let Some(key) = score.names.artist.as_deref().and_then(artist_group_key) {
             gaining.insert(key);
         }
@@ -530,20 +644,7 @@ fn build_plan(
             placed.push(planner.place(score, false));
         }
     }
-
-    let left_behind = if settings.move_companions {
-        planner.companions(&folders, &mut placed)
-    } else {
-        Vec::new()
-    };
-    Ok(summarize(
-        root,
-        scope,
-        settings,
-        placed,
-        left_behind,
-        lookups.index.is_some(),
-    ))
+    Ok((placed, planner))
 }
 
 /// The plan as sent: the scores that move or can't be placed, and counts.
@@ -797,11 +898,11 @@ struct Planner<'a> {
 }
 
 impl Planner<'_> {
-    fn place(&mut self, score: Score, orphan: bool) -> Placed {
-        let path = score.candidate.path.clone();
-        let extension = extension_of(&path);
-        let format = extension.trim_start_matches('.').to_lowercase();
-        let stem = stem_of(&path);
+    /// Where the layout puts `score` (in the orphan folder or not).
+    fn placement(&self, score: &Score, orphan: bool) -> Option<Placement> {
+        let path = &score.candidate.path;
+        let format = extension_of(path).trim_start_matches('.').to_lowercase();
+        let stem = stem_of(path);
         let values = LayoutValues {
             artist: score.names.artist.as_deref(),
             album: score.names.album.as_deref(),
@@ -810,10 +911,29 @@ impl Planner<'_> {
             format: &format,
             stem: &stem,
         };
-        let Some(placement) = self
-            .layout
+        self.layout
             .place(&values, orphan.then_some(self.orphan_folder))
-        else {
+    }
+
+    /// The folder the layout gives `score`'s artist holds another score.
+    fn artist_folder_has_others(&mut self, score: &Score) -> bool {
+        let Some(placement) = self.placement(score, false) else {
+            return false;
+        };
+        let folder = self.folders.resolve(self.root, &placement);
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            return false;
+        };
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            path != score.candidate.path && is_score_file(&path) && path.is_file()
+        })
+    }
+
+    fn place(&mut self, score: Score, orphan: bool) -> Placed {
+        let path = score.candidate.path.clone();
+        let extension = extension_of(&path);
+        let Some(placement) = self.placement(&score, orphan) else {
             return Placed {
                 score,
                 target: None,
@@ -925,6 +1045,57 @@ impl Planner<'_> {
             }
         }
         left_behind
+    }
+
+    /// The files next to a score that moves named like it (`One.pdf`,
+    /// `one.txt` by `One.gp5`), each to its new folder renamed like it.
+    fn same_name_companions(&mut self, score: &Placed) -> Vec<CompanionMove> {
+        let (Some(target), Some(folder)) = (score.target.as_deref(), score.path().parent()) else {
+            return Vec::new();
+        };
+        if !score.moves() {
+            return Vec::new();
+        }
+        let wanted = fold(&stem_of(score.path()));
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        let mut others: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                !name.starts_with('.')
+                    && !SYSTEM_FILES.contains(&name.as_str())
+                    && path.is_file()
+                    && !is_score_file(path)
+                    && fold(&stem_of(path)) == wanted
+            })
+            .collect();
+        others.sort();
+        let into = target.parent().map(Path::to_path_buf).unwrap_or_default();
+        let mut moves = Vec::new();
+        for other in others {
+            let new = free_path_in(
+                &into,
+                &stem_of(target),
+                &extension_of(&other),
+                &other,
+                &self.taken,
+            );
+            if new == other {
+                continue;
+            }
+            self.taken.insert(new.clone());
+            moves.push(CompanionMove {
+                path: other.to_string_lossy().into_owned(),
+                new_path: new.to_string_lossy().into_owned(),
+            });
+        }
+        moves
     }
 
     fn add_companion(&mut self, score: &mut Placed, from: &Path, to: PathBuf) {

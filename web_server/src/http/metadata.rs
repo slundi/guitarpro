@@ -44,9 +44,12 @@ pub async fn read(
     Ok(Json(Files { files }))
 }
 
-/// `POST /api/files/metadata { paths, set, rename, stamps }`: `{ files:
-/// [{ path, status, new_path?, skipped?, metadata?, error?, warnings? }] }`
-/// — 403 when editing is off. One file that changed on disk since it was
+/// `POST /api/files/metadata { paths, set, rename, stamps, musicbrainz_names,
+/// dry_run, move_to_place }`: `{ files: [{ path, status, new_path?,
+/// skipped?, metadata?, error?, warnings?, companions?, also_moved?,
+/// removed_folders? }] }` — 403 when editing is off; 400 for `rename` with
+/// `move_to_place` (moving to its place in the organizer's layout names the
+/// file; its same-name companions and its artist's orphans move with it). One file that changed on disk since it was
 /// read is a 409; in a batch that is its own result (`kind: conflict`),
 /// the others are saved.
 pub async fn save(

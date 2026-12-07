@@ -13,7 +13,7 @@
 pub mod rename;
 pub(crate) mod write;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -30,6 +30,9 @@ use super::fingerprint::Fingerprint;
 use super::index::record::build_entry;
 use super::index::walk::Candidate;
 use super::musicbrainz::{FileToLookUp, MusicBrainzService, PRIORITY_OPENED};
+use super::organize::apply::{make_folder, move_companion, move_score, remove_emptied};
+use super::organize::names::Known;
+use super::organize::{CompanionMove, MoveRequest, PlacedFile, place_files};
 use super::paths::RootedPath;
 use super::score_file::{load_file_from_disk, read_score_file, session_from_bytes};
 use super::sessions::SessionStore;
@@ -49,6 +52,7 @@ const MAX_VALUE_CHARS: usize = 2000;
 pub(crate) const EDITING_OFF: &str =
     "Editing files is off on this server (start it with --allow-edit)";
 const NO_SURE_MATCH: &str = "No sure MusicBrainz match: its names are kept";
+const CANNOT_PLACE: &str = "No artist: it can't be placed in the layout, it stays where it is";
 
 /// Why one file couldn't be read or saved.
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +151,10 @@ pub struct SaveRequest {
     /// Only tell what would change (values, new names): nothing written.
     #[serde(default)]
     pub dry_run: bool,
+    /// Move each file to its place in the organizer's layout (16.4), placed
+    /// as the organizer does; it names the file, so not with `rename`.
+    #[serde(default)]
+    pub move_to_place: bool,
 }
 
 /// What a file's sure MusicBrainz match calls it.
@@ -196,18 +204,39 @@ pub struct SaveItem {
     /// Saved, but something after it didn't follow (a rename, the index…).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// Moved to its place: the files next to it named like it, moved too
+    /// (or that would be, in a dry run).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub companions: Vec<CompanionMove>,
+    /// Moved to its place: its artist's files that left the orphan folder
+    /// with it (or would).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also_moved: Vec<CompanionMove>,
+    /// Folders its move emptied, removed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed_folders: Vec<String>,
 }
 
 impl SaveItem {
-    fn failed(path: String, failure: FileFailure) -> Self {
+    fn new(path: String, status: SaveStatus) -> Self {
         Self {
             path,
-            status: SaveStatus::Failed,
+            status,
             new_path: None,
             skipped: Vec::new(),
             metadata: None,
-            error: Some(failure),
+            error: None,
             warnings: Vec::new(),
+            companions: Vec::new(),
+            also_moved: Vec::new(),
+            removed_folders: Vec::new(),
+        }
+    }
+
+    fn failed(path: String, failure: FileFailure) -> Self {
+        Self {
+            error: Some(failure),
+            ..Self::new(path, SaveStatus::Failed)
         }
     }
 }
@@ -219,6 +248,10 @@ struct Applied {
     /// The artist, album or title changed: MusicBrainz looks it up again.
     names_changed: bool,
     values: MetadataValues,
+    /// Other scores moved with it (its artist's orphans): old → new.
+    also_moved: Vec<(PathBuf, PathBuf)>,
+    /// The folders files were moved out of (emptied ones are removed).
+    left: BTreeSet<PathBuf>,
 }
 
 pub struct MetadataService {
@@ -312,12 +345,24 @@ impl MetadataService {
         }
         check_count(request.paths.len())?;
         let set = normalize(request.set)?;
-        if set.is_empty() && !request.rename && !request.musicbrainz_names {
+        if set.is_empty() && !request.rename && !request.musicbrainz_names && !request.move_to_place
+        {
             return Err(ServiceError::invalid(
                 "Nothing to save",
                 "Give fields to set, or ask for a rename",
             ));
         }
+        if request.rename && request.move_to_place {
+            return Err(ServiceError::invalid(
+                "Rename or move",
+                "Moving a file to its place names it: don't ask for a rename too",
+            ));
+        }
+        let organize = if request.move_to_place {
+            Some(self.settings.organize().await)
+        } else {
+            None
+        };
         let musicbrainz_db = match (request.musicbrainz_names, &self.musicbrainz_db) {
             (false, _) => None,
             (true, Some(db)) => Some(Arc::clone(db)),
@@ -343,6 +388,8 @@ impl MetadataService {
         let paths = request.paths;
         let stamps = request.stamps;
         let dry_run = request.dry_run;
+        let index = self.index.clone();
+        let library_musicbrainz = self.musicbrainz_db.clone();
         let outcomes = blocking(move || {
             let conn = musicbrainz_db.map(|db| db.connect()).transpose()?;
             let plan = Plan {
@@ -352,21 +399,64 @@ impl MetadataService {
                 dry_run,
                 musicbrainz: conn.as_ref(),
             };
-            let mut taken = HashSet::new();
-            Ok(paths
+            let prepared: Vec<(String, Result<Prepared, FileFailure>)> = paths
                 .into_iter()
                 .map(|raw| {
                     let stamp = stamps.get(&raw).map(String::as_str);
-                    save_file(&plan, raw, stamp, &mut taken)
+                    let prepared = prepare(&plan, &raw, stamp);
+                    (raw, prepared)
                 })
-                .collect::<Vec<_>>())
+                .collect();
+            // Moving to its place: the batch is placed together, with the
+            // names each file will hold.
+            let places = match &organize {
+                Some(settings) => {
+                    let files = prepared
+                        .iter()
+                        .filter_map(|(_, prepared)| prepared.as_ref().ok())
+                        .map(|prepared| (prepared.path.clone(), known_of(&prepared.values)))
+                        .collect();
+                    Some(place_files(
+                        &root,
+                        settings,
+                        index.as_deref(),
+                        library_musicbrainz.as_deref(),
+                        files,
+                    )?)
+                }
+                None => None,
+            };
+            let mut taken = HashSet::new();
+            let mut outcomes: Vec<(SaveItem, Option<Applied>)> = prepared
+                .into_iter()
+                .map(|(raw, prepared)| {
+                    let done = prepared.and_then(|prepared| {
+                        finish(&plan, &raw, prepared, places.as_ref(), &mut taken)
+                    });
+                    done.unwrap_or_else(|failure| (SaveItem::failed(raw, failure), None))
+                })
+                .collect();
+            // The folders the moves emptied (not the root).
+            if places.is_some() {
+                for (item, applied) in &mut outcomes {
+                    if let Some(applied) = applied {
+                        let (removed, _) = remove_emptied(&applied.left, &root, &root);
+                        item.removed_folders = removed;
+                    }
+                }
+            }
+            Ok(outcomes)
         })
         .await?;
 
         let mut items = Vec::with_capacity(outcomes.len());
         for (mut item, applied) in outcomes {
-            if let Some(applied) = applied {
+            if let Some(mut applied) = applied {
+                let also_moved = std::mem::take(&mut applied.also_moved);
                 item.warnings.extend(self.follow(applied).await);
+                for (old, new) in also_moved {
+                    item.warnings.extend(self.follow_move(old, new).await);
+                }
             }
             items.push(item);
         }
@@ -386,6 +476,8 @@ impl MetadataService {
             new,
             names_changed: false,
             values: MetadataValues::default(),
+            also_moved: Vec::new(),
+            left: BTreeSet::new(),
         })
         .await
     }
@@ -596,27 +688,21 @@ struct Plan<'a> {
     musicbrainz: Option<&'a rusqlite::Connection>,
 }
 
-/// Save one file; its result, and what must follow when it was written.
-/// `taken`: the names a dry run gave already (two files of a batch can't
-/// both take one).
-fn save_file(
-    plan: &Plan<'_>,
-    raw: String,
-    stamp: Option<&str>,
-    taken: &mut HashSet<PathBuf>,
-) -> (SaveItem, Option<Applied>) {
-    match try_save_file(plan, &raw, stamp, taken) {
-        Ok(done) => done,
-        Err(failure) => (SaveItem::failed(raw, failure), None),
-    }
+/// One file read and patched in memory: what it will hold once saved.
+struct Prepared {
+    path: PathBuf,
+    before: FileMetadata,
+    bytes: Bytes,
+    patched: Vec<u8>,
+    rewritten: bool,
+    /// Its values once saved.
+    values: MetadataValues,
+    skipped: Vec<MetadataField>,
+    warnings: Vec<String>,
 }
 
-fn try_save_file(
-    plan: &Plan<'_>,
-    raw: &str,
-    stamp: Option<&str>,
-    taken: &mut HashSet<PathBuf>,
-) -> Result<(SaveItem, Option<Applied>), FileFailure> {
+/// Read one file and patch it in memory (nothing written).
+fn prepare(plan: &Plan<'_>, raw: &str, stamp: Option<&str>) -> Result<Prepared, FileFailure> {
     let path = locate(plan.root, raw)?;
     let (before, bytes) = current(&path)?;
     if let Some(stamp) = stamp
@@ -651,34 +737,90 @@ fn try_save_file(
     } else {
         before.values.clone()
     };
-    let target = match plan.pattern {
-        Some(pattern) => target_path(&path, pattern, &values, taken),
-        None => path.clone(),
+    Ok(Prepared {
+        path,
+        before,
+        bytes,
+        patched,
+        rewritten,
+        values,
+        skipped,
+        warnings,
+    })
+}
+
+/// The names a file will hold, as the organizer takes them.
+fn known_of(values: &MetadataValues) -> Known {
+    let get = |field| values.get(&field).cloned();
+    Known::new(
+        get(MetadataField::Artist),
+        get(MetadataField::Album),
+        get(MetadataField::Title),
+    )
+}
+
+/// Save one prepared file (write, rename or move it to its place, its
+/// companions and its artist's orphans with it); its result, and what must
+/// follow when it was written. `taken`: the names given already in this
+/// batch (two files can't both take one).
+fn finish(
+    plan: &Plan<'_>,
+    raw: &str,
+    prepared: Prepared,
+    places: Option<&HashMap<PathBuf, PlacedFile>>,
+    taken: &mut HashSet<PathBuf>,
+) -> Result<(SaveItem, Option<Applied>), FileFailure> {
+    let Prepared {
+        path,
+        before,
+        bytes,
+        patched,
+        rewritten,
+        values,
+        skipped,
+        mut warnings,
+    } = prepared;
+    let (target, placed) = match (places, plan.pattern) {
+        (Some(places), _) => {
+            let placed = places.get(&path).cloned().unwrap_or_default();
+            match placed.target.clone() {
+                Some(target) => (target, placed),
+                None => {
+                    warnings.push(CANNOT_PLACE.to_owned());
+                    (path.clone(), PlacedFile::default())
+                }
+            }
+        }
+        (None, Some(pattern)) => (
+            target_path(&path, pattern, &values, taken),
+            PlacedFile::default(),
+        ),
+        (None, None) => (path.clone(), PlacedFile::default()),
     };
-    if !rewritten && target == path {
+    let moving = target != path;
+    let base = SaveItem {
+        skipped,
+        warnings,
+        ..SaveItem::new(raw.to_owned(), SaveStatus::Saved)
+    };
+    if !rewritten && !moving {
         let item = SaveItem {
-            path: raw.to_owned(),
             status: SaveStatus::Unchanged,
-            new_path: None,
-            skipped,
             metadata: Some(before),
-            error: None,
-            warnings,
+            ..base
         };
         return Ok((item, None));
     }
     if plan.dry_run {
-        if target != path {
+        if moving {
             taken.insert(target.clone());
         }
         let item = SaveItem {
-            path: raw.to_owned(),
-            status: SaveStatus::Saved,
-            new_path: (target != path).then(|| target.to_string_lossy().into_owned()),
-            skipped,
+            new_path: moving.then(|| target.to_string_lossy().into_owned()),
             metadata: Some(FileMetadata { values, ..before }),
-            error: None,
-            warnings,
+            companions: placed.companions,
+            also_moved: placed.siblings.iter().map(sibling_move).collect(),
+            ..base
         };
         return Ok((item, None));
     }
@@ -688,14 +830,24 @@ fn try_save_file(
         write::make_backup(&path, &bytes).map_err(|err| FileFailure::io(&path, &err))?;
         write::replace_contents(&path, &patched).map_err(|err| FileFailure::io(&path, &err))?;
     }
+    let mut item = base;
     let mut final_path = path.clone();
-    if target != path {
-        match write::rename_with_backup(&path, &target) {
-            Ok(()) => final_path = target,
-            Err(err) => warnings.push(format!("Saved, but not renamed: {err}")),
+    let mut left = BTreeSet::new();
+    let mut also_moved = Vec::new();
+    if moving {
+        let verb = if places.is_some() { "moved" } else { "renamed" };
+        let renamed = make_folder(plan.root, &target)
+            .map_err(std::io::Error::other)
+            .and_then(|()| write::rename_with_backup(&path, &target));
+        match renamed {
+            Ok(()) => {
+                final_path = target;
+                left.extend(path.parent().map(Path::to_path_buf));
+                moved_with(plan.root, &placed, &mut item, &mut left, &mut also_moved);
+            }
+            Err(err) => item.warnings.push(format!("Saved, but not {verb}: {err}")),
         }
     }
-    let metadata = current(&final_path).ok().map(|(metadata, _)| metadata);
     let names_changed = [
         MetadataField::Artist,
         MetadataField::Album,
@@ -703,22 +855,67 @@ fn try_save_file(
     ]
     .iter()
     .any(|field| before.values.get(field) != values.get(field));
-    let item = SaveItem {
-        path: raw.to_owned(),
-        status: SaveStatus::Saved,
-        new_path: (final_path != path).then(|| final_path.to_string_lossy().into_owned()),
-        skipped,
-        metadata,
-        error: None,
-        warnings,
-    };
+    item.new_path = (final_path != path).then(|| final_path.to_string_lossy().into_owned());
+    item.metadata = current(&final_path).ok().map(|(metadata, _)| metadata);
     let applied = Applied {
         old: path,
         new: final_path,
         names_changed,
         values,
+        also_moved,
+        left,
     };
     Ok((item, Some(applied)))
+}
+
+/// A moved file's same-name companions and its artist's orphans follow it;
+/// what didn't, as warnings.
+fn moved_with(
+    root: &Path,
+    placed: &PlacedFile,
+    item: &mut SaveItem,
+    left: &mut BTreeSet<PathBuf>,
+    also_moved: &mut Vec<(PathBuf, PathBuf)>,
+) {
+    let mut note_left = |path: &str| left.extend(Path::new(path).parent().map(Path::to_path_buf));
+    for companion in &placed.companions {
+        match move_companion(root, companion) {
+            Ok(moved) => {
+                note_left(&moved.path);
+                item.companions.push(moved);
+            }
+            Err(detail) => item
+                .warnings
+                .push(format!("{} didn't follow: {detail}", companion.path)),
+        }
+    }
+    for sibling in &placed.siblings {
+        match move_score(root, sibling) {
+            Ok(moved) => {
+                note_left(&moved.path);
+                for companion in &moved.companions {
+                    note_left(&companion.path);
+                }
+                item.warnings.extend(moved.warnings.iter().cloned());
+                also_moved.push((PathBuf::from(&moved.path), PathBuf::from(&moved.new_path)));
+                item.also_moved.push(CompanionMove {
+                    path: moved.path,
+                    new_path: moved.new_path,
+                });
+            }
+            Err(not_moved) => item.warnings.push(format!(
+                "{} didn't leave the orphan folder: {}",
+                not_moved.path, not_moved.detail
+            )),
+        }
+    }
+}
+
+fn sibling_move(sibling: &MoveRequest) -> CompanionMove {
+    CompanionMove {
+        path: sibling.path.clone(),
+        new_path: sibling.new_path.clone(),
+    }
 }
 
 /// Where the file goes for `pattern`: a free name in its folder, or where

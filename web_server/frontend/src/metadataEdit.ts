@@ -82,6 +82,12 @@ export interface ReadItem {
 
 export type SaveStatus = "saved" | "unchanged" | "failed";
 
+/** A file moved (or that would be) with a saved one. */
+export interface MovedPath {
+  path: string;
+  new_path: string;
+}
+
 export interface SaveItem {
   path: string;
   status: SaveStatus;
@@ -90,6 +96,12 @@ export interface SaveItem {
   metadata?: FileMetadata;
   error?: FileFailure;
   warnings?: string[];
+  /** Moved to its place: its files named like it, moved with it. */
+  companions?: MovedPath[];
+  /** Moved to its place: its artist's files that left the orphan folder. */
+  also_moved?: MovedPath[];
+  /** Folders its move emptied, removed. */
+  removed_folders?: string[];
 }
 
 export interface SaveRequest {
@@ -99,6 +111,7 @@ export interface SaveRequest {
   stamps: Record<string, string>;
   musicbrainz_names: boolean;
   dry_run: boolean;
+  move_to_place: boolean;
 }
 
 /** One field of the form. */
@@ -196,26 +209,29 @@ export function changedValues(
 }
 
 /** Whether a save would ask for anything. */
-export function hasChanges(set: MetadataValues, rename: boolean, musicbrainzNames: boolean): boolean {
-  return Object.keys(set).length > 0 || rename || musicbrainzNames;
+export function hasChanges(set: MetadataValues, rename: boolean, musicbrainzNames: boolean, moveToPlace = false): boolean {
+  return Object.keys(set).length > 0 || rename || musicbrainzNames || moveToPlace;
 }
 
-/** The save (or its dry run) of the model's readable files. */
+/** The save (or its dry run) of the model's readable files. Moving to its
+ * place names the file: no rename with it. */
 export function buildSaveRequest(
   model: EditModel,
   set: MetadataValues,
-  options: { rename: boolean; musicbrainzNames: boolean; dryRun: boolean },
+  options: { rename: boolean; musicbrainzNames: boolean; dryRun: boolean; moveToPlace?: boolean },
 ): SaveRequest {
+  const moveToPlace = options.moveToPlace === true;
   // With MusicBrainz names, each file's own replace the typed ones.
   const values: MetadataValues = { ...set };
   if (options.musicbrainzNames) for (const field of NAME_FIELDS) delete values[field];
   return {
     paths: model.files.map((file) => file.path),
     set: values,
-    rename: options.rename,
+    rename: options.rename && !moveToPlace,
     stamps: Object.fromEntries(model.files.map((file) => [file.path, file.metadata.stamp])),
     musicbrainz_names: options.musicbrainzNames,
     dry_run: options.dryRun,
+    move_to_place: moveToPlace,
   };
 }
 
@@ -247,16 +263,31 @@ export interface FileChange {
   path: string;
   /** The file's name now. */
   name: string;
-  /** Its new name, when renamed. */
+  /** Its new name when renamed; with the folders that change when moved. */
   newName: string | null;
   changes: FieldChange[];
   skipped: MetadataField[];
   warnings: string[];
+  /** Files moved with it: named like it, and its artist's orphans. */
+  companions: MovedPath[];
+  alsoMoved: MovedPath[];
 }
 
 /** The last part of a path. */
 export function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
+}
+
+/** Where `to` is, from the folder it shares with `from`: the file name
+ * when only that changes ("One.gp5"), else the folders that change too
+ * ("M/Metallica/One.gp5" for "/lib/pack/a.gp5" → "/lib/M/Metallica/One.gp5"). */
+export function movedName(from: string, to: string): string {
+  const fromParts = from.split(/[\\/]/);
+  const toParts = to.split(/[\\/]/);
+  let shared = 0;
+  // Folders only: the file name is always shown.
+  while (shared < fromParts.length - 1 && shared < toParts.length - 1 && fromParts[shared] === toParts[shared]) shared += 1;
+  return toParts.slice(shared).join("/");
 }
 
 /** Per file, what the save changed (or would): the values that differ from
@@ -288,10 +319,12 @@ export function summarizeSave(
     changed.push({
       path: item.path,
       name: fileName(item.path),
-      newName: item.new_path ? fileName(item.new_path) : null,
+      newName: item.new_path ? movedName(item.path, item.new_path) : null,
       changes,
       skipped: item.skipped ?? [],
       warnings: item.warnings ?? [],
+      companions: item.companions ?? [],
+      alsoMoved: item.also_moved ?? [],
     });
   }
   return { changed, unchanged, failed };
