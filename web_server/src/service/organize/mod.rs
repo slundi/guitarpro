@@ -109,6 +109,8 @@ pub struct PlanCounts {
 /// Where the files of a folder (or of the library) go.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct OrganizePlan {
+    /// The library root (new paths are under it).
+    pub root: String,
     /// The folder organized.
     pub scope: String,
     pub layout: String,
@@ -402,6 +404,7 @@ fn build_plan(
         Vec::new()
     };
     Ok(summarize(
+        root,
         scope,
         settings,
         placed,
@@ -412,6 +415,7 @@ fn build_plan(
 
 /// The plan as sent: the scores that move or can't be placed, and counts.
 fn summarize(
+    root: &Path,
     scope: &Path,
     settings: &OrganizeSettings,
     mut placed: Vec<Placed>,
@@ -464,6 +468,7 @@ fn summarize(
         });
     }
     OrganizePlan {
+        root: root.to_string_lossy().into_owned(),
         scope: scope.to_string_lossy().into_owned(),
         layout: settings.layout.clone(),
         orphan_folder: settings.orphan_folder.clone(),

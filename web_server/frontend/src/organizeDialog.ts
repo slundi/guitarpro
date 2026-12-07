@@ -1,0 +1,526 @@
+// The organizer (Roadmap-web 16.2): where each score of a folder (or of the
+// library) would go in the folder layout — grouped (will move, name taken,
+// guessed names, can't place, left behind) or as the folder tree it makes.
+// The layout, the orphan folder and the companions option are set here (and
+// kept in the user's settings); the plan follows each change. Files can be
+// unticked; moving them comes with 16.3.
+
+import { element, postJson } from "./domKit";
+import { type MessageKey, t } from "./i18n";
+import {
+  type GroupKind,
+  LAYOUT_TOKENS,
+  type NameSource,
+  type OrganizePlan,
+  type OrganizeSettings,
+  type PlanItem,
+  type TreeFolder,
+  allMovable,
+  baseName,
+  buildTree,
+  carryChoice,
+  changedSettings,
+  chosenCounts,
+  groupItems,
+  isGuess,
+  movable,
+  relativeTo,
+  settingsOf,
+} from "./organizePlan";
+
+export type ToastKind = "success" | "error" | "info";
+
+export interface OrganizerHooks {
+  toast(kind: ToastKind, title: string, detail?: string): void;
+  /** Open Edit info for `paths`; `saved` runs after a save. */
+  editInfo(paths: string[], saved: () => void): void;
+}
+
+/** Rows shown per group before "Show more". */
+const PAGE = 200;
+/** A tree of at most this many files opens whole. */
+const SMALL_TREE = 300;
+/** Edit info takes at most this many files. */
+const MAX_EDIT = 2000;
+
+const GROUP_KEYS = {
+  move: "organize.group.move",
+  clash: "organize.group.clash",
+  guessed: "organize.group.guessed",
+  cannot_place: "organize.group.cannot_place",
+} as const satisfies Record<GroupKind, MessageKey>;
+
+const HINT_KEYS = {
+  move: null,
+  clash: "organize.hint.clash",
+  guessed: "organize.hint.guessed",
+  cannot_place: "organize.hint.cannot_place",
+} as const satisfies Record<GroupKind, MessageKey | null>;
+
+const dialog = (): HTMLElement => document.getElementById("organize-dialog")!;
+const body = (): HTMLElement => document.getElementById("organize-dialog-body")!;
+const heading = (): HTMLElement => document.getElementById("organize-dialog-title")!;
+
+let openSeq = 0;
+let closeHandlerSet = false;
+
+/** Whether the organizer is shown (the page's shortcuts stay quiet). */
+export function isOrganizerOpen(): boolean {
+  return document.getElementById("organize-dialog")?.classList.contains("visible") ?? false;
+}
+
+function closeDialog(): void {
+  openSeq += 1;
+  dialog().classList.remove("visible");
+  body().textContent = "";
+}
+
+function setUpClose(): void {
+  if (closeHandlerSet) return;
+  closeHandlerSet = true;
+  document.getElementById("organize-dialog-close")!.addEventListener("click", closeDialog);
+  dialog().addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      closeDialog();
+    }
+  });
+  dialog().addEventListener("mousedown", (event) => {
+    if (event.target === dialog()) closeDialog();
+  });
+}
+
+async function errorOf(res: Response): Promise<{ error: string; detail: string }> {
+  try {
+    const parsed = await res.json() as { error?: string; detail?: string };
+    return { error: parsed.error ?? res.statusText, detail: parsed.detail ?? "" };
+  } catch {
+    return { error: res.statusText, detail: "" };
+  }
+}
+
+/** Open the organizer for the folder `scope` (the library when `null`). */
+export function openOrganizer(scope: string | null, hooks: OrganizerHooks): void {
+  setUpClose();
+  openSeq += 1;
+  heading().textContent = scope ? t("organize.title.folder", { name: baseName(scope) }) : t("organize.title.library");
+  dialog().classList.add("visible");
+  const organizer = new Organizer(scope, hooks, openSeq);
+  organizer.build();
+  void organizer.load();
+}
+
+/** One open of the organizer. */
+class Organizer {
+  private plan: OrganizePlan | null = null;
+  private chosen = new Set<string>();
+  private view: "list" | "tree" = "list";
+  private planSeq = 0;
+  private settingsTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private readonly layoutInput = element("input");
+  private readonly orphanInput = element("input");
+  private readonly companionsBox = element("input");
+  private readonly settingsError = element("div", "org-settings-error");
+  private readonly summary = element("div", "org-summary");
+  private readonly content = element("div", "org-view");
+  private readonly status = element("div", "meta-status");
+  private readonly moveButton = element("button", "meta-primary");
+  private readonly moveNote = element("span", "org-move-note");
+  private readonly listButton = element("button", "org-view-btn", t("organize.view.list"));
+  private readonly treeButton = element("button", "org-view-btn", t("organize.view.tree"));
+
+  constructor(
+    private readonly scope: string | null,
+    private readonly hooks: OrganizerHooks,
+    private readonly seq: number,
+  ) {}
+
+  private get live(): boolean {
+    return this.seq === openSeq;
+  }
+
+  build(): void {
+    const root = body();
+    root.textContent = "";
+    root.append(this.settingsForm(), this.summary, this.toolbar(), this.content, this.status, this.footer());
+    this.content.textContent = t("organize.planning");
+  }
+
+  // ── Settings ─────────────────────────────────────────────────────────────
+
+  private settingsForm(): HTMLElement {
+    const form = element("form", "meta-form org-settings");
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.applySettings();
+    });
+    const field = (label: string, input: HTMLInputElement, hint: string): void => {
+      const row = element("label", "meta-field");
+      const control = element("span", "meta-field-control");
+      input.type = "text";
+      input.spellcheck = false;
+      input.addEventListener("input", () => this.scheduleSettings());
+      control.append(input);
+      row.append(element("span", "meta-field-label", label), control, element("span", "meta-field-hint", hint));
+      form.append(row);
+    };
+    field(t("organize.layout"), this.layoutInput, t("organize.layout.hint", { tokens: LAYOUT_TOKENS.map((token) => `{${token}}`).join(" ") }));
+    field(t("organize.orphanFolder"), this.orphanInput, t("organize.orphanFolder.hint"));
+    const check = element("label", "meta-check org-companions");
+    this.companionsBox.type = "checkbox";
+    this.companionsBox.addEventListener("change", () => void this.applySettings());
+    check.append(this.companionsBox, element("span", "", t("organize.companions")));
+    form.append(check, this.settingsError);
+    this.settingsError.hidden = true;
+    return form;
+  }
+
+  private fillSettings(settings: OrganizeSettings): void {
+    // Not while the user types in it.
+    if (document.activeElement !== this.layoutInput) this.layoutInput.value = settings.layout_pattern;
+    if (document.activeElement !== this.orphanInput) this.orphanInput.value = settings.orphan_folder;
+    this.companionsBox.checked = settings.move_companions;
+  }
+
+  private scheduleSettings(): void {
+    if (this.settingsTimer) clearTimeout(this.settingsTimer);
+    this.settingsTimer = setTimeout(() => void this.applySettings(), 600);
+  }
+
+  /** Keep the changed settings, then plan again; a refused one is shown. */
+  private async applySettings(): Promise<void> {
+    if (this.settingsTimer) clearTimeout(this.settingsTimer);
+    if (!this.plan) return;
+    const changed = changedSettings(settingsOf(this.plan), {
+      layout_pattern: this.layoutInput.value,
+      orphan_folder: this.orphanInput.value,
+      move_companions: this.companionsBox.checked,
+    });
+    if (Object.keys(changed).length === 0) {
+      this.settingsError.hidden = true;
+      return;
+    }
+    try {
+      const res = await postJson("/api/settings", changed);
+      if (!this.live) return;
+      if (!res.ok) {
+        const err = await errorOf(res);
+        this.settingsError.textContent = `${err.error}: ${err.detail}`;
+        this.settingsError.hidden = false;
+        return;
+      }
+    } catch (e) {
+      if (!this.live) return;
+      this.settingsError.textContent = e instanceof Error ? e.message : String(e);
+      this.settingsError.hidden = false;
+      return;
+    }
+    this.settingsError.hidden = true;
+    await this.load();
+  }
+
+  // ── The plan ─────────────────────────────────────────────────────────────
+
+  async load(): Promise<void> {
+    const seq = ++this.planSeq;
+    this.status.textContent = t("organize.planning");
+    this.content.classList.add("busy");
+    try {
+      const res = await postJson("/api/organize/plan", this.scope ? { path: this.scope } : {});
+      if (seq !== this.planSeq || !this.live) return;
+      if (!res.ok) {
+        const err = await errorOf(res);
+        this.status.textContent = `${t("organize.planFailed")}: ${err.error} ${err.detail}`;
+        return;
+      }
+      const plan = await res.json() as OrganizePlan;
+      if (seq !== this.planSeq || !this.live) return;
+      this.chosen = this.plan ? carryChoice(this.plan.items, this.chosen, plan.items) : allMovable(plan.items);
+      this.plan = plan;
+      this.status.textContent = "";
+      if (plan.scope === plan.root) heading().textContent = t("organize.title.library");
+      this.fillSettings(settingsOf(plan));
+      this.render();
+    } catch (e) {
+      if (seq === this.planSeq && this.live) {
+        this.status.textContent = `${t("organize.planFailed")}: ${e instanceof Error ? e.message : String(e)}`;
+      }
+    } finally {
+      if (seq === this.planSeq && this.live) this.content.classList.remove("busy");
+    }
+  }
+
+  private render(): void {
+    const plan = this.plan;
+    if (!plan) return;
+    this.renderSummary(plan);
+    this.content.textContent = "";
+    if (plan.items.length === 0 && plan.left_behind.length === 0) {
+      this.content.append(element("p", "meta-note", t("organize.nothing")));
+    } else if (this.view === "list") {
+      this.renderList(plan);
+    } else {
+      this.renderTree(plan);
+    }
+    this.updateFooter();
+  }
+
+  private renderSummary(plan: OrganizePlan): void {
+    const counts = plan.counts;
+    const parts = [
+      t("organize.count.moves", { count: counts.moves + counts.clashes }),
+      t("organize.count.inPlace", { count: counts.in_place }),
+    ];
+    if (counts.guessed > 0) parts.push(t("organize.count.guessed", { count: counts.guessed }));
+    if (counts.cannot_place > 0) parts.push(t("organize.count.cannotPlace", { count: counts.cannot_place }));
+    if (counts.companions > 0) parts.push(t("organize.count.companions", { count: counts.companions }));
+    if (counts.left_behind > 0) parts.push(t("organize.count.leftBehind", { count: counts.left_behind }));
+    this.summary.textContent = parts.join(" · ");
+    if (!plan.library_counted) this.summary.append(element("div", "org-note", t("organize.notCounted")));
+  }
+
+  private toolbar(): HTMLElement {
+    const bar = element("div", "org-toolbar");
+    for (const [button, view] of [[this.listButton, "list"], [this.treeButton, "tree"]] as const) {
+      button.type = "button";
+      button.setAttribute("aria-pressed", String(this.view === view));
+      button.addEventListener("click", () => {
+        this.view = view;
+        this.listButton.setAttribute("aria-pressed", String(view === "list"));
+        this.treeButton.setAttribute("aria-pressed", String(view === "tree"));
+        this.render();
+      });
+      bar.append(button);
+    }
+    return bar;
+  }
+
+  // ── List ─────────────────────────────────────────────────────────────────
+
+  private renderList(plan: OrganizePlan): void {
+    for (const group of groupItems(plan.items)) {
+      const box = element("details", `org-group org-group-${group.kind}`);
+      box.open = true;
+      const summary = element("summary", "org-group-head");
+      const movableItems = group.items.filter(movable);
+      if (movableItems.length > 0) {
+        const all = element("input", "org-group-check");
+        all.type = "checkbox";
+        all.setAttribute("aria-label", t("organize.allGroup"));
+        all.dataset.group = group.kind;
+        all.addEventListener("click", (event) => event.stopPropagation());
+        all.addEventListener("change", () => {
+          for (const item of movableItems) this.setChosen(item.path, all.checked);
+          this.syncChecks();
+        });
+        summary.append(all);
+      }
+      summary.append(element("span", "org-group-title", `${t(GROUP_KEYS[group.kind])} (${group.items.length})`));
+      if (group.kind === "guessed" || group.kind === "cannot_place") {
+        const fix = element("button", "link-button org-fix", t("organize.fix"));
+        fix.type = "button";
+        fix.title = t("organize.fix.title");
+        fix.addEventListener("click", (event) => {
+          event.preventDefault();
+          this.hooks.editInfo(group.items.slice(0, MAX_EDIT).map((item) => item.path), () => void this.load());
+        });
+        summary.append(fix);
+      }
+      box.append(summary);
+      const hint = HINT_KEYS[group.kind];
+      if (hint) box.append(element("div", "org-hint", t(hint)));
+      this.appendRows(box, group.items, 0);
+      this.content.append(box);
+    }
+    if (plan.left_behind.length > 0) {
+      const box = element("details", "org-group org-group-left");
+      box.append(element("summary", "org-group-head", `${t("organize.group.leftBehind")} (${plan.left_behind.length})`));
+      box.append(element("div", "org-hint", t("organize.hint.leftBehind")));
+      for (const path of plan.left_behind) box.append(element("div", "org-left", relativeTo(plan.scope, path)));
+      this.content.append(box);
+    }
+    this.syncChecks();
+  }
+
+  /** Rows `from`…`from + PAGE` of `items`, then "Show more". */
+  private appendRows(box: HTMLElement, items: PlanItem[], from: number): void {
+    for (const item of items.slice(from, from + PAGE)) box.append(this.row(item));
+    const rest = items.length - from - PAGE;
+    if (rest <= 0) return;
+    const more = element("button", "link-button org-more", t("organize.showMore", { count: Math.min(rest, PAGE) }));
+    more.type = "button";
+    more.addEventListener("click", () => {
+      more.remove();
+      this.appendRows(box, items, from + PAGE);
+      this.syncChecks();
+    });
+    box.append(more);
+  }
+
+  private row(item: PlanItem): HTMLElement {
+    const plan = this.plan;
+    const row = element("div", "org-row");
+    row.dataset.score = item.path;
+    if (movable(item)) {
+      const box = element("input", "org-check");
+      box.type = "checkbox";
+      box.dataset.score = item.path;
+      box.setAttribute("aria-label", baseName(item.path));
+      box.addEventListener("change", () => {
+        this.setChosen(item.path, box.checked);
+        this.syncChecks();
+      });
+      row.append(box);
+    } else {
+      row.append(element("span", "org-check-space"));
+    }
+    const paths = element("div", "org-paths");
+    const base = item.outside_scope ? plan?.root ?? "" : plan?.scope ?? "";
+    paths.append(element("div", "org-from", relativeTo(base, item.path)));
+    const target = element("div", "org-to");
+    target.textContent = item.new_path ? `→ ${relativeTo(plan?.root ?? "", item.new_path)}` : t("organize.noArtist");
+    for (const tag of this.tags(item)) target.append(tag);
+    paths.append(target);
+    for (const companion of item.companions ?? []) {
+      paths.append(element("div", "org-companion", `+ ${baseName(companion.path)} → ${relativeTo(plan?.root ?? "", companion.new_path)}`));
+    }
+    row.append(paths);
+    row.title = item.path;
+    return row;
+  }
+
+  private tags(item: PlanItem): HTMLElement[] {
+    const tags: HTMLElement[] = [];
+    const tag = (text: string, title: string, className = ""): void => {
+      const span = element("span", `org-tag ${className}`.trim(), text);
+      span.title = title;
+      tags.push(span);
+    };
+    if (item.orphan) tag(t("organize.tag.orphan"), t("organize.tag.orphan.title"));
+    if (item.outside_scope) tag(t("organize.tag.outside"), t("organize.tag.outside.title"));
+    if (item.long_path) tag(t("organize.tag.long"), t("organize.tag.long.title"), "org-tag-warn");
+    const from = (source: NameSource): string => (source === "folder" ? t("organize.from.folder") : t("organize.from.fileName"));
+    if (item.sources.artist && isGuess(item.sources.artist)) {
+      tag(t("organize.guess.artist", { name: item.names.artist ?? "", from: from(item.sources.artist) }), "", "org-tag-guess");
+    }
+    if (item.sources.title && isGuess(item.sources.title)) {
+      tag(t("organize.guess.title", { name: item.names.title ?? "", from: from(item.sources.title) }), "", "org-tag-guess");
+    }
+    return tags;
+  }
+
+  // ── Tree ─────────────────────────────────────────────────────────────────
+
+  private renderTree(plan: OrganizePlan): void {
+    const tree = buildTree(plan);
+    if (tree.count === 0) {
+      this.content.append(element("p", "meta-note", t("organize.treeEmpty")));
+      return;
+    }
+    const top = element("div", "org-tree");
+    // Letters and artists open (all of it when small); deeper folders open
+    // on demand.
+    const openDepth = tree.count <= SMALL_TREE ? Number.POSITIVE_INFINITY : 2;
+    this.appendFolderContents(top, tree, plan, 0, openDepth);
+    this.content.append(top);
+    this.syncChecks();
+  }
+
+  private appendFolderContents(into: HTMLElement, folder: TreeFolder, plan: OrganizePlan, depth: number, openDepth: number): void {
+    const open = depth < openDepth;
+    for (const child of folder.folders) {
+      const box = element("details", "org-folder");
+      box.append(element("summary", "", `📁 ${child.name} (${child.count})`));
+      const inner = element("div", "org-folder-inner");
+      box.append(inner);
+      // Built when first opened: a library makes a big tree.
+      let filled = false;
+      const fill = (): void => {
+        if (filled) return;
+        filled = true;
+        this.appendFolderContents(inner, child, plan, depth + 1, openDepth);
+        this.syncChecks();
+      };
+      box.addEventListener("toggle", () => {
+        if (box.open) fill();
+      });
+      if (open) {
+        box.open = true;
+        fill();
+      }
+      into.append(box);
+    }
+    for (const file of folder.files) {
+      const row = element("div", file.companion ? "org-tree-file org-tree-companion" : "org-tree-file");
+      row.dataset.score = file.score;
+      if (file.companion) {
+        row.append(element("span", "org-check-space", "↳"));
+      } else {
+        const box = element("input", "org-check");
+        box.type = "checkbox";
+        box.dataset.score = file.score;
+        box.setAttribute("aria-label", file.name);
+        box.addEventListener("change", () => {
+          this.setChosen(file.score, box.checked);
+          this.syncChecks();
+        });
+        row.append(box);
+      }
+      row.append(element("span", "org-tree-name", file.name), element("span", "org-tree-from", `← ${relativeTo(plan.scope, file.from)}`));
+      row.title = file.from;
+      into.append(row);
+    }
+  }
+
+  // ── Choice and footer ────────────────────────────────────────────────────
+
+  private setChosen(path: string, on: boolean): void {
+    if (on) this.chosen.add(path);
+    else this.chosen.delete(path);
+  }
+
+  /** Checkboxes, dimmed rows, group boxes and the Move button follow the choice. */
+  private syncChecks(): void {
+    this.content.querySelectorAll<HTMLInputElement>("input.org-check").forEach((box) => {
+      box.checked = this.chosen.has(box.dataset.score ?? "");
+    });
+    this.content.querySelectorAll<HTMLElement>("[data-score]:not(input)").forEach((row) => {
+      const path = row.dataset.score ?? "";
+      const item = this.plan?.items.find((entry) => entry.path === path);
+      row.classList.toggle("off", item !== undefined && movable(item) && !this.chosen.has(path));
+    });
+    if (this.plan) {
+      for (const group of groupItems(this.plan.items)) {
+        const all = this.content.querySelector<HTMLInputElement>(`input.org-group-check[data-group="${group.kind}"]`);
+        if (!all) continue;
+        const paths = group.items.filter(movable).map((item) => item.path);
+        const ticked = paths.filter((path) => this.chosen.has(path)).length;
+        all.checked = ticked === paths.length && paths.length > 0;
+        all.indeterminate = ticked > 0 && ticked < paths.length;
+      }
+    }
+    this.updateFooter();
+  }
+
+  private footer(): HTMLElement {
+    const row = element("div", "meta-actions org-footer");
+    row.append(element("span", "org-undo", t("organize.noUndo")), element("div", "meta-spacer"), this.moveNote);
+    const close = element("button", "", t("common.close"));
+    close.type = "button";
+    close.addEventListener("click", closeDialog);
+    this.moveButton.type = "button";
+    // Moving comes with 16.3: a preview for now.
+    this.moveButton.disabled = true;
+    this.moveButton.title = t("organize.moveLater");
+    row.append(close, this.moveButton);
+    this.updateFooter();
+    return row;
+  }
+
+  private updateFooter(): void {
+    const counts = this.plan ? chosenCounts(this.plan.items, this.chosen) : { scores: 0, companions: 0 };
+    this.moveButton.textContent = t("organize.move", { count: counts.scores });
+    this.moveNote.textContent = counts.companions > 0 ? t("organize.withCompanions", { count: counts.companions }) : "";
+  }
+}

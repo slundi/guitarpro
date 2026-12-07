@@ -352,6 +352,7 @@ import {
 import { readLangMirror, saveLanguage } from "./serverSettings";
 import { DEFAULT_RENAME_PATTERN, type SaveItem } from "./metadataEdit";
 import { isMetadataEditorOpen, openMetadataEditor } from "./metadataDialog";
+import { isOrganizerOpen, openOrganizer } from "./organizeDialog";
 import { Selection, capFiles } from "./selection";
 import { attachSelection, editButton, rowCheckbox } from "./selectionView";
 import { initGearPage } from "./gearPage";
@@ -3858,7 +3859,7 @@ document.addEventListener("keydown", (e) => {
   if (tag === "input" || tag === "select" || tag === "textarea") return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   // The Edit info dialog has its own keys (Esc closes it).
-  if (isMetadataEditorOpen()) return;
+  if (isMetadataEditorOpen() || isOrganizerOpen()) return;
 
   // Handle keys by e.key (single-source dispatch)
   switch (e.key) {
@@ -4053,7 +4054,10 @@ function renderFileList(entries: FileEntry[]): void {
 
     if (entry.is_dir) {
       btn.addEventListener("click", () => void browseDir(entry.path));
-      fileList.appendChild(btn);
+      const row = document.createElement("div");
+      row.className = "file-row";
+      row.append(btn, organizeButton(entry.path));
+      fileList.appendChild(row);
     } else {
       btn.addEventListener("click", () => void openFilePath(entry.path));
       // A button can't hold another: the row holds both.
@@ -5489,6 +5493,52 @@ function reloadOpenScore(): void {
 }
 
 editInfoBtn.addEventListener("click", editCurrentScore);
+
+// ── Organize (16.2): a folder's scores into the folder layout ───────────────
+
+/** Open the organizer on `folder` (the library when `null`). */
+function organize(folder: string | null): void {
+  closeMenus();
+  openOrganizer(folder, {
+    toast: (kind, title, detail) => showToast(kind, title, detail),
+    editInfo: (paths, saved) => {
+      void openMetadataEditor(paths, {
+        toast: (kind, title, detail) => showToast(kind, title, detail),
+        renamePattern,
+        saved: (items) => {
+          afterMetadataSaved(items);
+          saved();
+        },
+      });
+    },
+  });
+}
+
+/** A folder row's 🗂 (only where files can be edited). */
+function organizeButton(folder: string): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "organize-btn edit-only";
+  button.textContent = "🗂";
+  button.title = t("organize.folder.title");
+  button.setAttribute("aria-label", t("organize.folder.title"));
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    organize(folder);
+  });
+  return button;
+}
+
+{
+  const here = document.createElement("button");
+  here.type = "button";
+  here.className = "organize-here edit-only";
+  here.textContent = `🗂 ${t("organize.open")}`;
+  here.title = t("organize.open.title");
+  here.addEventListener("click", () => organize(currentDir || null));
+  breadcrumbs.after(here);
+  document.getElementById("organize-nav")?.addEventListener("click", () => organize(null));
+}
 
 /** Settings › File names when renaming: the server's pattern. */
 async function loadRenamePattern(): Promise<void> {

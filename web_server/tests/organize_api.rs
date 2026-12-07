@@ -64,6 +64,8 @@ async fn a_plan_says_where_files_go_and_moves_nothing() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["root"], text(&root));
+    assert_eq!(body["scope"], text(&pack));
     let item = &body["items"][0];
     assert_eq!(item["path"], text(&file));
     assert_eq!(

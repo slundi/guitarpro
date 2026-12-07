@@ -601,3 +601,8 @@ html:not(.can-edit) .row-check { display: none !important; }
 /* The score title opens Edit info where files may be edited. */
 html.can-edit #score-title.editable { cursor: pointer; }
 html.can-edit #score-title.editable:hover { text-decoration: underline dotted; }
+
+/* Organize (16.2): a folder row's 🗂, the current folder's "Organize…". */
+.organize-btn { flex-shrink: 0; margin-right: 6px; padding: 1px 6px; font-size: 0.78rem; opacity: 0.6; }
+.file-row:hover > .organize-btn, .organize-btn:focus-visible { opacity: 1; }
+.organize-here { font-size: 0.74rem; padding: 2px 8px; color: var(--text-dim); margin-left: 6px; }

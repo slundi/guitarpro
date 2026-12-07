@@ -1613,15 +1613,38 @@ shared: same cleaning, same "an empty value takes its separators".
   in the same plan (the new file gets `(2)`); 16.3 checks every name
   again when moving
 
-### 16.2 Organizer modal
+### 16.2 Organizer modal ✅
 
-- [ ] Opened from the Library (whole library) and from a Browse folder
-      (that folder); shows the plan grouped: will move, already in place,
-      clashes, can't place, guessed names (with a link to the batch editor
-      to fix them first), companions that stay behind
-- [ ] Before → after list, or the resulting tree; untick files to leave
-      them out
-- [ ] "Move N files" with the "can't be undone" warning
+`organizePlan.ts` (pure: groups, choice, tree, settings diff; tested),
+`organizeDialog.ts` (the modal, `#organize-dialog`). The plan answer gained
+`root` (new paths are shown under it). Decided with the user: grouped list
+with a tree toggle; the layout settings live in the modal only (not in
+Settings); opened from three places; Move shown but disabled until 16.3.
+
+- [x] Opened from 🗂 on each Browse folder row (that folder), "🗂 Organize…"
+      next to the breadcrumbs (the folder shown) and "Organize library" in
+      the Library side nav (the whole library); all only when editing is on
+      (`edit-only`)
+- [x] Top of the modal: Folders (layout), Orphan folder, "Move the other
+      files…" — saved to the user settings when changed (typing waits
+      600 ms), then the plan is made again; a refused value shows the
+      server's message. Unticked files stay unticked across new plans
+- [x] Summary: to move, already in place, guessed, can't place, companion
+      files, left behind; a note when the index is off (artists counted in
+      the folder only)
+- [x] List: groups Will move, Name taken there, Guessed names, Can't place
+      (each with a group checkbox, tri-state), then Left behind (no
+      checkbox). A row: old path (under the folder organized) → new path
+      (under the root), companions under it, tags (orphan, outside this
+      folder, path too long, "artist "X" from the file name/the folder").
+      200 rows per group, then "Show more". Guessed and Can't place have
+      "Fix in editor…" (Edit info opens on top; after a save the plan is
+      made again)
+- [x] Tree: the folders the ticked moves make, folders first; letters and
+      artists open (all of it under 300 files), deeper folders built when
+      opened; companions shown under their score, following its checkbox
+- [x] Footer: "Moving can't be undone.", "+ N companion files", Close, and
+      "Move N files" (disabled until 16.3)
 
 ### 16.3 Applying
 
