@@ -26,7 +26,7 @@ use crate::model::optimized::{
     effect::{BeatEvent, HairpinKind},
     global::{Instrument, InstrumentKind, Transpose},
     metadata::{ChordSymbol, Metadata, TimeSignature, normalized_fifths},
-    note::{Articulation, Note, NoteValue, Notehead, Ornament},
+    note::{Articulation, Note, NoteValue, Notehead, Ornament, TechniqueKind, TechniqueParams},
     timeline::{BarlineStyle, JumpKind, MeasureDef, ending_spans},
     track::{Clef, MeasureData, StaffDef, StaffDisplay, Track},
 };
@@ -274,6 +274,8 @@ struct StaffContext<'a> {
     slurs: HashMap<BeatPosition, Vec<SpannerEnd>>,
     /// Tie ends per note: (beat, note index).
     ties: HashMap<(BeatPosition, usize), Vec<SpannerEnd>>,
+    /// Glissando ends per note: (beat, note index).
+    glissandos: HashMap<(BeatPosition, usize), Vec<SpannerEnd>>,
     hairpins: HashMap<BeatPosition, BeatSpanners>,
     /// Whether its dynamics are each for their own voice only: when they
     /// are in several voices, which the model gives levels of their own.
@@ -324,6 +326,7 @@ impl<'a> StaffContext<'a> {
         let placed = beats_in_time_order(&measures, &layouts);
         let slurs = plan_slurs(&placed);
         let ties = plan_ties(&placed);
+        let glissandos = plan_glissandos(&placed);
         let hairpins = plan_hairpins(&placed);
         let voice_only_dynamics = dynamics_voice_only(
             placed
@@ -360,6 +363,7 @@ impl<'a> StaffContext<'a> {
             barlines,
             slurs,
             ties,
+            glissandos,
             hairpins,
             voice_only_dynamics,
             volta_starts,
@@ -558,12 +562,20 @@ fn write_voice(
             let ties: Vec<&[SpannerEnd]> = (0..beat.notes.len())
                 .map(|note| staff.ties.get(&(here, note)).map_or(&[][..], Vec::as_slice))
                 .collect();
+            let glissandos: Vec<&[SpannerEnd]> = (0..beat.notes.len())
+                .map(|note| {
+                    staff
+                        .glissandos
+                        .get(&(here, note))
+                        .map_or(&[][..], Vec::as_slice)
+                })
+                .collect();
             let hairpins = staff.hairpins.get(&here);
             let measure_rest = fills_measure.then_some(measure_ticks);
             write_beat(
                 out,
                 beat,
-                (slurs, &ties),
+                (slurs, &ties, &glissandos),
                 hairpins,
                 staff.transpose.as_ref(),
                 measure_rest,
@@ -721,8 +733,8 @@ fn write_measure_signatures(
 fn write_beat(
     out: &mut String,
     beat: &Beat,
-    // The chord's slur ends, and each note's tie ends.
-    (slurs, ties): (&[SpannerEnd], &[&[SpannerEnd]]),
+    // The chord's slur ends, each note's tie ends, and each note's glissando ends.
+    (slurs, ties, glissandos): (&[SpannerEnd], &[&[SpannerEnd]], &[&[SpannerEnd]]),
     hairpins: Option<&BeatSpanners>,
     transpose: Option<&Transpose>,
     measure_rest: Option<u32>,
@@ -816,6 +828,7 @@ fn write_beat(
                 out,
                 note,
                 ties.get(index).copied().unwrap_or_default(),
+                glissandos.get(index).copied().unwrap_or_default(),
                 transpose,
             );
         }
@@ -954,7 +967,7 @@ fn write_grace_chords(out: &mut String, graces: &[&GraceNote], transpose: Option
         write_duration(out, &duration);
         write_chord_marks(out, chord.iter().map(|grace| &grace.note));
         for grace in &chord {
-            write_note(out, &grace.note, &[], transpose);
+            write_note(out, &grace.note, &[], &[], transpose);
         }
         writeln!(out, "            </Chord>").ok();
     }
@@ -999,7 +1012,13 @@ fn duration_kind_name(value: NoteValue) -> &'static str {
     }
 }
 
-fn write_note(out: &mut String, note: &Note, ties: &[SpannerEnd], transpose: Option<&Transpose>) {
+fn write_note(
+    out: &mut String,
+    note: &Note,
+    ties: &[SpannerEnd],
+    glissandos: &[SpannerEnd],
+    transpose: Option<&Transpose>,
+) {
     writeln!(out, "            <Note>").ok();
     if let Some(pitch) = note.pitch {
         // MuseScore's pitches end at MIDI 127: one above it (B♯9, octave
@@ -1040,6 +1059,9 @@ fn write_note(out: &mut String, note: &Note, ties: &[SpannerEnd], transpose: Opt
     }
     for tie in ties {
         write_spanner(out, "              ", tie);
+    }
+    for gliss in glissandos {
+        write_spanner(out, "              ", gliss);
     }
     writeln!(out, "              </Note>").ok();
 }
@@ -1306,6 +1328,51 @@ fn plan_ties(beats: &[PlacedBeat]) -> HashMap<(BeatPosition, usize), Vec<Spanner
         }
         for (key, tie) in opened {
             open.entry(key).or_default().push(tie);
+        }
+    }
+    ends
+}
+
+/// Pairs each glissando technique's start with the next note in the
+/// same voice: the first note of the next non-rest beat. A glissando
+/// without a following note is dropped.
+fn plan_glissandos(beats: &[PlacedBeat]) -> HashMap<(BeatPosition, usize), Vec<SpannerEnd>> {
+    type Open = ((BeatPosition, usize), u32, bool);
+    let mut ends: HashMap<(BeatPosition, usize), Vec<SpannerEnd>> = HashMap::new();
+    // Per voice: open glissandos waiting for a landing note, oldest first.
+    let mut open: HashMap<u8, Vec<Open>> = HashMap::new();
+    for placed in beats.iter().filter(|placed| !placed.beat.is_staff_rest()) {
+        // Close open glissandos on the matching note of this beat.
+        if let Some(queue) = open.get_mut(&placed.voice_id) {
+            let note_count = placed.beat.notes.len();
+            for (start, tick, chromatic) in queue.drain(..) {
+                let dest_index = start.1.min(note_count.saturating_sub(1));
+                let measures = (placed.at.0 - start.0.0) as i64;
+                let fractions = placed.tick as i64 - tick as i64;
+                let voices = placed.at.1 as i64 - start.0.1 as i64;
+                let subtype: u8 = if chromatic { 0 } else { 1 };
+                let body = format!(
+                    "              <Glissando>\n                <subtype>{subtype}</subtype>\n              </Glissando>\n"
+                );
+                let (from, to) =
+                    SpannerEnd::pair("Glissando", Some(body), measures, fractions, voices);
+                ends.entry(start).or_default().push(from);
+                ends.entry((placed.at, dest_index)).or_default().push(to);
+            }
+        }
+        // Open new glissandos from notes with Glissando techniques.
+        for (index, note) in placed.beat.notes.iter().enumerate() {
+            for tech in &note.techniques {
+                if tech.kind == TechniqueKind::Glissando {
+                    let chromatic =
+                        matches!(tech.params, TechniqueParams::Glissando { chromatic: true });
+                    open.entry(placed.voice_id).or_default().push((
+                        (placed.at, index),
+                        placed.tick,
+                        chromatic,
+                    ));
+                }
+            }
         }
     }
     ends

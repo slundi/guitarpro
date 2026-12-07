@@ -609,4 +609,10 @@ pub struct MscxNote {
     pub tie_start: bool,
     /// This note ends a tie initiated by a previous note.
     pub tie_end: bool,
+    /// `<Spanner type="Glissando">` with `<next>`: this note starts a
+    /// glissando to the next note.
+    pub glissando_start: bool,
+    /// The `<subtype>` inside the `<Glissando>` element: `0` = straight,
+    /// `1` = wavy.
+    pub glissando_subtype: u8,
 }

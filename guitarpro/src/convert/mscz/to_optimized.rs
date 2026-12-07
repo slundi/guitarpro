@@ -29,7 +29,10 @@ use crate::model::optimized::{
     metadata::{
         ChordSymbol, Creator, Identification, KeySignature, Metadata, Mode, TimeSignature, Work,
     },
-    note::{Articulation, Note, NoteValue, Notehead, Ornament, Pitch, TieType},
+    note::{
+        Articulation, Note, NoteValue, Notehead, Ornament, Pitch, Technique, TechniqueKind,
+        TechniqueParams, TieType,
+    },
     timeline::{Barline, BarlineStyle, JumpKind, MeasureDef, NavigationEvent, set_ending},
     track::{Clef, MeasureData, StaffDef, StaffDisplay, Track},
 };
@@ -1783,6 +1786,15 @@ fn convert_note(note: &MscxNote, report: &mut LossReport) -> Option<Note> {
         None => None,
     };
     let tie = TieType::from_ends(note.tie_end, note.tie_start);
+    let mut techniques = Vec::new();
+    if note.glissando_start {
+        techniques.push(Technique {
+            kind: TechniqueKind::Glissando,
+            params: TechniqueParams::Glissando {
+                chromatic: note.glissando_subtype == 0,
+            },
+        });
+    }
     Some(Note {
         pitch,
         // MuseScore string is 0-based (top = 0); the optimized model is
@@ -1790,7 +1802,7 @@ fn convert_note(note: &MscxNote, report: &mut LossReport) -> Option<Note> {
         string: note.string.map(|s| s.saturating_add(1)),
         fret: note.fret,
         tie,
-        techniques: Vec::new(),
+        techniques,
         ornaments: Vec::new(),
         articulations: Vec::new(),
         left_finger: None,
