@@ -14,7 +14,9 @@ import {
   scoreStar,
   searchSaved,
   sectionCount,
+  sortByTitle,
   starLook,
+  titleWithoutNumber,
   withFavorite,
 } from "./favorites";
 
@@ -108,6 +110,32 @@ describe("searchSaved", () => {
     expect(found("one metallica")).toEqual(["/music/metallica/one.gp5"]);
     expect(found("untitled")).toEqual(["/music/untitled.gpx"]);
     expect(found("cendrillon metallica")).toEqual([]);
+  });
+});
+
+describe("title order", () => {
+  it("drops a leading track number, like the library index", () => {
+    expect(titleWithoutNumber("01 - One")).toBe("One");
+    expect(titleWithoutNumber("7. Fade to Black")).toBe("Fade to Black");
+    expect(titleWithoutNumber("12) Battery ")).toBe("Battery");
+    expect(titleWithoutNumber("3- Orion")).toBe("Orion");
+    expect(titleWithoutNumber("99 Luftballons")).toBe("99 Luftballons");
+    expect(titleWithoutNumber("1979")).toBe("1979");
+    expect(titleWithoutNumber("1234 - Long")).toBe("1234 - Long");
+    expect(titleWithoutNumber("01 - ")).toBe("01 -");
+  });
+
+  it("sorts by title ignoring case, accents and numbers, then by artist, then path", () => {
+    const items = [
+      favorite({ path: "/b/zz.gp5", title: "Zombie", artist: "Cranberries" }),
+      favorite({ path: "/b/one.gp5", title: "02 - One", artist: "U2" }),
+      favorite({ path: "/a/one.gp5", title: "one", artist: "Metallica" }),
+      favorite({ path: "/c/ete.gp5", title: "Été indien", artist: null }),
+      favorite({ path: "/z/one.gp5", title: "One", artist: "Metallica" }),
+    ];
+    expect(sortByTitle(items).map((item) => item.path))
+      .toEqual(["/c/ete.gp5", "/a/one.gp5", "/z/one.gp5", "/b/one.gp5", "/b/zz.gp5"]);
+    expect(items[0]?.path).toBe("/b/zz.gp5");
   });
 });
 

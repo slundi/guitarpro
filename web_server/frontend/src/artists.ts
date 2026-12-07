@@ -6,7 +6,7 @@
 
 import { matchesText } from "./favorites";
 import type { GroupBy } from "./grouping";
-import { type PinnedArtist, formatCount } from "./search";
+import { type PinnedArtist, type SearchSort, formatCount } from "./search";
 
 /** Where the open artist is remembered (local storage): reopened on reload. */
 export const PREF_OPEN_ARTIST = "favoritesArtist";
@@ -64,6 +64,7 @@ export interface SearchControls {
   tempo_min: number | null;
   tempo_max: number | null;
   group: GroupBy;
+  sort: SearchSort;
 }
 
 /** Nothing typed or picked, results grouped by `group` (the artist view
@@ -86,6 +87,7 @@ export function emptyControls(group: GroupBy): SearchControls {
     tempo_min: null,
     tempo_max: null,
     group,
+    sort: "",
   };
 }
 

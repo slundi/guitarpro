@@ -10,8 +10,8 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-CijZuDqL.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-C-KXKMOP.css">
+    <script type="module" crossorigin src="/assets/index-CIjzXRUR.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BSODLrMy.css">
   </head>
   <body>
     <!-- Translations: data-i18n sets an element's text (a span holding only
@@ -86,6 +86,13 @@
                   <option value="artist" data-i18n="group.artist">Group: artist</option>
                   <option value="album" data-i18n="group.album">Group: artist › album</option>
                   <option value="year" data-i18n="group.year">Group: year</option>
+                </select>
+                <!-- The order inside the groups; the version sorts turn "Songs" on -->
+                <select id="search-sort" aria-label="Sort" title="The order of the results (inside each group). Most and fewest versions count the files each song has in this search, and show one line per song" data-i18n-aria-label="search.sort" data-i18n-title="search.sort.title">
+                  <option value="" data-i18n="search.sort.default">Sort: best match / artist</option>
+                  <option value="title" data-i18n="search.sort.byTitle">Sort: title</option>
+                  <option value="most_versions" data-i18n="search.sort.most">Sort: most versions</option>
+                  <option value="fewest_versions" data-i18n="search.sort.fewest">Sort: fewest versions</option>
                 </select>
                 <!-- A row per song: the versions of one found in several files behind its line -->
                 <button type="button" id="search-songs" class="search-songs" aria-pressed="false" title="One line per song (same artist and title): a song found in several files opens to list them" data-i18n-title="search.songs.title">≡ <span data-i18n="search.songs">Songs</span></button>

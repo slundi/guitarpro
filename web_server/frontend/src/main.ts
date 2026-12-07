@@ -143,7 +143,10 @@ import {
   lyricsUnread,
   hitTooltip,
   isSearchActive,
+  isVersionSort,
   notesProblem,
+  parseSearchSort,
+  type SearchSort,
   runSummary,
   searchQueryString,
   suggestQueryString,
@@ -214,6 +217,7 @@ import {
   PREF_FAVORITES_GROUP,
   PREF_SEARCH_GROUP,
   PREF_SEARCH_SONGS,
+  PREF_SEARCH_SORT,
   chunkGroups,
   groupItems,
   parseGroupBy,
@@ -246,6 +250,7 @@ import {
   scoreStar,
   searchSaved,
   sectionCount,
+  sortByTitle,
   starLook,
   withFavorite,
   type FavoriteTrack,
@@ -4240,6 +4245,7 @@ const searchArtistType = document.getElementById("search-artist-type") as HTMLSe
 const searchCountry = document.getElementById("search-country") as HTMLSelectElement;
 const searchGroup   = document.getElementById("search-group") as HTMLSelectElement;
 const searchSongs   = document.getElementById("search-songs") as HTMLButtonElement;
+const searchSort    = document.getElementById("search-sort") as HTMLSelectElement;
 const searchFavorites = document.getElementById("search-favorites") as HTMLInputElement;
 const searchFavoritesLabel = document.getElementById("search-favorites-label")!;
 const searchNotes   = document.getElementById("search-notes") as HTMLInputElement;
@@ -4462,6 +4468,7 @@ function readSearchState(): SearchState {
     any_key: searchAnyKey.checked,
     group: parseGroupBy(searchGroup.value),
     songs: searchSongs.getAttribute("aria-pressed") === "true",
+    sort: parseSearchSort(searchSort.value),
   };
 }
 
@@ -4844,6 +4851,28 @@ searchSongs.addEventListener("click", () => {
   const on = searchSongs.getAttribute("aria-pressed") !== "true";
   showSongsToggle(on);
   writePref(PREF_SEARCH_SONGS, String(on));
+  // Without a row per song there are no versions to sort by.
+  if (!on && isVersionSort(parseSearchSort(searchSort.value))) setSearchSort("");
+  if (isSearchActive(readSearchState())) void runSearch(0);
+});
+// The order inside the groups (not a filter); each place keeps its own, the
+// library's across reloads. A version sort needs a row per song: it turns
+// "Songs" on.
+function setSearchSort(sort: SearchSort): void {
+  searchSort.value = sort;
+  if (searchOwner === "library") writePref(PREF_SEARCH_SORT, sort);
+}
+searchSort.value = parseSearchSort(readPref(PREF_SEARCH_SORT));
+if (isVersionSort(parseSearchSort(searchSort.value)) && searchSongs.getAttribute("aria-pressed") !== "true") {
+  searchSort.value = "";
+}
+searchSort.addEventListener("change", () => {
+  const sort = parseSearchSort(searchSort.value);
+  setSearchSort(sort);
+  if (isVersionSort(sort) && searchSongs.getAttribute("aria-pressed") !== "true") {
+    showSongsToggle(true);
+    writePref(PREF_SEARCH_SONGS, "true");
+  }
   if (isSearchActive(readSearchState())) void runSearch(0);
 });
 searchFavorites.addEventListener("change", () => onSearchChange(true));
@@ -5168,7 +5197,8 @@ async function loadFavorites(): Promise<void> {
       updateScoreStar();
       return;
     }
-    favorites = await res.json() as FavoriteView[];
+    // By title (the server lists them newest first).
+    favorites = sortByTitle(await res.json() as FavoriteView[]);
   } catch {
     return;
   }
@@ -5898,6 +5928,7 @@ function captureControls(): SearchControls {
     tempo_min: tempo.tempo_min,
     tempo_max: tempo.tempo_max,
     group: parseGroupBy(searchGroup.value),
+    sort: parseSearchSort(searchSort.value),
   };
 }
 
@@ -5915,6 +5946,8 @@ function applyControls(controls: SearchControls): void {
   searchNotes.value = controls.notes;
   searchAnyKey.checked = controls.any_key;
   searchGroup.value = controls.group;
+  searchSort.value = controls.sort;
+  if (isVersionSort(controls.sort)) showSongsToggle(true);
   if (tempoRange) {
     searchTempoMin.value = String(controls.tempo_min ?? tempoRange.min);
     searchTempoMax.value = String(controls.tempo_max ?? tempoRange.max);

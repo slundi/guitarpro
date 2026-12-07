@@ -281,6 +281,8 @@
    filter and needn't stretch over a row of its own once the row wraps. */
 .search-filters #search-country { flex-basis: 130px; }
 .search-filters #search-group { flex: 0 1 150px; }
+/* The sort isn't a filter either: as wide as its longest label. */
+.search-filters #search-sort { flex: 0 1 auto; }
 
 /* Artist / Album: a text field with suggestions under it (suggest.ts). */
 .suggest { position: relative; flex: 1 1 150px; min-width: 0; }

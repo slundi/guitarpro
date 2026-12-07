@@ -12,6 +12,8 @@ export const PREF_SEARCH_GROUP = "searchGroup";
 export const PREF_FAVORITES_GROUP = "favoritesGroup";
 /** The search's "Songs" toggle (a row per song). */
 export const PREF_SEARCH_SONGS = "searchSongs";
+/** The library search's order. */
+export const PREF_SEARCH_SORT = "searchSort";
 
 export function parseGroupBy(value: string | null): GroupBy {
   return value === "artist" || value === "album" || value === "year" ? value : "none";

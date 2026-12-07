@@ -216,6 +216,21 @@ export interface SearchState {
   /** A row per song, the versions of one found in several files behind
    * its line; not a filter. */
   songs: boolean;
+  /** The order inside the groups; not a filter. */
+  sort: SearchSort;
+}
+
+/** "": relevance with free text, else artist, album, title. The version
+ * sorts count the versions the search finds, with `songs` only. */
+export type SearchSort = "" | "title" | "most_versions" | "fewest_versions";
+
+export function parseSearchSort(value: string | null): SearchSort {
+  return value === "title" || value === "most_versions" || value === "fewest_versions" ? value : "";
+}
+
+/** A sort by the versions of a song (it needs a row per song). */
+export function isVersionSort(sort: SearchSort): boolean {
+  return sort === "most_versions" || sort === "fewest_versions";
 }
 
 export const EMPTY_SEARCH: SearchState = {
@@ -242,6 +257,7 @@ export const EMPTY_SEARCH: SearchState = {
   any_key: false,
   group: "none",
   songs: false,
+  sort: "",
 };
 
 /** Bounds of a note search (as the server's). */
@@ -464,6 +480,8 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   }
   if (state.group !== "none") params.set("group", state.group);
   if (state.songs) params.set("songs", "true");
+  // The version sorts need a row per song.
+  if (state.sort === "title" || (state.songs && isVersionSort(state.sort))) params.set("sort", state.sort);
   params.set("limit", String(limit));
   if (offset > 0) params.set("offset", String(offset));
   return params.toString();

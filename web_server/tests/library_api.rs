@@ -223,6 +223,18 @@ async fn search_finds_by_text_and_filters() {
     let (status, _) = get_json(&library.state, "/api/search?has_lyrics=maybe").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    let (status, titled) = get_json(&library.state, "/api/search?q=melo&sort=title").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(titled["total"], 1);
+    let (status, _) = get_json(
+        &library.state,
+        "/api/search?songs=true&q=melo&sort=most_versions",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = get_json(&library.state, "/api/search?q=melo&sort=newest").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
     // By song: a song found once is its file's row, with its snippet.
     let (status, songs) = get_json(&library.state, "/api/search?songs=true&q=melo").await;
     assert_eq!(status, StatusCode::OK);

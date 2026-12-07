@@ -685,6 +685,16 @@ duplicate-scan fingerprints moved to
       artist · year · length, "4 versions" (or "2 of 4 versions" when filters
       pick some); a click opens its versions under it (file rows), a second
       closes them
+- [x] Sort select beside ≡ Songs (`sort=title|most_versions|fewest_versions`
+      on `/api/search`, 400 otherwise; kept per place like the grouping,
+      Library › Search's remembered as `searchSort`): best match / artist
+      (default), title (the folded `song_key`: track number, case and accents
+      left out; then artist, path), most or fewest versions (the files each
+      song has in this search, so the filters count). A version sort turns
+      ≡ Songs on, turning Songs off goes back to the default. Inside each
+      group: a group still comes where its first row does. Recent stays in
+      viewing order; Favorites › Files are listed by title (client side, the
+      same track-number rule)
 - [x] Result rows show title / artist · album, the matched snippet and the
       10.1 track icons (one of each, the tooltip naming the tracks; the row's
       tooltip lists every track); click opens via `POST /api/score/open`; "Show

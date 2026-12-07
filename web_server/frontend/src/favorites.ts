@@ -188,3 +188,24 @@ export function withFavorite(paths: ReadonlySet<string>, path: string, favorite:
   else next.delete(path);
   return next;
 }
+
+const TITLE_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
+/** A title without its leading track number ("01 - One" → "One"), as the
+ * search sorts and groups songs: 1–3 digits, then " - ", "- ", ". " or ") ". */
+export function titleWithoutNumber(title: string): string {
+  const trimmed = title.trim();
+  const found = /^(\d{1,3})( - |- |\. |\) )(.*)$/s.exec(trimmed);
+  const rest = found?.[3]?.trim() ?? "";
+  return rest.length > 0 ? rest : trimmed;
+}
+
+/** `items` by title (track number, case and accents left out), then
+ * artist, then path. */
+export function sortByTitle<Item extends { title: string; artist: string | null; path: string }>(items: readonly Item[]): Item[] {
+  return [...items].sort((left, right) =>
+    TITLE_COLLATOR.compare(titleWithoutNumber(left.title), titleWithoutNumber(right.title)) ||
+    TITLE_COLLATOR.compare(left.artist ?? "", right.artist ?? "") ||
+    (left.path < right.path ? -1 : left.path > right.path ? 1 : 0)
+  );
+}

@@ -12,7 +12,7 @@ use crate::http::musicbrainz::{queue_in_background, row_covers};
 use crate::service::index::artists::PinnedArtistView;
 use crate::service::index::{
     DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, GroupBy, IndexStatus, NotePattern,
-    NoteRange, SearchParams, SearchResults, SearchRow, SuggestField, SuggestParams, clean,
+    NoteRange, SearchParams, SearchResults, SearchRow, SortBy, SuggestField, SuggestParams, clean,
 };
 use crate::service::musicbrainz::{FileToLookUp, PRIORITY_SEARCH};
 use crate::state::AppState;
@@ -81,6 +81,9 @@ pub struct SearchQuery {
     /// Only the files of this group of `group` (a group's `key`; empty is
     /// the group of files without a name, so kept as sent).
     group_key: Option<String>,
+    /// `title`, `most_versions` or `fewest_versions` (with `songs`); empty
+    /// for relevance (with `q`), else artist, album, title.
+    sort: Option<String>,
     /// Of the file's sure MusicBrainz match: a genre (the song's, else the
     /// album's, else the artist's), the artist's type and country.
     genre: Option<String>,
@@ -191,6 +194,20 @@ fn parse_group(value: Option<String>) -> Result<Option<GroupBy>, ApiError> {
     }
 }
 
+/// The order asked for; the default when empty.
+fn parse_sort(value: Option<String>) -> Result<SortBy, ApiError> {
+    match clean(value).as_deref() {
+        None => Ok(SortBy::Default),
+        Some("title") => Ok(SortBy::Title),
+        Some("most_versions") => Ok(SortBy::MostVersions),
+        Some("fewest_versions") => Ok(SortBy::FewestVersions),
+        Some(other) => Err(ApiError::bad_request(
+            "Invalid sort",
+            format!("expected title, most_versions or fewest_versions, got '{other}'"),
+        )),
+    }
+}
+
 impl SearchQuery {
     fn into_params(self) -> Result<SearchParams, ApiError> {
         let any_key = parse_flag("any_key", self.any_key)?.unwrap_or(false);
@@ -224,6 +241,7 @@ impl SearchQuery {
             songs: parse_flag("songs", self.songs)?.unwrap_or(false),
             song: clean(self.song),
             group_key: self.group_key,
+            sort: parse_sort(self.sort)?,
             has_lyrics: parse_flag("has_lyrics", self.has_lyrics)?,
             only_favorites: parse_flag("favorite", self.favorite)?.unwrap_or(false),
             genre: clean(self.genre),
@@ -235,7 +253,7 @@ impl SearchQuery {
     }
 }
 
-/// `GET /api/search?group=&q=&artist=&album=&artist_contains=&album_contains=&artist_ref=&tuning=&family=&has_lyrics=&favorite=&notes=&any_key=&genre=&artist_type=&country=&limit=&offset=`.
+/// `GET /api/search?group=&sort=&q=&artist=&album=&artist_contains=&album_contains=&artist_ref=&tuning=&family=&has_lyrics=&favorite=&notes=&any_key=&genre=&artist_type=&country=&limit=&offset=`.
 pub async fn search(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,

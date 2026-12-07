@@ -15,6 +15,7 @@ import {
   formatInfo,
   lyricsUnread,
   parseSavedTunings,
+  parseSearchSort,
   NO_INSTRUMENT_FILTER,
   parseSavedInstrument,
   rangeChoiceLabel,
@@ -32,6 +33,7 @@ import {
   hitTitle,
   hitTooltip,
   isSearchActive,
+  isVersionSort,
   matchRange,
   moveActive,
   notesProblem,
@@ -141,6 +143,27 @@ describe("isSearchActive / searchQueryString", () => {
     expect(searchQueryString({ ...EMPTY_SEARCH, q: "one", group: "year" })).toBe("q=one&group=year&limit=50");
     expect(searchQueryString({ ...EMPTY_SEARCH, q: "one", group: "none" })).toBe("q=one&limit=50");
     expect(isSearchActive({ ...EMPTY_SEARCH, group: "album" })).toBe(false);
+  });
+
+  it("asks for a sort: title always, by versions only with Songs on", () => {
+    expect(searchQueryString({ ...EMPTY_SEARCH, q: "one", sort: "title" })).toBe("q=one&sort=title&limit=50");
+    expect(searchQueryString({ ...EMPTY_SEARCH, q: "one", sort: "most_versions" })).toBe("q=one&limit=50");
+    expect(searchQueryString({ ...EMPTY_SEARCH, q: "one", songs: true, sort: "fewest_versions" }))
+      .toBe("q=one&songs=true&sort=fewest_versions&limit=50");
+    expect(searchQueryString({ ...EMPTY_SEARCH, q: "one", sort: "" })).toBe("q=one&limit=50");
+    expect(isSearchActive({ ...EMPTY_SEARCH, sort: "title" })).toBe(false);
+  });
+
+  it("reads a saved sort, an unknown one as the default", () => {
+    expect(parseSearchSort("title")).toBe("title");
+    expect(parseSearchSort("most_versions")).toBe("most_versions");
+    expect(parseSearchSort("fewest_versions")).toBe("fewest_versions");
+    expect(parseSearchSort("random")).toBe("");
+    expect(parseSearchSort(null)).toBe("");
+    expect(isVersionSort("most_versions")).toBe(true);
+    expect(isVersionSort("fewest_versions")).toBe(true);
+    expect(isVersionSort("title")).toBe(false);
+    expect(isVersionSort("")).toBe(false);
   });
 
   it("filters typed artist / album text anywhere, a picked one exactly", () => {

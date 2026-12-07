@@ -80,9 +80,31 @@ pub struct SearchParams {
     /// Only the files of this group ([`GroupCount::key`] of `group`): a
     /// batch edit of a whole group.
     pub group_key: Option<String>,
+    /// The order inside the groups.
+    pub sort: SortBy,
     pub limit: u32,
     pub offset: u32,
 }
+
+/// The order of the results (inside each group when grouped).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SortBy {
+    /// Relevance with free text, else artist, album, title.
+    #[default]
+    Default,
+    /// The title, its leading track number and accents left out, then the
+    /// artist.
+    Title,
+    /// With [`SearchParams::songs`]: the songs with the most versions the
+    /// search found first (else as `Default`).
+    MostVersions,
+    /// With [`SearchParams::songs`]: the fewest first.
+    FewestVersions,
+}
+
+/// Files by title (with [`SortBy::Title`]).
+const TITLE_ORDER: &str =
+    "coalesce(f.song_key, lower(f.title)), lower(coalesce(f.artist, '')), f.path";
 
 /// The notes an instrument can play (MIDI), either bound or both: a
 /// keyboard's lowest and highest keys.
@@ -1119,12 +1141,21 @@ fn search_filtered(
         )?
     };
 
+    let inner = match params.sort {
+        SortBy::Title => TITLE_ORDER,
+        _ => relevance,
+    };
     let (order, group_key) = match params.group {
-        Some(group) => (
-            format!("{}, {relevance}", group.order_sql()),
-            group.key_sql(),
-        ),
-        None => (relevance.to_owned(), "NULL".to_owned()),
+        Some(group) => (format!("{}, {inner}", group.order_sql()), group.key_sql()),
+        None => (inner.to_owned(), "NULL".to_owned()),
+    };
+    // Songs by their versions: inside their group, in the groups' order (a
+    // group comes where its first song does). Computed on the songs: next
+    // to `rank`, a second window would stop bm25() working.
+    let songs_order = match params.sort {
+        SortBy::MostVersions => "min(rank) OVER (PARTITION BY grp), versions DESC, rank",
+        SortBy::FewestVersions => "min(rank) OVER (PARTITION BY grp), versions, rank",
+        SortBy::Default | SortBy::Title => "rank",
     };
     let limit = params.limit.clamp(1, MAX_LIMIT);
     let mut page_values = page_from_values;
@@ -1159,7 +1190,7 @@ fn search_filtered(
                             min(song_key) AS song_key, min(grp) AS grp
                      FROM ranked GROUP BY song)
                  SELECT song, versions, one_id, song_key, grp FROM songs
-                 ORDER BY rank LIMIT ? OFFSET ?"
+                 ORDER BY {songs_order} LIMIT ? OFFSET ?"
             ),
             &page_values,
         )?;
@@ -2149,6 +2180,92 @@ mod tests {
                 ),
             })
             .collect()
+    }
+
+    #[test]
+    fn results_sort_by_title_or_by_versions_inside_their_groups() {
+        let conn = versions_library();
+        // By title: the track number and case left out, across artists.
+        let titles = find(
+            &conn,
+            SearchParams {
+                sort: SortBy::Title,
+                ..SearchParams::default()
+            },
+        );
+        assert_eq!(
+            titles[..3],
+            ["Aces High", "01 - Aces High", "aces  high"],
+            "{titles:?}"
+        );
+        assert_eq!(titles[titles.len() - 2..], ["Wasted Years", "Yesterday"]);
+        assert!(
+            titles.iter().position(|title| title == "Help")
+                < titles.iter().position(|title| title == "Let It Be")
+        );
+
+        // Songs by the versions found: most, then fewest first.
+        let sorted = |sort, group| {
+            let results = by_song(
+                &conn,
+                SearchParams {
+                    sort,
+                    group,
+                    ..SearchParams::default()
+                },
+                &HashSet::new(),
+            );
+            let groups: Vec<Option<String>> = results
+                .rows
+                .iter()
+                .map(|row| match row {
+                    SearchRow::File(hit) => hit.group.clone(),
+                    SearchRow::Song(song) => song.group.clone(),
+                })
+                .collect();
+            (row_summary(&results), groups)
+        };
+        let (most, _) = sorted(SortBy::MostVersions, None);
+        assert_eq!(most[0], ("song", "Aces High".to_owned(), "3/3".to_owned()));
+        let (fewest, _) = sorted(SortBy::FewestVersions, None);
+        assert_eq!(
+            fewest.last(),
+            Some(&("song", "Aces High".to_owned(), "3/3".to_owned()))
+        );
+        assert_eq!(fewest.len(), most.len());
+
+        // Grouped: the groups keep their order, the songs sort inside.
+        let (rows, groups) = sorted(SortBy::MostVersions, Some(GroupBy::Artist));
+        let first_maiden = groups
+            .iter()
+            .position(|group| group.as_deref() == Some("ironmaiden"))
+            .expect("an Iron Maiden group");
+        assert!(
+            groups[..first_maiden]
+                .iter()
+                .all(|group| group.as_deref() == Some("beatles"))
+        );
+        assert_eq!(rows[first_maiden].1, "Aces High");
+        assert_eq!(groups.last(), Some(&Some(String::new())), "no artist: last");
+
+        // With typed text (ranked by bm25), grouped or not.
+        for group in [None, Some(GroupBy::Artist)] {
+            let found = by_song(
+                &conn,
+                SearchParams {
+                    q: Some("high".to_owned()),
+                    sort: SortBy::FewestVersions,
+                    group,
+                    ..SearchParams::default()
+                },
+                &HashSet::new(),
+            );
+            assert_eq!(
+                row_summary(&found),
+                [("song", "Aces High".to_owned(), "3/3".to_owned())],
+                "{group:?}"
+            );
+        }
     }
 
     #[test]
