@@ -11,7 +11,7 @@
 //! Off unless the server runs with `--allow-edit` (`allow_edit`).
 
 pub mod rename;
-mod write;
+pub(crate) mod write;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -371,6 +371,23 @@ impl MetadataService {
             items.push(item);
         }
         Ok(items)
+    }
+
+    /// Wait for the saves and moves before: one change to files at a time.
+    pub(crate) async fn edit_lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.edits.lock().await
+    }
+
+    /// A file moved (the organizer): what the server knows of it follows,
+    /// as after a rename; what didn't, as warnings.
+    pub(crate) async fn follow_move(&self, old: PathBuf, new: PathBuf) -> Vec<String> {
+        self.follow(Applied {
+            old,
+            new,
+            names_changed: false,
+            values: MetadataValues::default(),
+        })
+        .await
     }
 
     /// Bring what the server knows of an edited file up to date; what

@@ -1611,7 +1611,7 @@ shared: same cleaning, same "an empty value takes its separators".
       folder is organized
 - Known limit: a file in the way counts as taken even when it moves away
   in the same plan (the new file gets `(2)`); 16.3 checks every name
-  again when moving
+  again when moving (a planned `(2)` stays `(2)` when it is free then)
 
 ### 16.2 Organizer modal ✅
 
@@ -1646,28 +1646,62 @@ Settings); opened from three places; Move shown but disabled until 16.3.
 - [x] Footer: "Moving can't be undone.", "+ N companion files", Close, and
       "Move N files" (disabled until 16.3)
 
-### 16.3 Applying
+### 16.3 Applying ✅
 
-- [ ] A background job with progress, cancellable between files; each
-      file: stamp check (changed since the plan → skipped) → move (rename;
-      across file systems: copy, sync, check, then delete) → `.bak` follows
-      → companions → every stored path follows (Part 15's `follow_file`:
-      index row and id, favorites, recents, licks, setups, MusicBrainz
-      match, open sessions)
-- [ ] Afterwards, folders the run emptied are removed (up to the scope
-      folder, never the library root); a folder still holding other files
-      stays
-- [ ] Result: moved, skipped, failed per file
+`service/organize/apply.rs` (the moves, the job, the cleanup), `Run` in
+`organize/mod.rs`; the dialog's progress and result views. Decided with
+the user: a folder left with only system files is kept (listed); the
+modal can be closed during a run (it keeps going, a toast tells the
+result, reopening shows the progress); a name taken at move time gets the
+next free one (said in the result); the edit-dialog move is 16.4.
+
+- [x] `POST /api/organize/apply { path?, moves: [{ path, new_path, stamp,
+      companions? }] }` (body up to 64 MiB, at most 50 000 scores) starts
+      the run and answers its status; `GET /api/organize/status` → `{
+      running, done, total, moved, not_moved, current?, result? }`; `POST
+      /api/organize/cancel` stops it after the file it is moving. 403 when
+      editing is off, 400 with no file or too many, 409 while a run goes on.
+      One run per server
+- [x] Per score, one at a time and between Part 15's saves (the same lock):
+      under the root and a score → stamp as planned (else skipped:
+      `changed`) → new path checked (absolute, under the root, no `..`,
+      not hidden, same extension: else `invalid`) → folder made (and
+      checked under the root once made) → moved under the planned name or
+      the next free one (` (n)` counted again from the plain name; never
+      over a file) → `.bak` follows → companions follow (one named like the
+      score keeps matching a new ` (n)` name) → what the server knows
+      follows (`MetadataService::follow_move`: index row, favorites,
+      recents, licks, setups, MusicBrainz match, open sessions)
+- [x] A move is a rename; across disks a copy to a hidden temporary file,
+      synced, size checked, renamed into place, then the original removed
+      (or the copy, when the original can't be)
+- [x] Then the folders the run moved files out of are removed when empty,
+      and their parents that become empty: up to the folder organized
+      (kept), up to the root for those outside it; a folder left with only
+      `.DS_Store`/`Thumbs.db`/`desktop.ini` is kept and listed
+- [x] Result: moved (with `renamed`, companions, warnings), not moved
+      (`changed | missing | invalid | io` with a detail), removed folders,
+      kept folders, cancelled
+- [x] Dialog: Move (enabled with ticked files) → progress bar, "N of M",
+      the file being moved, Cancel, Close; the run is watched by the page
+      whether the dialog is open or not (and picked up after a reload).
+      Result view: counts, then lists (not moved, free names, warnings,
+      kept folders; 200 rows each), Plan again, Close. The page follows the
+      moved files: tabs, stars, checked files, Browse leaves a removed
+      folder, lists refresh
+
+### 16.4 Move from the edit dialog
+
 - [ ] Edit dialog: "Move to its place in the layout" next to "Rename the
-      file", in the dry-run preview too
+      file", in the dry-run preview too (open point 4 to decide then)
 
 ### Open points (my proposals, to confirm)
 
 1. ~~Companions in a mixed folder~~ — decided: same name follows, the
    others stay (listed)
 2. ~~Orphans' companions~~ — decided: the artist in front
-3. System files (`.DS_Store`, `Thumbs.db`, `desktop.ini`) are never moved;
-   a folder holding only them is still removed with them
+3. ~~System files~~ — decided: never moved; a folder holding only them is
+   kept (listed in the result)
 4. A one-file move from the edit dialog that ends an orphan (the artist's
    second file) also moves the first file out of the orphan folder, shown
    in the preview

@@ -299,3 +299,14 @@ kbd {
 .org-footer { flex-wrap: wrap; }
 .org-undo { font-size: 0.74rem; color: var(--warning-text); }
 .org-move-note { font-size: 0.74rem; color: var(--text-dim); }
+.org-progress { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; }
+.org-progress-bar { width: 100%; height: 10px; appearance: none; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-raised); overflow: hidden; }
+.org-progress-bar::-webkit-progress-bar { background: var(--bg-raised); }
+.org-progress-bar::-webkit-progress-value { background: var(--accent-text); }
+.org-progress-bar::-moz-progress-bar { background: var(--accent-text); }
+.org-progress-count { color: var(--text); font-variant-numeric: tabular-nums; }
+.org-progress-file { min-height: 1.2em; font-size: 0.76rem; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.org-result { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow-y: auto; }
+.org-result-title { margin: 0; font-size: 0.95rem; color: var(--text-strong); }
+.org-result-lines { margin: 0; padding-left: 18px; color: var(--text-soft); font-size: 0.82rem; }
+.org-result-row { padding: 2px 0 2px 12px; border-top: 1px solid var(--border-soft); font-size: 0.76rem; color: var(--text-soft); overflow-wrap: anywhere; }

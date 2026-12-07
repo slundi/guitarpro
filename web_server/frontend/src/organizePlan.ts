@@ -138,6 +138,109 @@ export function chosenCounts(items: readonly PlanItem[], chosen: ReadonlySet<str
   return { scores, companions };
 }
 
+// ── Moving (16.3) ────────────────────────────────────────────────────────────
+
+/** One score to move, as `POST /api/organize/apply` takes it. */
+export interface MoveRequest {
+  path: string;
+  new_path: string;
+  stamp: string;
+  companions: CompanionMove[];
+}
+
+export interface MovedFile {
+  path: string;
+  new_path: string;
+  /** Its planned name was taken meanwhile: it got the next free one. */
+  renamed?: boolean;
+  companions?: CompanionMove[];
+  warnings?: string[];
+}
+
+export type NotMovedKind = "changed" | "missing" | "invalid" | "io";
+
+export interface NotMoved {
+  path: string;
+  kind: NotMovedKind;
+  detail: string;
+}
+
+export interface ApplyResult {
+  moved: MovedFile[];
+  not_moved: NotMoved[];
+  removed_folders: string[];
+  kept_folders: string[];
+  cancelled: boolean;
+}
+
+export interface ApplyStatus {
+  running: boolean;
+  done: number;
+  total: number;
+  moved: number;
+  not_moved: number;
+  current?: string;
+  result?: ApplyResult;
+}
+
+/** The ticked scores of `items`, as moves (the plan's order). */
+export function movesOf(items: readonly PlanItem[], chosen: ReadonlySet<string>): MoveRequest[] {
+  const moves: MoveRequest[] = [];
+  for (const item of items) {
+    if (!movable(item) || !chosen.has(item.path) || item.new_path === undefined) continue;
+    moves.push({ path: item.path, new_path: item.new_path, stamp: item.stamp, companions: item.companions ?? [] });
+  }
+  return moves;
+}
+
+/** How far the run is, 0–100. */
+export function progressPercent(status: Pick<ApplyStatus, "done" | "total">): number {
+  if (status.total <= 0) return 0;
+  return Math.min(100, Math.round((status.done * 100) / status.total));
+}
+
+export interface ResultCounts {
+  moved: number;
+  renamed: number;
+  /** Changed on disk since the plan. */
+  skipped: number;
+  /** Not moved for another reason. */
+  failed: number;
+  warnings: number;
+  removedFolders: number;
+  keptFolders: number;
+}
+
+export function resultCounts(result: ApplyResult): ResultCounts {
+  return {
+    moved: result.moved.length,
+    renamed: result.moved.filter((file) => file.renamed === true).length,
+    skipped: result.not_moved.filter((file) => file.kind === "changed").length,
+    failed: result.not_moved.filter((file) => file.kind !== "changed").length,
+    warnings: result.moved.filter((file) => (file.warnings?.length ?? 0) > 0).length,
+    removedFolders: result.removed_folders.length,
+    keptFolders: result.kept_folders.length,
+  };
+}
+
+/** The scores that moved: old path → new path. */
+export function movedPaths(result: ApplyResult): Map<string, string> {
+  return new Map(result.moved.filter((file) => file.path !== file.new_path).map((file) => [file.path, file.new_path]));
+}
+
+/** `folder`, or its nearest parent the run didn't remove (Browse stays
+ * somewhere that exists). */
+export function folderLeft(folder: string, removed: readonly string[]): string {
+  const gone = new Set(removed.map((path) => path.replace(/[\\/]+$/, "")));
+  let current = folder.replace(/[\\/]+$/, "");
+  while (gone.has(current)) {
+    const cut = Math.max(current.lastIndexOf("/"), current.lastIndexOf("\\"));
+    if (cut <= 0) return current.slice(0, cut + 1);
+    current = current.slice(0, cut);
+  }
+  return current;
+}
+
 /** `path` under `base`, without it ("Metallica/One.gp5"); `path` itself
  * when it isn't under `base`. Both `/` and `\` separate. */
 export function relativeTo(base: string, path: string): string {

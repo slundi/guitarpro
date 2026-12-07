@@ -128,3 +128,74 @@ async fn a_plan_says_where_files_go_and_moves_nothing() {
     .await;
     assert!(status.is_client_error(), "{status}");
 }
+
+/// Wait for the run to end; the last status.
+async fn ended(state: &AppState) -> Value {
+    for _ in 0..500 {
+        let (status, body) = call(state, Method::GET, "/api/organize/status", json!(null)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if body["running"] == false {
+            return body;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the run didn't end");
+}
+
+#[tokio::test]
+async fn a_plan_is_applied_in_the_background() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path().canonicalize().expect("canonical");
+    let pack = root.join("pack");
+    std::fs::create_dir(&pack).expect("pack");
+    let file = pack.join("Mew - Snow.gp5");
+    std::fs::write(&file, b"no info: guessed from its name").expect("score");
+
+    let off = AppState::new(root.clone());
+    for (method, uri) in [
+        (Method::POST, "/api/organize/apply"),
+        (Method::GET, "/api/organize/status"),
+        (Method::POST, "/api/organize/cancel"),
+    ] {
+        let (status, _) = call(&off, method, uri, json!({ "moves": [] })).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+
+    let state = AppState::new(root.clone()).with_allow_edit(true);
+    let (status, body) = call(
+        &state,
+        Method::POST,
+        "/api/organize/apply",
+        json!({ "moves": [] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (_, plan) = call(&state, Method::POST, "/api/organize/plan", json!({})).await;
+    let item = &plan["items"][0];
+    let request = json!({
+        "path": text(&pack),
+        "moves": [{ "path": item["path"], "new_path": item["new_path"], "stamp": item["stamp"] }],
+    });
+    let (status, body) = call(&state, Method::POST, "/api/organize/apply", request).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+
+    let body = ended(&state).await;
+    let target = root.join("M/_Orphan-tracks/Mew - Snow.gp5");
+    assert_eq!(body["done"], 1);
+    assert_eq!(body["moved"], 1);
+    assert_eq!(body["result"]["moved"][0]["new_path"], text(&target));
+    assert_eq!(body["result"]["cancelled"], false);
+    assert_eq!(
+        body["result"]["removed_folders"],
+        json!([]),
+        "the folder organized stays"
+    );
+    assert!(target.is_file() && !file.exists());
+
+    // Cancelling with no run changes nothing.
+    let (status, body) = call(&state, Method::POST, "/api/organize/cancel", json!(null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["running"], false);
+}

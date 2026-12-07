@@ -102,6 +102,13 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/files/metadata", post(metadata::save))
         .route("/api/files/metadata/read", post(metadata::read))
         .route("/api/organize/plan", post(organize::plan))
+        // A run of tens of thousands of moves passes the 2 MB default.
+        .route(
+            "/api/organize/apply",
+            post(organize::apply).layer(DefaultBodyLimit::max(organize::MAX_APPLY_BODY)),
+        )
+        .route("/api/organize/status", get(organize::status))
+        .route("/api/organize/cancel", post(organize::cancel))
         // axum's `Multipart` extractor caps the request body at 2 MB by
         // default; GP files routinely exceed that (MAX_MSCZ_FILE_SIZE covers
         // the largest supported input, .mscz). Per-extension caps are still

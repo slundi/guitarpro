@@ -342,3 +342,187 @@ async fn planning_needs_editing_and_a_folder_under_the_root()
     assert_eq!(plan.counts, PlanCounts::default());
     Ok(())
 }
+
+/// The plan's moves, as the dialog sends them.
+fn moves_of(plan: &OrganizePlan) -> Vec<MoveRequest> {
+    plan.items
+        .iter()
+        .filter_map(|item| {
+            Some(MoveRequest {
+                path: item.path.clone(),
+                new_path: item.new_path.clone()?,
+                stamp: item.stamp.clone(),
+                companions: item.companions.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Wait for the run to end; its result.
+async fn finished(service: &OrganizeService) -> Result<ApplyResult, Box<dyn std::error::Error>> {
+    for _ in 0..500 {
+        let status = service.status()?;
+        if !status.running {
+            return status.result.ok_or_else(|| "no result".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    Err("the run didn't end".into())
+}
+
+#[tokio::test]
+async fn a_plan_moves_and_what_the_server_knows_follows() -> Result<(), Box<dyn std::error::Error>>
+{
+    let lib = library()?;
+    let root = &lib.root;
+    let one = score(root, "Downloads/pack/a.gp5", "Metallica", "One");
+    score(root, "Downloads/pack/b.gp5", "Metallica", "Fade to Black");
+    write(root, "Downloads/pack/a.pdf", b"lyrics");
+    let snow = score(root, "Downloads/solo/c.gp5", "Mew", "Snow");
+    write(root, "Downloads/solo/Thumbs.db", b"system");
+    let changed = score(root, "Downloads/late/d.gp5", "Muse", "Uprising");
+    let userdata = UserLibrary::open(&lib.data.join("library.db"))?;
+    let state = AppState::new(root.clone())
+        .with_userdata(Some(userdata))
+        .with_allow_edit(true);
+    state.favorites.add(&text(&one)).await?;
+    let scope = root.join("Downloads");
+    let plan = state
+        .organize
+        .plan(PlanRequest {
+            path: Some(text(&scope)),
+        })
+        .await?;
+    // A file appears where one goes, another changes after the plan.
+    write(root, "M/Metallica/One.gp5", b"appeared");
+    std::fs::write(&changed, b"changed since")?;
+
+    let started = state
+        .organize
+        .apply(ApplyRequest {
+            path: Some(text(&scope)),
+            moves: moves_of(&plan),
+        })
+        .await?;
+    assert!(started.running);
+    assert_eq!(started.total, 4);
+    let result = finished(&state.organize).await?;
+
+    assert_eq!(result.moved.len(), 3, "{result:#?}");
+    assert!(!result.cancelled);
+    let moved_one = result
+        .moved
+        .iter()
+        .find(|file| file.path == text(&one))
+        .ok_or("One didn't move")?;
+    assert!(moved_one.renamed);
+    assert_eq!(
+        moved_one.new_path,
+        text(&root.join("M/Metallica/One (2).gp5"))
+    );
+    assert_eq!(
+        moved_one.companions[0].new_path,
+        text(&root.join("M/Metallica/One (2).pdf")),
+        "named like its score"
+    );
+    assert!(root.join("M/Metallica/One (2).pdf").is_file());
+    assert!(root.join("M/Metallica/Fade to Black.gp5").is_file());
+    assert!(root.join("M/_Orphan-tracks/Mew - Snow.gp5").is_file());
+    assert!(!snow.exists());
+    assert_eq!(result.not_moved.len(), 1);
+    assert_eq!(result.not_moved[0].kind, NotMovedKind::Changed);
+    assert!(changed.exists(), "skipped");
+
+    assert!(!root.join("Downloads/pack").exists(), "emptied: removed");
+    assert!(root.join("Downloads/solo/Thumbs.db").exists());
+    assert_eq!(result.kept_folders, [text(&root.join("Downloads/solo"))]);
+    assert!(
+        root.join("Downloads").exists(),
+        "the folder organized stays"
+    );
+
+    let favorites = state.favorites.list().await?;
+    assert_eq!(
+        favorites
+            .iter()
+            .map(|favorite| favorite.path.clone())
+            .collect::<Vec<_>>(),
+        std::slice::from_ref(&moved_one.new_path),
+        "the favorite followed"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn moving_needs_editing_files_and_one_run_at_a_time() -> Result<(), Box<dyn std::error::Error>>
+{
+    let lib = library()?;
+    let off = AppState::new(lib.root.clone());
+    assert!(matches!(
+        off.organize.apply(ApplyRequest::default()).await,
+        Err(ServiceError::Forbidden(_))
+    ));
+    assert!(matches!(
+        off.organize.status(),
+        Err(ServiceError::Forbidden(_))
+    ));
+    assert!(matches!(
+        off.organize.cancel(),
+        Err(ServiceError::Forbidden(_))
+    ));
+
+    let state = AppState::new(lib.root.clone()).with_allow_edit(true);
+    assert!(matches!(
+        state.organize.apply(ApplyRequest::default()).await,
+        Err(ServiceError::Invalid { .. })
+    ));
+    let one = MoveRequest {
+        path: text(&lib.root.join("a.gp5")),
+        new_path: text(&lib.root.join("M/a.gp5")),
+        stamp: "0:0".to_owned(),
+        companions: Vec::new(),
+    };
+    let too_many = ApplyRequest {
+        path: None,
+        moves: vec![one.clone(); MAX_MOVES + 1],
+    };
+    assert!(matches!(
+        state.organize.apply(too_many).await,
+        Err(ServiceError::Invalid { .. })
+    ));
+    assert!(state.organize.status()?.result.is_none(), "no run yet");
+
+    // A run going on: another is refused; cancelling stops it.
+    let paths: Vec<PathBuf> = (0..40)
+        .map(|number| {
+            score(
+                &lib.root,
+                &format!("pack/{number}.gp5"),
+                "Mew",
+                &format!("Song {number}"),
+            )
+        })
+        .collect();
+    let plan = state.organize.plan(PlanRequest::default()).await?;
+    let request = ApplyRequest {
+        path: None,
+        moves: moves_of(&plan),
+    };
+    // Hold the edit lock: the run waits on its first file.
+    let lock = state.metadata.edit_lock().await;
+    state.organize.apply(request.clone()).await?;
+    assert!(matches!(
+        state.organize.apply(request).await,
+        Err(ServiceError::Conflict(_))
+    ));
+    assert!(state.organize.cancel()?.running);
+    drop(lock);
+    let result = finished(&state.organize).await?;
+    assert!(result.cancelled);
+    assert!(
+        result.moved.len() <= 1,
+        "stopped after the file it was moving"
+    );
+    assert!(paths.iter().filter(|path| path.exists()).count() >= paths.len() - 1);
+    Ok(())
+}

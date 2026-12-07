@@ -3,17 +3,23 @@
 // guessed names, can't place, left behind) or as the folder tree it makes.
 // The layout, the orphan folder and the companions option are set here (and
 // kept in the user's settings); the plan follows each change. Files can be
-// unticked; moving them comes with 16.3.
+// unticked; Move moves the ticked ones (16.3) in the background: the dialog
+// shows the progress, and may be closed — a toast tells the result then, and
+// opening the organizer during a run shows its progress again.
 
 import { element, postJson } from "./domKit";
 import { type MessageKey, t } from "./i18n";
 import {
+  type ApplyResult,
+  type ApplyStatus,
   type GroupKind,
   LAYOUT_TOKENS,
   type NameSource,
+  type NotMovedKind,
   type OrganizePlan,
   type OrganizeSettings,
   type PlanItem,
+  type ResultCounts,
   type TreeFolder,
   allMovable,
   baseName,
@@ -24,7 +30,10 @@ import {
   groupItems,
   isGuess,
   movable,
+  movesOf,
+  progressPercent,
   relativeTo,
+  resultCounts,
   settingsOf,
 } from "./organizePlan";
 
@@ -34,6 +43,8 @@ export interface OrganizerHooks {
   toast(kind: ToastKind, title: string, detail?: string): void;
   /** Open Edit info for `paths`; `saved` runs after a save. */
   editInfo(paths: string[], saved: () => void): void;
+  /** A run ended: the page follows the files that moved. */
+  moved(result: ApplyResult): void;
 }
 
 /** Rows shown per group before "Show more". */
@@ -56,6 +67,18 @@ const HINT_KEYS = {
   guessed: "organize.hint.guessed",
   cannot_place: "organize.hint.cannot_place",
 } as const satisfies Record<GroupKind, MessageKey | null>;
+
+const KIND_KEYS = {
+  changed: "organize.kind.changed",
+  missing: "organize.kind.missing",
+  invalid: "organize.kind.invalid",
+  io: "organize.kind.io",
+} as const satisfies Record<NotMovedKind, MessageKey>;
+
+/** How often a run's status is asked for. */
+const POLL_MS = 400;
+/** Rows of a result list shown. */
+const RESULT_ROWS = 200;
 
 const dialog = (): HTMLElement => document.getElementById("organize-dialog")!;
 const body = (): HTMLElement => document.getElementById("organize-dialog-body")!;
@@ -99,15 +122,97 @@ async function errorOf(res: Response): Promise<{ error: string; detail: string }
   }
 }
 
-/** Open the organizer for the folder `scope` (the library when `null`). */
+function titleOf(scope: string | null): string {
+  return scope ? t("organize.title.folder", { name: baseName(scope) }) : t("organize.title.library");
+}
+
+/** Open the organizer for the folder `scope` (the library when `null`);
+ * during a run, its progress. */
 export function openOrganizer(scope: string | null, hooks: OrganizerHooks): void {
   setUpClose();
   openSeq += 1;
-  heading().textContent = scope ? t("organize.title.folder", { name: baseName(scope) }) : t("organize.title.library");
+  heading().textContent = titleOf(scope);
   dialog().classList.add("visible");
   const organizer = new Organizer(scope, hooks, openSeq);
-  organizer.build();
-  void organizer.load();
+  void organizer.start();
+}
+
+// ── The run, watched whether the dialog is open or not ─────────────────────
+
+let watching = false;
+let watchHooks: OrganizerHooks | null = null;
+/** The open organizer showing the run. */
+let runView: Organizer | null = null;
+
+async function fetchStatus(): Promise<ApplyStatus | null> {
+  try {
+    const res = await fetch("/api/organize/status");
+    return res.ok ? await res.json() as ApplyStatus : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Follow the run until it ends, then tell the page (and the user). */
+function watchRun(hooks: OrganizerHooks): void {
+  watchHooks = hooks;
+  if (watching) return;
+  watching = true;
+  void (async () => {
+    let failures = 0;
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      const status = await fetchStatus();
+      if (!status) {
+        // The server went away for long: stop asking (opening the
+        // organizer again asks again).
+        failures += 1;
+        if (failures >= 50) break;
+        continue;
+      }
+      failures = 0;
+      const view = runView?.live ? runView : null;
+      if (status.running) {
+        view?.showProgress(status);
+        continue;
+      }
+      if (status.result) runEnded(status.result, view);
+      break;
+    }
+    watching = false;
+  })();
+}
+
+function runEnded(result: ApplyResult, view: Organizer | null): void {
+  watchHooks?.moved(result);
+  if (view) {
+    view.showResult(result);
+    return;
+  }
+  const counts = resultCounts(result);
+  const kind: ToastKind = counts.failed > 0 ? "error" : counts.skipped > 0 || result.cancelled ? "info" : "success";
+  watchHooks?.toast(kind, t(result.cancelled ? "organize.toast.cancelled" : "organize.toast.done"), resultLines(counts).join(" · "));
+}
+
+/** A result in short lines ("12 files moved", "1 not moved"…). */
+function resultLines(counts: ResultCounts): string[] {
+  const lines = [t("organize.result.moved", { count: counts.moved })];
+  const extra = [
+    [counts.renamed, "organize.result.renamed"],
+    [counts.skipped, "organize.result.skipped"],
+    [counts.failed, "organize.result.failed"],
+    [counts.warnings, "organize.result.warnings"],
+    [counts.removedFolders, "organize.result.removed"],
+    [counts.keptFolders, "organize.result.kept"],
+  ] as const;
+  for (const [count, key] of extra) if (count > 0) lines.push(t(key, { count }));
+  return lines;
+}
+
+/** Pick up a run going on (the page was loaded during one). */
+export async function resumeOrganizer(hooks: OrganizerHooks): Promise<void> {
+  const status = await fetchStatus();
+  if (status?.running) watchRun(hooks);
 }
 
 /** One open of the organizer. */
@@ -136,15 +241,148 @@ class Organizer {
     private readonly seq: number,
   ) {}
 
-  private get live(): boolean {
+  get live(): boolean {
     return this.seq === openSeq;
+  }
+
+  /** The progress of a run going on, else the plan. */
+  async start(): Promise<void> {
+    body().textContent = "";
+    body().append(element("p", "meta-note", t("organize.planning")));
+    const status = await fetchStatus();
+    if (!this.live) return;
+    if (status?.running) {
+      this.showProgress(status);
+      watchRun(this.hooks);
+      return;
+    }
+    this.build();
+    await this.load();
   }
 
   build(): void {
     const root = body();
     root.textContent = "";
+    heading().textContent = titleOf(this.scope);
     root.append(this.settingsForm(), this.summary, this.toolbar(), this.content, this.status, this.footer());
     this.content.textContent = t("organize.planning");
+  }
+
+  /** A path as shown: under the library root when the plan says it. */
+  private shown(path: string): string {
+    return this.plan ? relativeTo(this.plan.root, path) : path;
+  }
+
+  // ── Moving ───────────────────────────────────────────────────────────────
+
+  private async startMove(): Promise<void> {
+    if (!this.plan) return;
+    const moves = movesOf(this.plan.items, this.chosen);
+    if (moves.length === 0) return;
+    this.moveButton.disabled = true;
+    try {
+      const res = await postJson("/api/organize/apply", { path: this.plan.scope, moves });
+      if (!this.live) return;
+      if (!res.ok) {
+        const err = await errorOf(res);
+        this.status.textContent = `${t("organize.moveFailed")}: ${err.error} ${err.detail}`;
+        this.updateFooter();
+        return;
+      }
+      this.showProgress(await res.json() as ApplyStatus);
+      watchRun(this.hooks);
+    } catch (e) {
+      if (!this.live) return;
+      this.status.textContent = `${t("organize.moveFailed")}: ${e instanceof Error ? e.message : String(e)}`;
+      this.updateFooter();
+    }
+  }
+
+  private progressBar: HTMLProgressElement | null = null;
+  private progressText: HTMLElement | null = null;
+  private progressFile: HTMLElement | null = null;
+
+  /** The run's progress, with Cancel (built on first call, then updated). */
+  showProgress(status: ApplyStatus): void {
+    runView = this;
+    if (!this.progressBar || !this.progressBar.isConnected) {
+      heading().textContent = t("organize.moving");
+      const root = body();
+      root.textContent = "";
+      const box = element("div", "org-progress");
+      this.progressBar = element("progress", "org-progress-bar");
+      this.progressBar.max = 100;
+      this.progressText = element("div", "org-progress-count");
+      this.progressFile = element("div", "org-progress-file");
+      box.append(this.progressBar, this.progressText, this.progressFile, element("p", "meta-note", t("organize.keepsGoing")));
+      const row = element("div", "meta-actions org-footer");
+      const cancel = element("button", "org-cancel", t("common.cancel"));
+      cancel.type = "button";
+      cancel.addEventListener("click", () => {
+        cancel.disabled = true;
+        cancel.textContent = t("organize.cancelling");
+        void postJson("/api/organize/cancel", {}).catch(() => undefined);
+      });
+      const close = element("button", "", t("common.close"));
+      close.type = "button";
+      close.addEventListener("click", closeDialog);
+      row.append(element("div", "meta-spacer"), cancel, close);
+      root.append(box, row);
+    }
+    this.progressBar.value = progressPercent(status);
+    if (this.progressText) this.progressText.textContent = t("organize.progress", { done: status.done, total: status.total });
+    if (this.progressFile) this.progressFile.textContent = status.current ? this.shown(status.current) : "";
+  }
+
+  /** What the run did, with Close and Plan again. */
+  showResult(result: ApplyResult): void {
+    runView = null;
+    this.progressBar = null;
+    heading().textContent = titleOf(this.scope);
+    const root = body();
+    root.textContent = "";
+    const box = element("div", "org-result");
+    box.append(element("h3", "org-result-title", t(result.cancelled ? "organize.toast.cancelled" : "organize.result.done")));
+    if (result.cancelled) box.append(element("p", "org-note", t("organize.result.cancelled")));
+    const lines = element("ul", "org-result-lines");
+    for (const line of resultLines(resultCounts(result))) lines.append(element("li", "", line));
+    box.append(lines);
+
+    this.resultList(box, t("organize.list.notMoved"), result.not_moved, (file) =>
+      this.resultRow(`${this.shown(file.path)} — ${t(KIND_KEYS[file.kind])}`, file.detail), true);
+    this.resultList(box, t("organize.list.renamed"), result.moved.filter((file) => file.renamed), (file) =>
+      this.resultRow(`${this.shown(file.path)} → ${this.shown(file.new_path)}`, file.new_path));
+    this.resultList(box, t("organize.list.warnings"), result.moved.filter((file) => (file.warnings?.length ?? 0) > 0), (file) =>
+      this.resultRow(`${this.shown(file.new_path)}: ${(file.warnings ?? []).join(" · ")}`, file.new_path));
+    this.resultList(box, t("organize.list.kept"), result.kept_folders, (folder) => this.resultRow(this.shown(folder), folder));
+
+    const row = element("div", "meta-actions org-footer");
+    const again = element("button", "", t("organize.planAgain"));
+    again.type = "button";
+    // A fresh open: its form and toolbar are built once.
+    again.addEventListener("click", () => openOrganizer(this.scope, this.hooks));
+    const close = element("button", "meta-primary", t("common.close"));
+    close.type = "button";
+    close.addEventListener("click", closeDialog);
+    row.append(element("div", "meta-spacer"), again, close);
+    root.append(box, row);
+  }
+
+  private resultList<T>(into: HTMLElement, title: string, items: readonly T[], row: (item: T) => HTMLElement, open = false): void {
+    if (items.length === 0) return;
+    const box = element("details", "org-group org-result-list");
+    box.open = open;
+    box.append(element("summary", "org-group-head", `${title} (${items.length})`));
+    for (const item of items.slice(0, RESULT_ROWS)) box.append(row(item));
+    const rest = items.length - RESULT_ROWS;
+    if (rest > 0) box.append(element("div", "org-hint", t("organize.list.more", { count: rest })));
+    into.append(box);
+  }
+
+  private resultRow(text: string, title: string): HTMLElement {
+    const row = element("div", "org-result-row", text);
+    row.title = title;
+    return row;
   }
 
   // ── Settings ─────────────────────────────────────────────────────────────
@@ -510,9 +748,7 @@ class Organizer {
     close.type = "button";
     close.addEventListener("click", closeDialog);
     this.moveButton.type = "button";
-    // Moving comes with 16.3: a preview for now.
-    this.moveButton.disabled = true;
-    this.moveButton.title = t("organize.moveLater");
+    this.moveButton.addEventListener("click", () => void this.startMove());
     row.append(close, this.moveButton);
     this.updateFooter();
     return row;
@@ -521,6 +757,7 @@ class Organizer {
   private updateFooter(): void {
     const counts = this.plan ? chosenCounts(this.plan.items, this.chosen) : { scores: 0, companions: 0 };
     this.moveButton.textContent = t("organize.move", { count: counts.scores });
+    this.moveButton.disabled = counts.scores === 0;
     this.moveNote.textContent = counts.companions > 0 ? t("organize.withCompanions", { count: counts.companions }) : "";
   }
 }

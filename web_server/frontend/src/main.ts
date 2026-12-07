@@ -352,7 +352,8 @@ import {
 import { readLangMirror, saveLanguage } from "./serverSettings";
 import { DEFAULT_RENAME_PATTERN, type SaveItem } from "./metadataEdit";
 import { isMetadataEditorOpen, openMetadataEditor } from "./metadataDialog";
-import { isOrganizerOpen, openOrganizer } from "./organizeDialog";
+import { isOrganizerOpen, openOrganizer, type OrganizerHooks, resumeOrganizer } from "./organizeDialog";
+import { type ApplyResult, folderLeft, movedPaths } from "./organizePlan";
 import { Selection, capFiles } from "./selection";
 import { attachSelection, editButton, rowCheckbox } from "./selectionView";
 import { initGearPage } from "./gearPage";
@@ -5324,6 +5325,8 @@ async function loadCapabilities(): Promise<void> {
   }
   document.documentElement.classList.toggle("can-edit", allowEdit);
   refreshEditAffordance();
+  // A run of the organizer going on (the page was reloaded during it).
+  if (allowEdit) void resumeOrganizer(organizerHooks);
 }
 
 /** The open score is a file on disk that may be edited. */
@@ -5496,22 +5499,46 @@ editInfoBtn.addEventListener("click", editCurrentScore);
 
 // ── Organize (16.2): a folder's scores into the folder layout ───────────────
 
+const organizerHooks: OrganizerHooks = {
+  toast: (kind, title, detail) => showToast(kind, title, detail),
+  editInfo: (paths, saved) => {
+    void openMetadataEditor(paths, {
+      toast: (kind, title, detail) => showToast(kind, title, detail),
+      renamePattern,
+      saved: (items) => {
+        afterMetadataSaved(items);
+        saved();
+      },
+    });
+  },
+  moved: afterFilesMoved,
+};
+
 /** Open the organizer on `folder` (the library when `null`). */
 function organize(folder: string | null): void {
   closeMenus();
-  openOrganizer(folder, {
-    toast: (kind, title, detail) => showToast(kind, title, detail),
-    editInfo: (paths, saved) => {
-      void openMetadataEditor(paths, {
-        toast: (kind, title, detail) => showToast(kind, title, detail),
-        renamePattern,
-        saved: (items) => {
-          afterMetadataSaved(items);
-          saved();
-        },
-      });
-    },
-  });
+  openOrganizer(folder, organizerHooks);
+}
+
+/** After an organizer run (16.3): the open tabs, the stars and the checked
+ * files follow the moved files (the server moved its sessions too: nothing
+ * reloads); Browse leaves a folder the run removed; the lists refresh. */
+function afterFilesMoved(result: ApplyResult): void {
+  for (const [oldPath, newPath] of movedPaths(result)) {
+    for (const selection of fileSelections) selection.rename(oldPath, newPath);
+    if (favoritePaths.has(oldPath)) {
+      favoritePaths = withFavorite(withFavorite(favoritePaths, oldPath, false), newPath, true);
+    }
+    const tab = findByPath(tabs, oldPath);
+    if (!tab) continue;
+    tabs = updateTab(tabs, tab.key, { path: newPath });
+    if (tab.sessionId !== null && tab.sessionId === currentScoreId) currentScorePath = newPath;
+  }
+  currentDir = folderLeft(currentDir, result.removed_folders);
+  persistTabs();
+  renderTabs();
+  refreshStars();
+  refreshLibrary();
 }
 
 /** A folder row's 🗂 (only where files can be edited). */

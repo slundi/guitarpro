@@ -65,6 +65,7 @@ fn organize_service(state: &AppState) -> Arc<OrganizeService> {
         index: state.index.clone(),
         musicbrainz_db: state.musicbrainz_db.clone(),
         settings: Arc::clone(&state.settings),
+        metadata: Arc::clone(&state.metadata),
     }))
 }
 
@@ -109,6 +110,7 @@ impl AppState {
             index: None,
             musicbrainz_db: None,
             settings: Arc::clone(&settings),
+            metadata: Arc::clone(&metadata),
         }));
         Self {
             scores: Arc::new(ScoreService::new(Arc::clone(&sessions), root.clone(), None)),

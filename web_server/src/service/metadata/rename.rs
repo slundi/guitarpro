@@ -218,7 +218,7 @@ pub(crate) fn clean(text: &str) -> String {
 
 /// Whether `left` and `right` are the same file (a case-only rename on a
 /// case-insensitive disk). Where that can't be told, they're different.
-pub(super) fn same_file(left: &Path, right: &Path) -> bool {
+pub(crate) fn same_file(left: &Path, right: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

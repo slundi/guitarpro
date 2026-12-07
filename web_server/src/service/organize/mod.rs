@@ -2,7 +2,8 @@
 //! each score of a folder (or of the whole library) goes —
 //! `{letter}/{artist}/{title}` by default, an artist's only file in the
 //! orphan folder under its letter — and the other files of its folder
-//! (lyrics, notes about effects) with it. This plans; nothing moves yet.
+//! (lyrics, notes about effects) with it. A plan moves nothing; the scores
+//! the user keeps ticked are then moved in the background ([`apply`]).
 //!
 //! Names come from the sure MusicBrainz match, else the file, else a guess
 //! from the file or folder name ([`names`]). Artists' files are counted
@@ -12,22 +13,28 @@
 //!
 //! Off unless the server runs with `--allow-edit`, like metadata editing.
 
+pub mod apply;
 pub mod layout;
 pub mod names;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+pub use self::apply::{
+    ApplyRequest, ApplyResult, ApplyStatus, MAX_MOVES, MoveRequest, MovedFile, NotMoved,
+    NotMovedKind,
+};
+use self::apply::{Job, move_score, remove_emptied};
 use self::layout::{Layout, LayoutValues, Placement};
 use self::names::{Guessing, Known, Names, Sources, resolve};
 use super::blocking;
 use super::error::ServiceError;
 use super::index::walk::Candidate;
 use super::metadata::rename::{clean, free_path_in};
-use super::metadata::{EDITING_OFF, MetadataField, file_values, stamp_of};
+use super::metadata::{EDITING_OFF, MetadataField, MetadataService, file_values, stamp_of};
 use super::paths::RootedPath;
 use super::score_file::is_score_file;
 use super::settings::{OrganizeSettings, SettingsService};
@@ -62,7 +69,8 @@ pub enum PlanStatus {
 }
 
 /// A companion file moving with a score.
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct CompanionMove {
     pub path: String,
     pub new_path: String,
@@ -133,6 +141,10 @@ pub struct OrganizeService {
     index: Option<Arc<LibraryIndex>>,
     musicbrainz_db: Option<Arc<MusicBrainzDb>>,
     settings: Arc<SettingsService>,
+    /// Moves wait for its saves (and it for them); what the server knows
+    /// of a moved file follows through it.
+    metadata: Arc<MetadataService>,
+    job: Arc<Job>,
 }
 
 /// The shared resources an [`OrganizeService`] works with.
@@ -142,6 +154,7 @@ pub struct OrganizeResources {
     pub index: Option<Arc<LibraryIndex>>,
     pub musicbrainz_db: Option<Arc<MusicBrainzDb>>,
     pub settings: Arc<SettingsService>,
+    pub metadata: Arc<MetadataService>,
 }
 
 impl OrganizeService {
@@ -152,19 +165,77 @@ impl OrganizeService {
             index: resources.index,
             musicbrainz_db: resources.musicbrainz_db,
             settings: resources.settings,
+            metadata: resources.metadata,
+            job: Arc::new(Job::default()),
         }
+    }
+
+    fn check_editing(&self) -> Result<(), ServiceError> {
+        if self.allow_edit {
+            Ok(())
+        } else {
+            Err(ServiceError::Forbidden(EDITING_OFF.to_owned()))
+        }
+    }
+
+    /// `raw` as a folder under the root; the root when left out.
+    fn scope_of(&self, raw: Option<&str>) -> Result<PathBuf, ServiceError> {
+        match raw.map(str::trim) {
+            Some(raw) if !raw.is_empty() => {
+                Ok(RootedPath::directory(&self.root, raw)?.into_path_buf())
+            }
+            _ => Ok(self.root.clone()),
+        }
+    }
+
+    /// Start moving the scores of `request` in the background; its status
+    /// (`running`). 409 while a run goes on.
+    pub async fn apply(&self, request: ApplyRequest) -> Result<ApplyStatus, ServiceError> {
+        self.check_editing()?;
+        let refuse = |detail: String| ServiceError::Invalid {
+            title: "Nothing to move".to_owned(),
+            detail,
+        };
+        if request.moves.is_empty() {
+            return Err(refuse("No file was chosen.".to_owned()));
+        }
+        if request.moves.len() > MAX_MOVES {
+            return Err(refuse(format!("At most {MAX_MOVES} files move at once.")));
+        }
+        let scope = self.scope_of(request.path.as_deref())?;
+        if !self.job.try_start(request.moves.len()) {
+            return Err(ServiceError::Conflict(
+                "Files are being moved: wait for the end, or cancel.".to_owned(),
+            ));
+        }
+        let run = Run {
+            root: self.root.clone(),
+            scope,
+            metadata: Arc::clone(&self.metadata),
+            job: Arc::clone(&self.job),
+        };
+        tokio::spawn(run.go(request.moves));
+        Ok(self.job.snapshot())
+    }
+
+    /// Where the run is at, or what the last one did.
+    pub fn status(&self) -> Result<ApplyStatus, ServiceError> {
+        self.check_editing()?;
+        Ok(self.job.snapshot())
+    }
+
+    /// Stop the run after the file it is moving.
+    pub fn cancel(&self) -> Result<ApplyStatus, ServiceError> {
+        self.check_editing()?;
+        self.job.cancel();
+        Ok(self.job.snapshot())
     }
 
     /// Where every score of `request.path` (or of the library) would go.
     pub async fn plan(&self, request: PlanRequest) -> Result<OrganizePlan, ServiceError> {
-        if !self.allow_edit {
-            return Err(ServiceError::Forbidden(EDITING_OFF.to_owned()));
-        }
+        self.check_editing()?;
         let root = self.root.clone();
-        let scope = match request.path.as_deref().map(str::trim) {
-            Some(raw) if !raw.is_empty() => RootedPath::directory(&root, raw)?.into_path_buf(),
-            _ => root.clone(),
-        };
+        let scope = self.scope_of(request.path.as_deref())?;
         let settings = self.settings.organize().await;
         let index = self.index.clone();
         let musicbrainz_db = self.musicbrainz_db.clone();
@@ -176,6 +247,68 @@ impl OrganizeService {
             build_plan(&root, &scope, &settings, &lookups)
         })
         .await
+    }
+}
+
+/// One run of moves, in the background.
+struct Run {
+    root: PathBuf,
+    scope: PathBuf,
+    metadata: Arc<MetadataService>,
+    job: Arc<Job>,
+}
+
+impl Run {
+    async fn go(self, moves: Vec<MoveRequest>) {
+        let mut result = ApplyResult::default();
+        let mut left = BTreeSet::new();
+        for request in moves {
+            if self.job.cancelled() {
+                result.cancelled = true;
+                break;
+            }
+            self.job.moving(&request.path);
+            let lock = self.metadata.edit_lock().await;
+            let (root, asked) = (self.root.clone(), request.clone());
+            let mut moved = blocking(move || Ok(move_score(&root, &asked)))
+                .await
+                .unwrap_or_else(|err| {
+                    Err(NotMoved {
+                        path: request.path.clone(),
+                        kind: NotMovedKind::Io,
+                        detail: err.to_string(),
+                    })
+                });
+            if let Ok(file) = &mut moved
+                && file.path != file.new_path
+            {
+                let (old, new) = (PathBuf::from(&file.path), PathBuf::from(&file.new_path));
+                let warnings = self.metadata.follow_move(old, new).await;
+                file.warnings.extend(warnings);
+            }
+            drop(lock);
+            match moved {
+                Ok(file) => {
+                    let folders = std::iter::once(&file.path)
+                        .chain(file.companions.iter().map(|companion| &companion.path));
+                    for path in folders {
+                        if let Some(folder) = Path::new(path).parent() {
+                            left.insert(folder.to_path_buf());
+                        }
+                    }
+                    result.moved.push(file);
+                }
+                Err(not_moved) => result.not_moved.push(not_moved),
+            }
+            self.job.progress(&result);
+        }
+        let (scope, root) = (self.scope.clone(), self.root.clone());
+        let cleaned = blocking(move || Ok(remove_emptied(&left, &scope, &root))).await;
+        if let Ok((removed, kept)) = cleaned {
+            result.removed_folders = removed;
+            result.kept_folders = kept;
+        }
+        self.job.finish(result);
     }
 }
 

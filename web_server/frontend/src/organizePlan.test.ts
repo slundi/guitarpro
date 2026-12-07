@@ -2,16 +2,22 @@ import { describe, expect, it } from "vitest";
 
 import {
   allMovable,
+  type ApplyResult,
   baseName,
   buildTree,
   carryChoice,
   changedSettings,
   chosenCounts,
+  folderLeft,
   groupItems,
   groupOf,
+  movedPaths,
+  movesOf,
   type OrganizePlan,
   type PlanItem,
+  progressPercent,
   relativeTo,
+  resultCounts,
   settingsOf,
 } from "./organizePlan";
 
@@ -123,5 +129,60 @@ describe("settings", () => {
       move_companions: false,
     });
     expect(changedSettings(current, { ...current, orphan_folder: "Singles" })).toEqual({ orphan_folder: "Singles" });
+  });
+});
+
+describe("moving", () => {
+  it("sends the ticked movable scores with their companions", () => {
+    const companion = { path: "/lib/pack/a.pdf", new_path: "/lib/M/Metallica/a.pdf" };
+    const items = [
+      item("/lib/pack/a.gp5", { companions: [companion] }),
+      item("/lib/pack/b.gp5"),
+      item("/lib/pack/c.gp5", { status: "cannot_place", new_path: undefined }),
+    ];
+    const moves = movesOf(items, new Set(["/lib/pack/a.gp5", "/lib/pack/c.gp5"]));
+    expect(moves).toEqual([{ path: "/lib/pack/a.gp5", new_path: "/lib/M/Metallica/a.gp5", stamp: "1:2", companions: [companion] }]);
+    expect(movesOf([item("/lib/pack/b.gp5")], new Set(["/lib/pack/b.gp5"]))[0]?.companions).toEqual([]);
+  });
+
+  it("counts the progress and the result", () => {
+    expect(progressPercent({ done: 0, total: 0 })).toBe(0);
+    expect(progressPercent({ done: 1, total: 3 })).toBe(33);
+    expect(progressPercent({ done: 5, total: 3 })).toBe(100);
+    const result: ApplyResult = {
+      moved: [
+        { path: "/a", new_path: "/M/a" },
+        { path: "/b", new_path: "/M/b (2)", renamed: true, warnings: ["index"] },
+        { path: "/c", new_path: "/c" },
+      ],
+      not_moved: [
+        { path: "/d", kind: "changed", detail: "" },
+        { path: "/e", kind: "io", detail: "" },
+        { path: "/f", kind: "missing", detail: "" },
+      ],
+      removed_folders: ["/pack"],
+      kept_folders: [],
+      cancelled: false,
+    };
+    expect(resultCounts(result)).toEqual({
+      moved: 3,
+      renamed: 1,
+      skipped: 1,
+      failed: 2,
+      warnings: 1,
+      removedFolders: 1,
+      keptFolders: 0,
+    });
+    expect([...movedPaths(result)]).toEqual([["/a", "/M/a"], ["/b", "/M/b (2)"]]);
+  });
+
+  it("leaves Browse in a folder that still exists", () => {
+    const removed = ["/lib/pack/deep", "/lib/pack"];
+    expect(folderLeft("/lib/pack/deep", removed)).toBe("/lib");
+    expect(folderLeft("/lib/pack/deep/", removed)).toBe("/lib");
+    expect(folderLeft("/lib/other", removed)).toBe("/lib/other");
+    expect(folderLeft("C:\\lib\\pack", ["C:\\lib\\pack"])).toBe("C:\\lib");
+    expect(folderLeft("/pack", ["/pack"])).toBe("/");
+    expect(folderLeft("", [])).toBe("");
   });
 });
