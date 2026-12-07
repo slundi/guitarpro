@@ -10,11 +10,12 @@ use crate::service::musicbrainz::MusicBrainzConfig;
 use crate::service::musicbrainz::client::ClientConfig;
 use crate::service::musicbrainz::covers::CoverConfig;
 use crate::service::musicbrainz::dump::import::DumpConfig;
+use crate::service::organize::OrganizeResources;
 use crate::service::soundfont::SoundFont;
 use crate::service::{
     AnalysisService, FavoritesService, FileService, GearService, LibraryService, MetadataService,
-    MusicBrainzService, PresetService, ScoreService, SessionStore, SettingsService, SetupService,
-    TrackOrderService, TransferService,
+    MusicBrainzService, OrganizeService, PresetService, ScoreService, SessionStore,
+    SettingsService, SetupService, TrackOrderService, TransferService,
 };
 use crate::store::index::LibraryIndex;
 use crate::store::musicbrainz::MusicBrainzDb;
@@ -53,6 +54,18 @@ pub struct AppState {
     /// Whether score files may be edited (`--allow-edit`).
     pub allow_edit: bool,
     pub metadata: Arc<MetadataService>,
+    pub organize: Arc<OrganizeService>,
+}
+
+/// The organizer over the state's resources.
+fn organize_service(state: &AppState) -> Arc<OrganizeService> {
+    Arc::new(OrganizeService::new(OrganizeResources {
+        allow_edit: state.allow_edit,
+        root: state.root.clone(),
+        index: state.index.clone(),
+        musicbrainz_db: state.musicbrainz_db.clone(),
+        settings: Arc::clone(&state.settings),
+    }))
 }
 
 /// The metadata editor over the state's resources.
@@ -90,6 +103,13 @@ impl AppState {
             musicbrainz: Arc::clone(&musicbrainz),
             settings: Arc::clone(&settings),
         }));
+        let organize = Arc::new(OrganizeService::new(OrganizeResources {
+            allow_edit: false,
+            root: root.clone(),
+            index: None,
+            musicbrainz_db: None,
+            settings: Arc::clone(&settings),
+        }));
         Self {
             scores: Arc::new(ScoreService::new(Arc::clone(&sessions), root.clone(), None)),
             analysis: AnalysisService,
@@ -105,6 +125,7 @@ impl AppState {
             musicbrainz,
             allow_edit: false,
             metadata,
+            organize,
             root,
             sessions,
             soundfont: None,
@@ -154,6 +175,7 @@ impl AppState {
             self.musicbrainz_config.clone(),
         ));
         self.metadata = metadata_service(&self);
+        self.organize = organize_service(&self);
         self
     }
 

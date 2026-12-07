@@ -19,13 +19,32 @@ const RESERVED_ON_WINDOWS: [&str; 22] = [
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Segment<'a> {
-    Text(&'a str),
-    Token(&'a str),
+/// A piece of a pattern: text as written, or a `{token}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Segment {
+    Text(String),
+    Token(String),
 }
 
-fn segments(pattern: &str) -> Result<Vec<Segment<'_>>, String> {
+impl Segment {
+    pub(crate) fn is_token(&self, name: &str) -> bool {
+        matches!(self, Self::Token(token) if token == name)
+    }
+}
+
+/// "{a}, {b} or {c}".
+fn token_list(tokens: &[&str]) -> String {
+    let named: Vec<String> = tokens.iter().map(|token| format!("{{{token}}}")).collect();
+    match named.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        Some((last, _)) => last.clone(),
+        None => String::new(),
+    }
+}
+
+/// The texts and tokens of `pattern`; a token not in `tokens`, or an
+/// unmatched brace, is refused.
+pub(crate) fn segments(pattern: &str, tokens: &[&str]) -> Result<Vec<Segment>, String> {
     let mut found = Vec::new();
     let mut rest = pattern;
     while !rest.is_empty() {
@@ -36,23 +55,21 @@ fn segments(pattern: &str) -> Result<Vec<Segment<'_>>, String> {
             return Err("a } without its {".to_string());
         }
         let Some(open) = open else {
-            found.push(Segment::Text(rest));
+            found.push(Segment::Text(rest.to_string()));
             break;
         };
         if open > 0 {
-            found.push(Segment::Text(&rest[..open]));
+            found.push(Segment::Text(rest[..open].to_string()));
         }
         let after = &rest[open + 1..];
         let end = after
             .find('}')
             .ok_or_else(|| "a { without its }".to_string())?;
         let name = &after[..end];
-        if !TOKENS.contains(&name) {
-            return Err(format!(
-                "unknown {{{name}}}: use {{artist}}, {{title}} or {{album}}"
-            ));
+        if !tokens.contains(&name) {
+            return Err(format!("unknown {{{name}}}: use {}", token_list(tokens)));
         }
-        found.push(Segment::Token(name));
+        found.push(Segment::Token(name.to_string()));
         rest = &after[end + 1..];
     }
     Ok(found)
@@ -72,7 +89,7 @@ pub fn check_pattern(pattern: &str) -> Result<String, String> {
     if pattern.contains(['/', '\\']) {
         return Err("the pattern can't name folders (no / or \\)".to_string());
     }
-    let found = segments(pattern)?;
+    let found = segments(pattern, &TOKENS)?;
     if !found
         .iter()
         .any(|segment| matches!(segment, Segment::Token(_)))
@@ -105,15 +122,21 @@ impl NameValues<'_> {
 /// is just the title); `None` when every value is empty. An invalid pattern
 /// falls back to [`DEFAULT_PATTERN`].
 pub fn file_stem(pattern: &str, values: &NameValues<'_>) -> Option<String> {
-    let found = segments(pattern)
-        .or_else(|_| segments(DEFAULT_PATTERN))
+    let found = segments(pattern, &TOKENS)
+        .or_else(|_| segments(DEFAULT_PATTERN, &TOKENS))
         .ok()?;
+    fill(&found, |token| values.get(token).to_string())
+}
+
+/// `found` with each token's value (made safe), the result made safe: an
+/// empty value leaves no stray separator; `None` when every value is empty.
+pub(crate) fn fill(found: &[Segment], value: impl Fn(&str) -> String) -> Option<String> {
     // (is a value, text), in order.
     let mut parts: Vec<(bool, String)> = found
-        .into_iter()
+        .iter()
         .map(|segment| match segment {
-            Segment::Text(text) => (false, text.to_string()),
-            Segment::Token(token) => (true, clean(values.get(token))),
+            Segment::Text(text) => (false, text.clone()),
+            Segment::Token(token) => (true, clean(&value(token))),
         })
         .collect();
     if !parts
@@ -158,7 +181,7 @@ pub fn file_stem(pattern: &str, values: &NameValues<'_>) -> Option<String> {
 /// control characters and runs of spaces one space, no leading dot (a
 /// hidden file), no trailing dot or space (refused by Windows), at most
 /// [`MAX_STEM_BYTES`], and a name Windows reserves gets a `_`.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     let replaced: String = text
         .chars()
         .map(|character| {
@@ -222,6 +245,19 @@ pub fn free_path(current: &Path, stem: &str, taken: &HashSet<PathBuf>) -> PathBu
         .and_then(|extension| extension.to_str())
         .map(|extension| format!(".{extension}"))
         .unwrap_or_default();
+    free_path_in(folder, stem, &extension, current, taken)
+}
+
+/// Like [`free_path`], in another `folder`: `stem` + `extension` (with its
+/// dot, or empty), numbered when taken; `current` when it is one of those
+/// names already.
+pub fn free_path_in(
+    folder: &Path,
+    stem: &str,
+    extension: &str,
+    current: &Path,
+    taken: &HashSet<PathBuf>,
+) -> PathBuf {
     let mut number = 1u32;
     loop {
         let name = if number == 1 {

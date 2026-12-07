@@ -1509,3 +1509,151 @@ files of one batch never get the same new name) and `musicbrainz_names`.
 - Drop the `.bak` once the patchers have been tested by the community
 - Edit the year (no field in GP files; MusicBrainz has it) and per-track
   names
+
+---
+
+## Part 16 — Organize the library
+
+Goal: sort scores downloaded from many tab packs into one folder layout,
+`<letter>/<artist>/<title>`, from a dedicated modal: choose what to
+organize, see where every file goes, then move them.
+
+Decided with the user (2026-12-07):
+
+- **Names come from MusicBrainz first** (sure match), then the file's own
+  info, then a guess: `Artist - Title` read from the file name, else the
+  parent folder as the artist (`Metallica/One.gp5`); guessed names are
+  marked in the preview
+- **Scope**: the whole library or one folder (a button on folder rows in
+  Browse, and on the current folder); files always go to the layout under
+  the library root
+- **Orphans**: an artist with exactly one file in the library gets no
+  folder of its own; the file goes to an orphan folder under its letter,
+  its name starting with the artist: `M/_Orphan-tracks/Mew - Comforting
+  Sounds.gp5`. The folder name is set in Settings (default
+  `_Orphan-tracks`)
+- **Companion files** (a lyrics PDF, the user's notes about effects…), an
+  option: when on, the other files next to an artist's scores move to that
+  artist's folder whatever their name. In a folder whose scores go to
+  different places, a file named like a score follows it and the others
+  stay (listed); an orphan's companions get the artist in front
+  (`Mew - lyrics.pdf`)
+- **`{letter}`** skips a leading The, Les, La, Le, L', Die, Der, Das, El,
+  Los
+- **The edit dialog** (Part 15) also offers "Move to its place in the
+  layout", for one file or a batch
+- **No undo, no history**: the preview is the safety; the modal says the
+  moves can't be undone
+- Like Part 15, only with `--allow-edit`
+
+```
+M/
+  Metallica/
+    One.gp5
+    One - lyrics.pdf        ← companion
+    Fade to Black.gp5
+  _Orphan-tracks/
+    Mansun - Wide Open Space.gp5
+    Mew - Comforting Sounds.gp5
+```
+
+### 16.1 Layout and plan (server) ✅
+
+`web_server/src/service/organize/` (`layout.rs`: pattern, `{letter}`,
+placement; `names.rs`: MusicBrainz → file → guesses; `mod.rs`: the plan),
+`http/organize.rs`. The rename pattern's parser (`metadata/rename.rs`) is
+shared: same cleaning, same "an empty value takes its separators".
+
+- [x] Settings (`POST /api/settings`, checked): `layout_pattern` (default
+      `{letter}/{artist}/{title}`; tokens `{letter}` `{artist}` `{album}`
+      `{title}` `{year}` `{format}`; `/` between folders, at most 6; the
+      file name needs `{title}`; a folder of plain text is kept, `Tabs/…`),
+      `orphan_folder` (default `_Orphan-tracks`; no `/ \ : * ? " < > |`,
+      no leading/trailing dot), `move_companions` (default on)
+- [x] `{letter}`: first letter after a leading article, accents folded,
+      upper case (`Édith Piaf` → `E`, `L'Arc~en~Ciel` → `A`, `Кино` →
+      `К`); digits and symbols → `#`
+- [x] `{year}` from a sure MusicBrainz match only; a missing album or year
+      → `_Unknown album`, `_Unknown year`; a score without a title keeps
+      its file name; **no artist → "can't place"** (when the layout uses
+      `{artist}` or `{letter}`): it stays, rather than filling an
+      `_Unknown artist` folder
+- [x] Names made safe like the rename (`AC/DC` → `AC_DC`); an existing
+      folder whose name differs only in case or accents is reused, and for
+      the artist folder one that differs as artist names do (`Beatles` for
+      "The Beatles"); among new folders the first spelling planned wins; a
+      taken file name gets `(2)`; new paths over 250 characters are
+      flagged (`long_path`, Windows)
+- [x] `POST /api/organize/plan { path? }` (a folder; the library without)
+      → `{ scope, layout, orphan_folder, move_companions, items, left_behind,
+      counts, library_counted }`; an item: `{ path, new_path?, status: move
+      | clash | cannot_place, names: { artist, album, title, year }, sources:
+      { artist?, title? } (musicbrainz | file | file_name | folder), orphan,
+      outside_scope?, long_path?, companions?: [{ path, new_path }], stamp
+      }`. Scores already in place are counted, not listed. 403 when editing
+      is off. A score's own names come from its index row when the file is
+      as indexed, else from the file (not added to the index). Artists'
+      files are counted over the library: the scope's names + the index's
+      other rows (MusicBrainz names first, no guessing);
+      `library_counted: false` without the index
+- [x] File-name guess: a leading track number dropped, `_` as spaces when
+      the name has none, `Artist - Title` split at the first `-` (when the
+      artist is known, only a name starting with it is split). Folder guess:
+      not the library root, a one-character folder (`M`, `#`), the orphan
+      folder nor one starting with `_`
+- [x] Companions: `.bak` of a score, hidden and system files
+      (`.DS_Store`, `Thumbs.db`, `desktop.ini`) never count; a companion
+      named like a score follows it renamed like it (`One.pdf` →
+      `One (2).pdf`)
+- [x] An orphan outside the scope whose artist gains a file here leaves the
+      orphan folder too (`outside_scope: true`). Not done the other way: an
+      artist folder down to one file goes back to orphans only when that
+      folder is organized
+- Known limit: a file in the way counts as taken even when it moves away
+  in the same plan (the new file gets `(2)`); 16.3 checks every name
+  again when moving
+
+### 16.2 Organizer modal
+
+- [ ] Opened from the Library (whole library) and from a Browse folder
+      (that folder); shows the plan grouped: will move, already in place,
+      clashes, can't place, guessed names (with a link to the batch editor
+      to fix them first), companions that stay behind
+- [ ] Before → after list, or the resulting tree; untick files to leave
+      them out
+- [ ] "Move N files" with the "can't be undone" warning
+
+### 16.3 Applying
+
+- [ ] A background job with progress, cancellable between files; each
+      file: stamp check (changed since the plan → skipped) → move (rename;
+      across file systems: copy, sync, check, then delete) → `.bak` follows
+      → companions → every stored path follows (Part 15's `follow_file`:
+      index row and id, favorites, recents, licks, setups, MusicBrainz
+      match, open sessions)
+- [ ] Afterwards, folders the run emptied are removed (up to the scope
+      folder, never the library root); a folder still holding other files
+      stays
+- [ ] Result: moved, skipped, failed per file
+- [ ] Edit dialog: "Move to its place in the layout" next to "Rename the
+      file", in the dry-run preview too
+
+### Open points (my proposals, to confirm)
+
+1. ~~Companions in a mixed folder~~ — decided: same name follows, the
+   others stay (listed)
+2. ~~Orphans' companions~~ — decided: the artist in front
+3. System files (`.DS_Store`, `Thumbs.db`, `desktop.ini`) are never moved;
+   a folder holding only them is still removed with them
+4. A one-file move from the edit dialog that ends an orphan (the artist's
+   second file) also moves the first file out of the orphan folder, shown
+   in the preview
+5. Files of the scope still waiting for a MusicBrainz match: the modal
+   says how many and offers to match them first (queued at priority
+   "opened")
+
+### Later
+
+- Album folders by default once MusicBrainz names cover most files
+- A threshold for orphans ("fewer than N files") if one file proves too
+  strict

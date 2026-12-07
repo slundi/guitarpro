@@ -46,7 +46,8 @@ pub const MAX_FILES: usize = 2000;
 /// Longest value accepted (each format has its own, smaller limits).
 const MAX_VALUE_CHARS: usize = 2000;
 
-const EDITING_OFF: &str = "Editing files is off on this server (start it with --allow-edit)";
+pub(crate) const EDITING_OFF: &str =
+    "Editing files is off on this server (start it with --allow-edit)";
 const NO_SURE_MATCH: &str = "No sure MusicBrainz match: its names are kept";
 
 /// Why one file couldn't be read or saved.
@@ -530,8 +531,16 @@ fn format_of(path: &Path) -> Result<PatchFormat, FileFailure> {
         })
 }
 
-fn stamp_of(candidate: &Candidate) -> String {
+/// What a file is now (size and modification time): a file whose stamp
+/// changed since it was read is refused instead of overwritten.
+pub(crate) fn stamp_of(candidate: &Candidate) -> String {
     format!("{}:{}", candidate.size, candidate.mtime)
+}
+
+/// The metadata values in the file at `path` (a format the patchers know);
+/// `None` when it can't be read.
+pub(crate) fn file_values(path: &Path) -> Option<MetadataValues> {
+    current(path).ok().map(|(metadata, _)| metadata.values)
 }
 
 fn read_failure(err: ServiceError) -> FileFailure {
