@@ -1,6 +1,6 @@
 [package]
 name = "guitarpro"
-version = "0.6.1"
+version = "0.6.2"
 authors = ["slundi"]
 edition = "2024"
 license = "MIT"
