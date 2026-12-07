@@ -294,6 +294,20 @@ async fn a_rename_follows_the_pattern_and_takes_the_users_data_along() {
 
     // Indexed, starred, ordered and open before the edit.
     post(state, "/api/index/rebuild", json!({ "full": false })).await;
+    // A batch of a whole search: every path it finds.
+    let (status, found) = get(state, "/api/search/paths?q=demo").await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    let (_, all) = get(state, "/api/search/paths").await;
+    assert_eq!(all["paths"], json!([text(&first), text(&second)]), "{all}");
+    assert_eq!(all["total"], 2);
+    let artist_key = get(state, "/api/search?group=artist").await.1["groups"][0]["key"].clone();
+    let group_query = serde_urlencoded::to_string([
+        ("group", "artist"),
+        ("group_key", artist_key.as_str().unwrap_or("?")),
+    ])
+    .expect("query");
+    let (_, group) = get(state, &format!("/api/search/paths?{group_query}")).await;
+    assert_eq!(group["total"], 2, "{group}");
     post(state, "/api/favorites/add", json!({ "path": text(&first) })).await;
     let (status, body) = post(
         state,

@@ -2,6 +2,7 @@
 //! `{artist} - {title}`, made safe on every system, and a free name in the
 //! folder (` (2)`, ` (3)`… when it's taken).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// The pattern used until the user sets one.
@@ -212,8 +213,9 @@ pub(super) fn same_file(left: &Path, right: &Path) -> bool {
 
 /// The path the file `current` should get for `stem`, in its folder and
 /// with its extension: `stem.ext`, else `stem (2).ext`, `stem (3).ext`… —
-/// `current` itself when it already has one of those names.
-pub fn free_path(current: &Path, stem: &str) -> PathBuf {
+/// `current` itself when it already has one of those names. A name in
+/// `taken` (given to another file of a dry run) counts as taken.
+pub fn free_path(current: &Path, stem: &str, taken: &HashSet<PathBuf>) -> PathBuf {
     let folder = current.parent().unwrap_or_else(|| Path::new(""));
     let extension = current
         .extension()
@@ -230,6 +232,10 @@ pub fn free_path(current: &Path, stem: &str) -> PathBuf {
         let candidate = folder.join(name);
         if candidate == current {
             return candidate;
+        }
+        if taken.contains(&candidate) {
+            number += 1;
+            continue;
         }
         if !candidate.exists() || same_file(&candidate, current) {
             return candidate;
@@ -341,17 +347,27 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let current = dir.path().join("track01.gp5");
         std::fs::write(&current, b"x")?;
-        assert_eq!(free_path(&current, "A - B"), dir.path().join("A - B.gp5"));
+        let none = HashSet::new();
+        assert_eq!(
+            free_path(&current, "A - B", &none),
+            dir.path().join("A - B.gp5")
+        );
+        // A name another file of a dry run took.
+        let taken = HashSet::from([dir.path().join("A - B.gp5")]);
+        assert_eq!(
+            free_path(&current, "A - B", &taken),
+            dir.path().join("A - B (2).gp5")
+        );
         std::fs::write(dir.path().join("A - B.gp5"), b"y")?;
         std::fs::write(dir.path().join("A - B (2).gp5"), b"z")?;
         assert_eq!(
-            free_path(&current, "A - B"),
+            free_path(&current, "A - B", &none),
             dir.path().join("A - B (3).gp5")
         );
         // A file that already has one of the names keeps it.
         let numbered = dir.path().join("A - B (2).gp5");
-        assert_eq!(free_path(&numbered, "A - B"), numbered);
-        assert_eq!(free_path(&current, "track01"), current);
+        assert_eq!(free_path(&numbered, "A - B", &none), numbered);
+        assert_eq!(free_path(&current, "track01", &none), current);
         Ok(())
     }
 }

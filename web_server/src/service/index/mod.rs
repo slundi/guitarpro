@@ -193,6 +193,27 @@ impl LibraryService {
         .await
     }
 
+    /// The paths of every file a search finds (at most `cap`), and how
+    /// many it finds: a batch edit of a search or of one of its groups.
+    pub async fn search_paths(
+        &self,
+        params: SearchParams,
+        cap: u32,
+    ) -> Result<(Vec<String>, u64), ServiceError> {
+        let index = self.index()?;
+        let root = self.root.clone();
+        let userdata = self.userdata.clone();
+        let musicbrainz = self.musicbrainz.clone();
+        blocking(move || {
+            let favorites = favorite_paths(userdata.as_deref());
+            let conn = search_connection(&index, musicbrainz.as_deref())?;
+            Ok(search::search_paths(
+                &conn, &root, &params, &favorites, cap,
+            )?)
+        })
+        .await
+    }
+
     /// Artists or albums with the typed text in them, with their counts.
     pub async fn suggest(&self, params: SuggestParams) -> Result<Vec<FacetCount>, ServiceError> {
         let index = self.index()?;

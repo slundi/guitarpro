@@ -78,6 +78,9 @@ pub struct SearchQuery {
     songs: Option<String>,
     /// Only the versions of this song (a song line's `key`).
     song: Option<String>,
+    /// Only the files of this group of `group` (a group's `key`; empty is
+    /// the group of files without a name, so kept as sent).
+    group_key: Option<String>,
     /// Of the file's sure MusicBrainz match: a genre (the song's, else the
     /// album's, else the artist's), the artist's type and country.
     genre: Option<String>,
@@ -220,6 +223,7 @@ impl SearchQuery {
             group: parse_group(self.group)?,
             songs: parse_flag("songs", self.songs)?.unwrap_or(false),
             song: clean(self.song),
+            group_key: self.group_key,
             has_lyrics: parse_flag("has_lyrics", self.has_lyrics)?,
             only_favorites: parse_flag("favorite", self.favorite)?.unwrap_or(false),
             genre: clean(self.genre),
@@ -311,6 +315,28 @@ impl SuggestQuery {
             limit: self.limit.unwrap_or(DEFAULT_SUGGEST_LIMIT),
         })
     }
+}
+
+/// Every path a search finds, for a batch edit.
+#[derive(Serialize, Debug)]
+pub struct SearchPaths {
+    /// Sorted; at most [`crate::service::metadata::MAX_FILES`].
+    paths: Vec<String>,
+    /// How many files the search finds (more than `paths` when capped).
+    total: u64,
+}
+
+/// `GET /api/search/paths?<the search's parameters>&group_key=`: every file
+/// the search finds (paging and `songs` ignored), or those of one of its
+/// groups. `{ paths, total }`.
+pub async fn search_paths(
+    State(state): State<AppState>,
+    Query(query): Query<SearchQuery>,
+) -> Result<Json<SearchPaths>, ApiError> {
+    let params = query.into_params()?;
+    let cap = u32::try_from(crate::service::metadata::MAX_FILES).unwrap_or(u32::MAX);
+    let (paths, total) = state.library.search_paths(params, cap).await?;
+    Ok(Json(SearchPaths { paths, total }))
 }
 
 /// `GET /api/search/suggest?field=artist|album&q=&artist=&artist_contains=&artist_ref=&limit=`.

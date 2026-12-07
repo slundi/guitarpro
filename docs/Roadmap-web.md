@@ -1440,30 +1440,60 @@ the `.bak` covers it.
       control characters, leading/trailing dots and spaces, 200 bytes,
       Windows reserved names); an empty value takes the separators beside
       it (`{artist} - {title}` without artist → `title`); a taken name gets
-      ` (2)`, ` (3)`…
+      `(2)`, `(3)`…
 - [x] Uploaded scores (no file on disk) can't be edited (paths only)
 - Note for service installs: an edited file is a new file, owned by the
   service's (dynamic) user
 
-### 15.3 Edit one file
+### 15.3 Edit one file ✅
 
-- [ ] "✎ Edit info" in the score bar's title/cover popover and ✎ on result
-      rows (Search, Favorites) open the same modal: the format's fields,
-      "Rename file" checkbox with the new name previewed, Save; errors
-      shown in the modal
-- [ ] "Use MusicBrainz names" in the modal when the file has a sure match
+Frontend: `metadataEdit.ts` (pure model: mixed values, changes, save
+request, summaries), `metadataDialog.ts` (the modal), `selection.ts` +
+`selectionView.ts` (15.4). Editing UI shows only under `html.can-edit`
+(set from `/api/capabilities`).
 
-### 15.4 Batch edit
+- [x] One modal, opened from: a click on the **score title** (when editing
+      is on; the cover still opens the MusicBrainz panel), the ⋯ menu
+      "Edit info…", the shortcut `e`, and ✎ on the rows of Search,
+      Favorites, Recent and Browse. The format's fields (a multi-line
+      notice/instructions as a textarea), "Rename the file: {pattern}" with
+      the new name previewed (a debounced dry run), Save → toast; errors in
+      the modal; a 409 offers "Read it again"
+- [x] "Use MusicBrainz names" button when the file has a sure match
+      (`ReadItem.musicbrainz: { artist, album, title }`, read from the
+      MusicBrainz db when there is one)
+- [x] After a save: selections, favorites and the open tab follow a
+      rename; the open score reloads in place (view state kept); the
+      library lists refresh
+- [x] Rename pattern in Settings (shown only when editing is on); a pattern
+      the server refuses keeps Settings open with its message
 
-- [ ] Checkboxes on result rows (a "Select" toggle) and an "Edit N files"
-      bar; a song line (≡ Songs) selects all its versions
-- [ ] ✎ on a group header (Group by artist / album) edits every file of the
-      group — the quick fix for a misspelt artist or album
-- [ ] The modal shows "(mixed)" for fields that differ; only fields touched
-      are written; before saving, a list of what changes per file (values,
-      new name); progress, then a result per file
-- [ ] "Apply MusicBrainz names" for the selection: files without a sure
-      match are listed as skipped
+Server additions: `POST /api/files/metadata` takes `dry_run` (nothing
+written, no lock; `new_path` and `metadata` tell what would happen; two
+files of one batch never get the same new name) and `musicbrainz_names`.
+
+### 15.4 Batch edit ✅
+
+- [x] "☑ Select" toggle on each of the four lists and a bar
+      "N selected · Select all · Clear · Edit info… · Done"; a song line
+      (≡ Songs) checks or unchecks all its versions; leaving Select forgets
+      the selection
+- [x] Search "Select all" and ✎ on a search group header take **every
+      matching file**, not only the rows loaded:
+      `GET /api/search/paths?<search params>[&group=…&group_key=…]` →
+      `{ paths, total }` (at most 2000, the save limit; more → a toast says
+      only the first 2000 are taken). `group_key=` (empty) is the group of
+      files without a name. ✎ also on Favorites group headers
+- [x] The modal shows "(mixed)" for fields that differ (↺ puts "keep each"
+      back), and a hint for a field some selected formats lack ("not stored
+      in N files"); only fields touched are written; "Review changes…" (dry
+      run) lists per file the values and the new name, then "Save N files"
+      and a result per file (saved / unchanged / failed, skipped fields,
+      warnings). No live progress: one request, at most 2000 files
+- [x] "Use MusicBrainz names" checkbox for the selection (artist, album and
+      title fields disabled): each file takes its own sure match; a file
+      without one keeps its names, gets the warning "No sure MusicBrainz
+      match" and still gets the other fields
 
 ### Settled questions (2026-12-07)
 

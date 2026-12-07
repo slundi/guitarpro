@@ -77,6 +77,9 @@ pub struct SearchParams {
     /// Only the versions of this song ([`SongRow::key`], with the same
     /// grouping).
     pub song: Option<String>,
+    /// Only the files of this group ([`GroupCount::key`] of `group`): a
+    /// batch edit of a whole group.
+    pub group_key: Option<String>,
     pub limit: u32,
     pub offset: u32,
 }
@@ -862,6 +865,67 @@ pub fn search(
     params: &SearchParams,
     favorites: &HashSet<String>,
 ) -> Result<SearchResults, IndexError> {
+    let filter = filter_of(conn, root, params, favorites)?;
+    search_filtered(conn, root, params, favorites, filter)
+}
+
+/// What a search keeps: the full text query (if any), whether the full text
+/// index alone finds the files, the condition (with [`mb_joins`]) and its
+/// values.
+struct Filter {
+    full_text: Option<String>,
+    text_only: bool,
+    condition: String,
+    values: Vec<Value>,
+}
+
+/// The paths of every file `params` finds (its paging and songs ignored),
+/// sorted, at most `cap`; and how many it finds. For a batch edit of a
+/// search or of one of its groups ([`SearchParams::group_key`]).
+pub fn search_paths(
+    conn: &Connection,
+    root: &Path,
+    params: &SearchParams,
+    favorites: &HashSet<String>,
+    cap: u32,
+) -> Result<(Vec<String>, u64), IndexError> {
+    let Filter {
+        full_text,
+        text_only,
+        condition,
+        values: filter_values,
+    } = filter_of(conn, root, params, favorites)?;
+    let (from, mut values) = match full_text {
+        Some(text) if text_only => (
+            "files f JOIN files_fts ON files_fts.rowid = f.id AND files_fts MATCH ?",
+            vec![Value::Text(text)],
+        ),
+        _ => ("files f", Vec::new()),
+    };
+    values.extend(filter_values);
+    let from = format!("{from}{}", mb_joins());
+    let total: i64 = conn.query_row(
+        &format!("SELECT count(*) FROM {from} WHERE {condition}"),
+        params_from_iter(values.iter()),
+        |row| row.get(0),
+    )?;
+    values.push(Value::Integer(i64::from(cap)));
+    let mut statement = conn.prepare(&format!(
+        "SELECT f.path FROM {from} WHERE {condition} ORDER BY f.path LIMIT ?"
+    ))?;
+    let paths = statement
+        .query_map(params_from_iter(values.iter()), |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    Ok((paths, u64::try_from(total).unwrap_or(0)))
+}
+
+/// The condition every file `params` finds meets.
+fn filter_of(
+    conn: &Connection,
+    root: &Path,
+    params: &SearchParams,
+    favorites: &HashSet<String>,
+) -> Result<Filter, IndexError> {
     let full_text = params.q.as_deref().and_then(fts_query);
     let words = text_words(params.q.as_deref().unwrap_or_default());
     let mut by_name = Vec::with_capacity(words.len());
@@ -959,7 +1023,32 @@ pub fn search(
         clauses.push(format!("{} = ?", song_identity_sql(params.group)));
         values.push(Value::Text(song.clone()));
     }
-    let condition = clauses.join(" AND ");
+    if let (Some(group), Some(key)) = (params.group, &params.group_key) {
+        clauses.push(format!("{} = ?", group.key_sql()));
+        values.push(Value::Text(key.clone()));
+    }
+    Ok(Filter {
+        full_text,
+        text_only,
+        condition: clauses.join(" AND "),
+        values,
+    })
+}
+
+/// [`search`] once its filter is known.
+fn search_filtered(
+    conn: &Connection,
+    root: &Path,
+    params: &SearchParams,
+    favorites: &HashSet<String>,
+    filter: Filter,
+) -> Result<SearchResults, IndexError> {
+    let Filter {
+        full_text,
+        text_only,
+        condition,
+        values,
+    } = filter;
 
     // The matches are joined only when a filter, the grouping or the songs
     // read them; the total only needs them for a filter or the songs.
@@ -967,7 +1056,8 @@ pub fn search(
         || params.artist_type.is_some()
         || params.country.is_some()
         || params.songs
-        || params.song.is_some();
+        || params.song.is_some()
+        || (params.group.is_some() && params.group_key.is_some());
     let joins_when = |needed: bool| if needed { mb_joins() } else { String::new() };
     let count_joins = joins_when(filtered_by_match);
     let page_joins = joins_when(filtered_by_match || params.group.is_some());
@@ -2293,6 +2383,46 @@ mod tests {
         assert_eq!(by_album.groups[0].key, "beyonce\u{1f}beyonce album");
         assert_eq!(by_artist.results[1].group.as_deref(), Some("metallica"));
         assert!(grouped_none_has_no_counts(&conn));
+    }
+
+    #[test]
+    fn every_path_of_a_search_or_of_one_group() -> Result<(), IndexError> {
+        let conn = library();
+        let paths = |params: SearchParams, cap: u32| {
+            search_paths(&conn, Path::new("/music"), &params, &HashSet::new(), cap)
+        };
+        let (all, total) = paths(SearchParams::default(), 100)?;
+        assert_eq!(
+            all,
+            [
+                "/music/beyonce/halo.gp",
+                "/music/metallica/master.gp5",
+                "/music/metallica/one.gp5"
+            ]
+        );
+        assert_eq!(total, 3);
+        // Capped: the total tells there are more.
+        let (capped, total) = paths(SearchParams::default(), 2)?;
+        assert_eq!((capped.len(), total), (2, 3));
+        // One group of a grouped search, its key as the groups give it.
+        let metallica = SearchParams {
+            group: Some(GroupBy::Artist),
+            group_key: Some("metallica".to_owned()),
+            ..SearchParams::default()
+        };
+        assert_eq!(paths(metallica.clone(), 100)?.1, 2);
+        let found = search(&conn, Path::new("/music"), &metallica, &HashSet::new())?;
+        assert_eq!(found.total, 2, "the search filters by it too");
+        // With a word only the full text index finds.
+        let (master, _) = paths(text("master"), 100)?;
+        assert_eq!(master, ["/music/metallica/master.gp5"]);
+        // A key without a grouping filters nothing.
+        let ungrouped = SearchParams {
+            group_key: Some("metallica".to_owned()),
+            ..SearchParams::default()
+        };
+        assert_eq!(paths(ungrouped, 100)?.1, 3);
+        Ok(())
     }
 
     fn grouped_none_has_no_counts(conn: &Connection) -> bool {

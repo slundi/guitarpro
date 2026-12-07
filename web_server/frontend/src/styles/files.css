@@ -551,3 +551,53 @@ img.row-cover { background: var(--bg-hover); }
   border: 1px solid var(--border-strong);
   cursor: pointer;
 }
+
+/* ── Editing files' info (Part 15): ✎, batch selection ──── */
+/* Only where the server lets files be edited (`html.can-edit`). */
+html:not(.can-edit) .edit-only,
+html:not(.can-edit) .edit-btn,
+html:not(.can-edit) .select-toggle,
+html:not(.can-edit) .batch-bar,
+html:not(.can-edit) .row-check { display: none !important; }
+.edit-btn {
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  line-height: 1;
+  padding: 2px 5px;
+  cursor: pointer;
+}
+.edit-btn:hover { color: var(--text-strong); background: transparent; }
+/* A row's checkbox: shown while its list is selecting. */
+.row-check { display: none; flex-shrink: 0; margin: 0 2px 0 8px; cursor: pointer; accent-color: var(--accent); }
+.selecting .row-check { display: inline-block; }
+.select-toggle { font-size: 0.74rem; padding: 2px 8px; color: var(--text-dim); flex-shrink: 0; }
+.select-toggle.active { background: var(--bg-raised); border-color: var(--border-active); color: var(--text-strong); }
+.batch-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--bg-bar);
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 0.76rem;
+}
+.batch-bar[hidden] { display: none; }
+.batch-bar button { font-size: 0.74rem; padding: 2px 8px; }
+.batch-count { color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.batch-spacer { flex: 1; }
+.batch-edit:not(:disabled) { border-color: var(--border-active); color: var(--text-strong); }
+.group-head .edit-btn { margin-right: 4px; }
+.group-extras { display: flex; align-items: center; flex-shrink: 0; }
+.panel-header .select-toggle { margin-left: auto; }
+.panel-header .select-toggle + .saved-clear { margin-left: 6px; }
+#favorites-search .select-toggle { margin-left: 6px; }
+/* The score title opens Edit info where files may be edited. */
+html.can-edit #score-title.editable { cursor: pointer; }
+html.can-edit #score-title.editable:hover { text-decoration: underline dotted; }

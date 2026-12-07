@@ -193,3 +193,65 @@ kbd {
 
 .settings-index-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .settings-index-actions .secondary { font-size: 0.76rem; color: var(--text-dim); }
+
+/* ── Edit info (src/metadataDialog.ts) ──────────────────── */
+.meta-dialog-box { width: min(92vw, 560px); }
+.meta-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow-y: auto;
+  font-size: 0.82rem;
+}
+.meta-dialog-body.busy { opacity: 0.7; cursor: progress; }
+.meta-file { color: var(--text-muted); font-size: 0.76rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta-form { display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; align-items: center; }
+.meta-field { display: contents; }
+.meta-field-label { color: var(--text-dim); text-align: right; font-size: 0.78rem; }
+.meta-field-control { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.meta-field-control input,
+.meta-field-control textarea {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-input);
+  color: var(--text-soft);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 4px 6px;
+  font: inherit;
+}
+.meta-field-control textarea { resize: vertical; }
+.meta-field-control input:focus,
+.meta-field-control textarea:focus { outline: 1px solid var(--border-focus); border-color: var(--border-focus); }
+.meta-field-control input:disabled { opacity: 0.5; }
+.meta-field-control .invalid { border-color: var(--error-border); }
+.meta-field-control input::placeholder { color: var(--text-faint); font-style: italic; }
+.meta-keep { flex-shrink: 0; font-size: 0.78rem; padding: 1px 6px; }
+.meta-keep[hidden] { display: none; }
+.meta-field-hint { grid-column: 2; margin-top: -3px; font-size: 0.7rem; color: var(--text-muted); }
+.meta-check { display: flex; align-items: center; gap: 6px; color: var(--text-soft); cursor: pointer; }
+.meta-rename { display: flex; flex-direction: column; gap: 3px; }
+.meta-preview { min-height: 1em; padding-left: 22px; font-size: 0.76rem; color: var(--accent-text); overflow-wrap: anywhere; }
+.meta-mb { align-self: flex-start; }
+.meta-status { min-height: 1em; font-size: 0.76rem; color: var(--text-dim); }
+.meta-error, .meta-status.meta-error { color: var(--error-text); }
+.meta-actions { display: flex; gap: 8px; align-items: center; }
+.meta-spacer { flex: 1; }
+.meta-primary { border-color: var(--border-active); color: var(--text-strong); }
+.meta-failed { font-size: 0.76rem; color: var(--warning-text); }
+.meta-failed summary { cursor: pointer; }
+.meta-failed-line { display: flex; gap: 8px; padding: 2px 0 2px 14px; }
+.meta-failed-name { color: var(--text-soft); flex-shrink: 0; }
+.meta-failed-detail { color: var(--text-muted); overflow-wrap: anywhere; }
+.meta-note { margin: 0; color: var(--text-dim); }
+.meta-changes { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
+.meta-change { padding: 6px 8px; border: 1px solid var(--border-soft); border-radius: 4px; }
+.meta-change-name { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.meta-change-rename { color: var(--accent-text); font-weight: normal; }
+.meta-change-line { padding-left: 10px; color: var(--text-soft); overflow-wrap: anywhere; }
+.meta-change-field { color: var(--text-muted); }
+.meta-change-line del { color: var(--error-text); }
+.meta-change-line ins { color: var(--success-text); text-decoration: none; }
+.meta-change-note { padding-left: 10px; font-size: 0.72rem; color: var(--warning-text); }
+.settings-error { color: var(--error-text); }

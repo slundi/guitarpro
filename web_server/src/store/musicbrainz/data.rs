@@ -652,6 +652,8 @@ pub struct MatchDetails {
     /// The song's first release year.
     pub year: Option<u16>,
     pub length_ms: Option<i64>,
+    /// The song's title (what "Use MusicBrainz names" writes).
+    pub title: Option<String>,
 }
 
 /// The sure matches' details of `paths`, by path. `schema` is where the
@@ -667,7 +669,7 @@ pub fn match_details(
     }
     let list = serde_json::to_string(paths).unwrap_or_else(|_| "[]".to_owned());
     let mut statement = conn.prepare(&format!(
-        "SELECT fm.path, ma.name, mal.title, ms.year, ms.length_ms, ma.mbid
+        "SELECT fm.path, ma.name, mal.title, ms.year, ms.length_ms, ma.mbid, ms.title
          FROM {schema}.file_match fm
          LEFT JOIN {schema}.mb_artist ma ON ma.mbid = fm.artist_mbid
          LEFT JOIN {schema}.mb_album mal ON mal.mbid = fm.album_mbid
@@ -686,6 +688,7 @@ pub fn match_details(
                     .and_then(|year| u16::try_from(year).ok()),
                 length_ms: row.get(4)?,
                 artist_mbid: row.get(5)?,
+                title: row.get(6)?,
             },
         ))
     })?;

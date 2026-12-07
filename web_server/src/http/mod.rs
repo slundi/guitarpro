@@ -128,6 +128,7 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/search", get(library::search))
         .route("/api/search/facets", get(library::facets))
         .route("/api/search/suggest", get(library::suggest))
+        .route("/api/search/paths", get(library::search_paths))
         .route("/api/artists", get(library::pinned_artists))
         .route("/api/artists/pin", post(library::pin_artist))
         .route("/api/artists/unpin", post(library::unpin_artist))

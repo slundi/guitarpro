@@ -350,6 +350,10 @@ import {
   t,
 } from "./i18n";
 import { readLangMirror, saveLanguage } from "./serverSettings";
+import { DEFAULT_RENAME_PATTERN, type SaveItem } from "./metadataEdit";
+import { isMetadataEditorOpen, openMetadataEditor } from "./metadataDialog";
+import { Selection, capFiles } from "./selection";
+import { attachSelection, editButton, rowCheckbox } from "./selectionView";
 import { initGearPage } from "./gearPage";
 import { initPresetPage } from "./presetPage";
 import { initSetupFilesPage } from "./setupFilesPage";
@@ -357,6 +361,19 @@ import { type ScoreLike, initSetupsView } from "./setupsView";
 import { type TickLookup, type TimelineScore, type TimelineStep, playedSteps } from "./timeline";
 import { initTimelineView } from "./timelineView";
 import { type OrderedTrack, type TrackOrder, fileOrder, inOrder, isFileOrder, resolveOrder, savedOrder } from "./trackOrder";
+
+// Files checked for a batch edit, one selection per list (Part 15.4; wired
+// in "Editing files' info" below).
+const searchSelection = new Selection();
+const favoritesSelection = new Selection();
+const recentsSelection = new Selection();
+const browseSelection = new Selection();
+const fileSelections = [searchSelection, favoritesSelection, recentsSelection, browseSelection];
+/** The server lets files be edited (`--allow-edit`): ✎, Select, Edit info. */
+let allowEdit = false;
+/** What the Recent and Browse lists show: their "Select all". */
+let recentPathsShown: string[] = [];
+let browseFilesShown: string[] = [];
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -1313,6 +1330,7 @@ function loadScore(id: string): void {
   currentScoreId = id;
   currentFileName = null;
   currentScorePath = null;
+  refreshEditAffordance();
   trackOrder = null;
   setupsView.reset();
   currentFavoriteTracks = [];
@@ -1516,7 +1534,10 @@ function correctButton(view: DetailsView): HTMLElement[] {
 }
 
 scoreTitle.addEventListener("click", () => {
-  if (!mbMenu.hidden) mbMenu.open = !mbMenu.open;
+  // Where files may be edited the title opens Edit info (the cover still
+  // opens MusicBrainz).
+  if (canEditScore()) editCurrentScore();
+  else if (!mbMenu.hidden) mbMenu.open = !mbMenu.open;
 });
 
 // ── MusicBrainz: correcting a match by hand (phase 6) ─────────────────────────
@@ -2762,6 +2783,7 @@ async function fetchScoreInfo(id: string): Promise<void> {
     currentScorePath = info.path ?? null;
     if (currentScorePath) favoritePaths = withFavorite(favoritePaths, currentScorePath, info.favorite === true);
     if (currentScorePath) onScorePathKnown(id, currentScorePath);
+    refreshEditAffordance();
     void setupsView.load();
     void loadTrackOrder();
     updateScoreStar();
@@ -3835,6 +3857,8 @@ document.addEventListener("keydown", (e) => {
   const tag = (document.activeElement as HTMLElement)?.tagName?.toLowerCase();
   if (tag === "input" || tag === "select" || tag === "textarea") return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // The Edit info dialog has its own keys (Esc closes it).
+  if (isMetadataEditorOpen()) return;
 
   // Handle keys by e.key (single-source dispatch)
   switch (e.key) {
@@ -3852,6 +3876,9 @@ document.addEventListener("keydown", (e) => {
       return;
     case "g":
       if (api.score) { e.preventDefault(); openJumpDialog(); }
+      return;
+    case "e":
+      if (canEditScore()) { e.preventDefault(); editCurrentScore(); }
       return;
     case "[":
       e.preventDefault();
@@ -3994,6 +4021,7 @@ function renderBreadcrumbs(current: string): void {
 
 function renderFileList(entries: FileEntry[]): void {
   fileList.innerHTML = "";
+  browseFilesShown = entries.filter((entry) => !entry.is_dir).map((entry) => entry.path);
   if (entries.length === 0) {
     const p = document.createElement("p");
     p.style.cssText = "padding: 12px 14px; color: var(--text-faint); font-size: 0.8rem;";
@@ -4031,7 +4059,8 @@ function renderFileList(entries: FileEntry[]): void {
       // A button can't hold another: the row holds both.
       const row = document.createElement("div");
       row.className = "file-row";
-      row.append(btn);
+      row.append(rowCheckbox(browseSelection, entry.path), btn);
+      row.append(editButton(t("meta.editOne"), () => editFiles([entry.path])));
       if (userdataAvailable) row.append(buildStarButton(entry.path));
       fileList.appendChild(row);
     }
@@ -4605,7 +4634,15 @@ function renderSearchResults(data: SearchResults, offset: number): void {
         const first = chunk.items.find((row) => row.kind === "file" && row.artist_ref);
         const artist = group === "artist" && userdataAvailable && first?.kind === "file" ? first.artist_ref : null;
         const pin = artist ? buildPinButton(artist) : undefined;
-        const section = buildGroupSection(chunk.key, chunk.label, counts.get(chunk.key) ?? chunk.items.length, foldedSearchGroups, pin);
+        // ✎ edits the whole group (a misspelt artist), not only its rows shown.
+        const edit = editButton(t("select.editGroup", { group: chunk.label }), () => void editSearchGroup(chunk.key));
+        const section = buildGroupSection(
+          chunk.key,
+          chunk.label,
+          counts.get(chunk.key) ?? chunk.items.length,
+          foldedSearchGroups,
+          groupExtras(pin, edit),
+        );
         searchResults.append(section.element);
         body = section.body;
       }
@@ -4659,7 +4696,23 @@ function buildSongLine(song: SongRow): [HTMLElement, HTMLElement] {
   sub.className = "search-hit-sub";
   sub.textContent = songSubtitle(song);
   button.append(head, sub);
-  wrapper.append(rowCover(song.cover), button);
+  // Checking a song checks all its versions (those the search finds).
+  const check = document.createElement("input");
+  check.type = "checkbox";
+  check.className = "row-check";
+  check.setAttribute("aria-label", t("select.song", { song: song.title }));
+  check.addEventListener("click", (event) => event.stopPropagation());
+  check.addEventListener("change", () => {
+    const on = check.checked;
+    void songVersionPaths(song).then((paths) => {
+      if (on) searchSelection.addAll(paths);
+      else searchSelection.removeAll(paths);
+    });
+  });
+  const edit = editButton(t("select.editSong", { song: song.title }), () => {
+    void songVersionPaths(song).then(editFiles);
+  });
+  wrapper.append(check, rowCover(song.cover), button, edit);
 
   const versions = document.createElement("div");
   versions.className = "song-versions";
@@ -4711,8 +4764,9 @@ function buildSearchHit(hit: SearchHit): HTMLElement {
   favoritePaths = withFavorite(favoritePaths, hit.path, hit.favorite);
   const wrapper = document.createElement("div");
   wrapper.className = "search-row";
-  wrapper.append(rowCover(hit.cover), buildSearchHitButton(hit));
+  wrapper.append(rowCheckbox(searchSelection, hit.path), rowCover(hit.cover), buildSearchHitButton(hit));
   if (userdataAvailable && hit.artist_ref) wrapper.append(buildPinButton(hit.artist_ref));
+  wrapper.append(editButton(t("meta.editOne"), () => editFiles([hit.path])));
   if (userdataAvailable) wrapper.append(buildStarButton(hit.path));
   return wrapper;
 }
@@ -5129,15 +5183,19 @@ function renderFavorites(): void {
   if (shown.length === 0) {
     renderSavedEmpty(favoritesList, favorites.length === 0 ? "Star a score with ☆ to keep it here" : "No match");
   }
-  renderGrouped(favoritesList, shown, foldedFavoriteGroups, buildFavoriteRow);
+  renderGrouped(favoritesList, shown, foldedFavoriteGroups, buildFavoriteRow, (items) =>
+    items.filter((favorite) => favorite.exists).map((favorite) => favorite.path)
+  );
 }
 
-/** `items` in `list`: plain, or under group headers (Favorites' grouping). */
+/** `items` in `list`: plain, or under group headers (Favorites' grouping).
+ * `editablePaths`: a group's files its ✎ edits (none: no ✎). */
 function renderGrouped<Item extends { artist: string | null; album?: string | null; year?: number | null }>(
   list: HTMLElement,
   items: Item[],
   folded: Set<string>,
   buildRow: (item: Item) => HTMLElement,
+  editablePaths?: (items: Item[]) => string[],
 ): void {
   const group: GroupBy = parseGroupBy(favoritesGroup.value);
   if (group === "none") {
@@ -5145,7 +5203,10 @@ function renderGrouped<Item extends { artist: string | null; album?: string | nu
     return;
   }
   for (const chunk of groupItems(items, group)) {
-    const section = buildGroupSection(chunk.key, chunk.label, chunk.items.length, folded);
+    const edit = editablePaths
+      ? editButton(t("select.editGroup", { group: chunk.label }), () => editFiles(editablePaths(chunk.items)))
+      : undefined;
+    const section = buildGroupSection(chunk.key, chunk.label, chunk.items.length, folded, edit && groupExtras(edit));
     for (const item of chunk.items) section.body.append(buildRow(item));
     list.append(section.element);
   }
@@ -5154,7 +5215,8 @@ function renderGrouped<Item extends { artist: string | null; album?: string | nu
 function buildFavoriteRow(favorite: FavoriteView): HTMLElement {
   const row = buildSavedRow(favorite, true);
   if (favorite.exists) {
-    row.append(buildStarButton(favorite.path));
+    row.prepend(rowCheckbox(favoritesSelection, favorite.path));
+    row.append(editButton(t("meta.editOne"), () => editFiles([favorite.path])), buildStarButton(favorite.path));
   } else {
     const findButton = savedAction("Find", "Look for the moved file in the library", () => {
       void findFavorite(favorite, row);
@@ -5188,15 +5250,17 @@ async function loadRecents(): Promise<void> {
   recentsClear.disabled = recents.length === 0;
   recentsList.innerHTML = "";
   if (recents.length === 0) renderSavedEmpty(recentsList, "Scores you open from Files show up here");
+  recentPathsShown = recents.filter((recent) => recent.exists).map((recent) => recent.path);
   for (const recent of recents) {
     const row = buildSavedRow(recent);
-    row.append(
-      recent.exists
-        ? buildStarButton(recent.path)
-        : savedAction("Remove", "Forget this file", () => {
-            void removeSaved("/api/recents/remove", recent.path, loadRecents);
-          }),
-    );
+    if (recent.exists) {
+      row.prepend(rowCheckbox(recentsSelection, recent.path));
+      row.append(editButton(t("meta.editOne"), () => editFiles([recent.path])), buildStarButton(recent.path));
+    } else {
+      row.append(savedAction("Remove", "Forget this file", () => {
+        void removeSaved("/api/recents/remove", recent.path, loadRecents);
+      }));
+    }
     recentsList.append(row);
   }
 }
@@ -5234,6 +5298,238 @@ favoriteBtn.addEventListener("click", () => {
 // Know the favorites (and whether there are any) before Files is opened,
 // for the toolbar star.
 void loadFavorites();
+
+// ── Editing files' info (Part 15) ─────────────────────────────────────────────
+// The score title, ⋯ › Edit info and `e` edit the open score; ✎ edits a row,
+// a group or a song's versions; "Select" checks rows for a batch. All only
+// where the server lets files be edited (`html.can-edit`).
+const editInfoBtn = document.getElementById("edit-info-btn") as HTMLButtonElement;
+const settingsRenamePattern = document.getElementById("settings-rename-pattern") as HTMLInputElement;
+const settingsRenameError = document.getElementById("settings-rename-error")!;
+/** The rename pattern as the server has it ("" for the default). */
+let savedRenamePattern = "";
+
+async function loadCapabilities(): Promise<void> {
+  try {
+    const res = await fetch("/api/capabilities");
+    if (!res.ok) return;
+    const body = await res.json() as { allow_edit?: boolean };
+    allowEdit = body.allow_edit === true;
+  } catch {
+    return;
+  }
+  document.documentElement.classList.toggle("can-edit", allowEdit);
+  refreshEditAffordance();
+}
+
+/** The open score is a file on disk that may be edited. */
+function canEditScore(): boolean {
+  return allowEdit && currentScorePath !== null && activeScoreTab(tabs) !== null;
+}
+
+/** The score title and ⋯ › Edit info, for the open score. */
+function refreshEditAffordance(): void {
+  const editable = allowEdit && currentScorePath !== null;
+  scoreTitle.classList.toggle("editable", editable);
+  scoreTitle.title = editable ? t("meta.titleClick") : "";
+  // Looked up here: a score can load before this part of the page has run.
+  const editInfo = document.getElementById("edit-info-btn");
+  if (editInfo) editInfo.hidden = !editable;
+}
+
+function editCurrentScore(): void {
+  if (currentScorePath) editFiles([currentScorePath]);
+}
+
+/** Open Edit info for `paths` (at most what one save takes). */
+function editFiles(paths: string[]): void {
+  const { paths: shown, capped } = capFiles(paths);
+  if (shown.length === 0) return;
+  if (capped) showToast("info", t("select.capped", { count: shown.length }));
+  closeMenus();
+  void openMetadataEditor(shown, {
+    toast: (kind, title, detail) => showToast(kind, title, detail),
+    renamePattern,
+    saved: afterMetadataSaved,
+  });
+}
+
+async function renamePattern(): Promise<string> {
+  try {
+    const res = await fetch("/api/settings");
+    if (res.ok) {
+      const body = await res.json() as { rename_pattern?: string | null };
+      return body.rename_pattern || DEFAULT_RENAME_PATTERN;
+    }
+  } catch {
+    // The default, then.
+  }
+  return DEFAULT_RENAME_PATTERN;
+}
+
+/** Every file a search finds (`query`: its parameters), at most what one
+ * save takes; a toast says when some were left out. */
+async function searchPaths(query: string): Promise<string[]> {
+  try {
+    const res = await fetch(`/api/search/paths?${query}`);
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", t("select.listFailed"), `${err.error}: ${err.detail}`);
+      return [];
+    }
+    const body = await res.json() as { paths: string[]; total: number };
+    if (body.total > body.paths.length) showToast("info", t("select.capped", { count: body.paths.length }));
+    return body.paths;
+  } catch (e) {
+    showToast("error", t("select.listFailed"), e instanceof Error ? e.message : String(e));
+    return [];
+  }
+}
+
+/** The shown search's query string (`extra` added), for its paths. */
+function shownSearchQuery(extra: Record<string, string> = {}): string {
+  const query = new URLSearchParams(searchQueryString(readSearchState(), 0, 1));
+  for (const [key, value] of Object.entries(extra)) query.set(key, value);
+  return query.toString();
+}
+
+/** A search group's ✎: every file of the group, not only those shown. */
+async function editSearchGroup(key: string): Promise<void> {
+  editFiles(await searchPaths(shownSearchQuery({ group_key: key })));
+}
+
+async function songVersionPaths(song: SongRow): Promise<string[]> {
+  return searchPaths(songVersionsQueryString(readSearchState(), song.key));
+}
+
+/** A group header's extras: its 📌 (an artist) and ✎. */
+function groupExtras(...extras: Array<HTMLElement | undefined>): HTMLElement {
+  const box = document.createElement("span");
+  box.className = "group-extras";
+  for (const extra of extras) if (extra) box.append(extra);
+  return box;
+}
+
+/** After a save: the open tabs, the stars, the checked files and the lists
+ * follow the files (new names, new titles); the open score shows its new
+ * info. */
+function afterMetadataSaved(items: SaveItem[]): void {
+  let reloadOpen = false;
+  for (const item of items) {
+    if (item.status !== "saved") continue;
+    const newPath = item.new_path ?? item.path;
+    if (newPath !== item.path) {
+      for (const selection of fileSelections) selection.rename(item.path, newPath);
+      if (favoritePaths.has(item.path)) {
+        favoritePaths = withFavorite(withFavorite(favoritePaths, item.path, false), newPath, true);
+      }
+    }
+    const tab = findByPath(tabs, item.path);
+    if (!tab) continue;
+    const title = item.metadata?.values.title?.trim() || tab.title;
+    tabs = updateTab(tabs, tab.key, { path: newPath, title });
+    if (tab.sessionId !== null && tab.sessionId === currentScoreId) {
+      currentScorePath = newPath;
+      reloadOpen = true;
+    }
+  }
+  persistTabs();
+  renderTabs();
+  refreshStars();
+  if (reloadOpen) reloadOpenScore();
+  refreshLibrary();
+}
+
+/** Load the open score again from its session (the server reloaded the
+ * edited file into it), keeping its tracks, loop and position. */
+function reloadOpenScore(): void {
+  const id = currentScoreId;
+  const tab = id ? findBySession(tabs, id) : undefined;
+  if (!id || !tab) return;
+  const snapshot = snapshotOf(tab);
+  if (snapshot) tabs = updateTab(tabs, tab.key, snapshot);
+  persistTabs();
+  pendingRestore = findTab(tabs, tab.key) ?? null;
+  favoriteTrackPending = false;
+  loadScore(id);
+}
+
+// Each list's "Select" toggle and bar.
+{
+  const search = attachSelection(searchSelection, searchResults, {
+    selectAll: () => searchPaths(shownSearchQuery()),
+    edit: editFiles,
+  });
+  searchSongs.after(search.toggle);
+  // In the search's own box: it moves with it (Library, artist view).
+  librarySearch.append(search.bar);
+
+  const favoritesBatch = attachSelection(favoritesSelection, favoritesList, {
+    selectAll: () => searchSaved(favorites, favoritesSearchInput.value)
+      .filter((favorite) => favorite.exists)
+      .map((favorite) => favorite.path),
+    edit: editFiles,
+  });
+  favoritesSearch.append(favoritesBatch.toggle);
+  favoritesList.before(favoritesBatch.bar);
+
+  const recentBatch = attachSelection(recentsSelection, recentsList, {
+    selectAll: () => recentPathsShown,
+    edit: editFiles,
+  });
+  recentsClear.before(recentBatch.toggle);
+  recentsList.before(recentBatch.bar);
+
+  const browseBatch = attachSelection(browseSelection, fileList, {
+    selectAll: () => browseFilesShown,
+    edit: editFiles,
+  });
+  breadcrumbs.after(browseBatch.toggle);
+  fileList.before(browseBatch.bar);
+}
+
+editInfoBtn.addEventListener("click", editCurrentScore);
+
+/** Settings › File names when renaming: the server's pattern. */
+async function loadRenamePattern(): Promise<void> {
+  settingsRenameError.hidden = true;
+  if (!allowEdit) return;
+  try {
+    const res = await fetch("/api/settings");
+    if (!res.ok) return;
+    const body = await res.json() as { rename_pattern?: string | null };
+    savedRenamePattern = body.rename_pattern ?? "";
+    settingsRenamePattern.value = savedRenamePattern;
+  } catch {
+    // Left as it was.
+  }
+}
+
+/** Keep the rename pattern when it changed; whether Settings may close
+ * (a pattern the server refuses keeps it open, saying why). */
+async function saveRenamePattern(): Promise<boolean> {
+  settingsRenameError.hidden = true;
+  const typed = settingsRenamePattern.value.trim();
+  if (!allowEdit || typed === savedRenamePattern) return true;
+  try {
+    const res = await postJson("/api/settings", { rename_pattern: typed === "" ? null : typed });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      settingsRenameError.textContent = err.detail || err.error;
+      settingsRenameError.hidden = false;
+      settingsRenamePattern.focus();
+      return false;
+    }
+    savedRenamePattern = typed;
+    return true;
+  } catch (e) {
+    settingsRenameError.textContent = e instanceof Error ? e.message : String(e);
+    settingsRenameError.hidden = false;
+    return false;
+  }
+}
+
+void loadCapabilities();
 
 // ── Pinned artists (Favorites › Artists) ──────────────────────────────────────
 // Pinned from the list's own box, the search results (rows, artist group
@@ -5463,6 +5759,8 @@ function placeSearch(fresh = false, run = true): void {
   const owner = wantedSearchOwner();
   if (owner === searchOwner && !fresh) return;
   if (owner !== searchOwner) savedControls[searchOwner] = captureControls();
+  // Another place's search: the files checked in the last one go.
+  if (owner !== searchOwner) searchSelection.setActive(false);
   searchOwner = owner;
   if (owner === "artist") {
     artistSearchSlot.append(librarySearch, searchResults);
@@ -6196,6 +6494,7 @@ function openSettings(): void {
   settingsModal.classList.add("visible");
   void refreshIndexStatus();
   void refreshMusicBrainzStatus();
+  void loadRenamePattern();
 }
 
 const musicBrainzStatusText = document.getElementById("musicbrainz-status")!;
@@ -6433,7 +6732,14 @@ function applyZoomScale(scale: number): void {
   api.settings.display.scale = scale;
 }
 
-function saveSettings(): void {
+/** Save: the rename pattern first (the server checks it; a refused one
+ * keeps Settings open), then the rest. */
+async function saveSettings(): Promise<void> {
+  if (!(await saveRenamePattern())) return;
+  applySettings();
+}
+
+function applySettings(): void {
   const mode    = settingsMode.value;
   const layout  = settingsLayout.value;
   const zoomPct = parseInt(settingsZoom.value, 10);
@@ -6504,7 +6810,7 @@ function resetSettings(): void {
 
 settingsBtn.addEventListener("click", openSettings);
 settingsClose.addEventListener("click", closeSettings);
-settingsSave.addEventListener("click", saveSettings);
+settingsSave.addEventListener("click", () => void saveSettings());
 settingsReset.addEventListener("click", resetSettings);
 
 settingsZoom.addEventListener("input", () => {

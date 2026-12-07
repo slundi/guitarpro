@@ -13,7 +13,7 @@
 pub mod rename;
 mod write;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -37,7 +37,7 @@ use super::settings::SettingsService;
 use crate::store::index::store::{remove_paths, write_entry};
 use crate::store::index::{LibraryIndex, unix_now};
 use crate::store::musicbrainz::MusicBrainzDb;
-use crate::store::musicbrainz::data::{file_match, forget_auto_match, move_file};
+use crate::store::musicbrainz::data::{file_match, forget_auto_match, match_details, move_file};
 use crate::store::userdata::UserLibrary;
 use crate::store::userdata::edits::follow_file;
 
@@ -47,6 +47,7 @@ pub const MAX_FILES: usize = 2000;
 const MAX_VALUE_CHARS: usize = 2000;
 
 const EDITING_OFF: &str = "Editing files is off on this server (start it with --allow-edit)";
+const NO_SURE_MATCH: &str = "No sure MusicBrainz match: its names are kept";
 
 /// Why one file couldn't be read or saved.
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +117,9 @@ pub struct ReadItem {
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<FileMetadata>,
+    /// The names of its sure MusicBrainz match ("Use MusicBrainz names").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub musicbrainz: Option<MusicBrainzNames>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<FileFailure>,
 }
@@ -135,6 +139,32 @@ pub struct SaveRequest {
     /// Path → the stamp it was read with ([`FileMetadata::stamp`]).
     #[serde(default)]
     pub stamps: HashMap<String, String>,
+    /// Each file's artist, album and title from its sure MusicBrainz match
+    /// (over `set`); a file without one keeps its own (with a warning).
+    #[serde(default)]
+    pub musicbrainz_names: bool,
+    /// Only tell what would change (values, new names): nothing written.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// What a file's sure MusicBrainz match calls it.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MusicBrainzNames {
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub title: Option<String>,
+}
+
+impl MusicBrainzNames {
+    fn from_values(values: &MetadataValues) -> Self {
+        let get = |field| values.get(&field).cloned();
+        Self {
+            artist: get(MetadataField::Artist),
+            album: get(MetadataField::Album),
+            title: get(MetadataField::Title),
+        }
+    }
 }
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,23 +269,35 @@ impl MetadataService {
     pub async fn read(&self, paths: Vec<String>) -> Result<Vec<ReadItem>, ServiceError> {
         check_count(paths.len())?;
         let root = self.root.clone();
+        let musicbrainz_db = self.musicbrainz_db.clone();
         blocking(move || {
+            // Without the MusicBrainz database (or when it fails) the files
+            // are read all the same.
+            let conn = musicbrainz_db.and_then(|db| db.connect().ok());
             Ok(paths
                 .into_iter()
-                .map(
-                    |raw| match locate(&root, &raw).and_then(|path| current(&path)) {
+                .map(|raw| {
+                    let located = locate(&root, &raw);
+                    let musicbrainz = match (&conn, &located) {
+                        (Some(conn), Ok(path)) => musicbrainz_names(conn, path)
+                            .map(|names| MusicBrainzNames::from_values(&names)),
+                        _ => None,
+                    };
+                    match located.and_then(|path| current(&path)) {
                         Ok((metadata, _)) => ReadItem {
                             path: raw,
                             metadata: Some(metadata),
+                            musicbrainz,
                             error: None,
                         },
                         Err(failure) => ReadItem {
                             path: raw,
                             metadata: None,
+                            musicbrainz: None,
                             error: Some(failure),
                         },
-                    },
-                )
+                    }
+                })
                 .collect())
         })
         .await
@@ -269,28 +311,52 @@ impl MetadataService {
         }
         check_count(request.paths.len())?;
         let set = normalize(request.set)?;
-        if set.is_empty() && !request.rename {
+        if set.is_empty() && !request.rename && !request.musicbrainz_names {
             return Err(ServiceError::invalid(
                 "Nothing to save",
                 "Give fields to set, or ask for a rename",
             ));
         }
+        let musicbrainz_db = match (request.musicbrainz_names, &self.musicbrainz_db) {
+            (false, _) => None,
+            (true, Some(db)) => Some(Arc::clone(db)),
+            (true, None) => {
+                return Err(ServiceError::Unavailable(
+                    "MusicBrainz is off on this server".to_owned(),
+                ));
+            }
+        };
         let pattern = if request.rename {
             Some(self.settings.rename_pattern().await)
         } else {
             None
         };
 
-        let _one_at_a_time = self.edits.lock().await;
+        // A dry run writes nothing: it needn't wait for a save.
+        let _one_at_a_time = if request.dry_run {
+            None
+        } else {
+            Some(self.edits.lock().await)
+        };
         let root = self.root.clone();
         let paths = request.paths;
         let stamps = request.stamps;
+        let dry_run = request.dry_run;
         let outcomes = blocking(move || {
+            let conn = musicbrainz_db.map(|db| db.connect()).transpose()?;
+            let plan = Plan {
+                root: &root,
+                set: &set,
+                pattern: pattern.as_deref(),
+                dry_run,
+                musicbrainz: conn.as_ref(),
+            };
+            let mut taken = HashSet::new();
             Ok(paths
                 .into_iter()
                 .map(|raw| {
                     let stamp = stamps.get(&raw).map(String::as_str);
-                    save_file(&root, raw, &set, stamp, pattern.as_deref())
+                    save_file(&plan, raw, stamp, &mut taken)
                 })
                 .collect::<Vec<_>>())
         })
@@ -493,28 +559,39 @@ fn current(path: &Path) -> Result<(FileMetadata, Bytes), FileFailure> {
     ))
 }
 
+/// What one save request does to each file.
+struct Plan<'a> {
+    root: &'a Path,
+    set: &'a MetadataValues,
+    pattern: Option<&'a str>,
+    /// Only tell what would change: nothing written.
+    dry_run: bool,
+    /// Artist, album and title from each file's sure MusicBrainz match.
+    musicbrainz: Option<&'a rusqlite::Connection>,
+}
+
 /// Save one file; its result, and what must follow when it was written.
+/// `taken`: the names a dry run gave already (two files of a batch can't
+/// both take one).
 fn save_file(
-    root: &Path,
+    plan: &Plan<'_>,
     raw: String,
-    set: &MetadataValues,
     stamp: Option<&str>,
-    pattern: Option<&str>,
+    taken: &mut HashSet<PathBuf>,
 ) -> (SaveItem, Option<Applied>) {
-    match try_save_file(root, &raw, set, stamp, pattern) {
+    match try_save_file(plan, &raw, stamp, taken) {
         Ok(done) => done,
         Err(failure) => (SaveItem::failed(raw, failure), None),
     }
 }
 
 fn try_save_file(
-    root: &Path,
+    plan: &Plan<'_>,
     raw: &str,
-    set: &MetadataValues,
     stamp: Option<&str>,
-    pattern: Option<&str>,
+    taken: &mut HashSet<PathBuf>,
 ) -> Result<(SaveItem, Option<Applied>), FileFailure> {
-    let path = locate(root, raw)?;
+    let path = locate(plan.root, raw)?;
     let (before, bytes) = current(&path)?;
     if let Some(stamp) = stamp
         && stamp != before.stamp
@@ -527,10 +604,17 @@ fn try_save_file(
             ),
         ));
     }
+    let mut warnings = Vec::new();
+    let mut set = plan.set.clone();
+    if let Some(conn) = plan.musicbrainz {
+        match musicbrainz_names(conn, &path) {
+            Some(names) => set.extend(names),
+            None => warnings.push(NO_SURE_MATCH.to_owned()),
+        }
+    }
     let format = before.format;
     let (changes, skipped): (MetadataValues, MetadataValues) = set
-        .iter()
-        .map(|(field, value)| (*field, value.clone()))
+        .into_iter()
         .partition(|(field, _)| format.supports(*field));
     let skipped: Vec<MetadataField> = skipped.into_keys().collect();
 
@@ -541,8 +625,8 @@ fn try_save_file(
     } else {
         before.values.clone()
     };
-    let target = match pattern {
-        Some(pattern) => target_path(&path, pattern, &values),
+    let target = match plan.pattern {
+        Some(pattern) => target_path(&path, pattern, &values, taken),
         None => path.clone(),
     };
     if !rewritten && target == path {
@@ -553,7 +637,22 @@ fn try_save_file(
             skipped,
             metadata: Some(before),
             error: None,
-            warnings: Vec::new(),
+            warnings,
+        };
+        return Ok((item, None));
+    }
+    if plan.dry_run {
+        if target != path {
+            taken.insert(target.clone());
+        }
+        let item = SaveItem {
+            path: raw.to_owned(),
+            status: SaveStatus::Saved,
+            new_path: (target != path).then(|| target.to_string_lossy().into_owned()),
+            skipped,
+            metadata: Some(FileMetadata { values, ..before }),
+            error: None,
+            warnings,
         };
         return Ok((item, None));
     }
@@ -563,7 +662,6 @@ fn try_save_file(
         write::make_backup(&path, &bytes).map_err(|err| FileFailure::io(&path, &err))?;
         write::replace_contents(&path, &patched).map_err(|err| FileFailure::io(&path, &err))?;
     }
-    let mut warnings = Vec::new();
     let mut final_path = path.clone();
     if target != path {
         match write::rename_with_backup(&path, &target) {
@@ -599,7 +697,12 @@ fn try_save_file(
 
 /// Where the file goes for `pattern`: a free name in its folder, or where
 /// it is when the values give no name.
-fn target_path(path: &Path, pattern: &str, values: &MetadataValues) -> PathBuf {
+fn target_path(
+    path: &Path,
+    pattern: &str,
+    values: &MetadataValues,
+    taken: &HashSet<PathBuf>,
+) -> PathBuf {
     let value = |field| values.get(&field).map_or("", String::as_str);
     let names = rename::NameValues {
         artist: value(MetadataField::Artist),
@@ -607,9 +710,30 @@ fn target_path(path: &Path, pattern: &str, values: &MetadataValues) -> PathBuf {
         album: value(MetadataField::Album),
     };
     match rename::file_stem(pattern, &names) {
-        Some(stem) => rename::free_path(path, &stem),
+        Some(stem) => rename::free_path(path, &stem, taken),
         None => path.to_path_buf(),
     }
+}
+
+/// Artist, album and title of the file's sure MusicBrainz match (those it
+/// has); `None` without a sure match.
+fn musicbrainz_names(conn: &rusqlite::Connection, path: &Path) -> Option<MetadataValues> {
+    let key = path.to_str()?;
+    let found = match_details(conn, "main", &[key]).ok()?.remove(key)?;
+    let names: MetadataValues = [
+        (MetadataField::Artist, found.artist),
+        (MetadataField::Album, found.album),
+        (MetadataField::Title, found.title),
+    ]
+    .into_iter()
+    .filter_map(|(field, value)| {
+        value
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .map(|value| (field, value))
+    })
+    .collect();
+    Some(names)
 }
 
 /// The edited bytes parse as the same score: same notes (the duplicate
@@ -763,6 +887,137 @@ mod tests {
         let new_path = items[0].new_path.clone().ok_or("not renamed")?;
         assert!(file_match(&conn, &new_path)?.is_some(), "{items:?}");
         assert!(file_match(&conn, &renamed_only.to_string_lossy())?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_tells_the_names_and_writes_nothing() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let (first, second) = (copy_demo(&root, "a.gp5")?, copy_demo(&root, "b.gp5")?);
+        let original = std::fs::read(&first)?;
+        let state = AppState::new(root.clone()).with_allow_edit(true);
+        let items = state
+            .metadata
+            .save(SaveRequest {
+                paths: vec![
+                    first.to_string_lossy().into_owned(),
+                    second.to_string_lossy().into_owned(),
+                ],
+                set: set(&[
+                    (MetadataField::Artist, "Band"),
+                    (MetadataField::Title, "Song"),
+                ]),
+                rename: true,
+                dry_run: true,
+                ..SaveRequest::default()
+            })
+            .await?;
+        let names: Vec<Option<String>> = items.iter().map(|item| item.new_path.clone()).collect();
+        let planned = |name: &str| Some(root.join(name).to_string_lossy().into_owned());
+        assert_eq!(
+            names,
+            [planned("Band - Song.gp5"), planned("Band - Song (2).gp5")],
+            "two files of a batch don't share a name"
+        );
+        assert_eq!(items[0].status, SaveStatus::Saved);
+        let values = &items[0].metadata.as_ref().ok_or("no metadata")?.values;
+        assert_eq!(
+            values.get(&MetadataField::Title).map(String::as_str),
+            Some("Song")
+        );
+        assert_eq!(std::fs::read(&first)?, original, "nothing written");
+        assert!(!root.join("Band - Song.gp5").exists());
+        assert!(!root.join("a.gp5.bak").exists());
+
+        // Without the MusicBrainz database its names can't be used.
+        let refused = state
+            .metadata
+            .save(SaveRequest {
+                paths: vec![first.to_string_lossy().into_owned()],
+                musicbrainz_names: true,
+                ..SaveRequest::default()
+            })
+            .await;
+        assert!(matches!(refused, Err(ServiceError::Unavailable(_))));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn musicbrainz_names_come_from_each_files_sure_match()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::store::musicbrainz::data::{
+            Album, Artist, Song, Source, put_album, put_artist, put_song,
+        };
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let (matched, unmatched) = (copy_demo(&root, "a.gp5")?, copy_demo(&root, "b.gp5")?);
+        let db = MusicBrainzDb::open(&root.join("musicbrainz.db"))?;
+        {
+            let mut conn = db.connect()?;
+            let artist = Artist {
+                mbid: "a1".to_owned(),
+                name: "The Real Band".to_owned(),
+                sort_name: "Real Band, The".to_owned(),
+                ..Artist::default()
+            };
+            put_artist(&mut conn, &artist, Source::Api, 1)?;
+            let album = Album {
+                mbid: "r1".to_owned(),
+                artist_mbid: "a1".to_owned(),
+                title: "The Album".to_owned(),
+                ..Album::default()
+            };
+            put_album(&conn, &album, Source::Api, 1)?;
+            let song = Song {
+                mbid: "s1".to_owned(),
+                artist_mbid: "a1".to_owned(),
+                title: "The Song".to_owned(),
+                ..Song::default()
+            };
+            put_song(&conn, &song, Source::Api, 1)?;
+            let found = Match {
+                artist_mbid: Some("a1".to_owned()),
+                album_mbid: Some("r1".to_owned()),
+                song_mbid: Some("s1".to_owned()),
+                confidence: 100,
+            };
+            put_auto_match(&conn, &matched.to_string_lossy(), &found, 1)?;
+        }
+        let state = AppState::new(root.clone())
+            .with_musicbrainz(Some(db))
+            .with_allow_edit(true);
+        let paths = vec![
+            matched.to_string_lossy().into_owned(),
+            unmatched.to_string_lossy().into_owned(),
+        ];
+
+        let read = state.metadata.read(paths.clone()).await?;
+        let names = read[0].musicbrainz.clone().ok_or("no names")?;
+        assert_eq!(names.title.as_deref(), Some("The Song"));
+        assert_eq!(names.artist.as_deref(), Some("The Real Band"));
+        assert!(read[1].musicbrainz.is_none());
+
+        let items = state
+            .metadata
+            .save(SaveRequest {
+                paths,
+                musicbrainz_names: true,
+                ..SaveRequest::default()
+            })
+            .await?;
+        let values = &items[0].metadata.as_ref().ok_or("no metadata")?.values;
+        assert_eq!(
+            values.get(&MetadataField::Album).map(String::as_str),
+            Some("The Album")
+        );
+        assert_eq!(
+            values.get(&MetadataField::Title).map(String::as_str),
+            Some("The Song")
+        );
+        assert_eq!(items[1].status, SaveStatus::Unchanged);
+        assert_eq!(items[1].warnings, [NO_SURE_MATCH]);
         Ok(())
     }
 
