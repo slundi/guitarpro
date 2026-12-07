@@ -137,11 +137,11 @@ async fn the_language_setting_is_kept_and_reset() {
     let setup = setup();
     let (status, body) = get(&setup.state, "/api/settings").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({ "language": null }));
+    assert_eq!(body, json!({ "language": null, "rename_pattern": null }));
 
     let (status, body) = post(&setup.state, "/api/settings", json!({ "language": "fr" })).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({ "language": "fr" }));
+    assert_eq!(body, json!({ "language": "fr", "rename_pattern": null }));
     assert_eq!(get(&setup.state, "/api/settings").await.1["language"], "fr");
 
     // Unknown languages and keys are refused, the stored value kept.
@@ -153,7 +153,7 @@ async fn the_language_setting_is_kept_and_reset() {
 
     // null: back to Auto.
     let (_, body) = post(&setup.state, "/api/settings", json!({ "language": null })).await;
-    assert_eq!(body, json!({ "language": null }));
+    assert_eq!(body, json!({ "language": null, "rename_pattern": null }));
 }
 
 #[tokio::test]

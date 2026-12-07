@@ -50,6 +50,30 @@ impl SessionStore {
         map.insert(id, Arc::new(file));
     }
 
+    /// The sessions opened from the file at `path`.
+    pub async fn opened_from(&self, path: &std::path::Path) -> Vec<Uuid> {
+        self.inner
+            .read()
+            .await
+            .iter()
+            .filter(|(_, file)| file.source_path.as_deref() == Some(path))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// Put `file` in place of the session `id` (the file changed on disk);
+    /// `false` when the session is gone meanwhile (nothing is added).
+    pub async fn replace(&self, id: Uuid, file: LoadedFile) -> bool {
+        let mut map = self.inner.write().await;
+        match map.get_mut(&id) {
+            Some(slot) => {
+                *slot = Arc::new(file);
+                true
+            }
+            None => false,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) async fn len(&self) -> usize {
         self.inner.read().await.len()
@@ -178,5 +202,32 @@ mod tests {
             held.map(|file| file.file_name.clone()).as_deref(),
             Some("dummy.gp5")
         );
+    }
+
+    #[tokio::test]
+    async fn sessions_of_a_file_are_found_and_replaced() {
+        let sessions = SessionStore::default();
+        let path = std::path::PathBuf::from("/m/a.gp5");
+        let (opened, uploaded) = (Uuid::new_v4(), Uuid::new_v4());
+        sessions
+            .insert(opened, dummy_file().with_source_path(path.clone()))
+            .await;
+        sessions.insert(uploaded, dummy_file()).await;
+        assert_eq!(sessions.opened_from(&path).await, [opened]);
+
+        let mut edited = dummy_file().with_source_path("/m/b.gp5".into());
+        edited.file_name = "b.gp5".to_owned();
+        assert!(sessions.replace(opened, edited).await);
+        assert_eq!(
+            sessions
+                .get(opened)
+                .await
+                .map(|file| file.file_name.clone())
+                .as_deref(),
+            Some("b.gp5")
+        );
+        assert!(sessions.opened_from(&path).await.is_empty());
+        assert!(!sessions.replace(Uuid::new_v4(), dummy_file()).await);
+        assert_eq!(sessions.len().await, 2);
     }
 }

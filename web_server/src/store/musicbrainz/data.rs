@@ -735,6 +735,31 @@ pub fn put_auto_match(conn: &Connection, path: &str, found: &Match, now: i64) ->
     Ok(written > 0)
 }
 
+/// The file at `from` was renamed to `to`: its match and its queued lookup
+/// follow it (replacing any left at `to`).
+pub fn move_file(conn: &mut Connection, from: &str, to: &str) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "UPDATE OR REPLACE file_match SET path = ?2 WHERE path = ?1",
+        params![from, to],
+    )?;
+    tx.execute(
+        "UPDATE OR REPLACE job SET path = ?2 WHERE path = ?1",
+        params![from, to],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Forget a file's automatic match (its metadata changed, so it is looked up
+/// again); one chosen by hand is kept. Whether one was forgotten.
+pub fn forget_auto_match(conn: &Connection, path: &str) -> Result<bool> {
+    Ok(conn.execute(
+        "DELETE FROM file_match WHERE path = ?1 AND chosen_by = 'auto'",
+        [path],
+    )? > 0)
+}
+
 /// A file's match and whether it was chosen by hand.
 pub fn file_match(conn: &Connection, path: &str) -> Result<Option<(Match, bool)>> {
     Ok(conn
@@ -1354,6 +1379,48 @@ mod tests {
             HashSet::from(["/m/a.gp5".to_owned()])
         );
         assert_eq!(all_matched_paths(&conn)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn an_edited_file_moves_and_forgets_only_automatic_matches() -> Result<()> {
+        let mut conn = memory_db();
+        let found = Match {
+            artist_mbid: Some("a1".to_owned()),
+            confidence: 90,
+            ..Match::default()
+        };
+        put_auto_match(&conn, "/m/a.gp5", &found, 1)?;
+        put_auto_match(&conn, "/m/stale.gp5", &found, 1)?;
+        let job = |path: &str| Job {
+            path: path.to_owned(),
+            priority: PRIORITY_SEARCH,
+            artist: Some("Queen".to_owned()),
+            album: None,
+            title: None,
+        };
+        enqueue(&mut conn, &[job("/m/a.gp5")], 1)?;
+
+        move_file(&mut conn, "/m/a.gp5", "/m/stale.gp5")?;
+        assert!(file_match(&conn, "/m/a.gp5")?.is_none());
+        assert!(file_match(&conn, "/m/stale.gp5")?.is_some());
+        assert_eq!(all_matched_paths(&conn)?.len(), 1, "the stale one replaced");
+        assert!(is_queued(&conn, "/m/stale.gp5")?);
+        assert!(!is_queued(&conn, "/m/a.gp5")?);
+
+        assert!(forget_auto_match(&conn, "/m/stale.gp5")?);
+        assert!(file_match(&conn, "/m/stale.gp5")?.is_none());
+
+        put_auto_match(&conn, "/m/b.gp5", &found, 1)?;
+        conn.execute(
+            "UPDATE file_match SET chosen_by = 'user' WHERE path = '/m/b.gp5'",
+            [],
+        )?;
+        assert!(!forget_auto_match(&conn, "/m/b.gp5")?);
+        assert!(
+            file_match(&conn, "/m/b.gp5")?.is_some(),
+            "a hand choice stays"
+        );
         Ok(())
     }
 }

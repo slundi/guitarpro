@@ -16,6 +16,7 @@ use thiserror::Error;
 use crate::app_dirs::{Kind, app_dir};
 
 pub mod artists;
+pub mod edits;
 pub mod favorite_tracks;
 pub mod favorites;
 pub mod gear;

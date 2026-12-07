@@ -8,6 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::blocking;
 use crate::service::error::ServiceError;
+use crate::service::metadata::rename;
 use crate::store::userdata::UserLibrary;
 use crate::store::userdata::settings;
 
@@ -15,6 +16,7 @@ const UNAVAILABLE: &str =
     "Settings can't be kept on the server (its user database couldn't be opened)";
 
 const LANGUAGE: &str = "language";
+const RENAME_PATTERN: &str = "rename_pattern";
 
 /// A language of the UI.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +48,9 @@ impl Language {
 pub struct Settings {
     /// `None`: follow the system's languages.
     pub language: Option<Language>,
+    /// How "Rename file" names a score (tokens `{artist}` `{title}`
+    /// `{album}`); `None`: [`rename::DEFAULT_PATTERN`].
+    pub rename_pattern: Option<String>,
 }
 
 /// The settings to change: a field left out is kept, one given as `null`
@@ -55,6 +60,8 @@ pub struct Settings {
 pub struct SettingsUpdate {
     #[serde(default, deserialize_with = "present")]
     pub language: Option<Option<Language>>,
+    #[serde(default, deserialize_with = "present")]
+    pub rename_pattern: Option<Option<String>>,
 }
 
 /// A field that is there, `null` or not (serde's `default` covers the
@@ -91,14 +98,36 @@ impl SettingsService {
     /// Apply `update`; the settings after it.
     pub async fn update(&self, update: SettingsUpdate) -> Result<Settings, ServiceError> {
         let userdata = self.userdata()?;
+        let pattern = match update.rename_pattern {
+            Some(Some(pattern)) => {
+                Some(Some(rename::check_pattern(&pattern).map_err(|detail| {
+                    ServiceError::invalid("Invalid rename pattern", detail)
+                })?))
+            }
+            other => other,
+        };
         blocking(move || {
+            let conn = userdata.connect()?;
             if let Some(language) = update.language {
-                let conn = userdata.connect()?;
                 settings::set(&conn, LANGUAGE, language.map(Language::as_str))?;
+            }
+            if let Some(pattern) = pattern {
+                settings::set(&conn, RENAME_PATTERN, pattern.as_deref())?;
             }
             read(&userdata)
         })
         .await
+    }
+
+    /// The pattern "Rename file" uses.
+    pub async fn rename_pattern(&self) -> String {
+        match self.get().await {
+            Ok(Settings {
+                rename_pattern: Some(pattern),
+                ..
+            }) => pattern,
+            _ => rename::DEFAULT_PATTERN.to_owned(),
+        }
     }
 }
 
@@ -108,6 +137,10 @@ fn read(userdata: &UserLibrary) -> Result<Settings, ServiceError> {
         // A value this server doesn't know (written by a newer one) is the
         // default.
         language: stored.get(LANGUAGE).and_then(|text| Language::parse(text)),
+        rename_pattern: stored
+            .get(RENAME_PATTERN)
+            .filter(|pattern| rename::check_pattern(pattern).is_ok())
+            .cloned(),
     })
 }
 
@@ -162,6 +195,33 @@ mod tests {
         let library = service.userdata()?;
         settings::set(&library.connect()?, LANGUAGE, Some("tlh"))?;
         assert_eq!(service.get().await?.language, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_rename_pattern_is_checked_kept_and_reset() -> Result<(), ServiceError> {
+        let (_dir, service) = service();
+        assert_eq!(service.rename_pattern().await, rename::DEFAULT_PATTERN);
+        let set = service
+            .update(update(r#"{"rename_pattern":" {album} - {title} "}"#))
+            .await?;
+        assert_eq!(set.rename_pattern.as_deref(), Some("{album} - {title}"));
+        assert_eq!(service.rename_pattern().await, "{album} - {title}");
+        assert!(matches!(
+            service
+                .update(update(r#"{"rename_pattern":"{year}"}"#))
+                .await,
+            Err(ServiceError::Invalid { .. })
+        ));
+        assert_eq!(service.rename_pattern().await, "{album} - {title}");
+        service.update(update(r#"{"rename_pattern":null}"#)).await?;
+        assert_eq!(service.get().await?.rename_pattern, None);
+        assert_eq!(service.rename_pattern().await, rename::DEFAULT_PATTERN);
+        // Without a database the default applies.
+        assert_eq!(
+            SettingsService::new(None).rename_pattern().await,
+            rename::DEFAULT_PATTERN
+        );
         Ok(())
     }
 

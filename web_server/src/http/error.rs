@@ -31,6 +31,7 @@ impl From<ServiceError> for ApiError {
             ServiceError::NotFound(detail) => Self::not_found(detail),
             ServiceError::Conflict(detail) => Self::conflict(detail),
             ServiceError::Unavailable(detail) => Self::unavailable(detail),
+            ServiceError::Forbidden(detail) => Self::forbidden(detail),
             ServiceError::Invalid { title, detail } => Self::bad_request(title, detail),
             ServiceError::Encode(_)
             | ServiceError::Index(_)

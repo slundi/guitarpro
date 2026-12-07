@@ -62,6 +62,11 @@ struct Args {
     #[argh(switch)]
     no_musicbrainz: bool,
 
+    /// let clients edit the metadata of score files (title, artist…); the
+    /// first version of an edited file is kept as <name>.bak
+    #[argh(switch)]
+    allow_edit: bool,
+
     /// optional GP file to load and display on launch
     #[argh(positional)]
     file: Option<std::path::PathBuf>,
@@ -108,6 +113,7 @@ async fn main() -> Result<()> {
         favorites: args.favorites,
         musicbrainz: args.musicbrainz,
         no_musicbrainz: args.no_musicbrainz,
+        allow_edit: args.allow_edit,
     };
     let state = launch::build_state(overrides, &file_config)?;
     state.spawn_sweep();

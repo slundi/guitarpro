@@ -5,13 +5,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::service::metadata::MetadataResources;
 use crate::service::musicbrainz::MusicBrainzConfig;
 use crate::service::musicbrainz::client::ClientConfig;
 use crate::service::musicbrainz::covers::CoverConfig;
 use crate::service::musicbrainz::dump::import::DumpConfig;
 use crate::service::soundfont::SoundFont;
 use crate::service::{
-    AnalysisService, FavoritesService, FileService, GearService, LibraryService,
+    AnalysisService, FavoritesService, FileService, GearService, LibraryService, MetadataService,
     MusicBrainzService, PresetService, ScoreService, SessionStore, SettingsService, SetupService,
     TrackOrderService, TransferService,
 };
@@ -49,30 +50,61 @@ pub struct AppState {
     pub transfer: Arc<TransferService>,
     pub track_order: Arc<TrackOrderService>,
     pub musicbrainz: Arc<MusicBrainzService>,
+    /// Whether score files may be edited (`--allow-edit`).
+    pub allow_edit: bool,
+    pub metadata: Arc<MetadataService>,
+}
+
+/// The metadata editor over the state's resources.
+fn metadata_service(state: &AppState) -> Arc<MetadataService> {
+    Arc::new(MetadataService::new(MetadataResources {
+        allow_edit: state.allow_edit,
+        root: state.root.clone(),
+        sessions: Arc::clone(&state.sessions),
+        index: state.index.clone(),
+        userdata: state.userdata.clone(),
+        musicbrainz_db: state.musicbrainz_db.clone(),
+        musicbrainz: Arc::clone(&state.musicbrainz),
+        settings: Arc::clone(&state.settings),
+    }))
 }
 
 impl AppState {
     pub fn new(root: PathBuf) -> Self {
         let sessions = Arc::new(SessionStore::default());
+        let settings = Arc::new(SettingsService::new(None));
+        let musicbrainz = Arc::new(MusicBrainzService::new(
+            None,
+            None,
+            None,
+            root.clone(),
+            MusicBrainzConfig::default(),
+        ));
+        let metadata = Arc::new(MetadataService::new(MetadataResources {
+            allow_edit: false,
+            root: root.clone(),
+            sessions: Arc::clone(&sessions),
+            index: None,
+            userdata: None,
+            musicbrainz_db: None,
+            musicbrainz: Arc::clone(&musicbrainz),
+            settings: Arc::clone(&settings),
+        }));
         Self {
             scores: Arc::new(ScoreService::new(Arc::clone(&sessions), root.clone(), None)),
             analysis: AnalysisService,
             files: Arc::new(FileService::new(root.clone(), None)),
             library: Arc::new(LibraryService::new(None, None, None, root.clone())),
             favorites: Arc::new(FavoritesService::new(None, None, root.clone())),
-            settings: Arc::new(SettingsService::new(None)),
+            settings,
             gear: Arc::new(GearService::new(None)),
             presets: Arc::new(PresetService::new(None)),
             setups: Arc::new(SetupService::new(None, None, root.clone())),
             transfer: Arc::new(TransferService::new(None, root.clone())),
             track_order: Arc::new(TrackOrderService::new(None, root.clone())),
-            musicbrainz: Arc::new(MusicBrainzService::new(
-                None,
-                None,
-                None,
-                root.clone(),
-                MusicBrainzConfig::default(),
-            )),
+            musicbrainz,
+            allow_edit: false,
+            metadata,
             root,
             sessions,
             soundfont: None,
@@ -121,7 +153,15 @@ impl AppState {
             root,
             self.musicbrainz_config.clone(),
         ));
+        self.metadata = metadata_service(&self);
         self
+    }
+
+    /// Let clients edit the metadata of score files (`--allow-edit`).
+    #[must_use]
+    pub fn with_allow_edit(mut self, allow_edit: bool) -> Self {
+        self.allow_edit = allow_edit;
+        self.rewire()
     }
 
     /// Attach the favorites / recents database opened at startup.
@@ -205,6 +245,9 @@ mod tests {
             state.sessions.get(summary.id).await.is_some(),
             "one session store"
         );
+        assert!(!state.metadata.allow_edit(), "editing is off by default");
+        let state = state.with_allow_edit(true);
+        assert!(state.allow_edit && state.metadata.allow_edit());
         Ok(())
     }
 }

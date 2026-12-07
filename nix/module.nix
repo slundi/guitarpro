@@ -43,7 +43,10 @@ let
     cfg.settings.musicbrainz
   ];
   ownDir = path: lib.hasPrefix "${stateDir}/" path || lib.hasPrefix "${cacheDir}/" path;
-  extraWritableDirs = map dirOf (lib.filter (path: !ownDir path) databases);
+  # Editing metadata writes the scores themselves.
+  extraWritableDirs =
+    map dirOf (lib.filter (path: !ownDir path) databases)
+    ++ lib.optional (cfg.settings.allow_edit && !ownDir cfg.settings.root) cfg.settings.root;
 
   # Paths the service reads; any under a home folder needs ProtectHome
   # relaxed to read-only instead of hiding /home entirely.
@@ -139,6 +142,20 @@ in
               MusicBrainz metadata database (covers, artist and song
               details), or `false` to disable it. User data: filling it
               takes hours, so it lives with the favorites, not in the cache.
+            '';
+          };
+
+          allow_edit = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = ''
+              Let clients edit score metadata (title, artist…) in the files
+              under {option}`services.guitar-io.settings.root`, which the
+              service may then write: the folders must be writable by it
+              (e.g. group-writable for a group in
+              {option}`services.guitar-io.supplementaryGroups`). An edited
+              file is replaced, so it ends up owned by the service's
+              dynamic user; its first version is kept as `<name>.bak`.
             '';
           };
         };

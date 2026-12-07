@@ -37,6 +37,8 @@ pub struct Overrides {
     pub musicbrainz: Option<PathBuf>,
     /// Turn MusicBrainz metadata off.
     pub no_musicbrainz: bool,
+    /// Let clients edit score files (`allow_edit` in the config does too).
+    pub allow_edit: bool,
 }
 
 /// The config file at `path`, else the first `score_server.toml` found in
@@ -98,6 +100,7 @@ pub fn build_state(overrides: Overrides, config: &ServerConfig) -> Result<AppSta
         .with_index(index)
         .with_userdata(userdata)
         .with_musicbrainz(musicbrainz)
+        .with_allow_edit(overrides.allow_edit || config.allow_edit.unwrap_or(false))
         .with_covers(CoverConfig {
             cap_bytes: config
                 .cover_cache_mb
@@ -343,6 +346,27 @@ mod tests {
         build_state(overrides, &ServerConfig::default())?;
         assert!(!dir.path().join("index.db").exists());
         assert!(!dir.path().join("musicbrainz.db").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn editing_is_off_unless_the_cli_or_the_config_turns_it_on() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = build_state(overrides_in(dir.path()), &ServerConfig::default())?;
+        assert!(!state.allow_edit);
+        let state = build_state(
+            Overrides {
+                allow_edit: true,
+                ..overrides_in(dir.path())
+            },
+            &ServerConfig::default(),
+        )?;
+        assert!(state.allow_edit && state.metadata.allow_edit());
+        let config = ServerConfig {
+            allow_edit: Some(true),
+            ..ServerConfig::default()
+        };
+        assert!(build_state(overrides_in(dir.path()), &config)?.allow_edit);
         Ok(())
     }
 

@@ -66,6 +66,9 @@ pub struct ServerConfig {
     /// The covers folder's cap, in MiB (default 1024); the covers fetched
     /// longest ago are dropped past it.
     pub cover_cache_mb: Option<u64>,
+    /// Let clients edit the metadata of score files (off by default; the
+    /// desktop app turns it on unless this is `false`).
+    pub allow_edit: Option<bool>,
 }
 
 impl ServerConfig {
@@ -99,6 +102,7 @@ impl ServerConfig {
             index: get_db_setting(root_table, "index")?,
             musicbrainz: get_db_setting(root_table, "musicbrainz")?,
             cover_cache_mb: get_typed_integer::<u64>(root_table, "cover_cache_mb")?,
+            allow_edit: get_bool(root_table, "allow_edit")?,
         })
     }
 
@@ -431,6 +435,22 @@ mod tests {
         );
         assert!(ServerConfig::parse("cover_cache_mb = -1").is_err());
         assert!(ServerConfig::parse(r#"cover_cache_mb = "1G""#).is_err());
+    }
+
+    #[test]
+    fn allow_edit_is_a_boolean() {
+        assert_eq!(
+            ServerConfig::parse("allow_edit = true").unwrap().allow_edit,
+            Some(true)
+        );
+        assert_eq!(
+            ServerConfig::parse("allow_edit = false")
+                .unwrap()
+                .allow_edit,
+            Some(false)
+        );
+        assert_eq!(ServerConfig::parse("port = 1").unwrap().allow_edit, None);
+        assert!(ServerConfig::parse(r#"allow_edit = "yes""#).is_err());
     }
 
     #[test]

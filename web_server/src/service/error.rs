@@ -60,6 +60,10 @@ pub enum ServiceError {
     /// database).
     #[error("{0}")]
     Unavailable(String),
+    /// Something this server doesn't allow (editing files without
+    /// `--allow-edit`).
+    #[error("{0}")]
+    Forbidden(String),
     /// A request the service can't do as asked, with the title the client
     /// shows (e.g. "No tracks selected").
     #[error("{detail}")]

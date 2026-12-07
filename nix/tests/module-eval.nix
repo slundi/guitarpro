@@ -95,6 +95,7 @@ let
         index = "/var/cache/guitar-io/index.db";
         favorites = "/var/lib/guitar-io/library.db";
         musicbrainz = "/var/lib/guitar-io/musicbrainz.db";
+        allow_edit = false;
       };
     };
 
@@ -238,6 +239,34 @@ let
           settings.index = "/var/cache/guitar-io/index.db";
         })).ReadWritePaths;
       expected = [ "-/srv/guitar" ];
+    };
+
+    testEditingMakesTheRootWritable = {
+      expr =
+        let
+          edited = withService {
+            settings.root = "/home/alice/scores";
+            settings.allow_edit = true;
+          };
+        in
+        {
+          inherit (serviceConfig edited) ReadWritePaths ProtectHome;
+          allow_edit = (writtenSettings edited).allow_edit;
+        };
+      expected = {
+        ReadWritePaths = [ "-/home/alice/scores" ];
+        # read-only, not hidden: ReadWritePaths can open a path below it.
+        ProtectHome = "read-only";
+        allow_edit = true;
+      };
+    };
+
+    testEditingTheDefaultRootNeedsNoExtraPath = {
+      expr =
+        (serviceConfig (withService {
+          settings.allow_edit = true;
+        })).ReadWritePaths;
+      expected = [ ];
     };
 
     testRootUnderHomeMakesHomeReadOnly = {

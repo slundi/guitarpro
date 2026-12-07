@@ -1393,32 +1393,57 @@ Not checked: opening a patched `.gpx` in Guitar Pro 6 itself (the
 compressed stream follows the reader's format, which reads GP6's files) —
 the `.bak` covers it.
 
-### 15.2 Saving (web server)
+### 15.2 Saving (web server) ✅
 
-- [ ] `--allow-edit` / `allow_edit = true`; Nix `settings.allowEdit` makes
-      the library root writable (`ReadWritePaths`, and no read-only
-      `ProtectHome` for it); `allow_edit` exposed to the page with the other
-      server capabilities
-- [ ] `GET /api/files/metadata?path=…` (repeatable): each file's current
-      values and the fields its format supports
-- [ ] `POST /api/files/metadata { paths, set: { field: value }, rename }` →
-      a result per file (saved, new path, or an error: not found, format
-      can't store a character, permission denied, outside the root…); only
-      fields in `set` change. Per file: read → patch → check (the new bytes
-      parse, read the new values, same fingerprint) → make the `.bak` if
-      none → write a hidden temp file in the same folder and rename it over
-      the original (keeps the old file if anything fails) → rename if asked
-      (the `.bak` follows to the new name)
-- [ ] After a save: the file's index row is refreshed at once (metadata,
-      keys, `song_key`, FTS; no re-index needed); MusicBrainz matching is
-      redone for it (see open question 1); favorites' and recents' stored
-      title/artist updated; on rename every path held in the user database
-      (favorites, recents, licks, setups, track orders) moves with it; open
-      tabs of the file refresh their score bar
-- [ ] Rename: pattern in the user settings (`rename_pattern`), names
-      sanitised (`/ \ : * ? " < > |`, control characters, trailing dots and
-      spaces, length), an empty token leaves no stray " - "
-- [ ] Uploaded scores (no file on disk) can't be edited
+`web_server/src/service/metadata/` (`MetadataService`, `rename.rs`,
+`write.rs`), `http/metadata.rs`, `store/userdata/edits.rs`.
+
+- [x] `--allow-edit` / `allow_edit = true` (off by default); the desktop
+      app turns it on unless its config says `allow_edit = false`; Nix
+      `settings.allow_edit` adds the library root to `ReadWritePaths`
+      (`ProtectHome` stays `read-only` for a root under /home, which
+      `ReadWritePaths` can open). `GET /api/capabilities` → `{ allow_edit }`
+- [x] `POST /api/files/metadata/read { paths }` (a POST, not the planned
+      repeatable `GET ?path=`: a batch can hold up to 2000 paths) → per file
+      `{ path, metadata: { format, fields, values, stamp } }` or
+      `{ path, error: { kind, detail } }`; reading works without
+      `--allow-edit`
+- [x] `POST /api/files/metadata { paths, set: { field: value }, rename,
+      stamps: { path: stamp } }` → `{ files: [{ path, status: saved |
+      unchanged | failed, new_path?, skipped?, metadata?, error?, warnings? }] }`.
+      403 when editing is off; 400 for nothing to save, a line break in a
+      single-line field, a value over 2000 characters, an unknown field.
+      Failure kinds: `not_found`, `outside_root`, `not_a_score`, `conflict`,
+      `cannot_store`, `malformed`, `check_failed`, `io`. A field the format
+      lacks is skipped for that file (`skipped`), not an error.
+      Per file: resolve under the root → stamp check (`size:mtime_ns` read
+      with the values; a file changed since is refused: `conflict`, and a
+      **409** when the request holds that one file) → patch → check (the
+      edited bytes parse with the same notes: duplicate scan content hash)
+      → first `.bak` (`create_new`) → hidden temp file in the folder,
+      synced, permissions copied, renamed over the original → rename if
+      asked (the `.bak` follows; a failed rename is a warning, the save
+      stands). Saves run one at a time.
+- [x] After a save (failures are warnings): the index row is refreshed in
+      place, keeping its id on rename (a file that wasn't indexed stays out:
+      the index is never filled behind the user's back); favorites',
+      recents' and setups' stored title/artist/fingerprint updated, and on
+      rename every path in the user database (favorites, favorite tracks,
+      recents, licks, setups, track setups, track orders) moves; the
+      MusicBrainz match and queued job move with the file; when artist,
+      album or title changed an automatic match is forgotten and the file
+      queued again (priority "opened"), a match chosen by hand is kept; the
+      open sessions of the file reload it (new title, new path)
+- [x] Rename: `rename_pattern` in the user settings (`POST /api/settings`,
+      checked: tokens `{artist}` `{title}` `{album}` only, no `/` `\`,
+      at least one token); names sanitised (`/ \ : * ? " < > |` → `_`,
+      control characters, leading/trailing dots and spaces, 200 bytes,
+      Windows reserved names); an empty value takes the separators beside
+      it (`{artist} - {title}` without artist → `title`); a taken name gets
+      ` (2)`, ` (3)`…
+- [x] Uploaded scores (no file on disk) can't be edited (paths only)
+- Note for service installs: an edited file is a new file, owned by the
+  service's (dynamic) user
 
 ### 15.3 Edit one file
 
@@ -1440,13 +1465,14 @@ the `.bak` covers it.
 - [ ] "Apply MusicBrainz names" for the selection: files without a sure
       match are listed as skipped
 
-### Open questions
+### Settled questions (2026-12-07)
 
-1. A file whose MusicBrainz match was chosen by hand (Review panel): keep
-   that choice after an edit of artist/title, or match again?
-2. Desktop app: `allow_edit` on by default (local files, one user)?
-3. A save while the file changed on disk since it was shown: refuse
-   (compare mtime) or overwrite?
+1. A match chosen by hand (Review panel) is kept after an edit; an
+   automatic one is redone.
+2. Desktop app: `allow_edit` on by default (`allow_edit = false` turns it
+   off).
+3. A file changed on disk since it was shown is refused (stamp of size +
+   mtime; 409), never overwritten.
 
 ### Later
 

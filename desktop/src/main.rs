@@ -14,6 +14,7 @@ use anyhow::{Context, Result};
 use argh::FromArgs;
 use tauri::webview::{DownloadEvent, WebviewWindowBuilder};
 use tauri::{Url, WebviewUrl};
+use web_server::config::ServerConfig;
 use web_server::launch::{self, Overrides};
 
 #[derive(FromArgs)]
@@ -28,6 +29,15 @@ struct Args {
 /// lines, only warnings from the libraries.
 const DEFAULT_LOG: &str = "warn,guitar_io=info,web_server=info";
 
+/// The app is the user's own: editing score files is on unless the config
+/// says `allow_edit = false` (the server's default is off).
+fn overrides_for(config: &ServerConfig) -> Overrides {
+    Overrides {
+        allow_edit: config.allow_edit.unwrap_or(true),
+        ..Overrides::default()
+    }
+}
+
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::new(launch::log_directives(
@@ -41,7 +51,7 @@ fn main() -> Result<()> {
     // returns, for as long as the app lives.
     let server = tauri::async_runtime::block_on(async {
         let config = launch::load_config(None)?;
-        server::start(Overrides::default(), &config, args.file.as_deref()).await
+        server::start(overrides_for(&config), &config, args.file.as_deref()).await
     })?;
     let start_url: Url = server
         .start_url
@@ -90,7 +100,18 @@ fn on_download(_webview: tauri::Webview, event: DownloadEvent<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::DEFAULT_LOG;
+    use super::{DEFAULT_LOG, overrides_for};
+    use web_server::config::ServerConfig;
+
+    #[test]
+    fn editing_is_on_unless_the_config_turns_it_off() {
+        assert!(overrides_for(&ServerConfig::default()).allow_edit);
+        let off = ServerConfig {
+            allow_edit: Some(false),
+            ..ServerConfig::default()
+        };
+        assert!(!overrides_for(&off).allow_edit);
+    }
 
     #[test]
     fn the_default_log_filter_parses() {

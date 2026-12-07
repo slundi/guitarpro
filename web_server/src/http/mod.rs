@@ -23,6 +23,7 @@ mod extract;
 mod files;
 mod gear;
 mod library;
+mod metadata;
 mod musicbrainz;
 mod open;
 mod presets;
@@ -96,6 +97,9 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/files", get(files::list))
         .route("/api/files/thumbnail", get(files::thumbnail))
         .route("/api/duplicates", post(files::duplicates))
+        .route("/api/capabilities", get(metadata::capabilities))
+        .route("/api/files/metadata", post(metadata::save))
+        .route("/api/files/metadata/read", post(metadata::read))
         // axum's `Multipart` extractor caps the request body at 2 MB by
         // default; GP files routinely exceed that (MAX_MSCZ_FILE_SIZE covers
         // the largest supported input, .mscz). Per-extension caps are still
