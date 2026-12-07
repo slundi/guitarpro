@@ -14,6 +14,7 @@ mod gpif_lyrics;
 mod gpx;
 mod io_primitive;
 mod key_signatures;
+mod metadata_patch;
 mod midi_channels;
 mod mscz;
 mod mscz_convert;

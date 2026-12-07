@@ -130,7 +130,7 @@ fn compression_for(path: &str) -> CompressionMethod {
 
 /// Parse `META-INF/container.xml` and return the ordered list of
 /// `<rootfile full-path="…"/>` paths.
-fn parse_container_manifest(data: &[u8]) -> GpResult<Vec<String>> {
+pub(crate) fn parse_container_manifest(data: &[u8]) -> GpResult<Vec<String>> {
     let text = std::str::from_utf8(data)
         .map_err(|error| GpError::MsczArchive(format!("container.xml not utf-8: {error}")))?;
 

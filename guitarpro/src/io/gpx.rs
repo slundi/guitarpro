@@ -57,85 +57,217 @@ impl BitWriter {
     }
 }
 
-/// Encode `data` as a valid BCFZ container (store-only, no back-references).
+/// A back-reference stores its offset and length with one shared bit width,
+/// given in a 4-bit field: at most 15 bits each.
+const MAX_REFERENCE_BITS: u32 = 15;
+/// Longest offset or length a back-reference can hold.
+const MAX_REFERENCE: usize = (1 << MAX_REFERENCE_BITS) - 1;
+/// Shortest repeat worth looking up (the hash covers this many bytes).
+const MIN_MATCH: usize = 4;
+const HASH_BITS: u32 = 16;
+/// How many earlier positions with the same hash are tried per byte.
+const MAX_CHAIN: usize = 48;
+/// Marks "no earlier position" in the match finder's chains.
+const NO_POSITION: usize = usize::MAX;
+
+/// Hash chains over the input: for each position, the previous position
+/// whose next [`MIN_MATCH`] bytes hash the same.
+struct MatchFinder<'a> {
+    data: &'a [u8],
+    head: Vec<usize>,
+    previous: Vec<usize>,
+}
+
+impl<'a> MatchFinder<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        MatchFinder {
+            data,
+            head: vec![NO_POSITION; 1 << HASH_BITS],
+            previous: vec![NO_POSITION; data.len()],
+        }
+    }
+
+    fn hash(&self, position: usize) -> Option<usize> {
+        let window = self.data.get(position..position + MIN_MATCH)?;
+        let word = u32::from_le_bytes([window[0], window[1], window[2], window[3]]);
+        Some((word.wrapping_mul(2_654_435_761) >> (32 - HASH_BITS)) as usize)
+    }
+
+    fn insert(&mut self, position: usize) {
+        if let Some(key) = self.hash(position) {
+            self.previous[position] = self.head[key];
+            self.head[key] = position;
+        }
+    }
+
+    /// The longest earlier repeat of the bytes at `position`, as
+    /// `(offset back, length)`. The repeat may overlap `position` (a run of
+    /// zeros is offset 1): the decoder copies byte by byte.
+    fn longest(&self, position: usize) -> Option<(usize, usize)> {
+        let key = self.hash(position)?;
+        let limit = (self.data.len() - position).min(MAX_REFERENCE);
+        let mut best: Option<(usize, usize)> = None;
+        let mut best_length = MIN_MATCH - 1;
+        let mut candidate = self.head[key];
+        let mut steps = 0;
+        while candidate != NO_POSITION && steps < MAX_CHAIN {
+            let offset = position - candidate;
+            if offset > MAX_REFERENCE {
+                break; // the chain only gets older
+            }
+            if self.data[candidate + best_length] == self.data[position + best_length] {
+                let length = (0..limit)
+                    .take_while(|&index| {
+                        self.data[candidate + index] == self.data[position + index]
+                    })
+                    .count();
+                if length > best_length {
+                    best_length = length;
+                    best = Some((offset, length));
+                    if length == limit {
+                        break;
+                    }
+                }
+            }
+            candidate = self.previous[candidate];
+            steps += 1;
+        }
+        best
+    }
+}
+
+/// Bits needed to write `value` (at least 1).
+fn bit_width(value: usize) -> u32 {
+    (usize::BITS - value.leading_zeros()).max(1)
+}
+
+/// Literal blocks: flag 0, count 1–3 (2 bits LSB-first), then the bytes.
+fn write_literals(bits: &mut BitWriter, literals: &[u8]) {
+    for chunk in literals.chunks(3) {
+        bits.write_bit(0);
+        bits.write_bits_lsb(chunk.len() as u32, 2);
+        for &byte in chunk {
+            bits.write_bits_msb(u32::from(byte), 8);
+        }
+    }
+}
+
+/// Encode `data` as a BCFZ stream: LZ77 back-references where a repeat is
+/// cheaper than its bytes, literal blocks elsewhere. The layout is the one
+/// [`decompress_bcfz`] reads (and Guitar Pro 6 writes):
 ///
-/// Each byte is emitted as a literal block:
-///   flag=0 (literal), size=1 (2 bits LSB-first), byte (8 bits MSB-first).
+/// * literal: flag `0`, count (2 bits LSB-first), bytes (8 bits MSB-first)
+/// * back-reference: flag `1`, bit width `w` (4 bits MSB-first), offset and
+///   length (`w` bits LSB-first each)
 pub fn compress_bcfz(data: &[u8]) -> Vec<u8> {
     let mut bits = BitWriter::new();
-    let mut i = 0;
-    while i < data.len() {
-        // Up to 3 bytes per literal block (2-bit size field, value 1-3)
-        let batch = (data.len() - i).min(3) as u32;
-        bits.write_bit(0); // literal flag
-        bits.write_bits_lsb(batch, 2);
-        for j in 0..batch as usize {
-            bits.write_bits_msb(data[i + j] as u32, 8);
+    let mut finder = MatchFinder::new(data);
+    let mut literals_start = 0;
+    let mut position = 0;
+    while position < data.len() {
+        // A literal byte costs 9 bits (27 per block of 3).
+        let repeat = finder.longest(position).filter(|&(offset, length)| {
+            1 + 4 + 2 * bit_width(offset.max(length)) < 9 * length as u32
+        });
+        match repeat {
+            Some((offset, length)) => {
+                write_literals(&mut bits, &data[literals_start..position]);
+                let width = bit_width(offset.max(length));
+                bits.write_bit(1);
+                bits.write_bits_msb(width, 4);
+                bits.write_bits_lsb(offset as u32, width as usize);
+                bits.write_bits_lsb(length as u32, width as usize);
+                for covered in position..position + length {
+                    finder.insert(covered);
+                }
+                position += length;
+                literals_start = position;
+            }
+            None => {
+                finder.insert(position);
+                position += 1;
+            }
         }
-        i += batch as usize;
     }
+    write_literals(&mut bits, &data[literals_start..]);
     let compressed = bits.finish();
 
     let mut out = Vec::with_capacity(8 + compressed.len());
     out.extend_from_slice(BCFZ_MAGIC);
-    out.extend_from_slice(&(data.len() as i32).to_le_bytes());
+    out.extend_from_slice(&i32::try_from(data.len()).unwrap_or(i32::MAX).to_le_bytes());
     out.extend(compressed);
     out
 }
 
-/// Pack a single file into a BCFS virtual filesystem (uncompressed BCFZ input).
+/// Offset of the block table in a directory entry.
+const ENTRY_TABLE: usize = 0x94;
+/// Most data sectors one directory entry can list: its block table runs to
+/// the end of the entry's sector and ends with a zero.
+const MAX_FILE_SECTORS: usize = (SECTOR_SIZE - ENTRY_TABLE) / 4 - 1;
+/// Longest file name a directory entry holds (null-terminated in 128 bytes).
+const MAX_NAME_BYTES: usize = 127;
+
+/// Pack files into a BCFS virtual filesystem (the uncompressed content of a
+/// BCFZ container).
 ///
 /// Layout (after the 4-byte "BCFS" magic, all in 0x1000-byte sectors):
-///   sector 0: blank (header)
-///   sector 1: file directory entry for `filename`
-///   sectors 2+: file data
-pub fn pack_bcfs(filename: &str, file_data: &[u8]) -> Vec<u8> {
-    let file_size = file_data.len();
-    let num_data_sectors = file_size.div_ceil(SECTOR_SIZE);
-    let total_sectors = 2 + num_data_sectors;
-    let disk_size = total_sectors * SECTOR_SIZE;
+/// sector 0 blank (header), then per file its directory entry sector
+/// followed by its data sectors. Refuses a name over 127 bytes or a file
+/// larger than one entry's block table can list (~3.9 MB).
+pub fn pack_bcfs_files(files: &[(&str, &[u8])]) -> GpResult<Vec<u8>> {
+    let mut disk = vec![0u8; SECTOR_SIZE];
+    for &(name, content) in files {
+        let name_bytes = name.as_bytes();
+        if name_bytes.len() > MAX_NAME_BYTES {
+            return Err(crate::GpError::WriteError(format!(
+                "BCFS file name too long: {name}"
+            )));
+        }
+        let data_sectors = content.len().div_ceil(SECTOR_SIZE);
+        if data_sectors > MAX_FILE_SECTORS {
+            return Err(crate::GpError::WriteError(format!(
+                "BCFS file {name} too large ({} bytes)",
+                content.len()
+            )));
+        }
+        let size = i32::try_from(content.len())
+            .map_err(|_| crate::GpError::WriteError(format!("BCFS file {name} too large")))?;
 
-    let mut disk = vec![0u8; disk_size];
-
-    // Sector 1: directory entry (disk offset = SECTOR_SIZE)
-    let entry = SECTOR_SIZE;
-
-    // Type = 2
-    disk[entry..entry + 4].copy_from_slice(&2i32.to_le_bytes());
-
-    // Name (null-terminated, max 127 bytes)
-    let name_bytes = filename.as_bytes();
-    let name_len = name_bytes.len().min(127);
-    disk[entry + 4..entry + 4 + name_len].copy_from_slice(&name_bytes[..name_len]);
-    // disk[entry + 4 + name_len] = 0; // already zero
-
-    // File size at +0x8C
-    disk[entry + 0x8C..entry + 0x90].copy_from_slice(&(file_size as i32).to_le_bytes());
-
-    // Block index table at +0x94 (data sectors start at index 2)
-    for i in 0..num_data_sectors {
-        let idx_off = entry + 0x94 + i * 4;
-        disk[idx_off..idx_off + 4].copy_from_slice(&((2 + i) as i32).to_le_bytes());
+        let entry = disk.len();
+        let first_data_sector = entry / SECTOR_SIZE + 1;
+        disk.resize(entry + (1 + data_sectors) * SECTOR_SIZE, 0);
+        disk[entry..entry + 4].copy_from_slice(&2i32.to_le_bytes());
+        disk[entry + 4..entry + 4 + name_bytes.len()].copy_from_slice(name_bytes);
+        disk[entry + 0x8C..entry + 0x90].copy_from_slice(&size.to_le_bytes());
+        for sector in 0..data_sectors {
+            let slot = entry + ENTRY_TABLE + sector * 4;
+            let index = i32::try_from(first_data_sector + sector)
+                .map_err(|_| crate::GpError::WriteError("BCFS disk too large".to_string()))?;
+            disk[slot..slot + 4].copy_from_slice(&index.to_le_bytes());
+        }
+        for (sector, chunk) in content.chunks(SECTOR_SIZE).enumerate() {
+            let start = (first_data_sector + sector) * SECTOR_SIZE;
+            disk[start..start + chunk.len()].copy_from_slice(chunk);
+        }
     }
-    // Terminator already zero
 
-    // Sectors 2+: file content
-    for (i, chunk) in file_data.chunks(SECTOR_SIZE).enumerate() {
-        let off = (2 + i) * SECTOR_SIZE;
-        disk[off..off + chunk.len()].copy_from_slice(chunk);
-    }
-
-    let mut out = Vec::with_capacity(4 + disk_size);
+    let mut out = Vec::with_capacity(4 + disk.len());
     out.extend_from_slice(BCFS_MAGIC);
     out.extend(disk);
-    out
+    Ok(out)
+}
+
+/// Pack a single file into a BCFS virtual filesystem. See
+/// [`pack_bcfs_files`].
+pub fn pack_bcfs(filename: &str, file_data: &[u8]) -> GpResult<Vec<u8>> {
+    pack_bcfs_files(&[(filename, file_data)])
 }
 
 /// Serialize a `Song` to GP6 (.gpx) bytes.
 pub fn write_gpx_bytes(song: &crate::model::legacy::song::Song) -> GpResult<Vec<u8>> {
     use crate::io::gpif_export::SongGpifExportOps;
     let xml = song.write_gpif_xml();
-    let bcfs = pack_bcfs("score.gpif", xml.as_bytes());
+    let bcfs = pack_bcfs("score.gpif", xml.as_bytes())?;
     Ok(compress_bcfz(&bcfs))
 }
 
@@ -285,7 +417,7 @@ impl<'a> BitStream<'a> {
 }
 
 /// Decompress a BCFZ-compressed buffer into raw BCFS data.
-fn decompress_bcfz(data: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn decompress_bcfz(data: &[u8]) -> Result<Vec<u8>, String> {
     if data.len() < 8 {
         return Err("BCFZ data too short".to_string());
     }
@@ -337,9 +469,24 @@ fn decompress_bcfz(data: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// A file extracted from a BCFS virtual filesystem.
-struct BcfsFile {
-    name: String,
-    data: Vec<u8>,
+pub(crate) struct BcfsFile {
+    pub(crate) name: String,
+    pub(crate) data: Vec<u8>,
+}
+
+/// Every file of a .gpx (BCFZ) container, in directory order.
+pub(crate) fn read_gpx_files(data: &[u8]) -> GpResult<Vec<BcfsFile>> {
+    let decompressed = decompress_bcfz(data)?;
+    Ok(parse_bcfs(&decompressed)?)
+}
+
+/// A .gpx (BCFZ) container holding `files`, in that order.
+pub(crate) fn write_gpx_files(files: &[BcfsFile]) -> GpResult<Vec<u8>> {
+    let entries: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|file| (file.name.as_str(), file.data.as_slice()))
+        .collect();
+    Ok(compress_bcfz(&pack_bcfs_files(&entries)?))
 }
 
 /// Read the integer at the given offset (little-endian i32).

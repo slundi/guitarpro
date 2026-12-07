@@ -1344,30 +1344,54 @@ GP3/GP4 have a single "Words & music" field: the modal shows one field for
 them. GP3/4/5 strings are Windows-1252: a character the encoding lacks is refused
 with a clear message ("GP5 can't store ‘ő’") instead of being mangled.
 
-### 15.1 Metadata patchers (guitarpro crate)
+### 15.1 Metadata patchers (guitarpro crate) ✅
 
-One function per format, `bytes + changes → new bytes`, in a new
-`guitarpro/src/io/metadata_patch.rs` (or one per format under it):
+In [`io/metadata_patch/`](../guitarpro/src/io/metadata_patch/mod.rs):
+`patch_metadata(format, bytes, changes) → bytes` and
+`read_metadata(format, bytes)` (the current values, for 15.2's GET),
+`PatchFormat::supported_fields()`, `MetadataError` (unsupported field,
+character the format can't store, too long, malformed). Tests in
+[`src/tests/metadata_patch.rs`](../guitarpro/src/tests/metadata_patch.rs).
 
-- [ ] **GP3/4/5**: the info block follows the 31-byte version string (and
-      the clipboard header, for clipboard files): rebuild it from the new
-      values and splice it in; the rest of the file is copied as is
-- [ ] **GP (GP7+)**: rewrite only `Content/score.gpif` in the ZIP, and in it
-      only the children of `<Score>` (CDATA, `]]>` split); every other entry
-      is copied raw (no recompression), entry order and names kept
-- [ ] **GPX (GP6)**: unpack the BCFS container (all files, not only
-      `score.gpif`), patch `score.gpif` the same way, repack every file;
-      `compress_bcfz` gains real LZ77 back-references (today it stores
-      literals only, so output is ~12% bigger than raw — an edited file
-      would grow several times); `pack_bcfs` takes several files. The
-      existing GPX export benefits too
-- [ ] **MSCZ**: in the `.mscx`, set or add the `<metaTag>`s, update the
-      first page's title/subtitle/composer/lyricist texts that read exactly
-      the old value; other archive entries copied raw
-- [ ] Tests per format on `test/` files: the patched file parses, reads the
-      new values, and everything else is unchanged (same fingerprint, and
-      byte-identical outside the patched part / entry); a no-op patch gives
-      the same bytes; refused characters for GP3/4/5
+- [x] **GP3/4/5** (`legacy.rs`): the info block is walked after the version
+      string (and clipboard header); only changed fields are re-encoded,
+      untouched ones keep their raw bytes. The file's own version string
+      decides the layout (a GP4 named `.gp5` has no separate words field)
+- [x] **GP (GP7+)** (`gpif.rs`, `archive.rs`): only `Content/score.gpif` is
+      rewritten, with the zip entry's own compression, date and attributes;
+      every other entry is copied raw (still compressed), order kept. In the
+      XML only the changed `<Score>` children are replaced (CDATA, `]]>`
+      split); a missing one is added after the last metadata element.
+      `<WordsAndMusic>` follows a music or words change when it held exactly
+      the old value
+- [x] **GPX (GP6)**: every file of the BCFS container is kept
+      (`read_gpx_files` / `write_gpx_files`), `score.gpif` patched as above.
+      `compress_bcfz` now writes LZ77 back-references (hash chains, 15-bit
+      offsets/lengths): edited files of `test/` are about **half** Guitar
+      Pro's size (1.13 MB → 0.59 MB for 73 files), and the GPX export gets
+      smaller too. `pack_bcfs_files` packs several files and refuses a name
+      over 127 bytes or a file over ~3.9 MB (one entry's block table; the
+      old `pack_bcfs` silently overflowed it) — `pack_bcfs` now returns
+      `GpResult`
+- [x] **MSCZ** (`mscx.rs`): the main score (manifest rootfile) gets its
+      `<metaTag>`s set, a missing one added after the last tag with the
+      same indentation; the parts' `.mscx` (MuseScore 4 keeps each in its
+      own file) only get the tags they have. A `<Text>` styled title,
+      subtitle, composer or lyricist (any case) whose `<text>` reads exactly
+      the old value takes the new one; formatted texts and lyrics are left
+      alone. The old title is `workTitle`, else `movementTitle` (what the
+      app shows). Other entries copied raw
+- [x] Tests on every `test/` GP3/4/5, GP, GPX file and the MSCZ samples: the
+      new values read back (patcher and real parser), everything the model
+      carries is unchanged (song written again = original song with the new
+      metadata), bytes outside the info block / `<Score>` / patched entry
+      identical, other entries copied raw; no-op patch = same bytes;
+      refusals; synthetic GPIF (insertions, WordsAndMusic) and MSCZ (page
+      texts, parts, movement title); BCFZ round trips
+
+Not checked: opening a patched `.gpx` in Guitar Pro 6 itself (the
+compressed stream follows the reader's format, which reads GP6's files) —
+the `.bak` covers it.
 
 ### 15.2 Saving (web server)
 
