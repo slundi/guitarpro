@@ -1290,3 +1290,142 @@ preference for every score.
 - Reordering written into the file (export with the new order)
 - Per-bar playing style in the cells (♪ ≣ ⌇: the style analysis per bar),
   and each bar's pitch range as a line inside its cell
+
+---
+
+## Part 15 — Edit file metadata
+
+Goal: fix a file's title, artist, album… from the app and save it into the
+file, one file at a time (the opened score, a result row) or many at once
+(typos across an artist or album), optionally renaming the files to match.
+
+Decided with the user (2026-12-07):
+
+- **Written into the file, metadata only**: the bytes that hold the metadata
+  are replaced and everything else is copied unchanged — never a full
+  parse → write, which would lose what the model doesn't carry (GP7 layout,
+  sounds and assets, MuseScore styles…)
+- **Off unless the server runs with `--allow-edit`** (config `allow_edit`);
+  without it no ✎ shows and the API answers 403
+- **A `.bak` next to the file** (`song.gp5.bak`), made by the first save
+  only: later saves keep it, so it always holds the file as it was before
+  guitar-io ever changed it (may be dropped once the community has tested
+  the feature)
+- **Fields**: title, subtitle, artist, album, music by, words by, copyright,
+  tab by, instructions, notice — each format shows only those it can store
+- **Rename** (optional, a checkbox): the name comes from a pattern set in
+  Settings, default `{artist} - {title}` (tokens `{artist}` `{title}`
+  `{album}`); the file stays in its folder; a name already taken gets
+  `(2)`, `(3)`…
+- **MuseScore page texts**: the title, subtitle, composer and lyricist
+  printed on the first page are separate texts; a save changes one only
+  when it reads exactly the old value (formatted or reworded texts are left
+  alone)
+- **"Use MusicBrainz names"**: for files with a sure match (Roadmap-musicbrainz
+  phase 5), fill artist, album and title from MusicBrainz — in the single
+  modal and as a batch action
+
+### Fields per format
+
+| Field        | GP3 / GP4            | GP5       | GPX / GP (GPIF `<Score>`) | MSCZ (`<metaTag>`)    |
+| ------------ | -------------------- | --------- | ------------------------- | --------------------- |
+| Title        | ✓                    | ✓         | `Title`                   | `workTitle` + page    |
+| Subtitle     | ✓                    | ✓         | `SubTitle`                | `subtitle` + page     |
+| Artist       | ✓                    | ✓         | `Artist`                  | `artist` (custom tag) |
+| Album        | ✓                    | ✓         | `Album`                   | `album` (custom tag)  |
+| Music by     | ✓ (one field, below) | ✓         | `Music`                   | `composer` + page     |
+| Words by     | ✓ (one field, below) | ✓         | `Words`                   | `lyricist` + page     |
+| Copyright    | ✓                    | ✓         | `Copyright`               | `copyright`           |
+| Tab by       | ✓                    | ✓         | `Tabber`                  | —                     |
+| Instructions | ✓                    | ✓         | `Instructions`            | —                     |
+| Notice       | ✓ (lines)            | ✓ (lines) | `Notices`                 | —                     |
+
+GP3/GP4 have a single "Words & music" field: the modal shows one field for
+them. GP3/4/5 strings are Windows-1252: a character the encoding lacks is refused
+with a clear message ("GP5 can't store ‘ő’") instead of being mangled.
+
+### 15.1 Metadata patchers (guitarpro crate)
+
+One function per format, `bytes + changes → new bytes`, in a new
+`guitarpro/src/io/metadata_patch.rs` (or one per format under it):
+
+- [ ] **GP3/4/5**: the info block follows the 31-byte version string (and
+      the clipboard header, for clipboard files): rebuild it from the new
+      values and splice it in; the rest of the file is copied as is
+- [ ] **GP (GP7+)**: rewrite only `Content/score.gpif` in the ZIP, and in it
+      only the children of `<Score>` (CDATA, `]]>` split); every other entry
+      is copied raw (no recompression), entry order and names kept
+- [ ] **GPX (GP6)**: unpack the BCFS container (all files, not only
+      `score.gpif`), patch `score.gpif` the same way, repack every file;
+      `compress_bcfz` gains real LZ77 back-references (today it stores
+      literals only, so output is ~12% bigger than raw — an edited file
+      would grow several times); `pack_bcfs` takes several files. The
+      existing GPX export benefits too
+- [ ] **MSCZ**: in the `.mscx`, set or add the `<metaTag>`s, update the
+      first page's title/subtitle/composer/lyricist texts that read exactly
+      the old value; other archive entries copied raw
+- [ ] Tests per format on `test/` files: the patched file parses, reads the
+      new values, and everything else is unchanged (same fingerprint, and
+      byte-identical outside the patched part / entry); a no-op patch gives
+      the same bytes; refused characters for GP3/4/5
+
+### 15.2 Saving (web server)
+
+- [ ] `--allow-edit` / `allow_edit = true`; Nix `settings.allowEdit` makes
+      the library root writable (`ReadWritePaths`, and no read-only
+      `ProtectHome` for it); `allow_edit` exposed to the page with the other
+      server capabilities
+- [ ] `GET /api/files/metadata?path=…` (repeatable): each file's current
+      values and the fields its format supports
+- [ ] `POST /api/files/metadata { paths, set: { field: value }, rename }` →
+      a result per file (saved, new path, or an error: not found, format
+      can't store a character, permission denied, outside the root…); only
+      fields in `set` change. Per file: read → patch → check (the new bytes
+      parse, read the new values, same fingerprint) → make the `.bak` if
+      none → write a hidden temp file in the same folder and rename it over
+      the original (keeps the old file if anything fails) → rename if asked
+      (the `.bak` follows to the new name)
+- [ ] After a save: the file's index row is refreshed at once (metadata,
+      keys, `song_key`, FTS; no re-index needed); MusicBrainz matching is
+      redone for it (see open question 1); favorites' and recents' stored
+      title/artist updated; on rename every path held in the user database
+      (favorites, recents, licks, setups, track orders) moves with it; open
+      tabs of the file refresh their score bar
+- [ ] Rename: pattern in the user settings (`rename_pattern`), names
+      sanitised (`/ \ : * ? " < > |`, control characters, trailing dots and
+      spaces, length), an empty token leaves no stray " - "
+- [ ] Uploaded scores (no file on disk) can't be edited
+
+### 15.3 Edit one file
+
+- [ ] "✎ Edit info" in the score bar's title/cover popover and ✎ on result
+      rows (Search, Favorites) open the same modal: the format's fields,
+      "Rename file" checkbox with the new name previewed, Save; errors
+      shown in the modal
+- [ ] "Use MusicBrainz names" in the modal when the file has a sure match
+
+### 15.4 Batch edit
+
+- [ ] Checkboxes on result rows (a "Select" toggle) and an "Edit N files"
+      bar; a song line (≡ Songs) selects all its versions
+- [ ] ✎ on a group header (Group by artist / album) edits every file of the
+      group — the quick fix for a misspelt artist or album
+- [ ] The modal shows "(mixed)" for fields that differ; only fields touched
+      are written; before saving, a list of what changes per file (values,
+      new name); progress, then a result per file
+- [ ] "Apply MusicBrainz names" for the selection: files without a sure
+      match are listed as skipped
+
+### Open questions
+
+1. A file whose MusicBrainz match was chosen by hand (Review panel): keep
+   that choice after an edit of artist/title, or match again?
+2. Desktop app: `allow_edit` on by default (local files, one user)?
+3. A save while the file changed on disk since it was shown: refuse
+   (compare mtime) or overwrite?
+
+### Later
+
+- Drop the `.bak` once the patchers have been tested by the community
+- Edit the year (no field in GP files; MusicBrainz has it) and per-track
+  names
