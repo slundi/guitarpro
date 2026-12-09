@@ -166,6 +166,14 @@ kbd {
 
 .settings-hint { font-size: 0.72rem; color: var(--text-muted); }
 
+.settings-check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.settings-check-row input { accent-color: var(--control); }
+
 .settings-zoom-row {
   display: flex;
   align-items: center;

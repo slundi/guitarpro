@@ -148,6 +148,11 @@ Done ✅:
   (`nix/module.nix`), Windows build (folders through `src/app_dirs.rs`:
   `%APPDATA%\guitar-io`, `%LOCALAPPDATA%\guitar-io`; checked with `cargo check
   --target x86_64-pc-windows-gnu`)
+- 9.5 **Hide percussion tracks on open** (Settings, off by default,
+  `hidePercussionOnOpen` in `localStorage`): a fresh open leaves the 🥁
+  tracks unchecked in the sidebar, still listed and still heard
+  (`tracksShownOnOpen` in `src/tracks.ts`). A saved tab state and the
+  favorite-track rule win; a score with only percussion tracks shows them
 
 ### Open
 
@@ -156,11 +161,6 @@ Done ✅:
       file names in the duplicate scan, search, favorites and recent rows), so
       `C:\…` paths show whole; canonical paths also start with `\\?\`, which
       should be hidden
-- [ ] 9.5 **Hide percussion tracks on open** (Settings, off by default): a
-      fresh open leaves the 🥁 tracks unchecked. They stay listed in the
-      sidebar (greyed, like "Hide empty tracks"), are still heard, and one
-      click shows them. A saved tab state and the favorite-track rule win;
-      a score with only percussion tracks shows them anyway
 
 ---
 
@@ -498,22 +498,22 @@ the music gives.
 - [ ] 19.1 **Effort model** (`guitarpro/src/analysis/effort.rs`), for
       fretted tracks with tab (guitar, bass, ukulele…):
       - shape cost: fret span (wider low on the neck), fingers needed with a
-        barre, stretch between adjacent fingers, high positions, muted
-        strings inside the shape; impossible shapes flagged
+      barre, stretch between adjacent fingers, high positions, muted
+      strings inside the shape; impossible shapes flagged
       - move cost: position shift distance, fingers lifted and placed,
-        divided by the time available (tempo × durations)
+      divided by the time available (tempo × durations)
       - per beat, per bar, per track; unit tests on known shapes (open C <
-        F barre < wide jazz voicings) and runs
+      F barre < wide jazz voicings) and runs
 - [ ] 19.2 **Chord alternatives**: click a chord above the staff (the
       detected ones of Overlays › Chords, or the file's own) → a popover
       with two lists, each with diagrams, sorted by effort (the shape, plus
       the moves from the chords before and after as they are written), the
       written one marked:
       - **Same notes**: the written pitches on other strings / frets; the
-        sound doesn't change, arpeggios keep their order
+      sound doesn't change, arpeggios keep their order
       - **Other voicings**: the same chord (root, quality, slash bass) with
-        other notes or octaves; for block chords only, since it would change
-        an arpeggio's melody
+      other notes or octaves; for block chords only, since it would change
+      an arpeggio's melody
 
       Fret limit 24 and the track's tuning and capo, on the shapes shown
       (transposed view included). Stateless `POST /api/chords/alternatives

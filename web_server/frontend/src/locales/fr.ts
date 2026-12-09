@@ -329,6 +329,8 @@ export const fr: Translations = {
   "settings.styleIcons.from": "Afficher à partir de",
   "settings.styleIcons.ofTrack": "% d'une piste",
   "settings.styleIcons.hint": "De ses temps joués (de ses mesures pour la basse au pouce). Pistes, fichiers et recherche.",
+  "settings.hidePercussion": "Masquer les pistes de percussion à l'ouverture",
+  "settings.hidePercussion.hint": "Une partition ouverte pour la première fois laisse ses pistes de batterie décochées dans Pistes ; on les entend toujours. Une piste favorite reste prioritaire.",
   "settings.soundfont": "URL de SoundFont à utiliser (lecture)",
   "settings.soundfont.placeholder": "Automatique : SoundFont du serveur, sinon Sonivox intégré",
   "settings.index": "Index de la bibliothèque (recherche)",

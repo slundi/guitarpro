@@ -200,6 +200,20 @@ export function isEmptyTrack(info: TrackInfo): boolean {
   return info.filled_measures === 0;
 }
 
+/** localStorage flag of Settings › "Hide percussion tracks on open" (9.5). */
+export const PREF_HIDE_PERCUSSION = "hidePercussionOnOpen";
+
+/** The tracks a fresh open shows when percussion tracks are hidden: the
+ * others, in file order. `null` keeps every track: the setting is off, there
+ * is no percussion track, or nothing else would be left. `percussion[i]`
+ * tells whether track `i` is a percussion track. */
+export function tracksShownOnOpen(percussion: readonly boolean[], hidePercussion: boolean): number[] | null {
+  if (!hidePercussion) return null;
+  const pitched = percussion.flatMap((isPercussion, index) => (isPercussion ? [] : [index]));
+  if (pitched.length === 0 || pitched.length === percussion.length) return null;
+  return pitched;
+}
+
 /** The info of the track at `index`, if the server sent it. */
 export function infoForTrack(infos: TrackInfo[], index: number): TrackInfo | undefined {
   return infos.find((info) => info.index === index);

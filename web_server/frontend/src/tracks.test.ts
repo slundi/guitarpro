@@ -17,6 +17,7 @@ import {
   clampStyleThreshold,
   DEFAULT_STYLE_THRESHOLD_PCT,
   type PlayingStyle,
+  tracksShownOnOpen,
 } from "./tracks";
 
 function track(overrides: Partial<TrackInfo> = {}): TrackInfo {
@@ -222,5 +223,27 @@ describe("playing styles", () => {
     expect(icons[1].title).toBe("Chords: Rhythm 62 %, Track 2 15 %");
     expect(icons[2].title).toBe("Thumb bass: Rhythm 50 %");
     expect(fileStyleIcons([], 10)).toEqual([]);
+  });
+});
+
+describe("tracksShownOnOpen", () => {
+  it("keeps every track when the setting is off", () => {
+    expect(tracksShownOnOpen([false, true, false], false)).toBeNull();
+  });
+
+  it("shows the other tracks in file order when it is on", () => {
+    expect(tracksShownOnOpen([false, true, false, true], true)).toEqual([0, 2]);
+  });
+
+  it("keeps every track when there is no percussion track", () => {
+    expect(tracksShownOnOpen([false, false], true)).toBeNull();
+  });
+
+  it("keeps every track when all of them are percussion", () => {
+    expect(tracksShownOnOpen([true, true], true)).toBeNull();
+  });
+
+  it("keeps a score without tracks as it is", () => {
+    expect(tracksShownOnOpen([], true)).toBeNull();
   });
 });

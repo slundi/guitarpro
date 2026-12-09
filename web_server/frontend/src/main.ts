@@ -63,6 +63,7 @@ import {
 import {
   MAX_STYLE_THRESHOLD_PCT,
   MIN_STYLE_THRESHOLD_PCT,
+  PREF_HIDE_PERCUSSION,
   PREF_STYLE_THRESHOLD,
   type TrackIcon,
   type TrackInfo,
@@ -74,6 +75,7 @@ import {
   occupancySegments,
   stripTitle,
   trackIconsWithStyle,
+  tracksShownOnOpen,
 } from "./tracks";
 import {
   type BarLyrics,
@@ -5028,16 +5030,25 @@ async function toggleFavoriteTrack(index: number, name: string): Promise<void> {
   }
 }
 
-/** On a fresh open, show only the score's first favorite track (once). */
+/** On a fresh open (once): only the score's first favorite track, else,
+ * with Settings › "Hide percussion tracks on open", every other track. */
 function showFavoriteTrackOnce(): void {
   if (!favoriteTrackPending || !api.score) return;
   favoriteTrackPending = false;
-  const names = api.score.tracks.map((track) => track.name);
-  const index = favoriteTrackToShow(currentFavoriteTracks, names);
-  if (index === null || !showOnlyTrack(index)) return;
-  // The instrument shows that track, like a lick's.
-  instrumentTrackChosen = false;
-  followShownTracks();
+  const tracks = api.score.tracks;
+  const index = favoriteTrackToShow(currentFavoriteTracks, tracks.map((track) => track.name));
+  if (index !== null && showOnlyTrack(index)) {
+    // The instrument shows that track, like a lick's.
+    instrumentTrackChosen = false;
+    followShownTracks();
+    return;
+  }
+  const shown = tracksShownOnOpen(
+    tracks.map((track) => track.isPercussion),
+    loadFlag(browserStorage(), PREF_HIDE_PERCUSSION, false),
+  );
+  // Still listed in the sidebar, unchecked; still heard.
+  if (shown) showTracks(shown);
 }
 
 async function postJson(url: string, body: unknown): Promise<Response> {
@@ -6557,6 +6568,7 @@ const settingsSoundfontCurrent = document.getElementById("settings-soundfont-cur
 const settingsSave     = document.getElementById("settings-save") as HTMLButtonElement;
 const settingsReset    = document.getElementById("settings-reset") as HTMLButtonElement;
 const settingsGameColors = document.getElementById("settings-game-colors") as HTMLSelectElement;
+const settingsHidePercussion = document.getElementById("settings-hide-percussion") as HTMLInputElement;
 const settingsStyleThreshold = document.getElementById("settings-style-threshold") as HTMLInputElement;
 settingsStyleThreshold.min = String(MIN_STYLE_THRESHOLD_PCT);
 settingsStyleThreshold.max = String(MAX_STYLE_THRESHOLD_PCT);
@@ -6613,6 +6625,7 @@ function loadSettingsFromStorage(): void {
   settingsSoundfont.value = soundfont;
   settingsGameColors.value = gameColoring;
   settingsStyleThreshold.value = String(styleThreshold());
+  settingsHidePercussion.checked = loadFlag(browserStorage(), PREF_HIDE_PERCUSSION, false);
   settingsSoundfontCurrent.textContent = currentSoundFont
     ? `In use: ${currentSoundFont.label}${soundFontReady ? "" : " (not loaded yet)"}`
     : "";
@@ -6898,6 +6911,8 @@ function applySettings(): void {
 
   setGameColoring(parseNoteColoring(settingsGameColors.value));
   localStorage.setItem(PREF_STYLE_THRESHOLD, String(clampStyleThreshold(settingsStyleThreshold.value)));
+  // Applies to the next fresh open, not to the scores open now.
+  saveFlag(browserStorage(), PREF_HIDE_PERCUSSION, settingsHidePercussion.checked);
   // The Files lists are fetched again when opened; the sidebar is redrawn now.
   decorateTrackList();
 
@@ -6925,6 +6940,7 @@ function resetSettings(): void {
   localStorage.removeItem(PREF_SCORE_THEME);
   localStorage.removeItem(PREF_GAME_COLORS);
   localStorage.removeItem(PREF_STYLE_THRESHOLD);
+  localStorage.removeItem(PREF_HIDE_PERCUSSION);
   decorateTrackList();
   gameColoring = parseNoteColoring(null);
   requestGameFrame();

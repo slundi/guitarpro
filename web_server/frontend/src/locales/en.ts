@@ -330,6 +330,8 @@ export const en = {
   "settings.styleIcons.from": "Show from",
   "settings.styleIcons.ofTrack": "% of a track",
   "settings.styleIcons.hint": "Of its played beats (of its bars for the thumb bass). Tracks, Files and search.",
+  "settings.hidePercussion": "Hide percussion tracks on open",
+  "settings.hidePercussion.hint": "A score opened for the first time leaves its drum tracks unchecked in Tracks; they are still heard. A favorite track still decides.",
   "settings.soundfont": "SoundFont URL override (playback)",
   "settings.soundfont.placeholder": "Automatic: server SoundFont, else bundled Sonivox",
   "settings.index": "Library index (search)",
