@@ -88,6 +88,48 @@
 
 .extract-label { color: var(--text-muted); min-width: 5ch; }
 
+/* ── MIDI export (Part 18.1) — laid out like the extract dialog ── */
+#midi-dialog {
+  display: none;
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 10px 14px;
+  box-shadow: 0 4px 16px var(--shadow);
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--text-soft);
+  min-width: 260px;
+  max-width: min(92vw, 360px);
+}
+#midi-dialog.visible { display: flex; }
+#midi-dialog .midi-pick { font-size: 0.74rem; color: var(--text-dim); }
+#midi-track-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+#midi-track-list label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+#midi-track-list label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.midi-hint, #midi-summary { font-size: 0.72rem; color: var(--text-muted); }
+
 #extract-summary {
   font-size: 0.74rem;
   color: var(--text-faint);

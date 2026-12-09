@@ -242,7 +242,7 @@ details.menu.has-active > summary { border-color: var(--accent); color: var(--ac
 #transport-bar[hidden] { display: none; }
 
 /* Dialogs anchored at the bottom sit above the playback bar. */
-#jump-dialog, #lick-dialog, #extract-dialog { bottom: 52px; }
+#jump-dialog, #lick-dialog, #extract-dialog, #midi-dialog { bottom: 52px; }
 
 /* MusicBrainz: the cover beside the score's title, and its popover. */
 #mb-menu > summary { padding: 1px; border-color: transparent; line-height: 0; }

@@ -370,6 +370,7 @@ import { type ScoreLike, initSetupsView } from "./setupsView";
 import { type TickLookup, type TimelineScore, type TimelineStep, playedSteps } from "./timeline";
 import { initTimelineView } from "./timelineView";
 import { type OrderedTrack, type TrackOrder, fileOrder, inOrder, isFileOrder, resolveOrder, savedOrder } from "./trackOrder";
+import { type MidiEventKind, type MidiEventLike, midiFileName, sectionMarkers, splitEvents, writeMidiFile } from "./midiExport";
 
 // Files checked for a batch edit, one selection per list (Part 15.4; wired
 // in "Editing files' info" below).
@@ -3855,6 +3856,7 @@ function dismissTopOverlay(): boolean {
   if (jumpDialog.classList.contains("visible")) { closeJumpDialog(); return true; }
   if (lickDialog.classList.contains("visible")) { closeLickDialog(); return true; }
   if (extractDialog.classList.contains("visible")) { closeExtractDialog(); return true; }
+  if (midiDialog.classList.contains("visible")) { closeMidiDialog(); return true; }
   if (mbPicker.classList.contains("visible")) { closePicker(); return true; }
   if (settingsModal.classList.contains("visible")) { closeSettings(); return true; }
   if (shortcutsModal.classList.contains("visible")) { closeShortcuts(); return true; }
@@ -6421,6 +6423,133 @@ function downloadSvg(): void {
 }
 
 saveasSvgBtn.addEventListener("click", downloadSvg);
+
+// ── MIDI export (Part 18.1) ──────────────────────────────────────────────────
+// Built in the browser from what playback plays: repeats unrolled, the tab's
+// transposition applied, the written tempo (not the practice speed), no
+// metronome or count-in. `src/midiExport.ts` lays out the file.
+const saveasMidiBtn = document.getElementById("saveas-midi") as HTMLButtonElement;
+const midiDialog    = document.getElementById("midi-dialog")!;
+const midiTrackList = document.getElementById("midi-track-list")!;
+const midiSummary   = document.getElementById("midi-summary")!;
+const midiAll       = document.getElementById("midi-all") as HTMLButtonElement;
+const midiNone      = document.getElementById("midi-none") as HTMLButtonElement;
+const midiDownload  = document.getElementById("midi-download-btn") as HTMLButtonElement;
+const midiClose     = document.getElementById("midi-close-btn") as HTMLButtonElement;
+
+/** The checked tracks, in the dialog's order (the view's). */
+function midiPickedTracks(): number[] {
+  return [...midiTrackList.querySelectorAll<HTMLInputElement>("input[type=checkbox]:checked")]
+    .map((box) => parseInt(box.dataset.index ?? "-1", 10));
+}
+
+function updateMidiSummary(): void {
+  const count = midiPickedTracks().length;
+  midiDownload.disabled = count === 0;
+  const parts = [count === 0 ? t("midi.pickOne") : t("midi.summary", { count })];
+  if (transposeSemitones !== 0) parts.push(t("midi.transposed", { label: transposeLabel(transposeSemitones) }));
+  midiSummary.textContent = parts.join(" · ");
+}
+
+/** Every track in the view's order, the shown ones checked. */
+function openMidiDialog(): void {
+  const score = api.score;
+  if (!score) return;
+  const shown = new Set(api.tracks.map((track) => track.index));
+  midiTrackList.innerHTML = "";
+  for (const track of inOrder(score.tracks, trackOrder)) {
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.index = String(track.index);
+    box.checked = shown.has(track.index);
+    box.addEventListener("change", updateMidiSummary);
+    const name = document.createElement("span");
+    name.textContent = track.isPercussion ? `${track.name} 🥁` : track.name;
+    name.title = track.name;
+    label.append(box, name);
+    midiTrackList.append(label);
+  }
+  updateMidiSummary();
+  midiDialog.classList.add("visible");
+}
+
+function closeMidiDialog(): void {
+  midiDialog.classList.remove("visible");
+}
+
+function setAllMidiTracks(checked: boolean): void {
+  midiTrackList.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((box) => { box.checked = checked; });
+  updateMidiSummary();
+}
+
+function midiEventKind(midiEvent: alphaTab.midi.MidiEvent): MidiEventKind {
+  if (midiEvent instanceof alphaTab.midi.TempoChangeEvent || midiEvent instanceof alphaTab.midi.TimeSignatureEvent) {
+    return "conductor";
+  }
+  if (midiEvent instanceof alphaTab.midi.EndOfTrackEvent) return "end";
+  if (midiEvent instanceof alphaTab.midi.NoteOffEvent) return "note-off";
+  return "other";
+}
+
+/** The `.mid` of `picked` (score track indexes, in the file's order), from
+ * alphaTab's generator over the whole score as it plays now. SMF1 mode
+ * leaves out alphaTab's own events (rests, metronome) and writes per-note
+ * bends as pitch wheel; transposition is applied to the notes. */
+function buildMidi(score: alphaTab.model.Score, picked: number[]): Uint8Array<ArrayBuffer> {
+  const midiFile = new alphaTab.midi.MidiFile();
+  const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile, true);
+  const generator = new alphaTab.midi.MidiFileGenerator(score, api.settings, handler);
+  generator.applyTranspositionPitches = true;
+  generator.generate();
+  const events = midiFile.events.map((midiEvent): MidiEventLike => ({
+    track: midiEvent.track,
+    tick: midiEvent.tick,
+    kind: midiEventKind(midiEvent),
+    writeTo: (sink) => midiEvent.writeTo(sink),
+  }));
+  const split = splitEvents(events, picked);
+  const markers = sectionMarkers(
+    generator.tickLookup.masterBars.map((bar) => ({ start: bar.start, section: bar.masterBar.section })),
+    midiFile.tickShift,
+  );
+  const tracks = picked.map((index, position) => ({
+    name: score.tracks[index]?.name ?? `Track ${index + 1}`,
+    events: split.tracks[position],
+  }));
+  return writeMidiFile(midiFile.division, score.title, split.conductor, markers, tracks);
+}
+
+function downloadMidi(): void {
+  const score = api.score;
+  const picked = midiPickedTracks();
+  if (!score || picked.length === 0) return;
+  const title = score.title.trim() || (currentFileName ?? "").replace(/\.[^.]+$/, "");
+  const fileName = midiFileName(title, picked.map((index) => score.tracks[index]?.name ?? ""));
+  try {
+    const bytes = buildMidi(score, picked);
+    const url = URL.createObjectURL(new Blob([bytes], { type: "audio/midi" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showToast("success", t("midi.saved"), fileName);
+    closeMidiDialog();
+  } catch (e) {
+    showToast("error", t("midi.failed"), e instanceof Error ? e.message : String(e));
+  }
+}
+
+saveasMidiBtn.addEventListener("click", openMidiDialog);
+midiAll.addEventListener("click", () => setAllMidiTracks(true));
+midiNone.addEventListener("click", () => setAllMidiTracks(false));
+midiDownload.addEventListener("click", downloadMidi);
+midiClose.addEventListener("click", closeMidiDialog);
+// Its track list belongs to the score it was opened on.
+api.scoreLoaded.on(closeMidiDialog);
 
 // ── Format conversion download (Part 8.2) ────────────────────────────────────
 // Links in the score bar's ⋯ menu, pointed at the open score.

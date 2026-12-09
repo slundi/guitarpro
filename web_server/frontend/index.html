@@ -355,6 +355,7 @@
             <a id="saveas-gp5" class="menu-item" role="menuitem" href="#" download data-i18n="actions.gp5">Download as GP5</a>
             <a id="saveas-gpx" class="menu-item" role="menuitem" href="#" download data-i18n="actions.gpx">Download as GPX</a>
             <button id="saveas-svg" class="menu-item" role="menuitem" disabled title="Render must complete before export" data-i18n="actions.svg" data-i18n-title="actions.svg.title">Download as SVG</button>
+            <button id="saveas-midi" class="menu-item" role="menuitem" title="Download the tracks you pick as a MIDI file, as heard" data-i18n="actions.midi" data-i18n-title="actions.midi.title">Export MIDI…</button>
             <div class="menu-sep"></div>
             <button id="edit-info-btn" class="menu-item edit-only" role="menuitem" hidden title="Edit the title, artist, album… in the file (e)" data-i18n="actions.editInfo" data-i18n-title="actions.editInfo.title">Edit info…</button>
             <button id="extract-btn" class="menu-item" role="menuitem" title="Extract selected tracks" data-i18n="actions.extract" data-i18n-title="actions.extract.title">Extract tracks…</button>
@@ -554,6 +555,22 @@
       <div class="extract-row">
         <button id="extract-download-btn" style="flex:1" data-i18n="common.download">Download</button>
         <button id="extract-close-btn" style="color:var(--text-muted)" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+      </div>
+    </div>
+
+    <!-- MIDI export dialog (⋯ › Export MIDI…) -->
+    <div id="midi-dialog" role="dialog" aria-label="Export MIDI" data-i18n-aria-label="midi.label">
+      <div class="extract-row">
+        <span class="extract-label" data-i18n="midi.tracks">Tracks</span>
+        <button id="midi-all" class="midi-pick" data-i18n="midi.all">All</button>
+        <button id="midi-none" class="midi-pick" data-i18n="midi.none">None</button>
+      </div>
+      <div id="midi-track-list"></div>
+      <div class="midi-hint" data-i18n="midi.hint">As heard: repeats played, transposition applied, written tempo, section markers.</div>
+      <div id="midi-summary"></div>
+      <div class="extract-row">
+        <button id="midi-download-btn" style="flex:1" data-i18n="common.download">Download</button>
+        <button id="midi-close-btn" style="color:var(--text-muted)" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
       </div>
     </div>
 

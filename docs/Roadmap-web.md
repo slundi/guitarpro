@@ -466,15 +466,19 @@ index, for files whose metadata is empty.
 
 ## Part 18 — MIDI export
 
-- [ ] 18.1 **⋯ › Export MIDI…** in the browser: a dialog picks the tracks
-      (the shown ones checked) → one `.mid`, format 1, one MIDI track per
-      score track (name, program, channel; drums on channel 10). As heard:
-      repeats and jumps unrolled, the tab's transposition applied, the
-      written tempo map (not the practice speed), no metronome or count-in.
-      Named `{title}.mid`, or `{title} - {track}.mid` for one track. Built
-      with alphaTab's `MidiFileGenerator` + `AlphaSynthMidiFileHandler` +
-      `MidiFile.toBinary()` from a copy of the score holding only the
-      picked tracks
+- 18.1 ✅ **⋯ › Export MIDI…** in the browser (`src/midiExport.ts`): a
+  dialog lists every track in the view's order (13.2), the shown ones
+  checked, All / None → one `.mid`, format 1: a conductor track (song name,
+  tempo map, time signatures, a marker where each played pass of a section
+  starts), then one named track per picked track (programs and channels as
+  played, drums on channel 10), all ending together. As heard: repeats and
+  jumps unrolled, the tab's transposition applied, the written tempo (not
+  the practice speed), no metronome or count-in. Named `{title}.mid`, or
+  `{title} - {track}.mid` for one track. alphaTab's `MidiFileGenerator`
+  runs over the whole score with `AlphaSynthMidiFileHandler` in SMF1 mode
+  (no alphaTab-only events; per-note bends become pitch wheel, so a bend
+  bends the whole channel); the file is laid out by `writeMidiFile`, each
+  event writing its own bytes
 
 ### Later
 
