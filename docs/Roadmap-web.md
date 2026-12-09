@@ -156,6 +156,11 @@ Done ✅:
       file names in the duplicate scan, search, favorites and recent rows), so
       `C:\…` paths show whole; canonical paths also start with `\\?\`, which
       should be hidden
+- [ ] 9.5 **Hide percussion tracks on open** (Settings, off by default): a
+      fresh open leaves the 🥁 tracks unchecked. They stay listed in the
+      sidebar (greyed, like "Hide empty tracks"), are still heard, and one
+      click shows them. A saved tab state and the favorite-track rule win;
+      a score with only percussion tracks shows them anyway
 
 ---
 
@@ -411,3 +416,125 @@ M/
   strict
 - Known limit: a file in the way counts as taken even when it moves away in
   the same plan (the new file gets `(2)`; the move checks names again)
+
+---
+
+## Part 17 — Search speed at 170k files
+
+Typing in Library › Search shows results about 8 s later. Measured on a real
+index (179k files, 673k tracks; MusicBrainz: 30k artists, 703k albums, 119k
+matches):
+
+- Filters and a full-text-only query: 1–100 ms; not the problem
+- A word found in a MusicBrainz name (`names_have_word`) takes the slow
+  path: each word scans all 703k album titles and 30k artists through
+  `fold_words()` (the whole MusicBrainz tables, not only matched names),
+  joins the matched files back by path, and the full text query is
+  materialized and LEFT JOINed to every file, all twice (count, then page)
+- Stale searches are never cancelled: each debounced keystroke runs to the
+  end and the next one waits behind it
+- ≡ Songs: about 0.7 s for its `count(DISTINCT …)` over the MusicBrainz
+  joins; grouping: 0.3–0.6 s for the group counts
+
+- [ ] 17.1 **Measure**: timings per statement (count, page, groups,
+      completion) in the debug log, a slow-statement warning above 100 ms,
+      and a benchmark on a synthetic 180k index with MusicBrainz names
+      (target: under 150 ms per keystroke)
+- [ ] 17.2 **All text in one index**: the full text table gets the sure
+      match's names next to the file's own text: artist name and aliases,
+      album title, song title. One `MATCH` finds both; bm25 weights rank the
+      file's own text first (today's order), so `names_have_word`,
+      `word_clause` and the name scans go. FTS5 can't add columns, so a
+      new table replaces `files_fts`, built **in place** by
+      `schema::prepare` from `files` + the attached MusicBrainz database
+      (no re-parse, like `fill_keys`). Kept current by the index run (own
+      text) and by every MusicBrainz match, correction or clear (names of
+      that path)
+- [ ] 17.3 **Cancel stale searches**: `AbortController` on the client;
+      on the server, a dropped request interrupts its query
+      (`Connection::get_interrupt_handle` from a drop guard around the
+      blocking task)
+- [ ] 17.4 If ≡ Songs or grouping are still slow after 17.2: a stored
+      group artist key on `files` (the sure match's name key, else
+      `artist_key`), updated with the matches like 17.2, so songs and
+      groups count without the MusicBrainz joins
+
+Open: whether the file name (stem, not folders) also goes into the text
+index, for files whose metadata is empty.
+
+---
+
+## Part 18 — MIDI export
+
+- [ ] 18.1 **⋯ › Export MIDI…** in the browser: a dialog picks the tracks
+      (the shown ones checked) → one `.mid`, format 1, one MIDI track per
+      score track (name, program, channel; drums on channel 10). As heard:
+      repeats and jumps unrolled, the tab's transposition applied, the
+      written tempo map (not the practice speed), no metronome or count-in.
+      Named `{title}.mid`, or `{title} - {track}.mid` for one track. Built
+      with alphaTab's `MidiFileGenerator` + `AlphaSynthMidiFileHandler` +
+      `MidiFile.toBinary()` from a copy of the score holding only the
+      picked tracks
+
+### Later
+
+- A MIDI writer in the `guitarpro` crate (repeats, ties, tuplets, bends as
+  pitch wheel): `score_tool export-midi`, `format=mid` on extract /
+  download, MIDI export from a list selection
+
+---
+
+## Part 19 — Hand effort: chord alternatives and track evaluation
+
+One effort model in the library serves both features: how hard a shape is
+for the fretting hand, and how hard it is to move between shapes in the time
+the music gives.
+
+- [ ] 19.0 **Fingering fixes first** (found with the fingering overlay, still
+      open): chord events grouped by onset from the beat cursor, not
+      `tick_offset` (always 0 in GP6/7, so one chord per bar); strings
+      counted from the lowest, as alphaTab does; the overlay matched on
+      (measure, onset, string, fret)
+- [ ] 19.1 **Effort model** (`guitarpro/src/analysis/effort.rs`), for
+      fretted tracks with tab (guitar, bass, ukulele…):
+      - shape cost: fret span (wider low on the neck), fingers needed with a
+        barre, stretch between adjacent fingers, high positions, muted
+        strings inside the shape; impossible shapes flagged
+      - move cost: position shift distance, fingers lifted and placed,
+        divided by the time available (tempo × durations)
+      - per beat, per bar, per track; unit tests on known shapes (open C <
+        F barre < wide jazz voicings) and runs
+- [ ] 19.2 **Chord alternatives**: click a chord above the staff (the
+      detected ones of Overlays › Chords, or the file's own) → a popover
+      with two lists, each with diagrams, sorted by effort (the shape, plus
+      the moves from the chords before and after as they are written), the
+      written one marked:
+      - **Same notes**: the written pitches on other strings / frets; the
+        sound doesn't change, arpeggios keep their order
+      - **Other voicings**: the same chord (root, quality, slash bass) with
+        other notes or octaves; for block chords only, since it would change
+        an arpeggio's melody
+
+      Fret limit 24 and the track's tuning and capo, on the shapes shown
+      (transposed view included). Stateless `POST /api/chords/alternatives
+      { tuning, capo, notes, chord, before, after }` on the 19.1 model.
+      Picking one rewrites those beats **view-only** on alphaTab's model,
+      per tab like transpose (kept in the tab state, ↺ Written restores);
+      the fingering and chord overlays follow
+- [ ] 19.3 **Track effort in the index** (next schema version: one full
+      re-index, started from Settings as always): per tab track a level
+      (easy … very hard) with its score, its hardest bar and what drives it
+      (widest stretch, shifts per minute, share of barres, peak notes per
+      second). Shown as a badge per track in the sidebar and the search rows;
+      ≡ Songs gets an "easiest first" version sort and a filter "effort up
+      to", both on the same track as the instrument filters. The timeline
+      gets a per-bar effort shading switch (computed at open, not stored)
+
+Open: the level thresholds, calibrated on a sample of tabs known easy and
+hard before 19.3 stores them.
+
+### Later
+
+- Write chosen alternatives into exports (like the lyrics projection) or the
+  file (`--allow-edit`, a note patcher)
+- Fret limit and string count from the user's gear (Part 12 › Later)
