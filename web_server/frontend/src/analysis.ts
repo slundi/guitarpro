@@ -314,6 +314,10 @@ export function buildFormBands(
 // ── Fingering (`GET /api/score/:id/analysis/fingering`) ──────────────────────
 
 export interface FingerAssignment {
+  /** Where the note starts: ticks from the bar start, 960 per quarter, as
+   * alphaTab's `Beat.displayStart`. */
+  onset: number;
+  /** 1 = the lowest string, as alphaTab's `Note.string`. */
   string: number;
   fret: number;
   finger: number;
@@ -337,8 +341,14 @@ export function fingerColor(finger: number): string {
   return FINGER_COLORS[finger] ?? "#888";
 }
 
-/** Track index → measure (1-based) → `"string:fret"` → assignment. */
+/** Track index → measure (1-based) → `"onset:string:fret"` → assignment.
+ * The onset tells a note from the same one played again in the bar, which
+ * may get another finger. */
 export type FingeringLookup = Map<number, Map<number, Map<string, FingerAssignment>>>;
+
+function noteKey(onset: number, string: number, fret: number): string {
+  return `${onset}:${string}:${fret}`;
+}
 
 /** The assignment lookup a rendered note is matched against. */
 export function buildFingeringLookup(report: FingeringReport | null): FingeringLookup {
@@ -349,7 +359,7 @@ export function buildFingeringLookup(report: FingeringReport | null): FingeringL
     for (const measure of track.measures) {
       const notes = new Map<string, FingerAssignment>();
       for (const assignment of measure.assignments) {
-        notes.set(`${assignment.string}:${assignment.fret}`, assignment);
+        notes.set(noteKey(assignment.onset, assignment.string, assignment.fret), assignment);
       }
       measures.set(measure.measure, notes);
     }
@@ -358,15 +368,25 @@ export function buildFingeringLookup(report: FingeringReport | null): FingeringL
   return lookup;
 }
 
-/** The assignment of the note on `string`/`fret` of `measure` (1-based), if any. */
+/** The assignment of the note on `string` (1 = lowest) / `fret` whose beat
+ * is written at `onset` (alphaTab's `Beat.displayStart`) in `measure`
+ * (1-based), if any. A grace note (`onset` null) has none. */
 export function findAssignment(
   lookup: FingeringLookup,
   trackIndex: number,
   measure: number,
+  onset: number | null,
   string: number,
   fret: number,
 ): FingerAssignment | undefined {
-  return lookup.get(trackIndex)?.get(measure)?.get(`${string}:${fret}`);
+  if (onset === null) return undefined;
+  return lookup.get(trackIndex)?.get(measure)?.get(noteKey(onset, string, fret));
+}
+
+/** The onset an alphaTab beat's notes are fingered at: its written start,
+ * `null` for a grace beat (the library fingers no grace note). */
+export function beatOnset(beat: { displayStart: number; graceType: number }): number | null {
+  return beat.graceType === 0 ? beat.displayStart : null;
 }
 
 /** Whether any track has a fingering to show. */

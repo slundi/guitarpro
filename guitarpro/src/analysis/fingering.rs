@@ -5,7 +5,9 @@
 //!
 //! ## Algorithm
 //!
-//! **Per beat** (chord event = all notes sounding at the same tick):
+//! **Per beat** (chord event = all notes starting at the same tick, across
+//! voices; a beat's tick comes from the durations before it, as some imports
+//! leave every `tick_offset` at 0 — see [`Voice::beat_starts`]):
 //! 1. Filter open strings (fret = 0) — they need no left-hand finger.
 //! 2. Detect a barre: if ≥ 2 notes share the **minimum** fret of the chord,
 //!    the index finger lays flat across those strings.
@@ -30,7 +32,14 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::model::optimized::track::MeasureData;
+pub use crate::model::optimized::global::StringOrder;
+use crate::model::optimized::{
+    beat::Voice, global::MeasureIndex, timeline::MeasureDef, track::MeasureData,
+};
+
+/// Ticks per quarter note of [`FingerAssignment::onset`]: Guitar Pro's and
+/// alphaTab's resolution, whatever the score's own.
+pub const ONSET_TICKS_PER_QUARTER: u32 = 960;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -50,7 +59,12 @@ pub enum FingerRole {
 /// A suggested finger placement for one fretted note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FingerAssignment {
-    /// 1-based string number (matches `Note::string`).
+    /// Where the note starts, in ticks from the bar start at
+    /// [`ONSET_TICKS_PER_QUARTER`]: with the string and fret, it tells a
+    /// note from the same one played again in the bar.
+    pub onset: u32,
+    /// 1-based string number (matches `Note::string`, so counted from the
+    /// top in GP3–5 imports and from the bottom in GP6–7 ones).
     pub string: i8,
     /// Fret number (always ≥ 1; open strings are not included).
     pub fret: i16,
@@ -68,17 +82,21 @@ pub struct FingerAssignment {
 /// Pass the current measure **plus one look-ahead** measure to let the last
 /// beat of each measure anticipate the next phrase.
 ///
-/// `strings` maps 1-based string numbers to open-string MIDI pitches
-/// (same convention as [`crate::analysis::chords::identify_chord`]).
-/// Notes that already carry `string` + `fret` are used directly; `strings`
-/// is only needed when converting pitch-only notes to tab — currently those
-/// are skipped.
+/// `timeline` gives each measure's tick resolution (looked up by
+/// `measure_index`; 960 per quarter when missing). Only notes that carry
+/// `string` + `fret` are fingered; pitch-only notes are skipped.
+///
+/// `order` is how the track numbers its strings
+/// ([`InstrumentKind::string_order`](crate::model::optimized::global::InstrumentKind::string_order)):
+/// notes on one fret get their fingers from the lowest string up, whichever
+/// way the file counts. The assignments keep the file's numbers.
 ///
 /// Returns one `Vec<FingerAssignment>` per input measure (empty Vecs for
 /// measures that have no fretted notes).
 pub fn suggest_fingering(
     measures: &[&MeasureData],
-    _strings: &[(i8, i8)],
+    timeline: &[MeasureDef],
+    order: StringOrder,
 ) -> Vec<Vec<FingerAssignment>> {
     if measures.is_empty() {
         return Vec::new();
@@ -88,15 +106,17 @@ pub fn suggest_fingering(
     // A ChordEvent groups all simultaneously-played fretted notes across voices.
     struct ChordEvent {
         measure_idx: usize,
+        onset: u32,
         notes: Vec<TabNote>, // sorted by (fret, string), fret ≥ 1
     }
 
     let mut events: Vec<ChordEvent> = Vec::new();
     for (m_idx, measure) in measures.iter().enumerate() {
-        for chord in collect_chord_events(measure) {
+        for (onset, chord) in collect_chord_events(measure, timeline, order) {
             if !chord.is_empty() {
                 events.push(ChordEvent {
                     measure_idx: m_idx,
+                    onset,
                     notes: chord,
                 });
             }
@@ -147,7 +167,7 @@ pub fn suggest_fingering(
     for (i, event) in events.iter().enumerate() {
         let pos = positions[i];
         let shifted = i > 0 && positions[i - 1] != pos;
-        let assignments = build_assignments(&event.notes, pos, shifted);
+        let assignments = build_assignments(&event.notes, event.onset, pos, shifted);
         measure_results[event.measure_idx].extend(assignments);
     }
 
@@ -158,45 +178,83 @@ pub fn suggest_fingering(
 // Internal types and helpers
 // ---------------------------------------------------------------------------
 
-/// A fretted note reduced to the two coordinates needed for fingering.
+/// A fretted note reduced to the coordinates needed for fingering.
 #[derive(Clone)]
 struct TabNote {
-    string: u8, // 1-based
-    fret: u8,   // ≥ 1 (open strings filtered out before construction)
+    /// 1 = the lowest string.
+    string: u8,
+    /// Its number in the file (`Note::string`).
+    written: u8,
+    fret: u8, // ≥ 1 (open strings filtered out before construction)
+}
+
+/// Where each beat of `voice` (of the bar at `measure`) starts, as
+/// [`FingerAssignment::onset`] gives it: ticks from the bar start at
+/// [`ONSET_TICKS_PER_QUARTER`], from [`Voice::beat_starts`] at the bar's
+/// resolution (960 when `timeline` doesn't have it).
+pub fn voice_onsets(voice: &Voice, measure: MeasureIndex, timeline: &[MeasureDef]) -> Vec<u32> {
+    let quarter = timeline
+        .get(usize::from(measure.0))
+        .map(|def| u32::from(def.tick_resolution))
+        .filter(|resolution| *resolution > 0)
+        .unwrap_or(ONSET_TICKS_PER_QUARTER);
+    voice
+        .beat_starts(quarter)
+        .into_iter()
+        .map(|start| {
+            let onset = u64::from(start) * u64::from(ONSET_TICKS_PER_QUARTER) / u64::from(quarter);
+            u32::try_from(onset).unwrap_or(u32::MAX)
+        })
+        .collect()
 }
 
 /// Collect all chord events (groups of simultaneously-played fretted notes)
-/// from one measure, ordered by tick offset.
-fn collect_chord_events(measure: &MeasureData) -> Vec<Vec<TabNote>> {
+/// from one measure, with their onset ([`voice_onsets`]), ordered by onset.
+/// `order` is how its notes number their strings.
+fn collect_chord_events(
+    measure: &MeasureData,
+    timeline: &[MeasureDef],
+    order: StringOrder,
+) -> Vec<(u32, Vec<TabNote>)> {
     let mut by_tick: BTreeMap<u32, Vec<TabNote>> = BTreeMap::new();
 
     for voice in measure.voices.values() {
-        for beat in &voice.beats {
-            if beat.gp_empty || beat.gp_rest {
+        let onsets = voice_onsets(voice, measure.measure_index, timeline);
+        for (beat, onset) in voice.beats.iter().zip(onsets) {
+            // Grace notes get no finger, whether a beat of their own (GP6–7)
+            // or an effect on the main note (GP3–5, the main note fingered).
+            if beat.gp_empty || beat.gp_rest || beat.is_grace_beat() {
                 continue;
             }
-            let slot = by_tick.entry(beat.tick_offset).or_default();
+            let slot = by_tick.entry(onset).or_default();
             for note in &beat.notes {
                 if note.gp_is_rest {
                     continue;
                 }
-                if let (Some(s), Some(f)) = (note.string, note.fret)
-                    && f > 0
-                    && !slot.iter().any(|n: &TabNote| n.string == s && n.fret == f)
+                if let (Some(written), Some(fret)) = (note.string, note.fret)
+                    && fret > 0
+                    && !slot
+                        .iter()
+                        .any(|other: &TabNote| other.written == written && other.fret == fret)
                 {
-                    slot.push(TabNote { string: s, fret: f });
+                    slot.push(TabNote {
+                        string: order.from_lowest(written),
+                        written,
+                        fret,
+                    });
                 }
             }
         }
     }
 
-    // Sort each chord by (fret, string) for deterministic output.
+    // Sort each chord by (fret, string from the lowest): notes on one fret
+    // get their fingers from the lowest string up.
     by_tick
-        .into_values()
-        .filter(|v| !v.is_empty())
-        .map(|mut notes| {
-            notes.sort_by_key(|n| (n.fret, n.string));
-            notes
+        .into_iter()
+        .filter(|(_, notes)| !notes.is_empty())
+        .map(|(onset, mut notes)| {
+            notes.sort_by_key(|note| (note.fret, note.string));
+            (onset, notes)
         })
         .collect()
 }
@@ -222,9 +280,15 @@ fn can_play_at(notes: &[TabNote], pos: i16) -> bool {
 
 /// Build `FingerAssignment`s for a single chord event.
 ///
+/// `onset` is where the chord starts (see [`FingerAssignment::onset`]).
 /// `position` is the fret the index finger sits on.
 /// `shifted` is `true` when the position changed from the previous beat.
-fn build_assignments(notes: &[TabNote], position: i16, shifted: bool) -> Vec<FingerAssignment> {
+fn build_assignments(
+    notes: &[TabNote],
+    onset: u32,
+    position: i16,
+    shifted: bool,
+) -> Vec<FingerAssignment> {
     // Barre: ≥ 2 notes share the position fret (= minimum fret).
     let at_pos_count = notes.iter().filter(|n| n.fret as i16 == position).count();
     let is_barre = at_pos_count >= 2;
@@ -259,7 +323,8 @@ fn build_assignments(notes: &[TabNote], position: i16, shifted: bool) -> Vec<Fin
             };
 
             let assignment = FingerAssignment {
-                string: note.string as i8,
+                onset,
+                string: note.written as i8,
                 fret,
                 finger,
                 role,
@@ -378,7 +443,7 @@ mod tests {
     }
 
     fn run(measures: &[&MeasureData]) -> Vec<Vec<FingerAssignment>> {
-        suggest_fingering(measures, &[])
+        suggest_fingering(measures, &[], StringOrder::FromLowest)
     }
 
     // -------------------------------------------------------------------------
@@ -687,11 +752,287 @@ mod tests {
             clef: None,
         };
 
-        let result = suggest_fingering(&[&m], &[]);
+        let result = suggest_fingering(&[&m], &[], StringOrder::FromLowest);
         // Both notes at the same tick → same chord → two assignments.
         assert_eq!(result[0].len(), 2);
         // Position = 5 (min fret); fret 5 → finger 1, fret 7 → finger 3.
         assert_eq!(find(&result[0], 1, 5).unwrap().finger, 1);
         assert_eq!(find(&result[0], 2, 7).unwrap().finger, 3);
+    }
+
+    // -------------------------------------------------------------------------
+    // Tests: onsets from the beat cursor
+    // -------------------------------------------------------------------------
+
+    fn onsets_of(assignments: &[FingerAssignment]) -> Vec<(u32, i8, i16, u8)> {
+        assignments
+            .iter()
+            .map(|assignment| {
+                (
+                    assignment.onset,
+                    assignment.string,
+                    assignment.fret,
+                    assignment.finger,
+                )
+            })
+            .collect()
+    }
+
+    fn measure_def(index: u16, tick_resolution: u16) -> MeasureDef {
+        MeasureDef {
+            index: MeasureIndex(index),
+            tempo: None,
+            time_signature: None,
+            key_signature: None,
+            marker: None,
+            navigation: Vec::new(),
+            tick_resolution,
+            duration_ticks: 4 * u32::from(tick_resolution),
+            barline_left: None,
+            barline_right: None,
+            gp_beams: None,
+            gp_fermatas: Vec::new(),
+            gp_free_time: false,
+        }
+    }
+
+    #[test]
+    fn beats_all_at_tick_zero_are_placed_by_their_durations() {
+        // As GP6–7 imports come: every tick_offset 0. Each beat is its own
+        // chord, not one chord for the whole bar.
+        let m = measure_with_voice(
+            0,
+            vec![
+                beat_at_tick(0, vec![tab_note(3, 2)]),
+                beat_at_tick(0, vec![tab_note(3, 8)]),
+                beat_at_tick(0, vec![tab_note(2, 9)]),
+            ],
+        );
+        let result = run(&[&m]);
+        assert_eq!(
+            onsets_of(&result[0]),
+            vec![(0, 3, 2, 1), (960, 3, 8, 1), (1920, 2, 9, 2)]
+        );
+        assert!(find(&result[0], 3, 8).is_some_and(|a| a.position_shift));
+    }
+
+    #[test]
+    fn the_same_note_again_gets_its_own_assignment() {
+        // String 3 fret 5 played twice: first as the low note of position 5,
+        // then reached from position 2 with the pinky.
+        let m = measure_with_voice(
+            0,
+            vec![
+                beat_at_tick(0, vec![tab_note(3, 5)]),
+                beat_at_tick(0, vec![tab_note(4, 2)]),
+                beat_at_tick(0, vec![tab_note(4, 3), tab_note(3, 5)]),
+            ],
+        );
+        let result = run(&[&m]);
+        let fives: Vec<(u32, u8)> = result[0]
+            .iter()
+            .filter(|a| a.string == 3 && a.fret == 5)
+            .map(|a| (a.onset, a.finger))
+            .collect();
+        assert_eq!(fives, vec![(0, 1), (1920, 4)]);
+    }
+
+    #[test]
+    fn rests_and_empty_beats_take_their_time() {
+        let mut rest = beat_at_tick(0, vec![]);
+        rest.gp_rest = true;
+        let mut empty = beat_at_tick(0, vec![tab_note(1, 4)]);
+        empty.gp_empty = true;
+        let m = measure_with_voice(0, vec![rest, empty, beat_at_tick(0, vec![tab_note(1, 3)])]);
+        let result = run(&[&m]);
+        assert_eq!(onsets_of(&result[0]), vec![(1920, 1, 3, 1)]);
+    }
+
+    #[test]
+    fn a_later_tick_offset_wins_over_the_cursor() {
+        let m = measure_with_voice(
+            0,
+            vec![
+                beat_at_tick(0, vec![tab_note(1, 3)]),
+                beat_at_tick(2880, vec![tab_note(1, 5)]),
+            ],
+        );
+        let starts = m.voices.get(&0).map(|voice| voice.beat_starts(960));
+        assert_eq!(starts, Some(vec![0, 2880]));
+        let result = run(&[&m]);
+        assert_eq!(
+            result[0].iter().map(|a| a.onset).collect::<Vec<_>>(),
+            vec![0, 2880]
+        );
+    }
+
+    #[test]
+    fn onsets_are_scaled_to_960_per_quarter() {
+        // A score at 480 per quarter (MusicXML divisions): the second
+        // quarter starts at 480 of its own ticks, 960 of the onset's.
+        let m = measure_with_voice(
+            2,
+            vec![
+                beat_at_tick(0, vec![tab_note(1, 3)]),
+                beat_at_tick(0, vec![tab_note(1, 5)]),
+            ],
+        );
+        let timeline = [
+            measure_def(0, 960),
+            measure_def(1, 960),
+            measure_def(2, 480),
+        ];
+        let result = suggest_fingering(&[&m], &timeline, StringOrder::FromLowest);
+        assert_eq!(
+            result[0].iter().map(|a| a.onset).collect::<Vec<_>>(),
+            vec![0, 960]
+        );
+    }
+
+    #[test]
+    fn voices_at_tick_zero_merge_by_onset() {
+        use crate::model::optimized::beat::Voice;
+
+        // Voice 0: two quarters; voice 1: one half note. Only the first
+        // quarter sounds with the half note.
+        let mut half = beat_at_tick(0, vec![tab_note(4, 7)]);
+        half.duration.base = NoteValue::Half;
+        let mut voices = HashMap::new();
+        voices.insert(
+            0u8,
+            Voice {
+                voice_id: 0,
+                beats: vec![
+                    beat_at_tick(0, vec![tab_note(1, 5)]),
+                    beat_at_tick(0, vec![tab_note(1, 8)]),
+                ],
+            },
+        );
+        voices.insert(
+            1u8,
+            Voice {
+                voice_id: 1,
+                beats: vec![half],
+            },
+        );
+        let m = MeasureData {
+            measure_index: MeasureIndex(0),
+            track_id: TrackId(0),
+            repeat: None::<MeasureRepeat>,
+            voices,
+            barline_right: None,
+            gp_line_break: 0,
+            gp_simile_mark: None,
+            clef: None,
+        };
+        let result = run(&[&m]);
+        assert_eq!(
+            onsets_of(&result[0]),
+            vec![(0, 1, 5, 1), (0, 4, 7, 3), (960, 1, 8, 4)]
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Tests: string order
+    // -------------------------------------------------------------------------
+
+    #[test]
+    fn notes_on_one_fret_get_fingers_from_the_lowest_string_whatever_the_numbering() {
+        // G chord, low E and high E at fret 3, A at fret 2: the low E gets
+        // the lower finger of the two at fret 3.
+        let from_top = measure_with_voice(
+            0,
+            vec![beat_at_tick(
+                0,
+                vec![tab_note(6, 3), tab_note(5, 2), tab_note(1, 3)],
+            )],
+        );
+        let from_bottom = measure_with_voice(
+            0,
+            vec![beat_at_tick(
+                0,
+                vec![tab_note(1, 3), tab_note(2, 2), tab_note(6, 3)],
+            )],
+        );
+        let top = suggest_fingering(&[&from_top], &[], StringOrder::FromHighest { count: 6 });
+        let bottom = suggest_fingering(&[&from_bottom], &[], StringOrder::FromLowest);
+        // The file's own numbers come back.
+        assert_eq!(find(&top[0], 6, 3).map(|a| a.finger), Some(2));
+        assert_eq!(find(&top[0], 1, 3).map(|a| a.finger), Some(3));
+        assert_eq!(find(&bottom[0], 1, 3).map(|a| a.finger), Some(2));
+        assert_eq!(find(&bottom[0], 6, 3).map(|a| a.finger), Some(3));
+        assert_eq!(find(&top[0], 5, 2).map(|a| a.finger), Some(1));
+    }
+
+    #[test]
+    fn a_barre_is_anchored_on_its_lowest_string() {
+        let from_top = measure_with_voice(
+            0,
+            vec![beat_at_tick(
+                0,
+                vec![tab_note(6, 1), tab_note(2, 1), tab_note(1, 1)],
+            )],
+        );
+        let result = suggest_fingering(&[&from_top], &[], StringOrder::FromHighest { count: 6 });
+        assert_eq!(
+            find(&result[0], 6, 1).map(|a| a.role),
+            Some(FingerRole::BarreAnchor)
+        );
+    }
+
+    #[test]
+    fn grace_beats_take_no_time_and_no_finger() {
+        use crate::model::optimized::note::GpGraceEffect;
+
+        // As GP6–7 imports come: a 32nd grace beat on fret 2 before the
+        // main note on fret 3; the grace effect repeats the note's fret.
+        let mut grace_note = tab_note(5, 2);
+        grace_note.gp_grace = Some(GpGraceEffect {
+            fret: 2,
+            velocity: 95,
+            duration: 1,
+            transition: 0,
+            is_dead: false,
+            is_on_beat: false,
+        });
+        let mut grace = beat_at_tick(0, vec![grace_note]);
+        grace.duration.base = NoteValue::ThirtySecond;
+        assert!(grace.is_grace_beat());
+        // GP3–5: the grace (fret 2) is an effect on the main note (fret 3).
+        let mut main_note = tab_note(5, 3);
+        main_note.gp_grace = Some(GpGraceEffect {
+            fret: 2,
+            velocity: 95,
+            duration: 1,
+            transition: 0,
+            is_dead: false,
+            is_on_beat: false,
+        });
+        let main = beat_at_tick(0, vec![main_note]);
+        assert!(!main.is_grace_beat());
+
+        let m = measure_with_voice(0, vec![grace, main, beat_at_tick(0, vec![tab_note(4, 5)])]);
+        assert_eq!(
+            m.voices.get(&0).map(|voice| voice.beat_starts(960)),
+            Some(vec![0, 0, 960])
+        );
+        let result = run(&[&m]);
+        assert_eq!(
+            result[0]
+                .iter()
+                .map(|a| (a.onset, a.string, a.fret))
+                .collect::<Vec<_>>(),
+            vec![(0, 5, 3), (960, 4, 5)]
+        );
+    }
+
+    #[test]
+    fn string_order_turns_numbers_both_ways() {
+        let order = StringOrder::FromHighest { count: 6 };
+        assert_eq!(order.from_lowest(1), 6);
+        assert_eq!(order.from_lowest(6), 1);
+        assert_eq!(order.from_lowest(order.from_lowest(2)), 2);
+        assert_eq!(order.from_lowest(9), 9);
+        assert_eq!(StringOrder::FromLowest.from_lowest(2), 2);
     }
 }

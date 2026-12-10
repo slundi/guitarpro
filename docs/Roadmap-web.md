@@ -555,11 +555,34 @@ One effort model in the library serves both features: how hard a shape is
 for the fretting hand, and how hard it is to move between shapes in the time
 the music gives.
 
-- [ ] 19.0 **Fingering fixes first** (found with the fingering overlay, still
-      open): chord events grouped by onset from the beat cursor, not
+- [x] 19.0 **Fingering fixes first** (found with the fingering overlay):
+      chord events grouped by onset from the beat cursor, not
       `tick_offset` (always 0 in GP6/7, so one chord per bar); strings
       counted from the lowest, as alphaTab does; the overlay matched on
       (measure, onset, string, fret)
+      - `Voice::beat_starts`: the later of `tick_offset` and the end of the
+      beat before; a GP6/7 grace beat (`Beat::is_grace_beat`) takes no
+      time, as alphaTab's `Beat.displayStart`. Onsets at 960 per quarter
+      (`fingering::voice_onsets`)
+      - `InstrumentKind::string_order()`: the tuning is stored in string
+      order, so a tuning going down means GP3–5's numbering from the top.
+      The fingering gives notes on one fret their fingers from the lowest
+      string up, and anchors a barre on its lowest string, in any format
+      - the report: `onset` on each assignment, strings from the lowest,
+      sorted; a track without tab (drums) stays listed, empty. Grace notes
+      get no finger. The Beside overlay, the Colored style, game mode and
+      `score_tool fingering --annotate` all match on the onset
+      - GP3–5 reader fixes found on the way: the second voice started
+      where the first ended, and tuplets lasted ×3/2 instead of ×2/3
+      (`Duration::convert_time`)
+      - checked: the same piece as GP5 and GP7/GPX gives the same report;
+      on 244 GP test files every assignment hits one alphaTab note, but
+      for 3 files our reader reads other notes than alphaTab (below)
+
+      Found, not fixed: `Demo v5.gp5` "Solo Guitar" reads notes from bar 39
+      where alphaTab has whole rests (bar 38 has quarter triplets);
+      `Chords.gp3` and `the-beatles-let_it_be.gp3` read other frets and
+      durations than alphaTab (GP3 reader misparse)
 - [ ] 19.1 **Effort model** (`guitarpro/src/analysis/effort.rs`), for
       fretted tracks with tab (guitar, bass, ukulele…):
       - shape cost: fret span (wider low on the neck), fingers needed with a

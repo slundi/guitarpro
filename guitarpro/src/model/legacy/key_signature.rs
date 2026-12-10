@@ -122,15 +122,15 @@ impl Default for Duration {
     }
 }
 impl Duration {
-    //fn convert_time(&self, time: u64) -> u64 { time * self.division_times as u64 / self.division_enters as u64 }
-
     pub(crate) fn is_supported(&self) -> bool {
         SUPPORTED_TUPLETS.contains(&(self.tuplet_enters, self.tuplet_times))
     }
 
+    /// `time` played as the tuplet: `enters` notes in the time of `times`,
+    /// so a triplet eighth (480) lasts 320.
     pub(crate) fn convert_time(&self, time: u32) -> GpResult<u32> {
         let result =
-            fraction::Fraction::new(time * self.tuplet_enters as u32, self.tuplet_times as u32);
+            fraction::Fraction::new(time * self.tuplet_times as u32, self.tuplet_enters as u32);
         let denom = *result
             .denom()
             .ok_or_else(|| GpError::FormatError("fraction denom is None".to_string()))?;

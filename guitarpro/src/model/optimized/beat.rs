@@ -15,6 +15,30 @@ pub struct Voice {
     pub beats: Vec<Beat>,
 }
 
+impl Voice {
+    /// Where each beat starts, in ticks from the bar start (at `divisions`
+    /// per quarter): its `tick_offset`, or the end of the beat before when
+    /// that's later. Some imports (GP6–7) leave every `tick_offset` at 0, so
+    /// the durations tell. Rests and empty beats take their time too; a
+    /// grace beat ([`Beat::is_grace_beat`]) takes none, starting where the
+    /// main beat does. That's where alphaTab places beats
+    /// (`Beat.displayStart`).
+    pub fn beat_starts(&self, divisions: u32) -> Vec<u32> {
+        let mut cursor: u32 = 0;
+        self.beats
+            .iter()
+            .map(|beat| {
+                if beat.is_grace_beat() {
+                    return cursor;
+                }
+                let start = beat.tick_offset.max(cursor);
+                cursor = start.saturating_add(beat.duration.ticks(divisions));
+                start
+            })
+            .collect()
+    }
+}
+
 /// A grace note preceding a beat.
 ///
 /// Grace notes are rendered before the beat's `tick_offset` and typically
@@ -135,6 +159,21 @@ impl Beat {
     /// notes with a pitch (as a GP note on a string beyond the tuning).
     pub fn is_staff_rest(&self) -> bool {
         self.is_rest() || self.notes.iter().all(|note| note.pitch.is_none())
+    }
+
+    /// Whether it's a grace beat as GP6–7 imports make them: a beat of its
+    /// own before the main one, each note's grace effect repeating its own
+    /// fret. GP3–5 put the grace effect on the main note, with the grace's
+    /// fret, so a GP3–5 grace on the main note's own fret reads as one too.
+    /// It takes no time of the bar (see [`Voice::beat_starts`]).
+    pub fn is_grace_beat(&self) -> bool {
+        !self.notes.is_empty()
+            && self.notes.iter().all(|note| {
+                note.gp_grace.as_ref().is_some_and(|grace| {
+                    note.fret
+                        .is_some_and(|fret| i16::from(grace.fret) == i16::from(fret))
+                })
+            })
     }
 }
 

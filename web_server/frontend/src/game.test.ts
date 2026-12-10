@@ -42,7 +42,7 @@ const GUITAR: InstrumentTrack = {
 };
 
 function highwayNote(start: number, end: number, string: number, fret: number, pitch: number): HighwayNote {
-  return { start, end, string, fret, tabFret: fret, pitch, dead: false, bar: 1 };
+  return { start, end, string, fret, tabFret: fret, pitch, dead: false, bar: 1, onset: 0 };
 }
 
 const HIGHWAY: Highway = {

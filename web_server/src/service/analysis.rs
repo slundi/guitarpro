@@ -3,10 +3,12 @@
 
 use std::sync::Arc;
 
-use guitarpro::analysis::fingering::{FingerRole, suggest_fingering};
+use guitarpro::analysis::fingering::{FingerRole, StringOrder, suggest_fingering};
 use guitarpro::analysis::repeats::{RepeatsReport, simile_runs};
 use guitarpro::analysis::section_form::{SectionFormOptions, TrackForm, section_form};
-use guitarpro::model::optimized::track::MeasureData;
+use guitarpro::model::optimized::global::{InstrumentKind, Score};
+use guitarpro::model::optimized::timeline::MeasureDef;
+use guitarpro::model::optimized::track::{MeasureData, Track};
 use serde::Serialize;
 
 use super::blocking;
@@ -40,6 +42,11 @@ pub struct FingeringMeasure {
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct FingeringAssignment {
+    /// Where the note starts: ticks from the bar start at 960 per quarter,
+    /// as alphaTab's `Beat.displayStart`.
+    pub onset: u32,
+    /// 1 = the lowest string, as alphaTab counts them (the file may count
+    /// from the top).
     pub string: i8,
     pub fret: i16,
     pub finger: u8,
@@ -98,11 +105,25 @@ impl AnalysisService {
     }
 }
 
+/// How a tab track numbers its strings; `None` for a track without tab
+/// (drums, keys…): nothing to finger.
+fn tab_string_order(score: &Score, track: &Track) -> Option<StringOrder> {
+    match score
+        .instruments
+        .get(usize::from(track.instrument.0))
+        .map(|instrument| &instrument.kind)
+    {
+        Some(kind @ InstrumentKind::Stringed { string_count, .. }) if *string_count > 0 => {
+            Some(kind.string_order())
+        }
+        _ => None,
+    }
+}
+
 fn fingering_report(file: &LoadedFile, track_filter: Option<&str>) -> FingeringReport {
     let filter = track_filter.map(str::to_lowercase);
-    let tracks = file
-        .score
-        .score
+    let score = &file.score.score;
+    let tracks = score
         .tracks
         .iter()
         .filter(|track| {
@@ -110,33 +131,55 @@ fn fingering_report(file: &LoadedFile, track_filter: Option<&str>) -> FingeringR
                 .as_deref()
                 .is_none_or(|filter| track.name.to_lowercase().contains(filter))
         })
-        .map(|track| {
-            let measures: Vec<&MeasureData> = track.measures.values().collect();
-            let assignments = suggest_fingering(&measures, &[]);
-            FingeringTrack {
-                name: track.name.clone(),
-                measures: measures
-                    .iter()
-                    .zip(assignments.iter())
-                    .filter(|(_, measure_assignments)| !measure_assignments.is_empty())
-                    .map(|(measure, measure_assignments)| FingeringMeasure {
-                        measure: measure.measure_index.0 + 1,
-                        assignments: measure_assignments
-                            .iter()
-                            .map(|assignment| FingeringAssignment {
-                                string: assignment.string,
-                                fret: assignment.fret,
-                                finger: assignment.finger,
-                                role: role_name(assignment.role),
-                                position_shift: assignment.position_shift,
-                            })
-                            .collect(),
-                    })
-                    .collect(),
-            }
+        .map(|track| FingeringTrack {
+            name: track.name.clone(),
+            // A track without tab stays listed, empty: the client matches
+            // tracks by their place in the list.
+            measures: tab_string_order(score, track)
+                .map(|order| fingering_measures(track, &score.timeline, order))
+                .unwrap_or_default(),
         })
         .collect();
     FingeringReport { tracks }
+}
+
+/// The fingered bars of `track`, each note's string counted from the lowest
+/// as alphaTab counts them (the file may count from the top), in the order
+/// of the notes' onsets, then strings and frets.
+fn fingering_measures(
+    track: &Track,
+    timeline: &[MeasureDef],
+    order: StringOrder,
+) -> Vec<FingeringMeasure> {
+    let measures: Vec<&MeasureData> = track.measures.values().collect();
+    let assignments = suggest_fingering(&measures, timeline, order);
+    measures
+        .iter()
+        .zip(assignments.iter())
+        .filter(|(_, measure_assignments)| !measure_assignments.is_empty())
+        .map(|(measure, measure_assignments)| {
+            let mut assignments: Vec<FingeringAssignment> = measure_assignments
+                .iter()
+                .map(|assignment| FingeringAssignment {
+                    onset: assignment.onset,
+                    string: u8::try_from(assignment.string)
+                        .ok()
+                        .and_then(|string| i8::try_from(order.from_lowest(string)).ok())
+                        .unwrap_or(assignment.string),
+                    fret: assignment.fret,
+                    finger: assignment.finger,
+                    role: role_name(assignment.role),
+                    position_shift: assignment.position_shift,
+                })
+                .collect();
+            assignments
+                .sort_by_key(|assignment| (assignment.onset, assignment.string, assignment.fret));
+            FingeringMeasure {
+                measure: measure.measure_index.0 + 1,
+                assignments,
+            }
+        })
+        .collect()
 }
 
 fn role_name(role: FingerRole) -> &'static str {
@@ -230,6 +273,74 @@ mod tests {
                 .all(|measure| measure.measure >= 1 && !measure.assignments.is_empty())
         );
         Ok(())
+    }
+
+    fn test_file(name: &str) -> LoadedFile {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../test")
+            .join(name);
+        match load_file_from_disk(&path) {
+            Ok(loaded) => loaded,
+            Err(err) => panic!("{name}: {err}"),
+        }
+    }
+
+    fn measures_of(report: &FingeringReport) -> Vec<&Vec<FingeringMeasure>> {
+        report.tracks.iter().map(|track| &track.measures).collect()
+    }
+
+    #[test]
+    fn gp5_and_gp7_files_get_the_same_fingering() {
+        // GP3–5 count strings from the top and place beats by tick offset;
+        // GP6–7 imports count from the bottom with every tick offset 0 and
+        // grace notes as beats of their own. Track names may differ.
+        for name in [
+            "beams-stems-ledger-lines",
+            "bend",
+            "brush",
+            "dotted-tuplets",
+            "dynamic",
+            "fret-diagram",
+            "grace",
+            "keysig",
+            "slur-notes-effect-mask",
+        ] {
+            let five = fingering_report(&test_file(&format!("{name}.gp5")), None);
+            assert!(
+                five.tracks.iter().any(|track| !track.measures.is_empty()),
+                "{name}.gp5 has no fingering"
+            );
+            for ext in ["gp", "gpx"] {
+                let other = fingering_report(&test_file(&format!("{name}.{ext}")), None);
+                assert_eq!(measures_of(&five), measures_of(&other), "{name}.{ext}");
+            }
+        }
+    }
+
+    #[test]
+    fn strings_are_counted_from_the_lowest_and_notes_carry_their_onset() {
+        // `fingering.gp5` bar 1: quarters on its strings 3, 4, 5 (from the
+        // top) then a half note, so strings 4, 3, 2 from the lowest.
+        let report = fingering_report(&test_file("fingering.gp5"), None);
+        let first = report.tracks[0].measures.first().map(|measure| {
+            measure
+                .assignments
+                .iter()
+                .map(|assignment| (assignment.onset, assignment.string, assignment.fret))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            first,
+            Some(vec![(0, 4, 7), (960, 3, 3), (1920, 2, 2), (2880, 3, 5)])
+        );
+    }
+
+    #[test]
+    fn a_track_without_tab_stays_listed_without_fingers() {
+        // GP5 drum notes carry a string and a fret, but nothing to finger.
+        let report = fingering_report(&test_file("all-percussion.gp5"), None);
+        assert_eq!(report.tracks.len(), 1);
+        assert!(report.tracks[0].measures.is_empty());
     }
 
     #[test]

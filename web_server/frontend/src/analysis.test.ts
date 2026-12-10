@@ -10,6 +10,7 @@ import {
   besideBadge,
   blockColor,
   blockLabel,
+  beatOnset,
   buildFingeringLookup,
   buildFormBands,
   compactSequence,
@@ -236,7 +237,11 @@ describe("fingering", () => {
         measures: [
           {
             measure: 2,
-            assignments: [{ string: 1, fret: 3, finger: 2, role: "single", position_shift: false }],
+            // String 1 fret 3 twice in the bar, with other fingers.
+            assignments: [
+              { onset: 0, string: 1, fret: 3, finger: 2, role: "single", position_shift: false },
+              { onset: 1920, string: 1, fret: 3, finger: 4, role: "single", position_shift: true },
+            ],
           },
         ],
       },
@@ -244,12 +249,20 @@ describe("fingering", () => {
     ],
   };
 
-  it("finds a note's finger by track, measure, string and fret", () => {
+  it("finds a note's finger by track, measure, onset, string and fret", () => {
     const lookup = buildFingeringLookup(report);
-    expect(findAssignment(lookup, 0, 2, 1, 3)?.finger).toBe(2);
-    expect(findAssignment(lookup, 0, 2, 1, 4)).toBeUndefined();
-    expect(findAssignment(lookup, 1, 2, 1, 3)).toBeUndefined();
+    expect(findAssignment(lookup, 0, 2, 0, 1, 3)?.finger).toBe(2);
+    expect(findAssignment(lookup, 0, 2, 1920, 1, 3)?.finger).toBe(4);
+    expect(findAssignment(lookup, 0, 2, 960, 1, 3)).toBeUndefined();
+    expect(findAssignment(lookup, 0, 2, 0, 1, 4)).toBeUndefined();
+    expect(findAssignment(lookup, 1, 2, 0, 1, 3)).toBeUndefined();
+    expect(findAssignment(lookup, 0, 2, null, 1, 3)).toBeUndefined();
     expect(buildFingeringLookup(null).size).toBe(0);
+  });
+
+  it("fingers a beat at its written start, a grace beat not at all", () => {
+    expect(beatOnset({ displayStart: 1440, graceType: 0 })).toBe(1440);
+    expect(beatOnset({ displayStart: 1440, graceType: 1 })).toBeNull();
   });
 
   it("tells whether there's anything to show", () => {

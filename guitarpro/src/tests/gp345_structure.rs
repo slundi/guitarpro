@@ -49,11 +49,41 @@ fn test_gp5_repeat() {
         .unwrap();
 }
 
+/// Each beat's start in a voice of `song`, from the bar start.
+fn beat_starts(song: &Song, track: usize, measure: usize, voice: usize) -> Vec<i64> {
+    let measure = &song.tracks[track].measures[measure];
+    measure.voices[voice]
+        .beats
+        .iter()
+        .map(|beat| beat.start.unwrap_or_default() - measure.start)
+        .collect()
+}
+
 #[test]
 fn test_gp5_voices() {
     let mut song: Song = Song::default();
     song.read_gp5(&read_file(String::from("test/Voices.gp5")))
         .unwrap();
+    // The second voice starts at the bar start too, not where the first
+    // one ends.
+    let mut checked = 0;
+    for (track_index, track) in song.tracks.iter().enumerate() {
+        for (measure_index, measure) in track.measures.iter().enumerate() {
+            if measure.voices.len() < 2 || measure.voices[1].beats.is_empty() {
+                continue;
+            }
+            for voice in 0..2 {
+                let starts = beat_starts(&song, track_index, measure_index, voice);
+                assert_eq!(
+                    starts.first(),
+                    Some(&0),
+                    "track {track_index} bar {measure_index}"
+                );
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
 }
 
 #[test]
@@ -61,6 +91,12 @@ fn test_gp5_dotted_tuplets() {
     let mut song: Song = Song::default();
     song.read_gp5(&read_file(String::from("test/dotted-tuplets.gp5")))
         .unwrap();
+    // Half rest, 16th rest, three dotted-eighth triplets (720 × 2/3 = 480
+    // each), a 16th: the bar is full at 3840.
+    assert_eq!(
+        beat_starts(&song, 0, 0, 0),
+        vec![0, 1920, 2160, 2640, 3120, 3600]
+    );
 }
 #[test]
 fn test_gp4_test_irr_tuplet() {

@@ -273,6 +273,7 @@ import {
   PREF_FINGERING_STYLE,
   besideBadge,
   FINGER_NAMES,
+  beatOnset,
   blockColor,
   blockLabel,
   buildFingeringLookup,
@@ -1173,10 +1174,13 @@ function drawFingeringOverlay(): void {
           for (const nb of notes) {
             const note = nb.note;
             if (!note) continue;
+            const beat = note.beat;
+            if (!beat) continue;
             const assignment = findAssignment(
               fingeringLookup,
-              note.voice?.bar?.track?.index ?? 0,
+              beat.voice?.bar?.staff?.track?.index ?? 0,
               measureNum,
+              beatOnset(beat),
               note.string ?? 0,
               note.fret ?? 0,
             );
@@ -1249,7 +1253,14 @@ function colorFingeringNotes(): boolean {
         for (const voice of bar.voices) {
           for (const beat of voice.beats) {
             for (const note of beat.notes) {
-              const assignment = findAssignment(fingeringLookup, track.index, bar.index + 1, note.string, note.fret);
+              const assignment = findAssignment(
+                fingeringLookup,
+                track.index,
+                bar.index + 1,
+                beatOnset(beat),
+                note.string,
+                note.fret,
+              );
               if (!assignment) continue;
               coloredNotes.set(note, { finger: note.leftHandFinger, style: note.style });
               // 1–4 = index … pinky, alphaTab's numbering too.
@@ -3439,7 +3450,14 @@ function requestGameFrame(): void {
 
 function fingerColorOf(note: HighwayNote): string | undefined {
   if (instrumentTrackIndex === null) return undefined;
-  const assignment = findAssignment(fingeringLookup, instrumentTrackIndex, note.bar, note.string, note.tabFret);
+  const assignment = findAssignment(
+    fingeringLookup,
+    instrumentTrackIndex,
+    note.bar,
+    note.onset,
+    note.string,
+    note.tabFret,
+  );
   return assignment ? fingerColor(assignment.finger) || undefined : undefined;
 }
 

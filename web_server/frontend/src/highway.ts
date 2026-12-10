@@ -4,6 +4,7 @@
 // Pure functions only — no DOM, no alphaTab runtime — so they can be unit
 // tested with vitest. `game.ts` draws the result on a canvas.
 
+import { beatOnset } from "./analysis";
 import { QUARTER_TICKS } from "./transport";
 import type { NoteLike } from "./instrument";
 
@@ -49,6 +50,11 @@ export interface HighwayBeatLike {
   id: number;
   /** Ticks the beat plays for. */
   playbackDuration: number;
+  /** Where it's written in its bar: ticks from the bar start, 960 per
+   * quarter, grace beats taking none. */
+  displayStart: number;
+  /** 0 = not a grace beat. */
+  graceType: number;
   notes: HighwayNoteLike[];
   chord: { name: string } | null;
   voice: { bar: { index: number; staff: { capo: number; track: { index: number } } } };
@@ -148,6 +154,10 @@ export interface HighwayNote {
   dead: boolean;
   /** 1-based bar number of the written bar. */
   bar: number;
+  /** Where its beat is written in the bar (`Beat.displayStart`), what
+   * fingering is keyed by with the bar, string and tab fret; `null` for a
+   * grace note, which gets no finger. */
+  onset: number | null;
 }
 
 export interface HighwayBar {
@@ -225,6 +235,7 @@ export function buildHighway(cache: HighwayCacheLike | null, trackIndex: number)
           pitch: note.realValue,
           dead: note.isDead,
           bar: beat.voice.bar.index + 1,
+          onset: beatOnset(beat),
         };
         notes.push(entry);
         lastByKey.set(key, entry);

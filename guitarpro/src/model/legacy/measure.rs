@@ -175,10 +175,11 @@ impl SongMeasureOps for Song {
         track_index: usize,
     ) -> GpResult<()> {
         //println!("read_measure_v5()");
-        let mut start = measure.start;
         for number in 0..MAX_VOICES {
             self.current_voice_number = Some(number + 1);
-            //println!("read_measure_v5() {:?}",self.current_voice_number);
+            // Each voice starts at the bar start, not where the one before
+            // it ended.
+            let mut start = measure.start;
             let mut voice = Voice::default();
             self.read_voice(data, seek, &mut voice, &mut start, track_index)?;
             measure.voices.push(voice);

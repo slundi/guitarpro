@@ -402,10 +402,62 @@ pub enum InstrumentKind {
     Pitched,
     Percussion,
     Stringed {
-        tuning: Vec<Pitch>, // low → high, e.g. [E2, A2, D3, G3, B3, E4]
+        /// Open pitch of string 1, 2, … (`Note::string` order): high → low
+        /// in GP3–5 imports (string 1 the highest), low → high in GP6–7
+        /// ones, e.g. [E2, A2, D3, G3, B3, E4].
+        tuning: Vec<Pitch>,
         string_count: u8,
         capo: u8,
     },
+}
+
+impl InstrumentKind {
+    /// How its notes number their strings (`Note::string`): from the top
+    /// when the tuning goes down, as the tuning is stored in string order.
+    /// Unlike matching a note's open pitch, it works for a note without a
+    /// pitch and for strings tuned alike. From the lowest without tab.
+    pub fn string_order(&self) -> StringOrder {
+        match self {
+            InstrumentKind::Stringed {
+                tuning,
+                string_count,
+                ..
+            } if tuning.first().map(|pitch| pitch.midi())
+                > tuning.last().map(|pitch| pitch.midi()) =>
+            {
+                StringOrder::FromHighest {
+                    count: *string_count,
+                }
+            }
+            _ => StringOrder::FromLowest,
+        }
+    }
+}
+
+/// How a track numbers its strings: GP3–5 imports from the highest
+/// (string 1 = high E), GP6–7 ones and alphaTab from the lowest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StringOrder {
+    #[default]
+    FromLowest,
+    FromHighest {
+        count: u8,
+    },
+}
+
+impl StringOrder {
+    /// `string` (numbered this way) counted from the lowest string instead,
+    /// 1 = the lowest. A number past the string count stays as it is. As
+    /// the turn is its own inverse, it also turns a number from the lowest
+    /// back into this order.
+    pub fn from_lowest(self, string: u8) -> u8 {
+        match self {
+            StringOrder::FromHighest { count } if (1..=count).contains(&string) => {
+                count + 1 - string
+            }
+            _ => string,
+        }
+    }
 }
 
 // --- Lyrics -------------------------------------------------------------------

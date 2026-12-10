@@ -63,6 +63,8 @@ function beat(
   return {
     id: nextBeatId++,
     playbackDuration: duration,
+    displayStart: 0,
+    graceType: 0,
     notes,
     chord: chord ? { name: chord } : null,
     voice: { bar: { index: barIndex, staff: { capo, track: { index: trackIndex } } } },
@@ -138,7 +140,7 @@ describe("buildHighway", () => {
 
   it("lists the track's notes once, in time, with bars and chords", () => {
     const first = beat(0, 0, [note(1, 0), note(2, 2)], 2 * QUARTER, "Em");
-    const second = beat(0, 0, [note(3, 2, { isDead: true })], QUARTER);
+    const second = { ...beat(0, 0, [note(3, 2, { isDead: true })], QUARTER), displayStart: 2 * QUARTER };
     const other = beat(1, 0, [note(1, 5)]);
     const cache: HighwayCacheLike = {
       masterBars: [
@@ -152,13 +154,31 @@ describe("buildHighway", () => {
     };
     const highway = buildHighway(cache, 0);
     expect(highway.notes).toEqual([
-      { start: 0, end: 1000, string: 1, fret: 0, tabFret: 0, pitch: 40, dead: false, bar: 1 },
-      { start: 0, end: 1000, string: 2, fret: 2, tabFret: 2, pitch: 47, dead: false, bar: 1 },
-      { start: 1000, end: 1500, string: 3, fret: 2, tabFret: 2, pitch: 52, dead: true, bar: 1 },
+      { start: 0, end: 1000, string: 1, fret: 0, tabFret: 0, pitch: 40, dead: false, bar: 1, onset: 0 },
+      { start: 0, end: 1000, string: 2, fret: 2, tabFret: 2, pitch: 47, dead: false, bar: 1, onset: 0 },
+      { start: 1000, end: 1500, string: 3, fret: 2, tabFret: 2, pitch: 52, dead: true, bar: 1, onset: 2 * QUARTER },
     ]);
     expect(highway.bars).toEqual([{ ms: 0, number: 1 }]);
     expect(highway.chords).toEqual([{ ms: 0, name: "Em" }]);
     expect(highway.longestMs).toBe(1000);
+  });
+
+  it("keys notes by their beat's written start, grace notes by none", () => {
+    const grace = { ...beat(0, 0, [note(5, 2)], 120), graceType: 1 };
+    const main = { ...beat(0, 0, [note(5, 3)], 2 * QUARTER), displayStart: QUARTER };
+    const cache: HighwayCacheLike = {
+      masterBars: [
+        masterBar(0, 0, [
+          [{ beat: grace, playbackStart: QUARTER - 120 }],
+          [{ beat: main, playbackStart: QUARTER }],
+        ]),
+      ],
+    };
+    const highway = buildHighway(cache, 0);
+    expect(highway.notes.map((entry) => [entry.tabFret, entry.onset])).toEqual([
+      [2, null],
+      [3, QUARTER],
+    ]);
   });
 
   it("unrolls repeats: a beat replayed later is a new note", () => {
@@ -201,8 +221,8 @@ describe("buildHighway", () => {
       masterBars: [masterBar(0, 0, [[{ beat: capoed, playbackStart: 0 }, { beat: piano, playbackStart: 0 }]])],
     };
     expect(buildHighway(cache, 0).notes).toEqual([
-      { start: 0, end: 500, string: 1, fret: 4, tabFret: 1, pitch: 41, dead: false, bar: 1 },
-      { start: 0, end: 500, string: 0, fret: 0, tabFret: 0, pitch: 60, dead: false, bar: 1 },
+      { start: 0, end: 500, string: 1, fret: 4, tabFret: 1, pitch: 41, dead: false, bar: 1, onset: 0 },
+      { start: 0, end: 500, string: 0, fret: 0, tabFret: 0, pitch: 60, dead: false, bar: 1, onset: 0 },
     ]);
   });
 });
@@ -211,10 +231,10 @@ describe("windows", () => {
   const highway: Highway = {
     ...EMPTY_HIGHWAY,
     notes: [
-      { start: 0, end: 4000, string: 1, fret: 0, tabFret: 0, pitch: 40, dead: false, bar: 1 },
-      { start: 1000, end: 1500, string: 2, fret: 2, tabFret: 2, pitch: 47, dead: false, bar: 1 },
-      { start: 2000, end: 2500, string: 3, fret: 2, tabFret: 2, pitch: 52, dead: false, bar: 2 },
-      { start: 9000, end: 9500, string: 3, fret: 4, tabFret: 4, pitch: 54, dead: false, bar: 5 },
+      { start: 0, end: 4000, string: 1, fret: 0, tabFret: 0, pitch: 40, dead: false, bar: 1, onset: 0 },
+      { start: 1000, end: 1500, string: 2, fret: 2, tabFret: 2, pitch: 47, dead: false, bar: 1, onset: 0 },
+      { start: 2000, end: 2500, string: 3, fret: 2, tabFret: 2, pitch: 52, dead: false, bar: 2, onset: 0 },
+      { start: 9000, end: 9500, string: 3, fret: 4, tabFret: 4, pitch: 54, dead: false, bar: 5, onset: 0 },
     ],
     longestMs: 4000,
   };
