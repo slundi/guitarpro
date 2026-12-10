@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::melody::bar_marks_to_blob;
 use super::record::{IndexEntry, PlayingStyle};
 use super::search::{album_group_key, artist_group_key, song_group_key};
+use super::text::{OwnText, file_name_text, remove_text, write_text};
 use super::{IndexError, root_range};
 use crate::store::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
 use serde::Serialize;
@@ -90,7 +91,7 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
     )?;
     conn.execute("DELETE FROM tracks WHERE file_id = ?1", [file_id])?;
     conn.execute("DELETE FROM fingerprints WHERE file_id = ?1", [file_id])?;
-    conn.execute("DELETE FROM files_fts WHERE rowid = ?1", [file_id])?;
+    remove_text(conn, file_id)?;
     let Some(record) = record else {
         return Ok(());
     };
@@ -153,19 +154,20 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
         .iter()
         .map(|track| format!("{} {}", track.name, track.instrument))
         .collect();
-    conn.execute(
-        "INSERT INTO files_fts (rowid, title, artist, album, author, tracks)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            file_id,
-            record.title,
-            record.artist.as_deref().unwrap_or(""),
-            record.album.as_deref().unwrap_or(""),
-            record.author.as_deref().unwrap_or(""),
-            track_text.join(" \n "),
-        ],
-    )?;
-    Ok(())
+    let tracks = track_text.join(" \n ");
+    let file_name = file_name_text(path, &record.title);
+    write_text(
+        conn,
+        file_id,
+        &OwnText {
+            title: &record.title,
+            artist: record.artist.as_deref().unwrap_or(""),
+            album: record.album.as_deref().unwrap_or(""),
+            author: record.author.as_deref().unwrap_or(""),
+            tracks: &tracks,
+            file_name: &file_name,
+        },
+    )
 }
 
 /// What the MusicBrainz crawler needs of a file.
@@ -264,7 +266,7 @@ pub fn remove_paths(conn: &Connection, paths: &[String]) -> Result<(), IndexErro
     for path in paths {
         let id: Option<i64> = find.query_row([path], |row| row.get(0)).optional()?;
         if let Some(id) = id {
-            conn.execute("DELETE FROM files_fts WHERE rowid = ?1", [id])?;
+            remove_text(conn, id)?;
             conn.execute("DELETE FROM files WHERE id = ?1", [id])?;
         }
     }
@@ -602,7 +604,7 @@ pub(crate) mod tests {
         assert_eq!(count(&conn, "files"), 1);
         assert_eq!(count(&conn, "tracks"), 2);
         assert_eq!(count(&conn, "fingerprints"), 1);
-        assert_eq!(count(&conn, "files_fts"), 1);
+        assert_eq!(count(&conn, "files_text"), 1);
         Ok(())
     }
 
@@ -626,7 +628,7 @@ pub(crate) mod tests {
         )?;
         assert_eq!(count(&conn, "files"), 1);
         assert_eq!(count(&conn, "tracks"), 1);
-        assert_eq!(count(&conn, "files_fts"), 1);
+        assert_eq!(count(&conn, "files_text"), 1);
         let title: String = conn.query_row("SELECT title FROM files", [], |row| row.get(0))?;
         assert_eq!(title, "Song 2");
         Ok(())
@@ -646,7 +648,7 @@ pub(crate) mod tests {
         assert_eq!(error.as_deref(), Some("bad header"));
         assert_eq!(count(&conn, "tracks"), 0);
         assert_eq!(count(&conn, "fingerprints"), 0);
-        assert_eq!(count(&conn, "files_fts"), 0);
+        assert_eq!(count(&conn, "files_text"), 0);
         Ok(())
     }
 
@@ -685,7 +687,7 @@ pub(crate) mod tests {
         assert_eq!(count(&conn, "files"), 1);
         assert_eq!(count(&conn, "tracks"), 0);
         assert_eq!(count(&conn, "fingerprints"), 1);
-        assert_eq!(count(&conn, "files_fts"), 1);
+        assert_eq!(count(&conn, "files_text"), 1);
         Ok(())
     }
 

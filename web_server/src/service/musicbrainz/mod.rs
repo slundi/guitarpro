@@ -113,7 +113,11 @@ impl MusicBrainzService {
                 }
             });
         let crawler = db.as_ref().and_then(|db| match ApiClient::new(api) {
-            Ok(client) => Some(Arc::new(Crawler::new(Arc::clone(db), client))),
+            Ok(client) => Some(Arc::new(Crawler::new(
+                Arc::clone(db),
+                index.clone(),
+                client,
+            ))),
             Err(err) => {
                 tracing::warn!("MusicBrainz client unavailable, no lookups: {err}");
                 None

@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use rusqlite::Connection;
@@ -23,6 +23,7 @@ pub mod record;
 pub mod schema;
 pub mod search;
 pub mod store;
+pub mod text;
 pub mod timing;
 
 const DB_FILE: &str = "index.db";
@@ -55,14 +56,27 @@ pub struct RunProgress {
 #[derive(Debug)]
 pub struct LibraryIndex {
     db_path: PathBuf,
+    /// The MusicBrainz database every connection attaches as `mb` (empty
+    /// tables without one): the text index's names and the search read it.
+    musicbrainz: RwLock<Option<PathBuf>>,
     running: AtomicBool,
     progress: Mutex<Option<RunProgress>>,
 }
 
 impl LibraryIndex {
     /// Open (creating it and its folder if needed) the database at
-    /// `db_path`, rebuilding its tables if they're from another schema.
+    /// `db_path`, rebuilding its tables if they're from another schema;
+    /// without MusicBrainz.
     pub fn open(db_path: &Path) -> Result<Self, IndexError> {
+        Self::open_with_musicbrainz(db_path, None)
+    }
+
+    /// [`Self::open`], every connection attaching the MusicBrainz database
+    /// at `musicbrainz` (the text index's names come from it).
+    pub fn open_with_musicbrainz(
+        db_path: &Path,
+        musicbrainz: Option<&Path>,
+    ) -> Result<Self, IndexError> {
         if let Some(parent) = db_path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -71,6 +85,7 @@ impl LibraryIndex {
         }
         let index = Self {
             db_path: db_path.to_path_buf(),
+            musicbrainz: RwLock::new(musicbrainz.map(Path::to_path_buf)),
             running: AtomicBool::new(false),
             progress: Mutex::new(None),
         };
@@ -78,11 +93,37 @@ impl LibraryIndex {
         Ok(index)
     }
 
+    /// Attach the MusicBrainz database at `musicbrainz` to the connections
+    /// opened from now on (startup wiring, whatever the order the databases
+    /// were opened in); the names already written stay until checked
+    /// ([`Self::refresh_names`]).
+    pub fn set_musicbrainz(&self, musicbrainz: Option<&Path>) {
+        if let Ok(mut path) = self.musicbrainz.write() {
+            *path = musicbrainz.map(Path::to_path_buf);
+        }
+    }
+
+    /// Rewrite the text index's MusicBrainz names of `which` (their
+    /// matches changed); how many rows changed.
+    pub fn refresh_names(&self, which: text::NamesOf<'_>) -> Result<usize, IndexError> {
+        text::refresh_names(&self.connect()?, which)
+    }
+
+    /// [`Self::refresh_names`] after a change of MusicBrainz matches that
+    /// must go on if it fails: a failure is only logged.
+    pub fn follow_matches(&self, which: text::NamesOf<'_>) {
+        if let Err(err) = self.refresh_names(which) {
+            tracing::warn!("the search index didn't follow MusicBrainz: {err}");
+        }
+    }
+
     pub fn db_path(&self) -> &Path {
         &self.db_path
     }
 
-    /// A new connection, with foreign keys on and a busy timeout.
+    /// A new connection, with foreign keys on, a busy timeout, the SQL
+    /// functions of [`search::register_functions`] and the MusicBrainz
+    /// database attached as `mb` ([`search::attach_musicbrainz`]).
     ///
     /// `synchronous = NORMAL`: in WAL mode, commits skip the fsync (only a
     /// checkpoint does one), so an index run doesn't fsync once per batch.
@@ -94,6 +135,8 @@ impl LibraryIndex {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         search::register_functions(&conn)?;
+        let musicbrainz = self.musicbrainz.read().ok().and_then(|path| path.clone());
+        search::attach_musicbrainz(&conn, musicbrainz.as_deref())?;
         Ok(conn)
     }
 

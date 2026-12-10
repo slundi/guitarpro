@@ -4,13 +4,14 @@
 
 use rusqlite::Connection;
 
-use super::IndexError;
 use super::search::{album_group_key, artist_group_key, song_group_key};
+use super::{IndexError, text};
 
 /// Bump when the tables change.
 pub const SCHEMA_VERSION: i32 = 4;
 
 const DROP: &str = "
+DROP TABLE IF EXISTS files_text;
 DROP TABLE IF EXISTS files_fts;
 DROP TABLE IF EXISTS fingerprints;
 DROP TABLE IF EXISTS tracks;
@@ -97,11 +98,8 @@ CREATE TABLE fingerprints (
     artist_norm   TEXT    NOT NULL
 );
 
--- Row id = files.id; `tracks` holds the track names and instruments.
-CREATE VIRTUAL TABLE files_fts USING fts5(
-    title, artist, album, author, tracks,
-    tokenize = 'unicode61 remove_diacritics 2'
-);
+-- The text index `files_text` (row id = files.id) is made by
+-- `text::migrate`, also in place for a database from before it.
 
 CREATE TABLE meta (
     key   TEXT PRIMARY KEY,
@@ -196,6 +194,9 @@ pub fn prepare(conn: &Connection) -> Result<(), IndexError> {
         fill_keys(conn)?;
     }
     conn.execute_batch(INDEXES)?;
+    // Added to version 4 in place (Roadmap-web 17.2), from `files_fts` and
+    // the attached MusicBrainz database.
+    text::migrate(conn)?;
     Ok(())
 }
 
@@ -205,7 +206,7 @@ mod tests {
 
     fn table_names(conn: &Connection) -> rusqlite::Result<Vec<String>> {
         let mut statement = conn
-            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'files_fts_%' ORDER BY name")?;
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'files_text_%' ORDER BY name")?;
         let names = statement.query_map([], |row| row.get(0))?;
         names.collect()
     }
@@ -216,7 +217,7 @@ mod tests {
         prepare(&conn)?;
         assert_eq!(
             table_names(&conn)?,
-            ["files", "files_fts", "fingerprints", "meta", "tracks"]
+            ["files", "files_text", "fingerprints", "meta", "tracks"]
         );
         let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         assert_eq!(version, SCHEMA_VERSION);
@@ -346,12 +347,18 @@ mod tests {
         let conn = Connection::open_in_memory()?;
         prepare(&conn)?;
         conn.execute(
-            "INSERT INTO files_fts (rowid, title, artist, album, author, tracks) VALUES (1, 'Déjà Vu', 'Beyoncé', '', '', 'Lead Guitar')",
+            "INSERT INTO files_text (rowid, title, artist, album, author, tracks, mb_album)
+             VALUES (1, 'Déjà Vu', 'Beyoncé', '', '', 'Lead Guitar', 'Dangerously in Love')",
             [],
         )?;
-        for query in ["\"beyonce\"", "\"deja\"*", "\"lea\"* \"gui\"*"] {
+        for query in [
+            "\"beyonce\"",
+            "\"deja\"*",
+            "\"lea\"* \"gui\"*",
+            "\"dangerous\"*",
+        ] {
             let found: i64 = conn.query_row(
-                "SELECT count(*) FROM files_fts WHERE files_fts MATCH ?1",
+                "SELECT count(*) FROM files_text WHERE files_text MATCH ?1",
                 [query],
                 |row| row.get(0),
             )?;

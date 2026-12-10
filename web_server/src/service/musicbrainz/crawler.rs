@@ -15,6 +15,8 @@ use tokio::sync::Notify;
 use super::api::{genre_names, links, year_of};
 use super::client::{ApiClient, ApiError};
 use super::pick::{AlbumOutcome, SongPick, confidence, pick_album, pick_artist, pick_song};
+use crate::store::index::LibraryIndex;
+use crate::store::index::text::NamesOf;
 use crate::store::musicbrainz::data::{
     self, Album, Artist, Job, LookupKind, Match, PRIORITY_FAVORITE, Song, Source,
 };
@@ -62,15 +64,23 @@ pub struct CrawlerState {
 
 pub struct Crawler {
     db: Arc<MusicBrainzDb>,
+    /// The library index, whose text index takes the names of each match
+    /// written.
+    index: Option<Arc<LibraryIndex>>,
     client: ApiClient,
     state: Mutex<CrawlerState>,
     wake: Notify,
 }
 
 impl Crawler {
-    pub fn new(db: Arc<MusicBrainzDb>, client: ApiClient) -> Self {
+    pub fn new(
+        db: Arc<MusicBrainzDb>,
+        index: Option<Arc<LibraryIndex>>,
+        client: ApiClient,
+    ) -> Self {
         Self {
             db,
+            index,
             client,
             state: Mutex::new(CrawlerState::default()),
             wake: Notify::new(),
@@ -336,8 +346,16 @@ impl Crawler {
             confidence: confidence(tier, wanted_title.is_some(), album_outcome),
         };
         let path = job.path.clone();
-        self.db(move |conn| data::put_auto_match(conn, &path, &found, now))
-            .await?;
+        let index = self.index.clone();
+        self.db(move |conn| {
+            if data::put_auto_match(conn, &path, &found, now)?
+                && let Some(index) = index
+            {
+                index.follow_matches(NamesOf::Paths(&[path]));
+            }
+            Ok(())
+        })
+        .await?;
         Ok(())
     }
 
@@ -653,7 +671,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let db = MusicBrainzDb::open(&dir.path().join("musicbrainz.db")).expect("database");
         Setup {
-            crawler: Crawler::new(Arc::new(db), client),
+            crawler: Crawler::new(Arc::new(db), None, client),
             fake,
             _dir: dir,
         }

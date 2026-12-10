@@ -72,7 +72,6 @@ impl LibraryService {
     pub async fn pinned_artists(&self) -> Result<Vec<PinnedArtistView>, ServiceError> {
         let userdata = self.artist_userdata()?;
         let index = self.index.clone();
-        let musicbrainz = self.musicbrainz.clone();
         let root = self.root.clone();
         blocking(move || {
             let mut user_conn = userdata.connect()?;
@@ -82,7 +81,7 @@ impl LibraryService {
                     .map(|pinned| view(pinned, None))
                     .collect());
             };
-            let conn = search_connection(&index, musicbrainz.as_deref())?;
+            let conn = search_connection(&index)?;
             let texts: Vec<(String, String)> = artists::list(&user_conn)?
                 .into_iter()
                 .filter_map(|pinned| match pinned.artist.id() {
@@ -124,11 +123,10 @@ impl LibraryService {
         let userdata = self.artist_userdata()?;
         let artist = artist_to_pin(&name, mbid.as_deref())?;
         let index = self.index.clone();
-        let musicbrainz = self.musicbrainz.clone();
         let root = self.root.clone();
         blocking(move || {
             let conn = match &index {
-                Some(index) => Some(search_connection(index, musicbrainz.as_deref())?),
+                Some(index) => Some(search_connection(index)?),
                 None => None,
             };
             let artist = match &conn {
@@ -164,11 +162,10 @@ impl LibraryService {
         let Some(index) = self.index.clone() else {
             return artist;
         };
-        let musicbrainz = self.musicbrainz.clone();
         let root = self.root.clone();
         let fallback = artist.clone();
         blocking(move || {
-            let conn = search_connection(&index, musicbrainz.as_deref())?;
+            let conn = search_connection(&index)?;
             resolved(&conn, &root, artist)
         })
         .await

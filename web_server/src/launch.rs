@@ -83,17 +83,17 @@ pub fn build_state(overrides: Overrides, config: &ServerConfig) -> Result<AppSta
         ),
     }
 
-    let index = open_index(choose_location(
-        overrides.no_index,
-        overrides.index,
-        config.index.clone(),
-    ))?;
-    let userdata = open_userdata(overrides.favorites.or_else(|| config.favorites.clone()))?;
+    // MusicBrainz first: the index's text index takes its names from it.
     let musicbrainz = open_musicbrainz(choose_location(
         overrides.no_musicbrainz,
         overrides.musicbrainz,
         config.musicbrainz.clone(),
     ))?;
+    let index = open_index(
+        choose_location(overrides.no_index, overrides.index, config.index.clone()),
+        musicbrainz.as_ref().map(MusicBrainzDb::db_path),
+    )?;
+    let userdata = open_userdata(overrides.favorites.or_else(|| config.favorites.clone()))?;
 
     Ok(AppState::new(root)
         .with_soundfont(soundfont)
@@ -143,7 +143,7 @@ pub fn default_root() -> PathBuf {
 /// Open the library index. One asked for by path must open (a typo is a
 /// startup error); the default one only warns and stays off. It's never
 /// filled automatically: "Re-index" (`POST /api/index/rebuild`) does.
-fn open_index(location: DbLocation) -> Result<Option<LibraryIndex>> {
+fn open_index(location: DbLocation, musicbrainz: Option<&Path>) -> Result<Option<LibraryIndex>> {
     let (path, explicit) = match location {
         DbLocation::Disabled => {
             tracing::info!("library index disabled");
@@ -158,7 +158,7 @@ fn open_index(location: DbLocation) -> Result<Option<LibraryIndex>> {
             }
         },
     };
-    match LibraryIndex::open(&path) {
+    match LibraryIndex::open_with_musicbrainz(&path, musicbrainz) {
         Ok(index) => {
             tracing::info!(path = %path.display(), "library index");
             Ok(Some(index))
@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn disabled_databases_stay_off() -> Result<()> {
-        assert!(open_index(DbLocation::Disabled)?.is_none());
+        assert!(open_index(DbLocation::Disabled, None)?.is_none());
         assert!(open_musicbrainz(DbLocation::Disabled)?.is_none());
         let dir = tempfile::tempdir()?;
         let overrides = Overrides {

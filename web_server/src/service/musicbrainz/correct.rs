@@ -17,6 +17,7 @@ use super::{MusicBrainzService, blocking};
 use crate::service::error::ServiceError;
 use crate::store::index::search::fold_words;
 use crate::store::index::store::{file_metadata, library_entries};
+use crate::store::index::text::NamesOf;
 use crate::store::index::{LibraryIndex, root_range};
 use crate::store::musicbrainz::data::{
     self, AlbumBrief, ArtistBrief, Match, Song, Source, UnsureMatch,
@@ -511,12 +512,11 @@ impl MusicBrainzService {
         blocking(move || {
             let mut conn = db.connect()?;
             let paths = choice_scope(&conn, index.as_deref(), &root, &file)?;
-            Ok(data::put_user_match(
-                &mut conn,
-                &paths,
-                &found,
-                unix_millis(),
-            )?)
+            let written = data::put_user_match(&mut conn, &paths, &found, unix_millis())?;
+            if let Some(index) = &index {
+                index.follow_matches(NamesOf::Paths(&paths));
+            }
+            Ok(written)
         })
         .await
     }

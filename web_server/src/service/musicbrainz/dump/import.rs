@@ -27,6 +27,7 @@ use crate::service::musicbrainz::client::streaming_client;
 use crate::service::musicbrainz::pick::{AlbumOutcome, confidence};
 use crate::store::index::LibraryIndex;
 use crate::store::index::store::{LibraryEntry, library_entries};
+use crate::store::index::text::NamesOf;
 use crate::store::musicbrainz::data::{self, Match};
 use crate::store::musicbrainz::keys::{artist_key, title_key};
 use crate::store::musicbrainz::stage::{self, Pass};
@@ -419,6 +420,14 @@ impl Importer {
         let matched = self
             .db(move |conn| match_locally(conn, &entries, now))
             .await?;
+        // Names changed and files were matched: the text index follows.
+        if let Some(index) = self.index.clone() {
+            let refreshed =
+                tokio::task::spawn_blocking(move || index.follow_matches(NamesOf::All)).await;
+            if let Err(err) = refreshed {
+                tracing::warn!("the search index didn't follow the dump import: {err}");
+            }
+        }
         Ok(format!(
             "dump {folder} imported: {} artists, {} albums, {} songs; {matched} files matched",
             swapped.artists, swapped.albums, swapped.songs

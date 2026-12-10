@@ -38,6 +38,7 @@ use super::score_file::{load_file_from_disk, read_score_file, session_from_bytes
 use super::sessions::SessionStore;
 use super::settings::SettingsService;
 use crate::store::index::store::{remove_paths, write_entry};
+use crate::store::index::text::NamesOf;
 use crate::store::index::{LibraryIndex, unix_now};
 use crate::store::musicbrainz::MusicBrainzDb;
 use crate::store::musicbrainz::data::{file_match, forget_auto_match, match_details, move_file};
@@ -495,8 +496,8 @@ impl MetadataService {
             let (Some(old_text), Some(new_text)) = (old.to_str(), new.to_str()) else {
                 return Ok((warnings, false));
             };
-            if let Some(index) = index
-                && let Err(err) = refresh_index(&index, old_text, &new)
+            if let Some(index) = &index
+                && let Err(err) = refresh_index(index, old_text, &new)
             {
                 warnings.push(format!("The search index wasn't updated: {err}"));
             }
@@ -523,6 +524,13 @@ impl MetadataService {
                 match matched {
                     Ok(still_matched) => look_up = names_changed && !still_matched,
                     Err(err) => warnings.push(format!("MusicBrainz wasn't updated: {err}")),
+                }
+                // The match moved or was forgotten: the text index's names
+                // follow it.
+                if let Some(index) = &index
+                    && let Err(err) = index.refresh_names(NamesOf::Paths(&[new_text.to_owned()]))
+                {
+                    warnings.push(format!("The search index wasn't updated: {err}"));
                 }
             }
             Ok((warnings, look_up))
@@ -1020,7 +1028,9 @@ fn refresh_index(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service::index::SearchParams;
     use crate::state::AppState;
+    use crate::store::index::LibraryIndex;
     use crate::store::musicbrainz::data::{Match, is_queued, put_auto_match};
 
     fn copy_demo(root: &Path, name: &str) -> std::io::Result<PathBuf> {
@@ -1064,10 +1074,37 @@ mod tests {
                 "UPDATE file_match SET chosen_by = 'user' WHERE path = ?1",
                 [chosen.to_string_lossy()],
             )?;
+            conn.execute(
+                "INSERT INTO mb_artist (mbid, name, name_key, source, fetched_at)
+                 VALUES ('a1', 'Matched Band', 'matchedband', 'api', 1)",
+                [],
+            )?;
         }
         let state = AppState::new(root.clone())
+            .with_index(Some(LibraryIndex::open(&root.join("index.db"))?))
             .with_musicbrainz(Some(db))
             .with_allow_edit(true);
+        let mut run = state.library.rebuild(false)?;
+        while run.recv().await.is_some() {}
+        // The paths the search finds by the matched artist's name.
+        let by_name = || async {
+            let found = state
+                .library
+                .search(SearchParams {
+                    q: Some("matched".to_owned()),
+                    limit: 10,
+                    ..SearchParams::default()
+                })
+                .await?;
+            let mut paths: Vec<String> = found.results.into_iter().map(|hit| hit.path).collect();
+            paths.sort();
+            Ok::<_, ServiceError>(paths)
+        };
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        assert_eq!(
+            by_name().await?,
+            [text(&auto), text(&chosen), text(&renamed_only)]
+        );
 
         let items = state
             .metadata
@@ -1097,6 +1134,8 @@ mod tests {
             "a hand choice stays"
         );
         assert!(!is_queued(&conn, &chosen_text)?);
+        // The forgotten match's names left the search index.
+        assert_eq!(by_name().await?, [text(&chosen), text(&renamed_only)]);
 
         // Renamed with the same names: the match follows the file.
         let items = state
@@ -1110,6 +1149,10 @@ mod tests {
         let new_path = items[0].new_path.clone().ok_or("not renamed")?;
         assert!(file_match(&conn, &new_path)?.is_some(), "{items:?}");
         assert!(file_match(&conn, &renamed_only.to_string_lossy())?.is_none());
+        // And its names with it.
+        let mut expected = vec![text(&chosen), new_path];
+        expected.sort();
+        assert_eq!(by_name().await?, expected);
         Ok(())
     }
 

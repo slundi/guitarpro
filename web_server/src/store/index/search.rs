@@ -16,6 +16,7 @@ use unicode_normalization::char::is_combining_mark;
 use super::melody::{NotePattern, bar_marks_from_blob};
 use super::record::TrackRecord;
 use super::store::style_from_row;
+use super::text;
 use super::timing::{log_total, timed};
 use super::{IndexError, root_range};
 use crate::store::musicbrainz::data::{match_details, sure_match_sql};
@@ -432,8 +433,9 @@ pub fn song_group_key(title: &str) -> Option<String> {
     album_group_key(song_title(title))
 }
 
-/// Make [`fold`], [`fold_words`], [`artist_key`], [`artist_group_key`] and
-/// [`album_group_key`] callable from SQL (NULL stays NULL).
+/// Make [`fold`], [`fold_words`], [`artist_key`], [`artist_group_key`],
+/// [`album_group_key`] (NULL stays NULL) and [`text::file_name_text`]
+/// callable from SQL.
 pub fn register_functions(conn: &Connection) -> Result<(), IndexError> {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
     conn.create_scalar_function("artist_group_key", 1, flags, |context| {
@@ -458,6 +460,11 @@ pub fn register_functions(conn: &Connection) -> Result<(), IndexError> {
         Ok(context
             .get::<Option<String>>(0)?
             .map(|text| fold_words(&text)))
+    })?;
+    conn.create_scalar_function("file_name_text", 2, flags, |context| {
+        let path = context.get::<Option<String>>(0)?.unwrap_or_default();
+        let title = context.get::<Option<String>>(1)?.unwrap_or_default();
+        Ok(text::file_name_text(&path, &title))
     })?;
     Ok(())
 }
@@ -551,24 +558,6 @@ fn albums_containing(typed: &str) -> String {
     format!("SELECT mbid FROM mb.mb_album WHERE instr(fold(title), {typed}) > 0")
 }
 
-/// SQL: the MusicBrainz artists with a name word starting with the words
-/// `words` ([`fold_words`]), or whose name or an alias has the key `key`
-/// ("gnr", "acdc").
-fn artists_with_word(words: &str, key: &str) -> String {
-    format!(
-        "SELECT mbid FROM mb.mb_artist
-         WHERE instr(' ' || fold_words(name), ' ' || {words}) > 0 OR name_key = {key}
-         UNION SELECT artist_mbid FROM mb.mb_artist_alias WHERE alias_key = {key}"
-    )
-}
-
-/// SQL: the MusicBrainz albums with a title word starting with the words.
-fn albums_with_word(words: &str) -> String {
-    format!(
-        "SELECT mbid FROM mb.mb_album WHERE instr(' ' || fold_words(title), ' ' || {words}) > 0"
-    )
-}
-
 /// SQL: the ids of the files whose sure match has its `column`
 /// (`artist_mbid` / `album_mbid`) among `mbids` (a subquery).
 fn matched_files(column: &str, mbids: &str) -> String {
@@ -586,63 +575,6 @@ fn exists(conn: &Connection, subquery: &str, values: &[Value]) -> Result<bool, I
         params_from_iter(values.iter()),
         |row| row.get(0),
     )?)
-}
-
-/// A typed word of a free text search.
-struct TextWord {
-    /// Its FTS prefix term.
-    fts: String,
-    /// [`fold_words`].
-    words: String,
-    /// Its artist key ([`NO_KEY`] for none).
-    key: String,
-}
-
-/// The words of free text that can be searched (with a letter or digit).
-fn text_words(text: &str) -> Vec<TextWord> {
-    text.split_whitespace()
-        .filter_map(|word| {
-            Some(TextWord {
-                fts: fts_query(word)?,
-                words: fold_words(word),
-                key: key_or_none(artist_key(word)),
-            })
-        })
-        .collect()
-}
-
-/// A free text word as SQL: in the file's text (FTS), or, when `by_name`,
-/// also a word of its matched artist's or album's name.
-fn word_clause(word: &TextWord, by_name: bool) -> (String, Vec<Value>) {
-    const IN_TEXT: &str = "SELECT rowid FROM files_fts WHERE files_fts MATCH ?";
-    if !by_name {
-        return (
-            format!("f.id IN ({IN_TEXT})"),
-            vec![Value::Text(word.fts.clone())],
-        );
-    }
-    let clause = format!(
-        "f.id IN ({IN_TEXT} UNION {} UNION {})",
-        matched_files("artist_mbid", &artists_with_word("?", "?")),
-        matched_files("album_mbid", &albums_with_word("?")),
-    );
-    let values = [&word.fts, &word.words, &word.key, &word.key, &word.words]
-        .into_iter()
-        .map(|value| Value::Text(value.clone()))
-        .collect();
-    (clause, values)
-}
-
-/// Whether a matched artist or album name has the word: then the word
-/// also finds files by those names.
-fn names_have_word(conn: &Connection, word: &TextWord) -> Result<bool, IndexError> {
-    let words = Value::Text(word.words.clone());
-    let key = Value::Text(word.key.clone());
-    Ok(exists(
-        conn,
-        &artists_with_word("?", "?"),
-        &[words.clone(), key.clone(), key],
-    )? || exists(conn, &albums_with_word("?"), &[words])?)
 }
 
 /// "Artist (or album) with this text anywhere": the file's own, or its
@@ -814,16 +746,58 @@ fn fill_text_artists(
     Ok(())
 }
 
-/// The FTS5 query for typed text: every word with a letter or digit, as a
-/// quoted prefix term (so quotes and operators are just text), all
-/// required. `None` when nothing is left to search for.
-pub fn fts_query(text: &str) -> Option<String> {
+/// The text index query ([`text`]) for typed text: every word with a
+/// letter or digit required, each as a quoted prefix term (so quotes and
+/// operators are just text) starting a word of the file's own text or of
+/// its match's names, or as its artist key, the whole of the matched
+/// artist's name key or an alias key ("gnr", "acdc"). `None` when nothing
+/// is left to search for.
+pub fn match_query(text: &str) -> Option<String> {
     let terms: Vec<String> = text
         .split_whitespace()
         .filter(|word| word.chars().any(char::is_alphanumeric))
-        .map(|word| format!("\"{}\"*", word.replace('"', "\"\"")))
+        .map(|word| {
+            let prefix = format!(
+                "{{{}}} : \"{}\"*",
+                text::WORD_COLUMNS,
+                word.replace('"', "\"\"")
+            );
+            // A key is letters and digits only, else (`!!!`) no key term.
+            let key = artist_key(word);
+            if !key.is_empty() && key.chars().all(char::is_alphanumeric) {
+                format!("({prefix} OR mb_keys : \"{key}\")")
+            } else {
+                format!("({prefix})")
+            }
+        })
         .collect();
-    (!terms.is_empty()).then(|| terms.join(" "))
+    (!terms.is_empty()).then(|| terms.join(" AND "))
+}
+
+/// SQL: the snippets of a text index row's own columns, separated by
+/// U+001E ([`best_snippet`] picks one).
+fn own_snippets_sql() -> String {
+    (0..text::OWN_COLUMNS)
+        .map(|column| {
+            format!("snippet(files_text, {column}, '{MATCH_START}', '{MATCH_END}', '…', 10)")
+        })
+        .collect::<Vec<_>>()
+        .join(" || char(30) || ")
+}
+
+/// Of a row's own snippets ([`own_snippets_sql`]), the one with the most
+/// matched words (the first on a tie); `None` when the file's own text has
+/// none (found by its match's names only).
+fn best_snippet(snippets: Option<String>) -> Option<String> {
+    let snippets = snippets?;
+    let marks = |snippet: &str| snippet.matches(MATCH_START).count();
+    let mut best: Option<&str> = None;
+    for snippet in snippets.split('\u{1e}') {
+        if marks(snippet) > best.map_or(0, marks) {
+            best = Some(snippet);
+        }
+    }
+    best.map(str::to_owned)
 }
 
 /// A trimmed, non-empty filter value.
@@ -909,15 +883,17 @@ fn search_span(what: &'static str, params: &SearchParams) -> tracing::Span {
     )
 }
 
-/// What a search keeps: the full text query (if any), whether the full text
-/// index alone finds the files, the condition (with [`mb_joins`]) and its
-/// values.
+/// What a search keeps: the text index query (if any), the condition (with
+/// [`mb_joins`]) and its values.
 struct Filter {
     full_text: Option<String>,
-    text_only: bool,
     condition: String,
     values: Vec<Value>,
 }
+
+/// The files a text index query finds, joined to `files f` (one value: the
+/// query).
+const TEXT_JOIN: &str = "files f JOIN files_text ON files_text.rowid = f.id AND files_text MATCH ?";
 
 /// The paths of every file `params` finds (its paging and songs ignored),
 /// sorted, at most `cap`; and how many it finds. For a batch edit of a
@@ -933,16 +909,12 @@ pub fn search_paths(
     let _span = search_span("paths", params).entered();
     let Filter {
         full_text,
-        text_only,
         condition,
         values: filter_values,
     } = filter_of(conn, root, params, favorites)?;
     let (from, mut values) = match full_text {
-        Some(text) if text_only => (
-            "files f JOIN files_fts ON files_fts.rowid = f.id AND files_fts MATCH ?",
-            vec![Value::Text(text)],
-        ),
-        _ => ("files f", Vec::new()),
+        Some(text) => (TEXT_JOIN, vec![Value::Text(text)]),
+        None => ("files f", Vec::new()),
     };
     values.extend(filter_values);
     let from = format!("{from}{}", mb_joins());
@@ -974,29 +946,14 @@ fn filter_of(
     params: &SearchParams,
     favorites: &HashSet<String>,
 ) -> Result<Filter, IndexError> {
-    let full_text = params.q.as_deref().and_then(fts_query);
-    let words = text_words(params.q.as_deref().unwrap_or_default());
-    let mut by_name = Vec::with_capacity(words.len());
-    for word in &words {
-        by_name.push(timed("name words", || names_have_word(conn, word))?);
-    }
-    // Without a word in a MusicBrainz name, the full text index alone
-    // finds the files (and ranks them).
-    let text_only = !by_name.contains(&true);
-
+    // The words are in the text index join, not the condition.
+    let full_text = params.q.as_deref().and_then(match_query);
     let (lower, upper) = root_range(root);
     let mut clauses = vec![
         "f.error IS NULL".to_owned(),
         "f.path >= ? AND f.path < ?".to_owned(),
     ];
     let mut values = vec![Value::Text(lower), Value::Text(upper)];
-    if full_text.is_some() && !text_only {
-        for (word, by_name) in words.iter().zip(&by_name) {
-            let (clause, word_values) = word_clause(word, *by_name);
-            clauses.push(clause);
-            values.extend(word_values);
-        }
-    }
     let mut filter = |clause: String, value: &Option<String>| {
         if let Some(value) = value {
             clauses.push(clause);
@@ -1077,7 +1034,6 @@ fn filter_of(
     }
     Ok(Filter {
         full_text,
-        text_only,
         condition: clauses.join(" AND "),
         values,
     })
@@ -1093,7 +1049,6 @@ fn search_filtered(
 ) -> Result<SearchResults, IndexError> {
     let Filter {
         full_text,
-        text_only,
         condition,
         values,
     } = filter;
@@ -1109,51 +1064,27 @@ fn search_filtered(
     let joins_when = |needed: bool| if needed { mb_joins() } else { String::new() };
     let count_joins = joins_when(filtered_by_match);
     let page_joins = joins_when(filtered_by_match || params.group.is_some());
-    let snippet_sql = format!("snippet(files_fts, -1, '{MATCH_START}', '{MATCH_END}', '…', 10)");
-    // (FROM of the count, before the joins, its values; FROM of the page,
-    // its values; the snippet; the order by relevance.)
-    let (count_base, count_from_values, page_from, page_from_values, snippet, relevance) =
-        match full_text.clone() {
-            Some(text) if text_only => {
-                let from = "files f JOIN files_fts ON files_fts.rowid = f.id AND files_fts MATCH ?";
-                let values = vec![Value::Text(text)];
-                (
-                    from.to_owned(),
-                    values.clone(),
-                    format!("{from}{page_joins}"),
-                    values,
-                    snippet_sql,
-                    "bm25(files_fts), f.path",
-                )
-            }
-            // The words filter (in the condition); the whole text ranks the
-            // files it finds in their own text first, those found by a
-            // MusicBrainz name after. Materialized: joined as a subquery,
-            // the full text query would run again for each file. The
-            // snippets come after, for the page only.
-            Some(text) => (
-                "files f".to_owned(),
-                Vec::new(),
-                format!(
-                    "files f LEFT JOIN (WITH ranked AS MATERIALIZED (SELECT rowid AS id, \
-                     bm25(files_fts) AS rank FROM files_fts WHERE files_fts MATCH ?) \
-                     SELECT id, rank FROM ranked) m ON m.id = f.id{page_joins}"
-                ),
-                vec![Value::Text(text)],
-                "NULL".to_owned(),
-                "m.rank IS NULL, m.rank, f.path",
-            ),
-            None => (
-                "files f".to_owned(),
-                Vec::new(),
-                format!("files f{page_joins}"),
-                Vec::new(),
-                "NULL".to_owned(),
-                "lower(coalesce(f.artist, '')), lower(coalesce(f.album, '')), lower(f.title), f.path",
-            ),
-        };
+    // (FROM of the count, before the joins, and of the page, their values;
+    // the snippets; the order by relevance.) The text index ranks a file
+    // found by its own text before one found by its match's names only.
+    let (count_base, from_values, snippets, relevance) = match full_text.clone() {
+        Some(text) => (
+            TEXT_JOIN,
+            vec![Value::Text(text)],
+            own_snippets_sql(),
+            format!("{}, f.path", text::RANK),
+        ),
+        None => (
+            "files f",
+            Vec::new(),
+            "NULL".to_owned(),
+            "lower(coalesce(f.artist, '')), lower(coalesce(f.album, '')), lower(f.title), f.path"
+                .to_owned(),
+        ),
+    };
+    let page_from = format!("{count_base}{page_joins}");
     let count_from = format!("{count_base}{count_joins}");
-    let mut count_values = count_from_values;
+    let mut count_values = from_values.clone();
     count_values.extend(values.iter().cloned());
 
     // Songs count their own way (below).
@@ -1171,7 +1102,7 @@ fn search_filtered(
 
     let inner = match params.sort {
         SortBy::Title => TITLE_ORDER,
-        _ => relevance,
+        _ => relevance.as_str(),
     };
     let (order, group_key) = match params.group {
         Some(group) => (format!("{}, {inner}", group.order_sql()), group.key_sql()),
@@ -1186,14 +1117,14 @@ fn search_filtered(
         SortBy::Default | SortBy::Title => "rank",
     };
     let limit = params.limit.clamp(1, MAX_LIMIT);
-    let mut page_values = page_from_values;
+    let mut page_values = from_values;
     page_values.extend(values);
     page_values.push(Value::Integer(i64::from(limit)));
     page_values.push(Value::Integer(i64::from(params.offset)));
     let page = HitsPage {
         full_text: full_text.as_deref(),
-        // The page's own snippets: only a full text join has them.
-        snippets_in_rows: text_only,
+        // The page rows carry their snippets.
+        snippets_in_rows: true,
         favorites,
     };
     let (total, results, rows, keys) = if params.songs {
@@ -1229,7 +1160,7 @@ fn search_filtered(
         let hits = timed("page", || -> Result<Vec<PageHit>, IndexError> {
             let mut statement = conn.prepare(&format!(
                 "SELECT f.id, f.path, f.title, f.artist, f.album, f.format, f.measure_count,
-                        {snippet}, {group_key}
+                        {snippets}, {group_key}
                  FROM {page_from} WHERE {condition} ORDER BY {order} LIMIT ? OFFSET ?"
             ))?;
             let rows = statement.query_map(params_from_iter(page_values.iter()), hit_from_row)?;
@@ -1289,7 +1220,7 @@ fn hit_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PageHit> {
             format: row.get(5)?,
             measure_count: row.get(6)?,
             tracks: Vec::new(),
-            snippet: row.get(7)?,
+            snippet: best_snippet(row.get(7)?),
             favorite: false,
             note_matches: Vec::new(),
             cover: None,
@@ -1685,8 +1616,13 @@ fn group_counts(
         .collect())
 }
 
-/// The snippets of the files `file_ids` that the full text query `text`
+/// The snippets of the files `file_ids` that the text index query `text`
 /// finds in their own text, by file id.
+///
+/// One pass over the query's matches, the snippets made only for the
+/// page's files (their ids as `,1,2,3,`). FTS5 refuses `snippet()` beside
+/// an `IN (…)` on the rowid, and one `MATCH … AND rowid = ?` per file
+/// costs as much as a whole pass each.
 fn snippets_of(
     conn: &Connection,
     file_ids: &[i64],
@@ -1695,14 +1631,27 @@ fn snippets_of(
     if file_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let ids = serde_json::to_string(file_ids).unwrap_or_else(|_| "[]".to_owned());
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT rowid, snippet(files_fts, -1, '{MATCH_START}', '{MATCH_END}', '…', 10)
-         FROM files_fts WHERE files_fts MATCH ?1
-           AND rowid IN (SELECT value FROM json_each(?2))"
+        "SELECT rowid, CASE WHEN instr(?2, ',' || rowid || ',') > 0 THEN {} END AS own \
+         FROM files_text WHERE files_text MATCH ?1 AND own IS NOT NULL",
+        own_snippets_sql()
     ))?;
-    let rows = statement.query_map(params![text, ids], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let ids = file_ids
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let rows = statement.query_map(params![text, format!(",{ids},")], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+    })?;
+    let mut found = HashMap::with_capacity(file_ids.len());
+    for row in rows {
+        let (id, snippets) = row?;
+        if let Some(snippet) = best_snippet(snippets) {
+            found.insert(id, snippet);
+        }
+    }
+    Ok(found)
 }
 
 /// The tracks of the files `file_ids`, by file id, in track order: one
@@ -2025,6 +1974,7 @@ mod tests {
     use super::*;
     use crate::store::index::store::tests::{entry, failed, memory_db, track};
     use crate::store::index::store::write_entry;
+    use crate::store::index::text::{NamesOf, refresh_names};
 
     /// An empty index with (empty) MusicBrainz tables attached.
     fn searchable_db() -> Connection {
@@ -2678,6 +2628,7 @@ mod tests {
              UPDATE files SET year = 1999 WHERE title = 'One';",
         )
         .expect("musicbrainz rows");
+        refresh_names(&conn, NamesOf::All).expect("names");
         conn
     }
 
@@ -2947,6 +2898,27 @@ mod tests {
         assert_eq!(search_for("queenb"), ["Halo"]);
         assert_eq!(search_for("sasha halo"), ["Halo"]);
         assert!(search_for("beyonce puppets").is_empty());
+        // A key matches whole: "queen" isn't "queenb", but starts "Queen…".
+        assert!(search_for("queen").is_empty());
+        // A name found by its matched song's title too.
+        conn.execute_batch("UPDATE mb.mb_song SET title = 'Halo (single)' WHERE mbid = 's-halo'")
+            .expect("song title");
+        refresh_names(&conn, NamesOf::All).expect("names");
+        assert_eq!(search_for("single"), ["Halo"]);
+        // A file found by its own text before one found by a name only,
+        // and only the first has a snippet.
+        write_entry(&conn, &entry("/music/x/f.gp5", "Fierce", "X", vec![]), 1).expect("write");
+        let params = SearchParams {
+            limit: DEFAULT_LIMIT,
+            ..text("fierce")
+        };
+        let fierce = search(&conn, Path::new("/music"), &params, &HashSet::new()).expect("search");
+        let found: Vec<(&str, bool)> = fierce
+            .results
+            .iter()
+            .map(|hit| (hit.title.as_str(), hit.snippet.is_some()))
+            .collect();
+        assert_eq!(found, [("Fierce", true), ("Halo", false)]);
         // Found in its own text first (with a snippet), then by a name.
         let params = SearchParams {
             q: Some("metallica".to_owned()),
@@ -2962,7 +2934,19 @@ mod tests {
              UPDATE mb.file_match SET album_mbid = 'r-justice' WHERE path LIKE '%one.gp5';",
         )
         .expect("album");
+        refresh_names(&conn, NamesOf::All).expect("names");
         assert!(search_for("justice").is_empty());
+        // Chosen by hand, they do.
+        conn.execute_batch(
+            "UPDATE mb.file_match SET chosen_by = 'user' WHERE path LIKE '%one.gp5'",
+        )
+        .expect("chosen");
+        let one = ["/music/metallica/one.gp5".to_owned()];
+        assert_eq!(
+            refresh_names(&conn, NamesOf::Paths(&one)).expect("names"),
+            1
+        );
+        assert_eq!(search_for("justice"), ["One"]);
     }
 
     #[test]
@@ -3169,21 +3153,50 @@ mod tests {
     }
 
     #[test]
-    fn fts_queries_are_quoted_prefixes() {
+    fn text_queries_are_quoted_prefixes_or_whole_keys() {
+        let words = format!("{{{}}}", text::WORD_COLUMNS);
         assert_eq!(
-            fts_query("metal mast").as_deref(),
-            Some("\"metal\"* \"mast\"*")
+            match_query("metal AC/DC").unwrap_or_default(),
+            format!(
+                "({words} : \"metal\"* OR mb_keys : \"metal\") AND \
+                 ({words} : \"AC/DC\"* OR mb_keys : \"acdc\")"
+            )
         );
         assert_eq!(
-            fts_query("say \"hi\"").as_deref(),
-            Some("\"say\"* \"\"\"hi\"\"\"*")
+            match_query("say \"hi\"").unwrap_or_default(),
+            format!(
+                "({words} : \"say\"* OR mb_keys : \"say\") AND \
+                 ({words} : \"\"\"hi\"\"\"* OR mb_keys : \"hi\")"
+            )
+        );
+        // Operators are only text; a word without a key has no key term.
+        assert_eq!(
+            match_query("NOT").unwrap_or_default(),
+            format!("({words} : \"NOT\"* OR mb_keys : \"not\")")
         );
         assert_eq!(
-            fts_query("AND OR NOT").as_deref(),
-            Some("\"AND\"* \"OR\"* \"NOT\"*")
+            match_query("!!!a").unwrap_or_default(),
+            format!("({words} : \"!!!a\"* OR mb_keys : \"a\")")
         );
-        assert_eq!(fts_query("  - & ! "), None);
-        assert_eq!(fts_query(""), None);
+        assert_eq!(match_query("  - & ! "), None);
+        assert_eq!(match_query(""), None);
+    }
+
+    #[test]
+    fn the_best_snippet_has_the_most_matched_words() {
+        let marked = |word: &str| format!("{MATCH_START}{word}{MATCH_END}");
+        let joined = format!(
+            "Title\u{1e}{} {}\u{1e}{}",
+            marked("a"),
+            marked("b"),
+            marked("c")
+        );
+        assert_eq!(
+            best_snippet(Some(joined)),
+            Some(format!("{} {}", marked("a"), marked("b")))
+        );
+        assert_eq!(best_snippet(Some("Title\u{1e}Band".to_owned())), None);
+        assert_eq!(best_snippet(None), None);
     }
 
     #[test]
@@ -3726,7 +3739,8 @@ mod tests {
         let conn = matched_library();
         let root = Path::new("/music");
         let favorites = HashSet::new();
-        // A MusicBrainz album word: the names lookup, then the words filter.
+        // A MusicBrainz album word: one text index query, the snippets in the
+        // page rows.
         let params = SearchParams {
             q: Some("fierce".to_owned()),
             group: Some(GroupBy::Artist),
@@ -3738,11 +3752,9 @@ mod tests {
         assert_eq!(
             steps,
             [
-                "name words",
                 "count",
                 "page",
                 "completion: matches",
-                "completion: snippets",
                 "completion: tracks",
                 "completion: artists",
                 "groups",
@@ -3758,7 +3770,6 @@ mod tests {
         assert_eq!(
             steps,
             [
-                "name words",
                 "songs count",
                 "song page",
                 "song files",
@@ -3773,7 +3784,7 @@ mod tests {
 
         let (found, steps) = steps_of(|| search_paths(&conn, root, &params, &favorites, 10));
         assert_eq!(found?.1, 1);
-        assert_eq!(steps, ["name words", "paths count", "paths"]);
+        assert_eq!(steps, ["paths count", "paths"]);
 
         let suggestion = SuggestParams {
             field: SuggestField::Artist,

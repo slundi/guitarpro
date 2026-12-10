@@ -461,16 +461,43 @@ matches):
   second full text query filtered by rowid); a word in no name still
   scans every name (0.5–0.8 s in "name words"). Artist suggestions
   (0.15–0.4 s) are also over the target
-- [ ] 17.2 **All text in one index**: the full text table gets the sure
-      match's names next to the file's own text: artist name and aliases,
-      album title, song title. One `MATCH` finds both; bm25 weights rank the
-      file's own text first (today's order), so `names_have_word`,
-      `word_clause` and the name scans go. FTS5 can't add columns, so a
-      new table replaces `files_fts`, built **in place** by
-      `schema::prepare` from `files` + the attached MusicBrainz database
-      (no re-parse, like `fill_keys`). Kept current by the index run (own
-      text) and by every MusicBrainz match, correction or clear (names of
-      that path)
+- 17.2 ✅ **All text in one index**: `files_text`
+  (`store/index/text.rs`) holds the file's own text (title, artist,
+  album, author, tracks, file name) and its sure match's names (artist
+  name, artist + alias keys, album title, song title). One `MATCH` finds
+  both, so `names_have_word`, `word_clause` and the name scans are gone.
+  - A word matches as a quoted prefix in every column but the keys, or as
+    a whole artist key in `mb_keys`.
+  - bm25 weights (1 for own text, 0.01 for names) rank the file's own
+    text first.
+  - Snippets come from the own-text columns only (the one with the most
+    matched words). ≡ Songs gets them in one pass over the matches.
+  - `prefix = '1 2'` speeds up the first keystrokes, for 14 % more file.
+  - The file name stem goes in only when the title is blank.
+  - `schema::prepare` builds the table **in place** from `files_fts`
+    plus the attached MusicBrainz database, then drops `files_fts`. The
+    real 179k-file index took 5.7 s, with no re-parse.
+  - Names stay current through:
+    - index runs, which write a file's own text and names;
+    - a user correction or clear, a crawler match, and a metadata edit,
+      which update the names of their paths;
+    - a dump import's local matching, and a background check at startup,
+      which update every changed row.
+  - The index's connections attach MusicBrainz (`set_musicbrainz` at
+    wiring).
+
+  | median per keystroke | plain   | ≡ Songs | grouped | suggest |
+  | -------------------- | ------- | ------- | ------- | ------- |
+  | synthetic            | 46 ms   | 87 ms   | 59 ms   | 0.64 s  |
+  | real (179k files)    | 11 ms   | 17 ms   | 16 ms   | 0.37 s  |
+
+  "master of p" on the real index went from 6.8 s to 17 ms. Still over
+  150 ms:
+  - one or two letter words in ≡ Songs (up to 1.1 s real, 1.6 s
+    synthetic) and grouped (up to 0.57 s real, 0.84 s synthetic). The
+    song or group page ranks every matching file: that is 17.4;
+  - plain "t" (155 ms);
+  - artist suggestions (not touched).
 - [ ] 17.3 **Cancel stale searches**: `AbortController` on the client;
       on the server, a dropped request interrupts its query
       (`Connection::get_interrupt_handle` from a drop guard around the
@@ -479,9 +506,8 @@ matches):
       group artist key on `files` (the sure match's name key, else
       `artist_key`), updated with the matches like 17.2, so songs and
       groups count without the MusicBrainz joins
-
-Open: whether the file name (stem, not folders) also goes into the text
-index, for files whose metadata is empty.
+- [ ] 17.5 Artist suggestions (0.4–0.7 s per keystroke): not part of the
+      text index
 
 ---
 

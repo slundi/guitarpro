@@ -116,7 +116,7 @@ impl AppState {
             scores: Arc::new(ScoreService::new(Arc::clone(&sessions), root.clone(), None)),
             analysis: AnalysisService,
             files: Arc::new(FileService::new(root.clone(), None)),
-            library: Arc::new(LibraryService::new(None, None, None, root.clone())),
+            library: Arc::new(LibraryService::new(None, None, root.clone())),
             favorites: Arc::new(FavoritesService::new(None, None, root.clone())),
             settings,
             gear: Arc::new(GearService::new(None)),
@@ -142,6 +142,11 @@ impl AppState {
     /// a service holds its own handles to them).
     fn rewire(mut self) -> Self {
         let root = self.root.clone();
+        // The index's connections attach MusicBrainz (its text index's names,
+        // the search).
+        if let Some(index) = &self.index {
+            index.set_musicbrainz(self.musicbrainz_db.as_deref().map(MusicBrainzDb::db_path));
+        }
         self.scores = Arc::new(ScoreService::new(
             Arc::clone(&self.sessions),
             root.clone(),
@@ -151,7 +156,6 @@ impl AppState {
         self.library = Arc::new(LibraryService::new(
             self.index.clone(),
             self.userdata.clone(),
-            self.musicbrainz_db.clone(),
             root.clone(),
         ));
         self.favorites = Arc::new(FavoritesService::new(
@@ -237,11 +241,12 @@ impl AppState {
         self
     }
 
-    /// Sweep idle sessions, and run the MusicBrainz crawler, in the
-    /// background.
+    /// Sweep idle sessions, run the MusicBrainz crawler, and bring the
+    /// search index's MusicBrainz names up to date, in the background.
     pub fn spawn_sweep(&self) {
         self.sessions.spawn_sweep();
         self.musicbrainz.spawn_crawler();
+        self.library.spawn_names_check();
     }
 }
 

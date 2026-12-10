@@ -19,7 +19,9 @@
 //! - `SEARCH_BENCH_RUNS`: runs per keystroke (default 3; one when a run
 //!   takes over a second)
 //! - `SEARCH_BENCH_INDEX`, `SEARCH_BENCH_MUSICBRAINZ`, `SEARCH_BENCH_ROOT`:
-//!   measure real databases instead (opened read-only; root default `/`)
+//!   measure real databases instead: a copy of the index in the bench
+//!   folder (the real one is never written), its text index built there on
+//!   the first run (timed); root default `/`
 //! - `SEARCH_BENCH_QUERIES`: the searches to type, comma separated
 //! - `RUST_LOG`: also print the server's log lines (e.g.
 //!   `web_server=info,web_server::store::index::timing=debug`)
@@ -30,7 +32,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, params};
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context as LayerContext, Layer, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
@@ -40,6 +42,7 @@ use web_server::store::index::search::{
     self, GroupBy, SearchParams, SuggestField, SuggestParams, album_group_key, artist_group_key,
     song_group_key,
 };
+use web_server::store::index::text::{NamesOf, file_name_text};
 use web_server::store::index::{IndexError, LibraryIndex};
 use web_server::store::musicbrainz::MusicBrainzDb;
 use web_server::store::musicbrainz::keys::{artist_key, title_key};
@@ -69,15 +72,16 @@ fn main() -> Result<()> {
         .init();
 
     let runs = env_number("SEARCH_BENCH_RUNS", 3).max(1);
-    let (conn, root, default_queries, _temporary) = match std::env::var_os("SEARCH_BENCH_INDEX") {
+    let (dir, _temporary) = bench_dir()?;
+    let (conn, root, default_queries) = match std::env::var_os("SEARCH_BENCH_INDEX") {
         Some(index) => {
-            let (conn, root) = real_databases(Path::new(&index))?;
-            (conn, root, real_queries(), None)
+            let (conn, root) = real_databases(Path::new(&index), &dir)?;
+            (conn, root, real_queries())
         }
         None => {
-            let (conn, temporary) = synthetic_databases()?;
+            let conn = synthetic_databases(&dir)?;
             let queries = synthetic_queries(&conn)?;
-            (conn, PathBuf::from("/library"), queries, temporary)
+            (conn, PathBuf::from("/library"), queries)
         }
     };
     let queries = std::env::var("SEARCH_BENCH_QUERIES")
@@ -319,25 +323,48 @@ fn env_number(name: &str, default: usize) -> usize {
         .unwrap_or(default)
 }
 
-/// The real index and MusicBrainz databases, read-only.
-fn real_databases(index: &Path) -> Result<(Connection, PathBuf)> {
-    let conn = Connection::open_with_flags(
-        index,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .with_context(|| format!("opening {}", index.display()))?;
-    search::register_functions(&conn)?;
+/// A copy of the real index in `dir` (the real one is never written),
+/// opened as the server opens it: on the first run its text index is built
+/// in place (timed), MusicBrainz attached.
+fn real_databases(index: &Path, dir: &Path) -> Result<(Connection, PathBuf)> {
+    let copy = dir.join("real-index.db");
+    if copy.exists() {
+        println!("reusing the copy of the real index {}", copy.display());
+    } else {
+        let start = Instant::now();
+        std::fs::copy(index, &copy).with_context(|| format!("copying {}", index.display()))?;
+        println!(
+            "copied {} in {:.1} s",
+            index.display(),
+            start.elapsed().as_secs_f64()
+        );
+    }
     let musicbrainz = std::env::var_os("SEARCH_BENCH_MUSICBRAINZ").map(PathBuf::from);
-    search::attach_musicbrainz(&conn, musicbrainz.as_deref())?;
+    let start = Instant::now();
+    let library = LibraryIndex::open_with_musicbrainz(&copy, musicbrainz.as_deref())?;
+    println!(
+        "opened (text index built in place if missing) in {:.1} s",
+        start.elapsed().as_secs_f64()
+    );
+    check_names(&library)?;
     let root =
         std::env::var_os("SEARCH_BENCH_ROOT").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+    let conn = library.connect()?;
     let files: i64 = conn.query_row("SELECT count(*) FROM files", [], |row| row.get(0))?;
-    println!(
-        "real index {}: {files} files, root {}",
-        index.display(),
-        root.display()
-    );
+    println!("real index: {files} files, root {}", root.display());
     Ok((conn, root))
+}
+
+/// The startup check of the names ([`LibraryIndex::refresh_names`] of
+/// every file), timed: how many rows it wrote.
+fn check_names(library: &LibraryIndex) -> Result<()> {
+    let start = Instant::now();
+    let changed = library.refresh_names(NamesOf::All)?;
+    println!(
+        "names checked in {:.1} s ({changed} rows written)",
+        start.elapsed().as_secs_f64()
+    );
+    Ok(())
 }
 
 fn real_queries() -> Vec<String> {
@@ -347,17 +374,24 @@ fn real_queries() -> Vec<String> {
         .collect()
 }
 
-/// The synthetic databases (built, or reused from `SEARCH_BENCH_DIR`),
-/// connected as a search connects; the temporary folder holding them, kept
-/// until the end.
-fn synthetic_databases() -> Result<(Connection, Option<tempfile::TempDir>)> {
-    let (dir, temporary) = match std::env::var_os("SEARCH_BENCH_DIR") {
-        Some(dir) => (PathBuf::from(dir), None),
+/// Where the bench keeps its databases: `SEARCH_BENCH_DIR`, else a
+/// temporary folder (kept until the end).
+fn bench_dir() -> Result<(PathBuf, Option<tempfile::TempDir>)> {
+    Ok(match std::env::var_os("SEARCH_BENCH_DIR") {
+        Some(dir) => {
+            std::fs::create_dir_all(&dir)?;
+            (PathBuf::from(dir), None)
+        }
         None => {
             let temporary = tempfile::tempdir()?;
             (temporary.path().to_path_buf(), Some(temporary))
         }
-    };
+    })
+}
+
+/// The synthetic databases in `dir` (built, or reused), connected as a
+/// search connects.
+fn synthetic_databases(dir: &Path) -> Result<Connection> {
     let index_path = dir.join("index.db");
     let musicbrainz_path = dir.join("musicbrainz.db");
     let files = env_number("SEARCH_BENCH_FILES", REAL_FILES);
@@ -377,10 +411,18 @@ fn synthetic_databases() -> Result<(Connection, Option<tempfile::TempDir>)> {
             dir.display()
         );
     }
-    let index = LibraryIndex::open(&index_path)?;
     let musicbrainz = MusicBrainzDb::open(&musicbrainz_path)?;
+    let start = Instant::now();
+    let index = LibraryIndex::open_with_musicbrainz(&index_path, Some(musicbrainz.db_path()))?;
+    println!(
+        "opened (text index built in place if missing) in {:.1} s",
+        start.elapsed().as_secs_f64()
+    );
+    // Built: every name to write (as after a dump import); then as at
+    // startup, nothing changed.
+    check_names(&index)?;
+    check_names(&index)?;
     let conn = index.connect()?;
-    search::attach_musicbrainz(&conn, Some(musicbrainz.db_path()))?;
     let count = |table: &str| -> Result<i64> {
         Ok(
             conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
@@ -396,7 +438,7 @@ fn synthetic_databases() -> Result<(Connection, Option<tempfile::TempDir>)> {
         count("mb.mb_album")?,
         count("mb.file_match")?,
     );
-    Ok((conn, temporary))
+    Ok(conn)
 }
 
 /// Searches to type on the synthetic library: the most matched artist's
@@ -646,8 +688,8 @@ fn build(index_path: &Path, musicbrainz_path: &Path, files: usize) -> Result<()>
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, 0, ?11, ?12, ?13, ?14)",
         )?;
         let mut insert_text = library.prepare(
-            "INSERT INTO files_fts (rowid, title, artist, album, author, tracks)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO files_text (rowid, title, artist, album, author, tracks, file_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )?;
         let mut insert_song = music.prepare(
             "INSERT INTO mb_song (mbid, artist_mbid, title, title_key, length_ms, year,
@@ -744,6 +786,7 @@ fn build(index_path: &Path, musicbrainz_path: &Path, files: usize) -> Result<()>
                 album.as_deref().unwrap_or(""),
                 author.as_deref().unwrap_or(""),
                 track_text.join(" \n "),
+                file_name_text(&path, &title),
             ])?;
             if let Some(album_index) = album_index {
                 let album = &albums[album_index];

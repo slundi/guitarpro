@@ -37,6 +37,12 @@ pub fn timed<T>(step: &'static str, run: impl FnOnce() -> T) -> T {
     } else {
         tracing::debug!(step, ms, "search statement");
     }
+    #[cfg(test)]
+    TIMED.with_borrow_mut(|steps| {
+        if let Some(steps) = steps {
+            steps.push(step);
+        }
+    });
     outcome
 }
 
@@ -45,47 +51,21 @@ pub fn log_total(what: &'static str, start: Instant) {
     tracing::debug!(what, ms = millis(start.elapsed()), "search request done");
 }
 
-/// What the tests read of the log: the steps timed while running `run` on
-/// this thread, in order.
 #[cfg(test)]
-pub fn steps_of<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
-    use std::sync::{Arc, Mutex};
+thread_local! {
+    /// The steps [`timed`] while [`steps_of`] listens on this thread (not
+    /// through the log: tracing's callsite cache is shared by the test
+    /// threads, so a test subscriber can miss events).
+    static TIMED: std::cell::RefCell<Option<Vec<&'static str>>> =
+        const { std::cell::RefCell::new(None) };
+}
 
-    use tracing::field::{Field, Visit};
-    use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
-
-    struct StepName(Option<String>);
-
-    impl Visit for StepName {
-        fn record_str(&mut self, field: &Field, value: &str) {
-            if field.name() == "step" {
-                self.0 = Some(value.to_owned());
-            }
-        }
-
-        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-            if field.name() == "step" {
-                self.0 = Some(format!("{value:?}"));
-            }
-        }
-    }
-
-    struct Steps(Arc<Mutex<Vec<String>>>);
-
-    impl<S: tracing::Subscriber> Layer<S> for Steps {
-        fn on_event(&self, event: &tracing::Event<'_>, _context: Context<'_, S>) {
-            let mut name = StepName(None);
-            event.record(&mut name);
-            if let (Some(name), Ok(mut steps)) = (name.0, self.0.lock()) {
-                steps.push(name);
-            }
-        }
-    }
-
-    let steps = Arc::new(Mutex::new(Vec::new()));
-    let subscriber = tracing_subscriber::registry().with(Steps(Arc::clone(&steps)));
-    let outcome = tracing::subscriber::with_default(subscriber, run);
-    let steps = steps.lock().map(|steps| steps.clone()).unwrap_or_default();
+/// The steps timed while running `run` on this thread, in order.
+#[cfg(test)]
+pub fn steps_of<T>(run: impl FnOnce() -> T) -> (T, Vec<&'static str>) {
+    TIMED.set(Some(Vec::new()));
+    let outcome = run();
+    let steps = TIMED.take().unwrap_or_default();
     (outcome, steps)
 }
 
