@@ -115,6 +115,12 @@ export function identifyChord(pitches: number[], flats: boolean, struck: boolean
   return { root, suffix: best.template.suffix, bass: slash, name };
 }
 
+/** Every pitch class of `chord`, its root first (its template's). */
+export function chordTones(chord: ChordName): number[] {
+  const template = TEMPLATES.find((candidate) => candidate.suffix === chord.suffix);
+  return (template?.intervals ?? [0]).map((interval) => (chord.root + interval) % 12);
+}
+
 function compareKeys(left: number[], right: number[]): number {
   for (let index = 0; index < left.length; index++) {
     if (left[index] !== right[index]) return left[index] - right[index];

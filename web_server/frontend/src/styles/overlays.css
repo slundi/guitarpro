@@ -157,3 +157,69 @@
   word-break: break-all;
   flex-shrink: 0;
 }
+
+/* ── Chord alternatives popover (19.2) ──────────────────── */
+.chord-popover {
+  position: fixed;
+  z-index: 300;
+  max-width: min(560px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 8px 10px 10px;
+  background: var(--bg-raised);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px var(--shadow);
+  font-size: 0.8rem;
+}
+
+.chord-alt-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.chord-alt-name { flex: 1; font-size: 0.9rem; color: var(--text-strong); }
+.chord-alt-close { padding: 0 6px; font-size: 1rem; line-height: 1.2; }
+
+.chord-alt-section { margin-top: 6px; }
+.chord-alt-heading {
+  margin: 0 0 4px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  cursor: default;
+}
+.chord-alt-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.chord-alt-note { margin: 2px 0; color: var(--text-faint); }
+.chord-alt-note.error { color: var(--error-text); }
+
+.chord-alt {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+.chord-alt:hover { background: var(--bg-hover); border-color: var(--border-focus); }
+.chord-alt.shown { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.chord-alt.impossible { opacity: 0.6; }
+.chord-alt-effort { font-variant-numeric: tabular-nums; font-size: 0.72rem; }
+.chord-alt-tag { font-size: 0.68rem; color: var(--accent-text); }
+
+.chord-diagram-string,
+.chord-diagram-fret { stroke: var(--text-muted); stroke-width: 1; }
+.chord-diagram-nut { stroke: var(--text); stroke-width: 3; }
+.chord-diagram-dot { fill: var(--text); }
+.chord-diagram-finger { fill: var(--bg-raised); font: bold 8px system-ui, sans-serif; text-anchor: middle; }
+.chord-diagram-open { fill: none; stroke: var(--text); stroke-width: 1; }
+.chord-diagram-muted { fill: var(--text-muted); font: 9px system-ui, sans-serif; text-anchor: middle; }
+.chord-diagram-label { fill: var(--text-dim); font: 8px system-ui, sans-serif; }

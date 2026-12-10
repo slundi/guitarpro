@@ -132,6 +132,10 @@ pub fn api_routes() -> Router<AppState> {
             "/api/score/{id}/analysis/fingering",
             get(analysis::fingering),
         )
+        .route(
+            "/api/chords/alternatives",
+            post(analysis::chord_alternatives),
+        )
         .route("/api/index/rebuild", post(library::rebuild))
         .route("/api/index/status", get(library::status))
         .route("/api/search", get(library::search))

@@ -1,3 +1,4 @@
+pub mod alternatives;
 pub mod chords;
 pub mod effort;
 pub mod fingering;

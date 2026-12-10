@@ -1,8 +1,10 @@
 //! Score analyses (Roadmap-web Part 5): repeat structure, form sections and
-//! fingering, each computed off the async workers on the shared session.
+//! fingering, each computed off the async workers on the shared session;
+//! and chord alternatives (19.2), from what the client sends.
 
 use std::sync::Arc;
 
+use guitarpro::analysis::alternatives::{Alternatives, AlternativesRequest, chord_alternatives};
 use guitarpro::analysis::fingering::{FingerRole, StringOrder, suggest_fingering};
 use guitarpro::analysis::repeats::{RepeatsReport, simile_runs};
 use guitarpro::analysis::section_form::{SectionFormOptions, TrackForm, section_form};
@@ -102,6 +104,19 @@ impl AnalysisService {
         track: Option<String>,
     ) -> Result<FingeringReport, ServiceError> {
         blocking(move || Ok(fingering_report(&file, track.as_deref()))).await
+    }
+
+    /// Other ways to play a chord (Roadmap-web 19.2): stateless, from the
+    /// tuning, capo and notes the client sends.
+    pub async fn chord_alternatives(
+        &self,
+        request: AlternativesRequest,
+    ) -> Result<Alternatives, ServiceError> {
+        blocking(move || {
+            chord_alternatives(&request)
+                .map_err(|err| ServiceError::invalid("Invalid chord", err.to_string()))
+        })
+        .await
     }
 }
 

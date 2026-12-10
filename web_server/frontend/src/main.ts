@@ -191,6 +191,26 @@ import {
   parseChordsMode,
 } from "./chords";
 import {
+  type Alternative,
+  type AlternativeKind,
+  type Alternatives,
+  type AlternativesRequest,
+  type BeatRewrite,
+  type ChordBeats,
+  type ChordPick,
+  type ChordSpot,
+  type Neighbour,
+  alternativesRequest,
+  chordAtPoint,
+  isPicked,
+  rewrittenBeats,
+  secondsBetween,
+  withoutBeats,
+  withPick,
+} from "./chordAlternatives";
+import { ChordRewriter, beatAddress, beatAt } from "./chordRewrite";
+import { type PopoverState, popoverPlace, renderChordPopover } from "./chordPopover";
+import {
   type StaffPitch,
   clampTranspose,
   shapeHint,
@@ -1176,14 +1196,7 @@ function drawFingeringOverlay(): void {
             if (!note) continue;
             const beat = note.beat;
             if (!beat) continue;
-            const assignment = findAssignment(
-              fingeringLookup,
-              beat.voice?.bar?.staff?.track?.index ?? 0,
-              measureNum,
-              beatOnset(beat),
-              note.string ?? 0,
-              note.fret ?? 0,
-            );
+            const assignment = noteFinger(note, beat.voice?.bar?.staff?.track?.index ?? 0, measureNum);
             if (!assignment) continue;
 
             const hb = nb.noteHeadBounds;
@@ -1253,14 +1266,7 @@ function colorFingeringNotes(): boolean {
         for (const voice of bar.voices) {
           for (const beat of voice.beats) {
             for (const note of beat.notes) {
-              const assignment = findAssignment(
-                fingeringLookup,
-                track.index,
-                bar.index + 1,
-                beatOnset(beat),
-                note.string,
-                note.fret,
-              );
+              const assignment = noteFinger(note, track.index, bar.index + 1);
               if (!assignment) continue;
               coloredNotes.set(note, { finger: note.leftHandFinger, style: note.style });
               // 1–4 = index … pinky, alphaTab's numbering too.
@@ -2049,6 +2055,9 @@ api.scoreLoaded.on((score) => {
   if (transposeSemitones !== 0) transposeScore(score, transposeSemitones);
   showTranspose();
 });
+// Then the tab's chord alternatives (after the transposition, before the
+// chord overlay names the chords; the block is below).
+api.scoreLoaded.on((score) => chordPicksLoaded(score));
 
 // ── Chords overlay (Overlays › Chords) ────────────────────────────────────────
 // The chords each pitched track's notes make, struck together or as an
@@ -2069,6 +2078,9 @@ interface ChordsOriginal {
   inScore: boolean;
 }
 const chordsOriginals = new WeakMap<alphaTab.model.Score, ChordsOriginal>();
+/** The beats each detected chord's notes are on, by its chord id (for
+ * its alternatives). */
+const detectedChordBeats = new Map<string, alphaTab.model.Beat[]>();
 
 function everyBeat(staff: alphaTab.model.Staff): alphaTab.model.Beat[] {
   return staff.bars.flatMap((bar) => bar.voices.flatMap((voice) => voice.beats));
@@ -2096,10 +2108,11 @@ function chordsOriginalOf(score: alphaTab.model.Score): ChordsOriginal {
 function chordBarOf(
   track: alphaTab.model.Track,
   index: number,
-): { bar: ChordBar; beats: Map<number, alphaTab.model.Beat> } {
+): { bar: ChordBar; beats: Map<number, alphaTab.model.Beat>; beatOf: Map<ChordNote, alphaTab.model.Beat> } {
   const masterBar = track.score.masterBars[index];
   const notes: ChordNote[] = [];
   const beats = new Map<number, alphaTab.model.Beat>();
+  const beatOf = new Map<ChordNote, alphaTab.model.Beat>();
   for (const staff of track.staves) {
     const tab = staff.tuning.length > 0;
     for (const voice of staff.bars[index]?.voices ?? []) {
@@ -2108,7 +2121,9 @@ function chordBarOf(
         for (const note of beat.notes) {
           // A tied note was struck before; a dead note has no pitch.
           if (note.isDead || note.isTieDestination) continue;
-          notes.push({ pitch: note.realValue, onset: beat.playbackStart, string: tab ? note.string : null, fret: tab ? note.fret : null });
+          const chordNote = { pitch: note.realValue, onset: beat.playbackStart, string: tab ? note.string : null, fret: tab ? note.fret : null };
+          notes.push(chordNote);
+          beatOf.set(chordNote, beat);
           if (!beats.has(beat.playbackStart)) beats.set(beat.playbackStart, beat);
         }
       }
@@ -2123,12 +2138,14 @@ function chordBarOf(
       flats: key < 0,
     },
     beats,
+    beatOf,
   };
 }
 
 /** Put the file's chords back, then (unless Off) the detected ones instead. */
 function applyChords(score: alphaTab.model.Score): void {
   const original = chordsOriginalOf(score);
+  detectedChordBeats.clear();
   for (const [staff, chords] of original.staves) {
     staff.chords = chords ? new Map(chords) : null;
     for (const beat of everyBeat(staff)) beat.chordId = null;
@@ -2163,6 +2180,8 @@ function applyChords(score: alphaTab.model.Score): void {
         const chordId = `detected-${next++}`;
         staff.addChord(chordId, chord);
         beat.chordId = chordId;
+        const chordBeats = new Set(detected.notes.flatMap((note) => bars[index].beatOf.get(note) ?? []));
+        detectedChordBeats.set(chordId, [...chordBeats]);
       }
     });
   }
@@ -2195,6 +2214,316 @@ showChordsMode();
 api.scoreLoaded.on((score) => {
   if (chordsMode !== "off") applyChords(score);
 });
+
+// ── Chord alternatives (19.2) ─────────────────────────────────────────────────
+// Click a chord name above the staff (the detected ones of Overlays ›
+// Chords, or the file's own): a popover lists other ways to play it, ranked
+// by the server's effort model (`POST /api/chords/alternatives`). Picking
+// one rewrites those beats on the loaded model (chordRewrite.ts), view
+// only, kept per tab like the transposition; the chord and fingering
+// overlays and the sound follow.
+const chordsWrittenBtn = document.getElementById("chords-written") as HTMLButtonElement;
+const chordPopover = document.createElement("div");
+chordPopover.className = "chord-popover";
+chordPopover.setAttribute("role", "dialog");
+chordPopover.hidden = true;
+document.body.appendChild(chordPopover);
+
+/** The alternatives picked on the shown score (the tab's). */
+let chordPicks: ChordPick[] = [];
+let chordRewriter = new ChordRewriter();
+/** Picked fingers by track, bar (1-based), onset, string and fret: what
+ * the instrument view colors (its notes aren't alphaTab's). */
+let pickedFingers = new Map<string, number>();
+
+interface OpenChord {
+  name: string;
+  /** 1-based. */
+  bar: number;
+  staff: alphaTab.model.Staff;
+  /** In time order. */
+  beats: alphaTab.model.Beat[];
+  /** Each beat's struck notes as written. */
+  written: ChordBeats;
+  /** The notes as the request listed them. */
+  asked: AlternativesRequest["notes"];
+  block: boolean;
+  state: PopoverState;
+  x: number;
+  y: number;
+}
+let openChord: OpenChord | null = null;
+
+function pickedFingerKey(track: number, bar: number, onset: number | null, string: number, fret: number): string {
+  return `${track}/${bar}/${onset}/${string}/${fret}`;
+}
+
+/** The picks on `score`'s model, from the file's notes. */
+function putChordPicks(score: alphaTab.model.Score): void {
+  chordRewriter.restoreAll();
+  pickedFingers = new Map();
+  for (const pick of chordPicks) {
+    for (const rewrite of pick.beats) {
+      const beat = beatAt(score, rewrite.at);
+      const strings = beat?.voice.bar.staff.tuning.length ?? 0;
+      if (!beat || rewrite.notes.some((note) => note.string > strings)) continue;
+      chordRewriter.rewrite(beat, rewrite.notes);
+      for (const note of rewrite.notes) {
+        pickedFingers.set(pickedFingerKey(rewrite.at.track, rewrite.at.bar + 1, beatOnset(beat), note.string, note.fret), note.finger);
+      }
+    }
+  }
+}
+
+function chordPicksLoaded(score: alphaTab.model.Score): void {
+  closeChordPopover();
+  chordRewriter = new ChordRewriter();
+  putChordPicks(score);
+  showChordsWritten();
+}
+
+function showChordsWritten(): void {
+  chordsWrittenBtn.hidden = chordPicks.length === 0;
+  chordsWrittenBtn.textContent = t("chordAlt.restoreAll", { count: chordPicks.length });
+}
+
+/** The finger shown for `note`: an alternative's when it was picked, else
+ * the fingering analysis's. */
+function noteFinger(note: alphaTab.model.Note, track: number, measure: number): { finger: number; role: string } | undefined {
+  const picked = chordRewriter.fingerOf(note);
+  if (picked !== undefined) return picked > 0 ? { finger: picked, role: "single" } : undefined;
+  return findAssignment(fingeringLookup, track, measure, beatOnset(note.beat), note.string, note.fret);
+}
+
+/** Play the score with `next` picked: re-rendered, its MIDI made again,
+ * the overlays and the instrument view following. */
+function setChordPicks(next: ChordPick[]): void {
+  chordPicks = next;
+  const score = api.score;
+  if (score && scoreReady) {
+    const colored = uncolorFingeringNotes();
+    putChordPicks(score);
+    if (colored) colorFingeringNotes();
+    if (chordsMode !== "off") applyChords(score);
+    api.render();
+    tickCacheStale = true;
+    api.loadMidiForScore();
+    instrumentScoreChanged(score);
+  }
+  showChordsWritten();
+}
+
+chordsWrittenBtn.addEventListener("click", () => {
+  closeChordPopover();
+  setChordPicks([]);
+});
+
+/** Where a beat starts in the score (ticks, as written). */
+function beatTick(beat: alphaTab.model.Beat): number {
+  return beat.voice.bar.masterBar.start + beat.displayStart;
+}
+
+/** The tempo bar `index` is played at (its last tempo change on or
+ * before it). */
+function tempoAt(score: alphaTab.model.Score, index: number): number {
+  for (let bar = Math.min(index, score.masterBars.length - 1); bar >= 0; bar--) {
+    const changes = score.masterBars[bar].tempoAutomations;
+    if (changes.length > 0) return changes[changes.length - 1].value;
+  }
+  return score.tempo;
+}
+
+/** The notes struck just before `tick` (`direction` −1) or just after it
+ * (+1) on `staff`, as written, outside the chord's own beats; within two
+ * bars. */
+function neighbourOf(
+  staff: alphaTab.model.Staff,
+  tick: number,
+  direction: -1 | 1,
+  own: Set<alphaTab.model.Beat>,
+  bar: number,
+): Neighbour | null {
+  let best: number | null = null;
+  let notes: Neighbour["notes"] = [];
+  for (let index = Math.max(0, bar - 2); index <= Math.min(staff.bars.length - 1, bar + 2); index++) {
+    for (const voice of staff.bars[index].voices) {
+      for (const beat of voice.beats) {
+        if (own.has(beat) || beat.isRest || beat.graceType !== alphaTab.model.GraceType.None) continue;
+        const at = beatTick(beat);
+        if (direction < 0 ? at >= tick : at <= tick) continue;
+        const written = chordRewriter.written(beat);
+        if (written.length === 0) continue;
+        const closer = best === null || (direction < 0 ? at > best : at < best);
+        if (closer) {
+          best = at;
+          notes = [...written];
+        } else if (at === best) {
+          notes.push(...written);
+        }
+      }
+    }
+  }
+  if (best === null) return null;
+  const score = staff.track.score;
+  return { notes, seconds: secondsBetween(Math.abs(tick - best), tempoAt(score, bar)) };
+}
+
+/** The beat whose chord named `text` is drawn near (`x`, `y`) of the
+ * rendered score. alphaTab's bar bounds cover the staff lines only, not
+ * the chord band above them. */
+function chordBeatAt(x: number, y: number, text: string): alphaTab.model.Beat | null {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const lookup = (api as any).renderer?.boundsLookup;
+  if (!lookup) return null;
+  const spots: ChordSpot<alphaTab.model.Beat>[] = [];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const system of (lookup.staffSystems ?? []) as any[]) {
+    const bounds = system.realBounds;
+    if (!bounds || y < bounds.y || y > bounds.y + bounds.h) continue;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    for (const masterBar of (system.bars ?? []) as any[]) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      for (const bar of (masterBar.bars ?? []) as any[]) {
+        const area = bar.realBounds;
+        if (!area) continue;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        for (const beatBounds of (bar.beats ?? []) as any[]) {
+          const beat = beatBounds.beat as alphaTab.model.Beat;
+          if (beat.chord?.name.trim() !== text) continue;
+          spots.push({ item: beat, top: area.y, bottom: area.y + area.h, x: beatBounds.onNotesX ?? beatBounds.realBounds.x });
+        }
+      }
+    }
+  }
+  return chordAtPoint(spots, x, y);
+}
+
+function closeChordPopover(): void {
+  openChord = null;
+  chordPopover.hidden = true;
+  chordPopover.replaceChildren();
+}
+
+function rewritesOf(open: OpenChord, alternative: Alternative, kind: AlternativeKind): BeatRewrite[] {
+  return rewrittenBeats(open.written, open.asked, alternative, kind).map((notes, index) => ({
+    at: beatAddress(open.beats[index]),
+    notes,
+  }));
+}
+
+function pickWritten(open: OpenChord): void {
+  setChordPicks(withoutBeats(chordPicks, open.beats.map(beatAddress)));
+  drawChordPopover();
+}
+
+function drawChordPopover(): void {
+  const open = openChord;
+  if (!open) return;
+  const addresses = open.beats.map(beatAddress);
+  renderChordPopover(chordPopover, {
+    name: open.name,
+    bar: open.bar,
+    stringCount: open.staff.tuning.length,
+    state: open.state,
+    changed: open.beats.some((beat) => chordRewriter.isChanged(beat)),
+    isShown: (alternative, kind) =>
+      alternative.written
+        ? withoutBeats(chordPicks, addresses).length === chordPicks.length
+        : isPicked(chordPicks, rewritesOf(open, alternative, kind)),
+    onPick: (alternative, kind) => {
+      if (alternative.written) {
+        pickWritten(open);
+        return;
+      }
+      setChordPicks(withPick(chordPicks, { beats: rewritesOf(open, alternative, kind) }));
+      drawChordPopover();
+    },
+    onWritten: () => pickWritten(open),
+    onClose: closeChordPopover,
+  });
+  chordPopover.hidden = false;
+  const place = popoverPlace(open.x, open.y, chordPopover.offsetWidth, chordPopover.offsetHeight, window.innerWidth, window.innerHeight);
+  chordPopover.style.left = `${place.left}px`;
+  chordPopover.style.top = `${place.top}px`;
+}
+
+/** Open the popover for the chord on `beat`, clicked at (`x`, `y`). */
+async function openChordAlternatives(beat: alphaTab.model.Beat, x: number, y: number): Promise<void> {
+  const staff = beat.voice.bar.staff;
+  const chordId = beat.chordId;
+  const detected = chordId !== null ? detectedChordBeats.get(chordId) : undefined;
+  const beats = (detected ?? [beat])
+    .filter((other) => other.voice.bar.staff === staff)
+    .sort((left, right) => beatTick(left) - beatTick(right) || left.voice.index - right.voice.index);
+  const written = beats.map((other) => chordRewriter.written(other));
+  // One group of notes per onset: two voices struck together are one chord.
+  const groups = new Map<number, ChordBeats[number]>();
+  beats.forEach((other, index) => groups.set(beatTick(other), [...(groups.get(beatTick(other)) ?? []), ...written[index]]));
+  const tab = staff.showTablature && staff.tuning.length > 0 && !staff.isPercussion && written.some((notes) => notes.length > 0);
+  const own = new Set(beats);
+  const first = beats.length > 0 ? beatTick(beats[0]) : 0;
+  const last = beats.length > 0 ? beatTick(beats[beats.length - 1]) : 0;
+  const barIndex = beat.voice.bar.index;
+  const request = alternativesRequest(
+    staff.tuning,
+    staff.capo,
+    [...groups.values()],
+    neighbourOf(staff, first, -1, own, barIndex),
+    neighbourOf(staff, last, 1, own, barIndex),
+  );
+  // Other voicings put one set of notes on each beat: one voice only.
+  request.chord.block = request.chord.block && groups.size === beats.length;
+  const open: OpenChord = {
+    name: beat.chord?.name ?? "",
+    bar: barIndex + 1,
+    staff,
+    beats,
+    written,
+    asked: request.notes,
+    block: request.chord.block,
+    state: tab ? { kind: "loading" } : { kind: "no-tab" },
+    x,
+    y,
+  };
+  openChord = open;
+  drawChordPopover();
+  if (!tab) return;
+  try {
+    const res = await postJson("/api/chords/alternatives", request);
+    if (openChord !== open) return;
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      open.state = { kind: "failed", detail: `${err.error}: ${err.detail}` };
+    } else {
+      open.state = { kind: "ready", alternatives: await res.json() as Alternatives, block: open.block };
+    }
+  } catch (e) {
+    if (openChord !== open) return;
+    open.state = { kind: "failed", detail: e instanceof Error ? e.message : String(e) };
+  }
+  drawChordPopover();
+}
+
+scoreContainer.addEventListener("click", (event) => {
+  if (!api.score || !scoreReady || loopSelection.phase !== "idle") return;
+  const target = event.target;
+  if (!(target instanceof Element) || target.namespaceURI !== "http://www.w3.org/2000/svg" || target.localName !== "text") return;
+  const text = target.textContent?.trim() ?? "";
+  if (text === "") return;
+  const box = atContainer.getBoundingClientRect();
+  const beat = chordBeatAt(event.clientX - box.left, event.clientY - box.top, text);
+  if (beat) void openChordAlternatives(beat, event.clientX, event.clientY);
+});
+
+// Escape or a click elsewhere closes it (before the page's own Escape).
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || openChord === null) return;
+  closeChordPopover();
+  event.stopPropagation();
+}, true);
+document.addEventListener("mousedown", (event) => {
+  if (openChord !== null && event.target instanceof Node && !chordPopover.contains(event.target)) closeChordPopover();
+}, true);
 
 // ── scoreLoaded ───────────────────────────────────────────────────────────────
 api.scoreLoaded.on((score) => {
@@ -3450,6 +3779,8 @@ function requestGameFrame(): void {
 
 function fingerColorOf(note: HighwayNote): string | undefined {
   if (instrumentTrackIndex === null) return undefined;
+  const picked = pickedFingers.get(pickedFingerKey(instrumentTrackIndex, note.bar, note.onset, note.string, note.tabFret));
+  if (picked !== undefined) return picked > 0 ? fingerColor(picked) || undefined : undefined;
   const assignment = findAssignment(
     fingeringLookup,
     instrumentTrackIndex,
@@ -7205,6 +7536,7 @@ function currentView(): ViewState {
     zoomPct: currentZoomPct(),
     instrument: instrumentPref,
     transpose: transposeSemitones,
+    chords: chordPicks,
     timeline: timelineOpen,
     bottomTab,
   };
@@ -7233,6 +7565,7 @@ function applyView(view: ViewState): void {
   refreshInstrument();
   // Put on the model once it's loaded (the `scoreLoaded` handler above).
   transposeSemitones = clampTranspose(view.transpose);
+  chordPicks = view.chords;
 }
 
 /** What the active score tab shows now, to put back when it's shown again;
@@ -7253,6 +7586,7 @@ function snapshotOf(tab: ScoreTab | null): Partial<ScoreTab> | null {
 
 /** Show a tab. `next` may be a state with the tab just added. */
 async function switchTo(active: ActiveTab, next: TabsState = tabs): Promise<void> {
+  closeChordPopover();
   const leaving = activeScoreTab(tabs);
   const snapshot = snapshotOf(leaving);
   tabs = next;
@@ -7308,7 +7642,10 @@ async function loadTab(tab: ScoreTab): Promise<void> {
   if (!isActive(tabs, { kind: "score", key: tab.key })) return;
   // A tab without a view yet (a fresh open) shows the score as written.
   if (tab.view) applyView(tab.view);
-  else transposeSemitones = 0;
+  else {
+    transposeSemitones = 0;
+    chordPicks = [];
+  }
   // A lick being opened decides the tracks and the loop itself.
   pendingRestore = pendingLick ? null : findTab(tabs, tab.key) ?? null;
   // A fresh open (no tracks remembered) shows the favorite track.

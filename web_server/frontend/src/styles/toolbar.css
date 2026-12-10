@@ -118,6 +118,7 @@ button.active { background: var(--bg-active); border-color: var(--border-active)
 #transpose-value { min-width: 5.5ch; font-variant-numeric: tabular-nums; }
 .transpose-group.active button { border-color: var(--strip); }
 .transpose-group.active #transpose-value { color: var(--text); }
+.chords-written { border-color: var(--strip); white-space: nowrap; }
 .transpose-hint { font-size: 0.74rem; color: var(--accent-text); white-space: nowrap; }
 .transpose-hint[hidden] { display: none; }
 

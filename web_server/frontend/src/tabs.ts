@@ -6,6 +6,7 @@
 // Pure functions only — no DOM, no fetch — so they can be unit tested with
 // vitest. `main.ts` renders them.
 
+import { type ChordPick, readChordPicks } from "./chordAlternatives";
 import { clampTranspose } from "./transpose";
 
 /** How a score is shown; each score tab keeps its own. */
@@ -19,6 +20,8 @@ export interface ViewState {
   instrument: string;
   /** Semitones the score is transposed by (view only; 0: as written). */
   transpose: number;
+  /** Chord alternatives picked (view only; empty: as written). */
+  chords: ChordPick[];
   /** The track timeline is open (bottom panel). */
   timeline: boolean;
   /** The bottom panel's tab shown when the instrument view and the
@@ -200,17 +203,19 @@ const isNumber = (value: unknown): value is number => typeof value === "number" 
 
 function readView(raw: unknown): ViewState | null {
   if (!isRecord(raw)) return null;
-  const { mode, layout, zoomPct, instrument, transpose, timeline, bottomTab } = raw;
+  const { mode, layout, zoomPct, instrument, transpose, chords, timeline, bottomTab } = raw;
   if (typeof mode !== "string" || typeof layout !== "string" || !isNumber(zoomPct) || typeof instrument !== "string") {
     return null;
   }
-  // Saved before transposing existed: as written; before the timeline: closed.
+  // Saved before transposing or chord alternatives existed: as written;
+  // before the timeline: closed.
   return {
     mode,
     layout,
     zoomPct,
     instrument,
     transpose: clampTranspose(transpose),
+    chords: readChordPicks(chords),
     timeline: timeline === true,
     bottomTab: bottomTab === "timeline" ? "timeline" : "instrument",
   };

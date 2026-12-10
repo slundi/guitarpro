@@ -120,7 +120,16 @@ describe("activating, updating, closing", () => {
 });
 
 describe("saving and restoring", () => {
-  const view = { mode: "tab", layout: "horizontal", zoomPct: 120, instrument: "strings", transpose: -2, timeline: true, bottomTab: "timeline" as const };
+  const view = {
+    mode: "tab",
+    layout: "horizontal",
+    zoomPct: 120,
+    instrument: "strings",
+    transpose: -2,
+    chords: [],
+    timeline: true,
+    bottomTab: "timeline" as const,
+  };
   const loop = { firstBar: 4, lastBar: 7, looping: true };
   const position = { tick: 3840, scrollTop: 600, scrollLeft: 0 };
 
@@ -150,9 +159,19 @@ describe("saving and restoring", () => {
   it("restores a view saved before transposing as written, a bad one clamped", () => {
     const { transpose: _, ...older } = view;
     const saved = { version: 1, tabs: [{ path: "/m/a.gp5", title: "A", view: older }], active: 0 };
-    expect(fromSaved(saved).tabs[0].view).toEqual({ ...older, transpose: 0 });
+    expect(fromSaved(saved).tabs[0].view).toEqual({ ...older, transpose: 0, chords: [] });
     const wild = { ...saved, tabs: [{ path: "/m/a.gp5", title: "A", view: { ...view, transpose: 99 } }] };
     expect(fromSaved(wild).tabs[0].view?.transpose).toBe(12);
+  });
+
+  it("restores the chord alternatives picked, dropping malformed ones", () => {
+    const pick = { beats: [{ at: { track: 0, staff: 0, bar: 3, voice: 0, beat: 1 }, notes: [{ string: 2, fret: 3, finger: 3 }] }] };
+    const bad = { beats: [{ at: { track: -1, staff: 0, bar: 3, voice: 0, beat: 1 }, notes: [] }] };
+    const saved = { version: 1, tabs: [{ path: "/m/a.gp5", title: "A", view: { ...view, chords: [pick, bad, "x"] } }], active: 0 };
+    expect(fromSaved(saved).tabs[0].view?.chords).toEqual([pick]);
+    const { chords: _, ...older } = view;
+    const before = { ...saved, tabs: [{ path: "/m/a.gp5", title: "A", view: older }] };
+    expect(fromSaved(before).tabs[0].view?.chords).toEqual([]);
   });
 
   it("restores a view saved before the timeline with it closed", () => {

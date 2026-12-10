@@ -1,8 +1,10 @@
-//! Analysis endpoints (Roadmap-web Part 5): repeats, form and fingering.
+//! Analysis endpoints (Roadmap-web Part 5): repeats, form and fingering;
+//! chord alternatives (19.2).
 
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::IntoResponse;
+use guitarpro::analysis::alternatives::AlternativesRequest;
 use guitarpro::analysis::section_form::SectionFormOptions;
 use serde::Deserialize;
 
@@ -76,6 +78,15 @@ pub async fn fingering(
         .fingering(session.into_inner(), query.track)
         .await?;
     Ok(Json(report))
+}
+
+/// `POST /api/chords/alternatives { tuning, capo, notes, chord, before,
+/// after }`: other ways to play a chord, stateless (Roadmap-web 19.2).
+pub async fn chord_alternatives(
+    State(state): State<AppState>,
+    Json(request): Json<AlternativesRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.analysis.chord_alternatives(request).await?))
 }
 
 #[cfg(test)]

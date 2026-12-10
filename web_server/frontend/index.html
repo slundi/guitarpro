@@ -301,6 +301,7 @@
           <button id="transpose-up" title="Transpose up a semitone" data-i18n-title="transpose.up.title">+</button>
         </div>
         <span id="transpose-hint" class="transpose-hint" hidden></span>
+        <button id="chords-written" class="chords-written" hidden title="Chords played otherwise than written (view only). Click: all as written again" data-i18n-title="chordAlt.restoreAll.title"></button>
 
         <details class="menu" id="overlays-menu">
           <summary title="Analysis overlays on the score" data-i18n-title="overlays.menu.title"><span data-i18n="overlays.menu">Overlays</span> ▾</summary>
@@ -316,7 +317,7 @@
                 <button class="fingering-btn" data-fingering="colored" aria-pressed="false" title="Note heads and fret numbers in the finger's color, the number beside the notation head" data-i18n="fingering.colored" data-i18n-title="fingering.colored.title">Colored</button>
               </div>
             </div>
-            <div class="menu-row" role="group" aria-label="Chords" title="Chords found in each shown track's notes, struck together or as an arpeggio (the file's own chord symbols are hidden meanwhile)" data-i18n-aria-label="overlays.chords" data-i18n-title="overlays.chords.title">
+            <div class="menu-row" role="group" aria-label="Chords" title="Chords found in each shown track's notes, struck together or as an arpeggio (the file's own chord symbols are hidden meanwhile). Click a chord name: other ways to play it" data-i18n-aria-label="overlays.chords" data-i18n-title="overlays.chords.title">
               <span class="menu-label" data-i18n="overlays.chords">Chords</span>
               <div class="btn-group">
                 <button class="chords-btn active" data-chords="off" aria-pressed="true" title="No chords (the file's own chord symbols show)" data-i18n="common.off" data-i18n-title="chords.off.title">Off</button>

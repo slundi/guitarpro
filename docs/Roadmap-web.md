@@ -619,7 +619,7 @@ the music gives.
       - references: open E, Am, C, G, D 1.57; B7 2.47; Bm barre 3.77; F
       barre 3.97; frets 1–5 spread 4.48. All GP test files take ~0.1 s
       together
-- [ ] 19.2 **Chord alternatives**: click a chord above the staff (the
+- [x] 19.2 **Chord alternatives**: click a chord above the staff (the
       detected ones of Overlays › Chords, or the file's own) → a popover
       with two lists, each with diagrams, sorted by effort (the shape, plus
       the moves from the chords before and after as they are written), the
@@ -636,6 +636,36 @@ the music gives.
       Picking one rewrites those beats **view-only** on alphaTab's model,
       per tab like transpose (kept in the tab state, ↺ Written restores);
       the fingering and chord overlays follow
+
+      Done as:
+      - library `analysis/alternatives.rs` (`chord_alternatives`): same
+      notes = every placement of the written pitches on distinct strings
+      within reach; voicings = per lowest fretted fret, a 5-fret window,
+      chord tones only, the written pitch classes and the root present, the
+      bass (slash or root) lowest, as many notes as written or one more
+      (fewer thinned it), never the written pitches again; cost = cheapest
+      fingering's shape + the moves from / to the neighbours past their own
+      cheapest shape (open-string neighbours leave the hand free). Voicings
+      keep the cheapest per hand position (else eight variants of one
+      place), impossible ones dropped; 8 per list, the written one always
+      in "same notes". Open C ≈ 1.4 ms
+      - endpoint answers each alternative's notes (same notes: in the order
+      asked) with fingers, barres, shape / moves / total, position,
+      impossible, written; a bad request is 400 "Invalid chord"
+      - client: a chord is the beats of the detected chord (or the beat of
+      the file's own); **block** = every onset strikes the same strings and
+      frets (a bar strummed again counts), one voice only; neighbours = the
+      notes struck just before / after on the staff, as written, timed at
+      the bar's tempo. The click is on the chord's name text; alphaTab's bar
+      bounds cover the staff lines only, so the staff nearest below wins
+      - `chordRewrite.ts` edits the loaded model in place (strings, frets,
+      lookups, extremes; a whole chord held by ties is held as the new
+      notes, partly held notes follow one by one) and restores it exactly;
+      alphaTab's `finish()` isn't run again (it would link twice). Picks
+      in `ViewState.chords` by beat address; "↺ Written chords (n)" in the
+      score bar resets all
+      - checked live in headless Firefox on Demo v5 (C5 arpeggio, Bb/F
+      voicing, reload, Escape)
 - [ ] 19.3 **Track effort in the index** (next schema version: one full
       re-index, started from Settings as always): per tab track a level
       (easy … very hard) with its score, its hardest bar and what drives it
