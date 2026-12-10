@@ -55,3 +55,9 @@ serde_urlencoded = "0.7"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 zip = "9.0.5"
+
+# Search speed per keystroke on a synthetic 179k-file library (Roadmap-web
+# 17.1): `cargo bench -p web_server --bench search`.
+[[bench]]
+name = "search"
+harness = false

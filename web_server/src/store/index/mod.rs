@@ -23,6 +23,7 @@ pub mod record;
 pub mod schema;
 pub mod search;
 pub mod store;
+pub mod timing;
 
 const DB_FILE: &str = "index.db";
 /// How long a connection waits for another's write before giving up.

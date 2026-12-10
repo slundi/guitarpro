@@ -25,6 +25,7 @@ pub use crate::store::index::search::{
     SearchResults, SearchRow, SongRow, SortBy, SuggestField, SuggestParams, clean,
 };
 use crate::store::index::store::{counts_under, last_run};
+use crate::store::index::timing::timed;
 use crate::store::index::{LibraryIndex, RunProgress};
 use crate::store::musicbrainz::MusicBrainzDb;
 use crate::store::userdata::{UserLibrary, favorites};
@@ -82,9 +83,11 @@ fn search_connection(
     index: &LibraryIndex,
     musicbrainz: Option<&MusicBrainzDb>,
 ) -> Result<rusqlite::Connection, ServiceError> {
-    let conn = index.connect()?;
-    search::attach_musicbrainz(&conn, musicbrainz.map(MusicBrainzDb::db_path))?;
-    Ok(conn)
+    timed("connect", || {
+        let conn = index.connect()?;
+        search::attach_musicbrainz(&conn, musicbrainz.map(MusicBrainzDb::db_path))?;
+        Ok(conn)
+    })
 }
 
 impl LibraryService {

@@ -436,10 +436,31 @@ matches):
 - ≡ Songs: about 0.7 s for its `count(DISTINCT …)` over the MusicBrainz
   joins; grouping: 0.3–0.6 s for the group counts
 
-- [ ] 17.1 **Measure**: timings per statement (count, page, groups,
-      completion) in the debug log, a slow-statement warning above 100 ms,
-      and a benchmark on a synthetic 180k index with MusicBrainz names
-      (target: under 150 ms per keystroke)
+- 17.1 ✅ **Measure**: every search statement is timed
+  (`store/index/timing.rs`): debug lines per step (name words, count,
+  page, songs count, song page, completion: matches / snippets / tracks /
+  artists, groups, suggest, facets, connect) inside a `search{q=…}` span,
+  a warning from 100 ms, the request's total at debug
+  (`RUST_LOG=web_server=info,web_server::store::index::timing=debug`).
+  `just bench-search` (`web_server/benches/search.rs`) types searches one
+  character at a time (plain, ≡ Songs, grouped by artist, artist
+  suggestions) on a synthetic library (179k files, 665k tracks;
+  MusicBrainz 30k artists, 703k albums, 118k matches; built in ~18 s,
+  kept with `SEARCH_BENCH_DIR`) or on real databases
+  (`SEARCH_BENCH_INDEX`, read-only). Baseline, every keystroke over the
+  150 ms target:
+
+  | median per keystroke | plain  | ≡ Songs | grouped | suggest |
+  | -------------------- | ------ | ------- | ------- | ------- |
+  | synthetic            | 2.5 s  | 2.5 s   | 3.6 s   | 0.64 s  |
+  | real (179k files)    | 1.9 s  | 2.0 s   | 2.7 s   | 0.37 s  |
+
+  Worst on the real index: "master of p" 6.8 s plain, 9.9 s grouped. A
+  word in a MusicBrainz name puts count, page and groups on the slow path
+  (0.5–3 s each), and the page's snippets then cost another 0.8 s (a
+  second full text query filtered by rowid); a word in no name still
+  scans every name (0.5–0.8 s in "name words"). Artist suggestions
+  (0.15–0.4 s) are also over the target
 - [ ] 17.2 **All text in one index**: the full text table gets the sure
       match's names next to the file's own text: artist name and aliases,
       album title, song title. One `MATCH` finds both; bm25 weights rank the

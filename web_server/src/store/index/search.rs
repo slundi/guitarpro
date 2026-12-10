@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::time::Instant;
 
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::Value;
@@ -15,6 +16,7 @@ use unicode_normalization::char::is_combining_mark;
 use super::melody::{NotePattern, bar_marks_from_blob};
 use super::record::TrackRecord;
 use super::store::style_from_row;
+use super::timing::{log_total, timed};
 use super::{IndexError, root_range};
 use crate::store::musicbrainz::data::{match_details, sure_match_sql};
 use crate::store::musicbrainz::keys::{artist_key, strip_track_number};
@@ -667,7 +669,7 @@ fn contains_filter(
         ),
     };
     let own = contains_clause(field.column());
-    if !exists(conn, &mbids, &mb_values)? {
+    if !timed("name contains", || exists(conn, &mbids, &mb_values))? {
         return Ok((own, vec![Value::Text(typed)]));
     }
     let mut values = vec![Value::Text(typed)];
@@ -887,8 +889,24 @@ pub fn search(
     params: &SearchParams,
     favorites: &HashSet<String>,
 ) -> Result<SearchResults, IndexError> {
+    let start = Instant::now();
+    let _span = search_span("search", params).entered();
     let filter = filter_of(conn, root, params, favorites)?;
-    search_filtered(conn, root, params, favorites, filter)
+    let results = search_filtered(conn, root, params, favorites, filter);
+    log_total("search", start);
+    results
+}
+
+/// The span a search request's timings are logged in: what it looks for.
+fn search_span(what: &'static str, params: &SearchParams) -> tracing::Span {
+    tracing::info_span!(
+        "search",
+        what,
+        q = params.q.as_deref().unwrap_or_default(),
+        songs = params.songs,
+        group = ?params.group,
+        offset = params.offset,
+    )
 }
 
 /// What a search keeps: the full text query (if any), whether the full text
@@ -911,6 +929,8 @@ pub fn search_paths(
     favorites: &HashSet<String>,
     cap: u32,
 ) -> Result<(Vec<String>, u64), IndexError> {
+    let start = Instant::now();
+    let _span = search_span("paths", params).entered();
     let Filter {
         full_text,
         text_only,
@@ -926,18 +946,24 @@ pub fn search_paths(
     };
     values.extend(filter_values);
     let from = format!("{from}{}", mb_joins());
-    let total: i64 = conn.query_row(
-        &format!("SELECT count(*) FROM {from} WHERE {condition}"),
-        params_from_iter(values.iter()),
-        |row| row.get(0),
-    )?;
+    let total: i64 = timed("paths count", || {
+        conn.query_row(
+            &format!("SELECT count(*) FROM {from} WHERE {condition}"),
+            params_from_iter(values.iter()),
+            |row| row.get(0),
+        )
+    })?;
     values.push(Value::Integer(i64::from(cap)));
-    let mut statement = conn.prepare(&format!(
-        "SELECT f.path FROM {from} WHERE {condition} ORDER BY f.path LIMIT ?"
-    ))?;
-    let paths = statement
-        .query_map(params_from_iter(values.iter()), |row| row.get(0))?
-        .collect::<Result<Vec<String>, _>>()?;
+    let paths = timed("paths", || -> Result<Vec<String>, IndexError> {
+        let mut statement = conn.prepare(&format!(
+            "SELECT f.path FROM {from} WHERE {condition} ORDER BY f.path LIMIT ?"
+        ))?;
+        let paths = statement
+            .query_map(params_from_iter(values.iter()), |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(paths)
+    })?;
+    log_total("paths", start);
     Ok((paths, u64::try_from(total).unwrap_or(0)))
 }
 
@@ -952,7 +978,7 @@ fn filter_of(
     let words = text_words(params.q.as_deref().unwrap_or_default());
     let mut by_name = Vec::with_capacity(words.len());
     for word in &words {
-        by_name.push(names_have_word(conn, word)?);
+        by_name.push(timed("name words", || names_have_word(conn, word))?);
     }
     // Without a word in a MusicBrainz name, the full text index alone
     // finds the files (and ranks them).
@@ -1134,11 +1160,13 @@ fn search_filtered(
     let total: i64 = if params.songs {
         0
     } else {
-        conn.query_row(
-            &format!("SELECT count(*) FROM {count_from} WHERE {condition}"),
-            params_from_iter(count_values.iter()),
-            |row| row.get(0),
-        )?
+        timed("count", || {
+            conn.query_row(
+                &format!("SELECT count(*) FROM {count_from} WHERE {condition}"),
+                params_from_iter(count_values.iter()),
+                |row| row.get(0),
+            )
+        })?
     };
 
     let inner = match params.sort {
@@ -1170,11 +1198,13 @@ fn search_filtered(
     };
     let (total, results, rows, keys) = if params.songs {
         let identity = song_identity_sql(params.group);
-        let songs: i64 = conn.query_row(
-            &format!("SELECT count(DISTINCT {identity}) FROM {count_from} WHERE {condition}"),
-            params_from_iter(count_values.iter()),
-            |row| row.get(0),
-        )?;
+        let songs: i64 = timed("songs count", || {
+            conn.query_row(
+                &format!("SELECT count(DISTINCT {identity}) FROM {count_from} WHERE {condition}"),
+                params_from_iter(count_values.iter()),
+                |row| row.get(0),
+            )
+        })?;
         let (rows, keys) = song_rows(
             conn,
             root,
@@ -1196,25 +1226,29 @@ fn search_filtered(
         )?;
         (songs, Vec::new(), rows, keys)
     } else {
-        let mut statement = conn.prepare(&format!(
-            "SELECT f.id, f.path, f.title, f.artist, f.album, f.format, f.measure_count, {snippet},
-                    {group_key}
-             FROM {page_from} WHERE {condition} ORDER BY {order} LIMIT ? OFFSET ?"
-        ))?;
-        let rows = statement.query_map(params_from_iter(page_values.iter()), hit_from_row)?;
-        let hits: Vec<(i64, Option<String>, SearchHit)> = rows.collect::<Result<_, _>>()?;
+        let hits = timed("page", || -> Result<Vec<PageHit>, IndexError> {
+            let mut statement = conn.prepare(&format!(
+                "SELECT f.id, f.path, f.title, f.artist, f.album, f.format, f.measure_count,
+                        {snippet}, {group_key}
+                 FROM {page_from} WHERE {condition} ORDER BY {order} LIMIT ? OFFSET ?"
+            ))?;
+            let rows = statement.query_map(params_from_iter(page_values.iter()), hit_from_row)?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })?;
         let (results, keys) = complete_hits(conn, root, params, &page, hits)?;
         (total, results, Vec::new(), keys)
     };
     let groups = match params.group {
-        Some(group) => group_counts(
-            conn,
-            group,
-            keys,
-            &format!("{count_base}{page_joins}"),
-            &condition,
-            count_values,
-        )?,
+        Some(group) => timed("groups", || {
+            group_counts(
+                conn,
+                group,
+                keys,
+                &format!("{count_base}{page_joins}"),
+                &condition,
+                count_values,
+            )
+        })?,
         None => Vec::new(),
     };
     Ok(SearchResults {
@@ -1233,9 +1267,12 @@ struct HitsPage<'a> {
     favorites: &'a HashSet<String>,
 }
 
+/// A hit of a page with its file id and group key.
+type PageHit = (i64, Option<String>, SearchHit);
+
 /// A hit from a row `id, path, title, artist, album, format,
 /// measure_count, snippet, group key`, with its id and group key.
-fn hit_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, Option<String>, SearchHit)> {
+fn hit_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PageHit> {
     Ok((
         row.get::<_, i64>(0)?,
         row.get::<_, Option<String>>(8)?,
@@ -1268,18 +1305,18 @@ fn complete_hits(
     root: &Path,
     params: &SearchParams,
     page: &HitsPage<'_>,
-    hits: Vec<(i64, Option<String>, SearchHit)>,
+    hits: Vec<PageHit>,
 ) -> Result<(Vec<SearchHit>, Vec<String>), IndexError> {
     let ids: Vec<i64> = hits.iter().map(|(id, _, _)| *id).collect();
     let paths: Vec<&str> = hits.iter().map(|(_, _, hit)| hit.path.as_str()).collect();
-    let mut details = match_details(conn, "mb", &paths)?;
+    let mut details = timed("completion: matches", || match_details(conn, "mb", &paths))?;
     let mut snippets = match (page.full_text, page.snippets_in_rows) {
-        (Some(text), false) => snippets_of(conn, &ids, text)?,
+        (Some(text), false) => timed("completion: snippets", || snippets_of(conn, &ids, text))?,
         _ => HashMap::new(),
     };
-    let mut tracks = tracks_of(conn, &ids)?;
+    let mut tracks = timed("completion: tracks", || tracks_of(conn, &ids))?;
     let mut note_matches = match &params.notes {
-        Some(pattern) => note_matches_of(conn, &ids, pattern)?,
+        Some(pattern) => timed("completion: notes", || note_matches_of(conn, &ids, pattern))?,
         None => HashMap::new(),
     };
     let mut keys: Vec<String> = Vec::new();
@@ -1310,7 +1347,9 @@ fn complete_hits(
         hit.note_matches = note_matches.remove(&id).unwrap_or_default();
         results.push(hit);
     }
-    fill_text_artists(conn, root, &mut results)?;
+    timed("completion: artists", || {
+        fill_text_artists(conn, root, &mut results)
+    })?;
     Ok((results, keys))
 }
 
@@ -1350,7 +1389,7 @@ fn song_rows(
     page_sql: &str,
     page_values: &[Value],
 ) -> Result<(Vec<SearchRow>, Vec<String>), IndexError> {
-    let songs: Vec<PageSong> = {
+    let songs = timed("song page", || -> Result<Vec<PageSong>, IndexError> {
         let mut statement = conn.prepare(page_sql)?;
         let rows = statement.query_map(params_from_iter(page_values.iter()), |row| {
             Ok(PageSong {
@@ -1361,8 +1400,8 @@ fn song_rows(
                 group: row.get(4)?,
             })
         })?;
-        rows.collect::<Result<_, _>>()?
-    };
+        Ok(rows.collect::<Result<_, _>>()?)
+    })?;
     let mut keys: Vec<String> = Vec::new();
     for song in &songs {
         if let Some(group) = &song.group
@@ -1381,15 +1420,17 @@ fn song_rows(
     let group_key = params
         .group
         .map_or_else(|| "NULL".to_owned(), GroupBy::key_sql);
-    let mut statement = conn.prepare(&format!(
-        "SELECT f.id, f.path, f.title, f.artist, f.album, f.format, f.measure_count, NULL,
-                {group_key}
-         FROM files f{} WHERE f.id IN (SELECT value FROM json_each(?))",
-        mb_joins()
-    ))?;
-    let ids_json = serde_json::to_string(&single_ids).unwrap_or_else(|_| "[]".to_owned());
-    let rows = statement.query_map([ids_json], hit_from_row)?;
-    let hits: Vec<(i64, Option<String>, SearchHit)> = rows.collect::<Result<_, _>>()?;
+    let hits = timed("song files", || -> Result<Vec<PageHit>, IndexError> {
+        let mut statement = conn.prepare(&format!(
+            "SELECT f.id, f.path, f.title, f.artist, f.album, f.format, f.measure_count, NULL,
+                    {group_key}
+             FROM files f{} WHERE f.id IN (SELECT value FROM json_each(?))",
+            mb_joins()
+        ))?;
+        let ids_json = serde_json::to_string(&single_ids).unwrap_or_else(|_| "[]".to_owned());
+        let rows = statement.query_map([ids_json], hit_from_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    })?;
     let page_ids: Vec<i64> = hits.iter().map(|(id, _, _)| *id).collect();
     let (hits, _) = complete_hits(
         conn,
@@ -1405,7 +1446,9 @@ fn song_rows(
 
     // The songs found in several: their lines, from all their versions.
     let several: Vec<&PageSong> = songs.iter().filter(|song| song.versions > 1).collect();
-    let mut lines = song_lines(conn, root, params.group, &several)?;
+    let mut lines = timed("song lines", || {
+        song_lines(conn, root, params.group, &several)
+    })?;
     let rows = songs
         .iter()
         .filter_map(|song| {
@@ -1778,6 +1821,24 @@ pub fn suggest(
     root: &Path,
     params: &SuggestParams,
 ) -> Result<Vec<FacetCount>, IndexError> {
+    let start = Instant::now();
+    let _span = tracing::info_span!(
+        "suggest",
+        field = ?params.field,
+        text = params.text.as_str(),
+    )
+    .entered();
+    let suggestions = suggestions(conn, root, params);
+    log_total("suggest", start);
+    suggestions
+}
+
+/// [`suggest`]'s statements.
+fn suggestions(
+    conn: &Connection,
+    root: &Path,
+    params: &SuggestParams,
+) -> Result<Vec<FacetCount>, IndexError> {
     let (lower, upper) = root_range(root);
     let typed = fold(params.text.trim());
     let column = params.field.column();
@@ -1799,7 +1860,7 @@ pub fn suggest(
             vec![Value::Text(typed.clone())],
         ),
     };
-    let by_name = !typed.is_empty() && exists(conn, &mbids, &mb_values)?;
+    let by_name = !typed.is_empty() && timed("suggest names", || exists(conn, &mbids, &mb_values))?;
     let (named, join, by_name_sql) = if by_name {
         values.extend(mb_values);
         (
@@ -1874,20 +1935,27 @@ pub fn suggest(
          ORDER BY best DESC, total DESC, value COLLATE NOCASE
          LIMIT ?"
     );
-    let mut statement = conn.prepare(&sql)?;
-    let rows = statement.query_map(params_from_iter(values.iter()), |row| {
-        Ok(FacetCount {
-            value: row.get(0)?,
-            count: u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
-        })
-    })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    timed("suggest", || -> Result<Vec<FacetCount>, IndexError> {
+        let mut statement = conn.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(values.iter()), |row| {
+            Ok(FacetCount {
+                value: row.get(0)?,
+                count: u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    })
 }
 
 /// The tunings and instrument families under the root, and the genres,
 /// artist types and countries of the files' sure MusicBrainz matches, with
 /// how many files have each, sorted by value.
 pub fn facets(conn: &Connection, root: &Path) -> Result<Facets, IndexError> {
+    timed("facets", || facet_lists(conn, root))
+}
+
+/// [`facets`]' statements.
+fn facet_lists(conn: &Connection, root: &Path) -> Result<Facets, IndexError> {
     let (lower, upper) = root_range(root);
     let range = (lower.as_str(), upper.as_str());
     let track_facet = |column: &str| {
@@ -3648,6 +3716,80 @@ mod tests {
                 ("Vocals".to_owned(), 1)
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn each_statement_of_a_request_is_timed() -> Result<(), IndexError> {
+        use crate::store::index::timing::steps_of;
+
+        let conn = matched_library();
+        let root = Path::new("/music");
+        let favorites = HashSet::new();
+        // A MusicBrainz album word: the names lookup, then the words filter.
+        let params = SearchParams {
+            q: Some("fierce".to_owned()),
+            group: Some(GroupBy::Artist),
+            limit: DEFAULT_LIMIT,
+            ..SearchParams::default()
+        };
+        let (found, steps) = steps_of(|| search(&conn, root, &params, &favorites));
+        assert_eq!(found?.total, 1);
+        assert_eq!(
+            steps,
+            [
+                "name words",
+                "count",
+                "page",
+                "completion: matches",
+                "completion: snippets",
+                "completion: tracks",
+                "completion: artists",
+                "groups",
+            ]
+        );
+
+        let songs = SearchParams {
+            songs: true,
+            ..params.clone()
+        };
+        let (found, steps) = steps_of(|| search(&conn, root, &songs, &favorites));
+        found?;
+        assert_eq!(
+            steps,
+            [
+                "name words",
+                "songs count",
+                "song page",
+                "song files",
+                "completion: matches",
+                "completion: snippets",
+                "completion: tracks",
+                "completion: artists",
+                "song lines",
+                "groups",
+            ]
+        );
+
+        let (found, steps) = steps_of(|| search_paths(&conn, root, &params, &favorites, 10));
+        assert_eq!(found?.1, 1);
+        assert_eq!(steps, ["name words", "paths count", "paths"]);
+
+        let suggestion = SuggestParams {
+            field: SuggestField::Artist,
+            text: "queen".to_owned(),
+            artist: None,
+            artist_contains: None,
+            artist_id: None,
+            limit: DEFAULT_SUGGEST_LIMIT,
+        };
+        let (found, steps) = steps_of(|| suggest(&conn, root, &suggestion));
+        found?;
+        assert_eq!(steps, ["suggest names", "suggest"]);
+
+        let (found, steps) = steps_of(|| facets(&conn, root));
+        found?;
+        assert_eq!(steps, ["facets"]);
         Ok(())
     }
 }

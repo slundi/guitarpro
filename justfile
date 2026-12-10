@@ -102,6 +102,12 @@ ffi-demo *args:
 test:
     cargo nextest run
 
+# Search speed per keystroke on a synthetic 179k-file library (target 150 ms).
+# SEARCH_BENCH_DIR keeps the databases between runs; SEARCH_BENCH_INDEX (+
+# SEARCH_BENCH_MUSICBRAINZ) measures real ones: see web_server/benches/search.rs
+bench-search:
+    cargo bench -p web_server --bench search
+
 # Run a full health check (Vulnerabilities, Unmaintained crates, Licenses, Unused Deps)
 health-check:
     cargo deny check
