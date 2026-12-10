@@ -77,7 +77,10 @@
                   <option value="false" data-i18n="search.lyrics.without">Without lyrics</option>
                 </select>
                 <!-- From the files' MusicBrainz matches; hidden while none has any -->
-                <select id="search-genre" aria-label="Genre" title="Genre (MusicBrainz): the song's, else its album's, else its artist's" data-i18n-aria-label="search.genre" data-i18n-title="search.genre.title" hidden><option value="" data-i18n="search.genre">Genre</option></select>
+                <div class="suggest" id="search-genre-field" hidden>
+                  <input type="search" id="search-genre" placeholder="Genre" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-genre-list" aria-label="Genre" title="Text anywhere in a genre, or pick one (MusicBrainz: the song's, else its album's, else its artist's)" data-i18n-placeholder="search.genre" data-i18n-aria-label="search.genre" data-i18n-title="search.genre.title">
+                  <ul id="search-genre-list" class="suggest-list" role="listbox" aria-label="Genres" data-i18n-aria-label="search.genres" hidden></ul>
+                </div>
                 <select id="search-artist-type" aria-label="Artist type" title="Artist type (MusicBrainz)" data-i18n-aria-label="search.artistType" data-i18n-title="search.artistType.title" hidden><option value="" data-i18n="search.artistType">Artist type</option></select>
                 <select id="search-country" aria-label="Country" title="Artist's country (MusicBrainz)" data-i18n-aria-label="search.country" data-i18n-title="search.country.title" hidden><option value="" data-i18n="search.country">Country</option></select>
                 <select id="search-group" aria-label="Group results" title="Group the results" data-i18n-aria-label="group.results.label" data-i18n-title="group.results.title">

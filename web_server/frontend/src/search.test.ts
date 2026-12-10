@@ -14,6 +14,7 @@ import {
   formatCount,
   formatLength,
   formatInfo,
+  genreSuggestions,
   lyricsUnread,
   parseSavedTunings,
   parseSearchSort,
@@ -299,9 +300,40 @@ describe("formatLength / countryName", () => {
 
 describe("MusicBrainz filters", () => {
   it("send the genre, artist type and country, each enough to search", () => {
-    const state = { ...EMPTY_SEARCH, genre: "heavy metal", artist_type: "Group", country: "GB" };
+    const state = { ...EMPTY_SEARCH, genre: "heavy metal", genre_exact: true, artist_type: "Group", country: "GB" };
     expect(searchQueryString(state)).toBe("genre=heavy+metal&artist_type=Group&country=GB&limit=50");
     expect(isSearchActive({ ...EMPTY_SEARCH, country: "US" })).toBe(true);
+  });
+
+  it("filters a typed genre anywhere, a picked one exactly", () => {
+    expect(searchQueryString({ ...EMPTY_SEARCH, genre: " metal " })).toBe("genre_contains=metal&limit=50");
+    expect(isSearchActive({ ...EMPTY_SEARCH, genre: "rock" })).toBe(true);
+    expect(isSearchActive({ ...EMPTY_SEARCH, genre: "  " })).toBe(false);
+  });
+});
+
+describe("genreSuggestions", () => {
+  const genres = [
+    { value: "alternative metal", count: 3 },
+    { value: "Ballad", count: 1 },
+    { value: "heavy metal", count: 9 },
+    { value: "Métal progressif", count: 2 },
+    { value: "pop", count: 20 },
+  ];
+  const values = (found: { value: string }[]) => found.map((genre) => genre.value);
+
+  it("puts the genres starting with the text first, then the most used", () => {
+    expect(values(genreSuggestions(genres, "metal"))).toEqual(["Métal progressif", "heavy metal", "alternative metal"]);
+  });
+
+  it("ignores case and accents", () => {
+    expect(values(genreSuggestions(genres, "BALL"))).toEqual(["Ballad"]);
+    expect(values(genreSuggestions(genres, "metal p"))).toEqual(["Métal progressif"]);
+  });
+
+  it("suggests the most used when nothing is typed, at most the limit", () => {
+    expect(values(genreSuggestions(genres, " ", 2))).toEqual(["pop", "heavy metal"]);
+    expect(genreSuggestions(genres, "jazz")).toEqual([]);
   });
 });
 

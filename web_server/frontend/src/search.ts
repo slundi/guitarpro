@@ -201,8 +201,10 @@ export interface SearchState {
   octave_shift: boolean;
   has_lyrics: "" | "true" | "false";
   /** Of the file's sure MusicBrainz match: a genre (the song's, else the
-   * album's, else the artist's), the artist's type and country code. */
+   * album's, else the artist's), typed text anywhere in one or exactly
+   * one picked from the suggestions; the artist's type and country code. */
   genre: string;
+  genre_exact: boolean;
   artist_type: string;
   country: string;
   /** Only favorites ("★ only"). */
@@ -250,6 +252,7 @@ export const EMPTY_SEARCH: SearchState = {
   octave_shift: false,
   has_lyrics: "",
   genre: "",
+  genre_exact: false,
   artist_type: "",
   country: "",
   favorite: false,
@@ -311,8 +314,8 @@ export const SUGGEST_LIMIT = 20;
 export const MATCH_START = "\u0002";
 export const MATCH_END = "\u0003";
 
-const FILTER_KEYS = ["family", "has_lyrics", "genre", "artist_type", "country"] as const;
-const TEXT_FILTERS = ["artist", "album"] as const;
+const FILTER_KEYS = ["family", "has_lyrics", "artist_type", "country"] as const;
+const TEXT_FILTERS = ["artist", "album", "genre"] as const;
 
 /** A text filter's parameters: exact when picked, else text anywhere. */
 function setTextFilter(params: URLSearchParams, state: SearchState, key: (typeof TEXT_FILTERS)[number]): void {
@@ -510,6 +513,24 @@ export function suggestQueryString(field: "artist" | "album", text: string, stat
   }
   params.set("limit", String(SUGGEST_LIMIT));
   return params.toString();
+}
+
+/** The genres to suggest for `typed`, from the facets' list (every genre
+ * under the root, with its files): those starting with it first, then
+ * those containing it, case and accents ignored, the most used first;
+ * nothing typed, the most used. At most `limit`. */
+export function genreSuggestions(genres: FacetCount[], typed: string, limit = SUGGEST_LIMIT): FacetCount[] {
+  const scored = genres.flatMap((genre) => {
+    if (!typed.trim()) return [{ genre, score: 1 }];
+    const range = matchRange(genre.value, typed);
+    return range ? [{ genre, score: range[0] === 0 ? 2 : 1 }] : [];
+  });
+  scored.sort((left, right) =>
+    right.score - left.score ||
+    right.genre.count - left.genre.count ||
+    left.genre.value.localeCompare(right.genre.value)
+  );
+  return scored.slice(0, limit).map(({ genre }) => genre);
 }
 
 /** The highlighted suggestion after a step (±1), wrapping; -1 is none. */

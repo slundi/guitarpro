@@ -55,6 +55,7 @@ export interface SearchControls {
   family: string;
   lyrics: string;
   genre: string;
+  genre_picked: boolean;
   artist_type: string;
   country: string;
   favorite: boolean;
@@ -79,6 +80,7 @@ export function emptyControls(group: GroupBy): SearchControls {
     family: "",
     lyrics: "",
     genre: "",
+    genre_picked: false,
     artist_type: "",
     country: "",
     favorite: false,

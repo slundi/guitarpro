@@ -87,6 +87,8 @@ pub struct SearchQuery {
     /// Of the file's sure MusicBrainz match: a genre (the song's, else the
     /// album's, else the artist's), the artist's type and country.
     genre: Option<String>,
+    /// Text anywhere in one of those genres (case and accents ignored).
+    genre_contains: Option<String>,
     artist_type: Option<String>,
     country: Option<String>,
     limit: Option<u32>,
@@ -245,6 +247,7 @@ impl SearchQuery {
             has_lyrics: parse_flag("has_lyrics", self.has_lyrics)?,
             only_favorites: parse_flag("favorite", self.favorite)?.unwrap_or(false),
             genre: clean(self.genre),
+            genre_contains: clean(self.genre_contains),
             artist_type: clean(self.artist_type),
             country: clean(self.country),
             limit: self.limit.unwrap_or(DEFAULT_LIMIT),
@@ -253,7 +256,7 @@ impl SearchQuery {
     }
 }
 
-/// `GET /api/search?group=&sort=&q=&artist=&album=&artist_contains=&album_contains=&artist_ref=&tuning=&family=&has_lyrics=&favorite=&notes=&any_key=&genre=&artist_type=&country=&limit=&offset=`.
+/// `GET /api/search?group=&sort=&q=&artist=&album=&artist_contains=&album_contains=&artist_ref=&tuning=&family=&has_lyrics=&favorite=&notes=&any_key=&genre=&genre_contains=&artist_type=&country=&limit=&offset=`.
 pub async fn search(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
@@ -424,6 +427,7 @@ mod tests {
         let query = SearchQuery {
             q: Some("  metal ".into()),
             artist: Some(String::new()),
+            genre_contains: Some(" rock ".into()),
             has_lyrics: Some("true".into()),
             limit: Some(10),
             ..SearchQuery::default()
@@ -431,6 +435,7 @@ mod tests {
         let params = query.into_params().unwrap_or_default();
         assert_eq!(params.q.as_deref(), Some("metal"));
         assert_eq!(params.artist, None);
+        assert_eq!(params.genre_contains.as_deref(), Some("rock"));
         assert_eq!(params.has_lyrics, Some(true));
         assert_eq!((params.limit, params.offset), (10, 0));
     }

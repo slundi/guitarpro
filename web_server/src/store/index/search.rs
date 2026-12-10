@@ -65,8 +65,10 @@ pub struct SearchParams {
     /// Only the user's favorites.
     pub only_favorites: bool,
     /// A genre of the file's sure MusicBrainz match: its song's, else its
-    /// album's, else its artist's.
+    /// album's, else its artist's (a picked suggestion).
     pub genre: Option<String>,
+    /// Text anywhere in one of those genres, case and accents ignored.
+    pub genre_contains: Option<String>,
     /// The matched artist's type (Person, Group…) and country (ISO code).
     pub artist_type: Option<String>,
     pub country: Option<String>,
@@ -985,6 +987,10 @@ fn filter_of(
         format!("EXISTS (SELECT 1 FROM json_each({GENRES_SQL}) WHERE value = ?)"),
         &params.genre,
     );
+    filter(
+        format!("EXISTS (SELECT 1 FROM json_each({GENRES_SQL}) WHERE instr(fold(value), ?) > 0)"),
+        &params.genre_contains.as_deref().map(fold),
+    );
     filter("ma.type = ?".to_owned(), &params.artist_type);
     filter("ma.country = ?".to_owned(), &params.country);
     for (field, text) in [
@@ -1068,6 +1074,7 @@ fn search_filtered(
     // The matches are joined only when a filter, the grouping or the songs
     // read them; the total only needs them for a filter or the songs.
     let filtered_by_match = params.genre.is_some()
+        || params.genre_contains.is_some()
         || params.artist_type.is_some()
         || params.country.is_some()
         || params.songs
@@ -3056,6 +3063,34 @@ mod tests {
         );
         assert_eq!(with(None, Some("Person"), None), ["Halo"]);
         assert_eq!(with(None, None, Some("US")), ["Halo", "Master of Puppets"]);
+
+        // Typed, not picked: text anywhere in a genre, case ignored.
+        let containing = |text: &str| {
+            find(
+                &conn,
+                SearchParams {
+                    genre_contains: Some(text.to_owned()),
+                    ..SearchParams::default()
+                },
+            )
+        };
+        assert_eq!(containing("METAL"), ["Master of Puppets"]);
+        assert_eq!(containing("al"), ["Halo", "Master of Puppets"]);
+        assert!(
+            containing("pop").is_empty(),
+            "only the genres the file goes by (Halo's song's)"
+        );
+        let count = search(
+            &conn,
+            Path::new("/music"),
+            &SearchParams {
+                genre_contains: Some("ballad".to_owned()),
+                ..SearchParams::default()
+            },
+            &HashSet::new(),
+        )
+        .expect("search");
+        assert_eq!(count.total, 1, "the count joins the matches too");
     }
 
     #[test]

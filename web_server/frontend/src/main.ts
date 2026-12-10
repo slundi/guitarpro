@@ -154,6 +154,7 @@ import {
   suggestQueryString,
   snippetSegments,
   latestRequest,
+  genreSuggestions,
 } from "./search";
 import {
   type ActiveTab,
@@ -4245,7 +4246,8 @@ const searchRangeLow = document.getElementById("search-range-low") as HTMLSelect
 const searchRangeHigh = document.getElementById("search-range-high") as HTMLSelectElement;
 const searchOctaveShift = document.getElementById("search-octave-shift") as HTMLInputElement;
 const searchLyrics  = document.getElementById("search-lyrics") as HTMLSelectElement;
-const searchGenre   = document.getElementById("search-genre") as HTMLSelectElement;
+const searchGenre   = document.getElementById("search-genre") as HTMLInputElement;
+const searchGenreField = document.getElementById("search-genre-field")!;
 const searchArtistType = document.getElementById("search-artist-type") as HTMLSelectElement;
 const searchCountry = document.getElementById("search-country") as HTMLSelectElement;
 const searchGroup   = document.getElementById("search-group") as HTMLSelectElement;
@@ -4263,12 +4265,12 @@ const searchResults = document.getElementById("search-results")!;
 const FACET_SELECTS: Array<[HTMLSelectElement, "families", string]> = [
   [searchFamily, "families", "Instrument"],
 ];
-/** The MusicBrainz filters: shown once a match brings values for them. */
-const MATCH_SELECTS: Array<[HTMLSelectElement, "genres" | "artist_types", string]> = [
-  [searchGenre, "genres", "Genre"],
+/** The MusicBrainz filters: shown once a match brings values for them.
+ * (The genre too, a text field suggested from the facets: `facetGenres`.) */
+const MATCH_SELECTS: Array<[HTMLSelectElement, "artist_types", string]> = [
   [searchArtistType, "artist_types", "Artist type"],
 ];
-const SEARCH_SELECTS = [searchFamily, searchLyrics, searchGenre, searchArtistType, searchCountry];
+const SEARCH_SELECTS = [searchFamily, searchLyrics, searchArtistType, searchCountry];
 
 /** The checked tunings (a track in any of them), remembered. */
 let checkedTunings: string[] = parseSavedTunings(readPref(PREF_SEARCH_TUNINGS));
@@ -4439,6 +4441,15 @@ const artistSuggest = attachSuggest({
   load: (text, signal) => loadSuggestions("artist", text, signal),
   onChange: (immediate) => onSearchChange(immediate),
 });
+/** Every genre under the root with its files (the facets'), suggested as
+ * the genre is typed: few enough to filter here. */
+let facetGenres: FacetCount[] = [];
+const genreSuggest = attachSuggest({
+  input: searchGenre,
+  list: document.getElementById("search-genre-list") as HTMLUListElement,
+  load: (text) => Promise.resolve(genreSuggestions(facetGenres, text)),
+  onChange: (immediate) => onSearchChange(immediate),
+});
 const albumSuggest = attachSuggest({
   input: searchAlbum,
   list: document.getElementById("search-album-list") as HTMLUListElement,
@@ -4469,6 +4480,7 @@ function readSearchState(): SearchState {
     ...currentInstrument(),
     has_lyrics: lyrics === "true" || lyrics === "false" ? lyrics : "",
     genre: searchGenre.value,
+    genre_exact: genreSuggest.isPicked(),
     artist_type: searchArtistType.value,
     country: searchCountry.value,
     favorite: searchFavorites.checked,
@@ -4533,6 +4545,8 @@ async function loadFacets(): Promise<void> {
     for (const [select, key, placeholder] of FACET_SELECTS) fillFacet(select, facets[key] ?? [], placeholder);
     fillTunings(facets.tunings ?? []);
     fillTempo(facets.tempo);
+    facetGenres = facets.genres ?? [];
+    searchGenreField.hidden = facetGenres.length === 0;
     for (const [select, key, placeholder] of MATCH_SELECTS) {
       fillFacet(select, facets[key] ?? [], placeholder);
       select.hidden = (facets[key] ?? []).length === 0;
@@ -4546,7 +4560,7 @@ async function loadFacets(): Promise<void> {
 }
 
 function markActiveFilters(): void {
-  for (const field of [...SEARCH_SELECTS, searchStrings, searchRangeLow, searchRangeHigh, searchArtist, searchAlbum]) {
+  for (const field of [...SEARCH_SELECTS, searchStrings, searchRangeLow, searchRangeHigh, searchArtist, searchAlbum, searchGenre]) {
     field.classList.toggle("active", field.value.trim() !== "");
   }
   searchNotes.classList.toggle("invalid", notesProblem(searchNotes.value) !== null);
@@ -5939,6 +5953,7 @@ function captureControls(): SearchControls {
     family: searchFamily.value,
     lyrics: searchLyrics.value,
     genre: searchGenre.value,
+    genre_picked: genreSuggest.isPicked(),
     artist_type: searchArtistType.value,
     country: searchCountry.value,
     favorite: searchFavorites.checked,
@@ -5955,10 +5970,10 @@ function applyControls(controls: SearchControls): void {
   searchInput.value = controls.q;
   artistSuggest.set(controls.artist, controls.artist_picked);
   albumSuggest.set(controls.album, controls.album_picked);
+  genreSuggest.set(controls.genre, controls.genre_picked);
   // A value a select no longer offers falls back to its placeholder.
   searchFamily.value = controls.family;
   searchLyrics.value = controls.lyrics;
-  searchGenre.value = controls.genre;
   searchArtistType.value = controls.artist_type;
   searchCountry.value = controls.country;
   searchFavorites.checked = controls.favorite;

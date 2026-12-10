@@ -284,8 +284,10 @@
 /* The sort isn't a filter either: as wide as its longest label. */
 .search-filters #search-sort { flex: 0 1 auto; }
 
-/* Artist / Album: a text field with suggestions under it (suggest.ts). */
+/* Artist / Album / Genre: a text field with suggestions under it
+   (suggest.ts). A genre is short: as wide as the dropdowns. */
 .suggest { position: relative; flex: 1 1 150px; min-width: 0; }
+.search-filters #search-genre-field { flex-basis: 90px; }
 .suggest input {
   width: 100%;
   background: var(--bg-bar);
