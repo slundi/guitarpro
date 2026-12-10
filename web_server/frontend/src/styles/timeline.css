@@ -73,6 +73,12 @@
 .timeline-legend .l1 { opacity: 0.28; }
 .timeline-legend .l2 { opacity: 0.5; }
 .timeline-legend .l3 { opacity: 0.74; }
+/* Effort shading (19.3): the levels' colors instead. */
+.timeline-legend.effort i { opacity: 0.9; }
+.timeline-legend.effort .l1 { background: var(--effort-easy); }
+.timeline-legend.effort .l2 { background: var(--effort-medium); }
+.timeline-legend.effort .l3 { background: var(--effort-hard); }
+.timeline-legend.effort .l4 { background: var(--effort-very-hard); }
 .timeline-head { position: sticky; top: 0; z-index: 2; }
 #timeline-names {
   position: sticky;

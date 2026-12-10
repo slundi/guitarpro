@@ -4,6 +4,8 @@
 // Pure functions only — no DOM, no alphaTab runtime — so they can be unit
 // tested with vitest. `main.ts` renders them in the sidebar.
 
+import type { BarEffort, TrackEffort } from "./effort";
+
 /** A track as `GET /api/score/:id/info` describes it. */
 export interface TrackInfo {
   index: number;
@@ -26,6 +28,11 @@ export interface TrackInfo {
   /** How the track is played; `null` for drums and silent tracks (and
    * absent from an older server). */
   style?: PlayingStyle | null;
+  /** The fretting-hand effort (19.3); `null` but for guitar and bass tab
+   * tracks with a note (absent from an older server). */
+  effort?: TrackEffort | null;
+  /** Each bar it's played on, with its effort (the timeline). */
+  effort_bars?: BarEffort[];
 }
 
 /** Shares (0–1): of a track's played beats, single notes, chords (3+ notes

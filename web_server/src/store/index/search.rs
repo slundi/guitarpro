@@ -13,9 +13,10 @@ use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
+use super::effort::{self, EffortLevel};
 use super::melody::{NotePattern, bar_marks_from_blob};
 use super::record::TrackRecord;
-use super::store::style_from_row;
+use super::store::{EFFORT_COLUMNS, effort_from_row, style_from_row};
 use super::text;
 use super::timing::{log_total, timed};
 use super::{IndexError, root_range};
@@ -60,6 +61,9 @@ pub struct SearchParams {
     pub max_strings: Option<u8>,
     /// A track whose notes fit this range.
     pub range: NoteRange,
+    /// A guitar or bass track at most this hard (one with a level: see
+    /// `effort::MIN_RATED_BARS`).
+    pub max_effort: Option<EffortLevel>,
     /// `true`: a track has lyrics; `false`: none has.
     pub has_lyrics: Option<bool>,
     /// Only the user's favorites.
@@ -105,6 +109,9 @@ pub enum SortBy {
     MostVersions,
     /// With [`SearchParams::songs`]: the fewest first.
     FewestVersions,
+    /// The files by their easiest track the instrument filters accept
+    /// (those without one last), songs by their easiest version.
+    Easiest,
 }
 
 /// Files by title (with [`SortBy::Title`]).
@@ -214,7 +221,7 @@ pub struct SearchResults {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum SearchRow {
-    File(SearchHit),
+    File(Box<SearchHit>),
     Song(SongRow),
 }
 
@@ -821,36 +828,63 @@ fn contains_clause(column: &str) -> String {
 const TRACK_EXISTS: &str = "EXISTS (SELECT 1 FROM tracks t WHERE t.file_id = f.id AND";
 
 /// "A track of this family, in one of these tunings, on at most this many
-/// strings, fitting this range": every given one on one same track, with
-/// its values; `None` when none is given.
-fn instrument_condition(params: &SearchParams) -> Option<(String, Vec<Value>)> {
-    let mut conditions: Vec<&str> = Vec::new();
+/// strings, fitting this range, at most this hard": the conditions on one
+/// same track `t`, with their values.
+fn track_conditions(params: &SearchParams) -> (Vec<String>, Vec<Value>) {
+    let mut conditions: Vec<String> = Vec::new();
     let mut values = Vec::new();
     if let Some(family) = &params.family {
-        conditions.push("t.family = ?");
+        conditions.push("t.family = ?".to_owned());
         values.push(Value::Text(family.clone()));
     }
     if !params.tunings.is_empty() {
         // One parameter whatever the number of tunings: a JSON array.
-        conditions.push("t.tuning_name IN (SELECT value FROM json_each(?))");
+        conditions.push("t.tuning_name IN (SELECT value FROM json_each(?))".to_owned());
         values.push(Value::Text(
             serde_json::to_string(&params.tunings).unwrap_or_else(|_| "[]".to_owned()),
         ));
     }
     if let Some(strings) = params.max_strings {
-        conditions.push("t.strings_used <= ?");
+        conditions.push("t.strings_used <= ?".to_owned());
         values.push(Value::Integer(i64::from(strings)));
     }
     if let Some((condition, range_values)) = params.range.condition() {
-        conditions.push(condition);
+        conditions.push(condition.to_owned());
         values.extend(range_values);
     }
+    if let Some(level) = params.max_effort {
+        conditions.push(effort::at_most_sql(level));
+    }
+    (conditions, values)
+}
+
+/// [`track_conditions`] as one `EXISTS`: every given one on one same
+/// track; `None` when none is given.
+fn instrument_condition(params: &SearchParams) -> Option<(String, Vec<Value>)> {
+    let (conditions, values) = track_conditions(params);
     (!conditions.is_empty()).then(|| {
         (
             format!("{TRACK_EXISTS} {})", conditions.join(" AND ")),
             values,
         )
     })
+}
+
+/// With [`SortBy::Easiest`]: each file's easiest track the instrument
+/// filters accept, as `easiest.position` (see `effort::position_sql`;
+/// NULL without a rated one), joined to `f`; with its values.
+fn easiest_join(params: &SearchParams) -> (String, Vec<Value>) {
+    let (mut conditions, values) = track_conditions(params);
+    conditions.push(effort::RATED_SQL.to_owned());
+    (
+        format!(
+            " LEFT JOIN (SELECT t.file_id AS file_id, min({}) AS position FROM tracks t
+             WHERE {} GROUP BY t.file_id) easiest ON easiest.file_id = f.id",
+            effort::position_sql(),
+            conditions.join(" AND ")
+        ),
+        values,
+    )
 }
 
 /// Search the index; `favorites` (the user's favorite paths) marks the hits
@@ -1101,7 +1135,13 @@ fn search_filtered(
                 .to_owned(),
         ),
     };
-    let page_from = format!("{count_base}{page_joins}");
+    // Easiest first reads each file's easiest track: joined to the page only.
+    let (easiest, easiest_values) = if params.sort == SortBy::Easiest {
+        easiest_join(params)
+    } else {
+        (String::new(), Vec::new())
+    };
+    let page_from = format!("{count_base}{page_joins}{easiest}");
     let count_from = format!("{count_base}{count_joins}");
     let mut count_values = from_values.clone();
     count_values.extend(values.iter().cloned());
@@ -1120,8 +1160,9 @@ fn search_filtered(
     };
 
     let inner = match params.sort {
-        SortBy::Title => TITLE_ORDER,
-        _ => relevance.as_str(),
+        SortBy::Title => TITLE_ORDER.to_owned(),
+        SortBy::Easiest => format!("easiest.position IS NULL, easiest.position, {relevance}"),
+        _ => relevance,
     };
     let (order, group_key) = match params.group {
         Some(group) => (format!("{}, {inner}", group.order_sql()), group.key_sql()),
@@ -1133,10 +1174,11 @@ fn search_filtered(
     let songs_order = match params.sort {
         SortBy::MostVersions => "min(rank) OVER (PARTITION BY grp), versions DESC, rank",
         SortBy::FewestVersions => "min(rank) OVER (PARTITION BY grp), versions, rank",
-        SortBy::Default | SortBy::Title => "rank",
+        SortBy::Default | SortBy::Title | SortBy::Easiest => "rank",
     };
     let limit = params.limit.clamp(1, MAX_LIMIT);
     let mut page_values = from_values;
+    page_values.extend(easiest_values);
     page_values.extend(values);
     page_values.push(Value::Integer(i64::from(limit)));
     page_values.push(Value::Integer(i64::from(params.offset)));
@@ -1403,7 +1445,9 @@ fn song_rows(
         .iter()
         .filter_map(|song| {
             if song.versions == 1 {
-                by_id.remove(&song.one_id).map(SearchRow::File)
+                by_id
+                    .remove(&song.one_id)
+                    .map(|hit| SearchRow::File(Box::new(hit)))
             } else {
                 lines.remove(&song.identity).map(SearchRow::Song)
             }
@@ -1684,22 +1728,24 @@ fn tracks_of(
         return Ok(by_file);
     }
     let ids = serde_json::to_string(file_ids).unwrap_or_else(|_| "[]".to_owned());
-    let mut statement = conn.prepare_cached(
+    let mut statement = conn.prepare_cached(&format!(
         "SELECT file_id, idx, name, instrument, family, tuning_name, string_count, capo,
                 is_percussion, has_tab, has_lyrics, has_chords, fill_ratio,
                 single_ratio, chord_ratio, arpeggio_ratio, thumb_bass_ratio,
-                strings_used, pitch_low, pitch_high
+                strings_used, pitch_low, pitch_high, {EFFORT_COLUMNS}
          FROM tracks WHERE file_id IN (SELECT value FROM json_each(?1))
-         ORDER BY file_id, idx",
-    )?;
+         ORDER BY file_id, idx"
+    ))?;
     let rows = statement.query_map([ids], |row| {
+        let family: String = row.get(4)?;
         Ok((
             row.get::<_, i64>(0)?,
             TrackRecord {
                 index: row.get(1)?,
                 name: row.get(2)?,
                 instrument: row.get(3)?,
-                family: row.get(4)?,
+                effort: effort_from_row(row, 20, &family)?,
+                family,
                 tuning_name: row.get(5)?,
                 string_count: row.get(6)?,
                 capo: row.get(7)?,
@@ -3849,5 +3895,270 @@ mod tests {
         found?;
         assert_eq!(steps, ["facets"]);
         Ok(())
+    }
+
+    mod effort {
+        use super::*;
+        use crate::store::index::store::tests::effortful;
+
+        /// Guitar positions: 2.5, 4, 6 start medium, hard, very hard (a
+        /// bass's are halved). "Mixed": a very hard guitar, an easy bass.
+        fn efforts() -> Connection {
+            let conn = searchable_db();
+            let rows = [
+                entry(
+                    "/music/a/easy.gp5",
+                    "Easy Song",
+                    "A",
+                    vec![effortful(0, "Guitar", 1.5, 20)],
+                ),
+                entry(
+                    "/music/a/hard.gp5",
+                    "Hard Song",
+                    "A",
+                    vec![effortful(0, "Guitar", 5.0, 20)],
+                ),
+                entry(
+                    "/music/b/mixed.gp5",
+                    "Mixed",
+                    "B",
+                    vec![
+                        effortful(0, "Guitar", 7.0, 20),
+                        effortful(1, "Bass", 1.0, 20),
+                    ],
+                ),
+                // Too few bars for a level.
+                entry(
+                    "/music/b/short.gp5",
+                    "Short",
+                    "B",
+                    vec![effortful(0, "Guitar", 0.5, 4)],
+                ),
+                entry(
+                    "/music/c/keys.gp5",
+                    "Keys",
+                    "C",
+                    vec![track(0, "Keys", "Keys")],
+                ),
+                entry(
+                    "/music/d/riff1.gp5",
+                    "Riff",
+                    "D",
+                    vec![effortful(0, "Guitar", 3.0, 20)],
+                ),
+                entry(
+                    "/music/d/riff2.gp5",
+                    "Riff",
+                    "D",
+                    vec![effortful(0, "Guitar", 2.0, 20)],
+                ),
+            ];
+            for row in &rows {
+                write_entry(&conn, row, 1).expect("write");
+            }
+            conn
+        }
+
+        fn paths(conn: &Connection, params: SearchParams) -> Vec<String> {
+            let params = SearchParams {
+                limit: DEFAULT_LIMIT,
+                ..params
+            };
+            search(conn, Path::new("/music"), &params, &HashSet::new())
+                .expect("search")
+                .results
+                .into_iter()
+                .map(|hit| hit.path.trim_start_matches("/music/").to_owned())
+                .collect()
+        }
+
+        fn up_to(level: EffortLevel, family: Option<&str>) -> SearchParams {
+            SearchParams {
+                max_effort: Some(level),
+                family: family.map(str::to_owned),
+                ..SearchParams::default()
+            }
+        }
+
+        #[test]
+        fn effort_up_to_a_level_holds_on_the_instrument_track() {
+            let conn = efforts();
+            assert_eq!(
+                paths(&conn, up_to(EffortLevel::Easy, None)),
+                ["a/easy.gp5", "b/mixed.gp5", "d/riff2.gp5"],
+                "Mixed by its bass"
+            );
+            assert_eq!(
+                paths(&conn, up_to(EffortLevel::Easy, Some("Guitar"))),
+                ["a/easy.gp5", "d/riff2.gp5"],
+                "Mixed's easy track isn't its guitar"
+            );
+            assert_eq!(
+                paths(&conn, up_to(EffortLevel::Medium, Some("Guitar"))),
+                ["a/easy.gp5", "d/riff1.gp5", "d/riff2.gp5"]
+            );
+            // Very hard: every track with a level; never the short one nor
+            // the keys.
+            assert_eq!(
+                paths(&conn, up_to(EffortLevel::VeryHard, None)),
+                [
+                    "a/easy.gp5",
+                    "a/hard.gp5",
+                    "b/mixed.gp5",
+                    "d/riff1.gp5",
+                    "d/riff2.gp5"
+                ]
+            );
+            assert_eq!(
+                paths(&conn, up_to(EffortLevel::Hard, Some("Keys"))),
+                Vec::<String>::new()
+            );
+        }
+
+        #[test]
+        fn easiest_first_by_the_easiest_track_the_filters_accept() {
+            let conn = efforts();
+            let easiest = |family: Option<&str>| SearchParams {
+                sort: SortBy::Easiest,
+                family: family.map(str::to_owned),
+                ..SearchParams::default()
+            };
+            // Mixed's bass (0.8) ties the second riff: then by artist. The
+            // files without a level last.
+            assert_eq!(
+                paths(&conn, easiest(None)),
+                [
+                    "a/easy.gp5",
+                    "b/mixed.gp5",
+                    "d/riff2.gp5",
+                    "d/riff1.gp5",
+                    "a/hard.gp5",
+                    "b/short.gp5",
+                    "c/keys.gp5"
+                ]
+            );
+            // On guitar, Mixed is very hard.
+            assert_eq!(
+                paths(&conn, easiest(Some("Guitar"))),
+                [
+                    "a/easy.gp5",
+                    "d/riff2.gp5",
+                    "d/riff1.gp5",
+                    "a/hard.gp5",
+                    "b/mixed.gp5",
+                    "b/short.gp5"
+                ]
+            );
+            // With the effort filter and free text (bm25 next to the join).
+            let filtered = SearchParams {
+                max_effort: Some(EffortLevel::Hard),
+                q: Some("song".to_owned()),
+                ..easiest(Some("Guitar"))
+            };
+            assert_eq!(paths(&conn, filtered), ["a/easy.gp5", "a/hard.gp5"]);
+        }
+
+        #[test]
+        fn songs_come_by_their_easiest_version() {
+            let conn = efforts();
+            let params = SearchParams {
+                songs: true,
+                sort: SortBy::Easiest,
+                limit: DEFAULT_LIMIT,
+                ..SearchParams::default()
+            };
+            let results =
+                search(&conn, Path::new("/music"), &params, &HashSet::new()).expect("search");
+            let lines: Vec<String> = results
+                .rows
+                .iter()
+                .map(|row| match row {
+                    SearchRow::File(hit) => hit.title.clone(),
+                    SearchRow::Song(song) => format!("{} ×{}", song.title, song.versions),
+                })
+                .collect();
+            assert_eq!(
+                lines,
+                [
+                    "Easy Song",
+                    "Mixed",
+                    "Riff ×2",
+                    "Hard Song",
+                    "Short",
+                    "Keys"
+                ]
+            );
+            // A song's versions: the easiest first.
+            let Some(SearchRow::Song(riff)) = results.rows.get(2) else {
+                panic!("a song line: {lines:?}");
+            };
+            let versions = SearchParams {
+                song: Some(riff.key.clone()),
+                sort: SortBy::Easiest,
+                ..SearchParams::default()
+            };
+            assert_eq!(paths(&conn, versions), ["d/riff2.gp5", "d/riff1.gp5"]);
+        }
+
+        #[test]
+        fn results_carry_each_tracks_effort_and_level() {
+            let conn = efforts();
+            let hits = search(
+                &conn,
+                Path::new("/music"),
+                &SearchParams {
+                    q: Some("mixed short keys".to_owned()),
+                    limit: DEFAULT_LIMIT,
+                    ..SearchParams::default()
+                },
+                &HashSet::new(),
+            )
+            .expect("search");
+            assert!(hits.results.is_empty(), "every word in one file");
+            let all = search(
+                &conn,
+                Path::new("/music"),
+                &SearchParams {
+                    limit: DEFAULT_LIMIT,
+                    ..SearchParams::default()
+                },
+                &HashSet::new(),
+            )
+            .expect("search");
+            let tracks_of = |path: &str| {
+                all.results
+                    .iter()
+                    .find(|hit| hit.path == path)
+                    .map(|hit| hit.tracks.clone())
+                    .unwrap_or_default()
+            };
+            let mixed = tracks_of("/music/b/mixed.gp5");
+            let levels: Vec<Option<EffortLevel>> = mixed
+                .iter()
+                .map(|track| track.effort.and_then(|effort| effort.level))
+                .collect();
+            assert_eq!(
+                levels,
+                [Some(EffortLevel::VeryHard), Some(EffortLevel::Easy)]
+            );
+            let guitar = mixed[0].effort.expect("an effort");
+            assert_eq!(
+                (guitar.score, guitar.bars, guitar.hardest_bar),
+                (7.0, 20, Some(2))
+            );
+            assert!((guitar.hardest - 10.5).abs() < 1e-5);
+            assert_eq!(guitar.drivers.widest_span_frets, 4);
+            assert_eq!(guitar.drivers.impossible_shapes, 1);
+            assert!((guitar.drivers.barre_share - 0.25).abs() < 1e-6);
+            // The short track keeps its score, without a level.
+            let short = tracks_of("/music/b/short.gp5")[0]
+                .effort
+                .expect("an effort");
+            assert_eq!((short.score, short.level), (0.5, None));
+            assert_eq!(tracks_of("/music/c/keys.gp5")[0].effort, None);
+            let json = serde_json::to_value(&mixed[1]).expect("json");
+            assert_eq!(json["effort"]["level"], "easy");
+            assert_eq!(json["effort"]["drivers"]["widest_span_frets"], 4);
+        }
     }
 }

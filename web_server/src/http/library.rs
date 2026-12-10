@@ -16,6 +16,7 @@ use crate::service::index::{
 };
 use crate::service::musicbrainz::{FileToLookUp, PRIORITY_SEARCH};
 use crate::state::AppState;
+use crate::store::index::effort::EffortLevel;
 use crate::store::userdata::artists::ArtistId;
 
 #[derive(Deserialize, Default)]
@@ -64,6 +65,9 @@ pub struct SearchQuery {
     range_high: Option<String>,
     /// …as written, or (`true`) once moved by whole octaves.
     octave_shift: Option<String>,
+    /// A guitar or bass track at most this hard: `easy`, `medium`, `hard`
+    /// or `very_hard` (any track with a level).
+    effort: Option<String>,
     /// `true` / `false`; empty means either.
     has_lyrics: Option<String>,
     /// `true`: only favorites; empty or `false`: all.
@@ -81,8 +85,9 @@ pub struct SearchQuery {
     /// Only the files of this group of `group` (a group's `key`; empty is
     /// the group of files without a name, so kept as sent).
     group_key: Option<String>,
-    /// `title`, `most_versions` or `fewest_versions` (with `songs`); empty
-    /// for relevance (with `q`), else artist, album, title.
+    /// `title`, `most_versions` or `fewest_versions` (with `songs`), or
+    /// `easiest` (the easiest track first); empty for relevance (with
+    /// `q`), else artist, album, title.
     sort: Option<String>,
     /// Of the file's sure MusicBrainz match: a genre (the song's, else the
     /// album's, else the artist's), the artist's type and country.
@@ -196,6 +201,20 @@ fn parse_group(value: Option<String>) -> Result<Option<GroupBy>, ApiError> {
     }
 }
 
+/// The effort level asked for; `None` when empty.
+fn parse_effort(value: Option<String>) -> Result<Option<EffortLevel>, ApiError> {
+    clean(value)
+        .map(|text| {
+            EffortLevel::parse(&text).ok_or_else(|| {
+                ApiError::bad_request(
+                    "Invalid effort",
+                    format!("expected easy, medium, hard or very_hard, got '{text}'"),
+                )
+            })
+        })
+        .transpose()
+}
+
 /// The order asked for; the default when empty.
 fn parse_sort(value: Option<String>) -> Result<SortBy, ApiError> {
     match clean(value).as_deref() {
@@ -203,9 +222,10 @@ fn parse_sort(value: Option<String>) -> Result<SortBy, ApiError> {
         Some("title") => Ok(SortBy::Title),
         Some("most_versions") => Ok(SortBy::MostVersions),
         Some("fewest_versions") => Ok(SortBy::FewestVersions),
+        Some("easiest") => Ok(SortBy::Easiest),
         Some(other) => Err(ApiError::bad_request(
             "Invalid sort",
-            format!("expected title, most_versions or fewest_versions, got '{other}'"),
+            format!("expected title, most_versions, fewest_versions or easiest, got '{other}'"),
         )),
     }
 }
@@ -239,6 +259,7 @@ impl SearchQuery {
             family: clean(self.family),
             max_strings: parse_number("strings", self.strings, 1..=12, "a string count")?,
             range: parse_range(self.range_low, self.range_high, self.octave_shift)?,
+            max_effort: parse_effort(self.effort)?,
             group: parse_group(self.group)?,
             songs: parse_flag("songs", self.songs)?.unwrap_or(false),
             song: clean(self.song),
@@ -283,7 +304,7 @@ pub async fn search(
     }
     // The hits shown get looked up (unmatched ones; the crawler is told).
     let file_rows = results.rows.iter().filter_map(|row| match row {
-        SearchRow::File(hit) => Some(hit),
+        SearchRow::File(hit) => Some(hit.as_ref()),
         SearchRow::Song(_) => None,
     });
     let shown = results
@@ -637,5 +658,32 @@ mod tests {
     fn default_limit_applies() {
         let params = SearchQuery::default().into_params().unwrap_or_default();
         assert_eq!(params.limit, DEFAULT_LIMIT);
+    }
+
+    #[test]
+    fn effort_and_easiest_first_parse() {
+        let query = SearchQuery {
+            effort: Some(" medium ".into()),
+            sort: Some("easiest".into()),
+            ..SearchQuery::default()
+        };
+        let params = query.into_params().unwrap_or_default();
+        assert_eq!(params.max_effort, Some(EffortLevel::Medium));
+        assert_eq!(params.sort, SortBy::Easiest);
+        let very_hard = SearchQuery {
+            effort: Some("very_hard".into()),
+            ..SearchQuery::default()
+        };
+        assert_eq!(
+            very_hard.into_params().map(|params| params.max_effort).ok(),
+            Some(Some(EffortLevel::VeryHard))
+        );
+        let none = SearchQuery::default().into_params().unwrap_or_default();
+        assert_eq!(none.max_effort, None);
+        let bad = SearchQuery {
+            effort: Some("insane".into()),
+            ..SearchQuery::default()
+        };
+        assert!(bad.into_params().is_err());
     }
 }

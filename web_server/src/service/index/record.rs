@@ -1,11 +1,15 @@
 //! Reading a file into what the index keeps of it (the types are
 //! `store::index::record`): a failure is kept as the entry's error.
 
+use guitarpro::model::optimized::global::Score;
+use guitarpro::model::optimized::track::Track;
+
 use super::family::{instrument_family, instrument_name};
 use super::melody;
 use crate::service::fingerprint::Fingerprint;
 use crate::service::score_file::{LoadedFile, catch_parser_panic, load_file_from_disk};
 use crate::service::{track_info, track_style};
+use crate::store::index::effort::{self, TrackEffort};
 pub use crate::store::index::record::{Candidate, FileRecord, IndexEntry, TrackRecord};
 
 /// Read a file and gather what the index keeps; a failure is kept as the
@@ -61,6 +65,31 @@ fn this_year() -> u16 {
     u16::try_from(1970 + seconds / 31_556_952).unwrap_or(u16::MAX)
 }
 
+/// The library's effort analysis of a guitar or bass tab track; `None`
+/// for another (19.3: other tabs aren't fretted).
+pub fn analysed_effort(
+    score: &Score,
+    track: &Track,
+    family: &str,
+    has_tab: bool,
+) -> Option<guitarpro::analysis::effort::TrackEffort> {
+    if !has_tab || !effort::has_effort(family) {
+        return None;
+    }
+    guitarpro::analysis::effort::track_effort(score, track)
+}
+
+/// The fretting-hand effort of a guitar or bass tab track with a note.
+pub fn track_effort(
+    score: &Score,
+    track: &Track,
+    family: &str,
+    has_tab: bool,
+) -> Option<TrackEffort> {
+    let analysed = analysed_effort(score, track, family, has_tab)?;
+    TrackEffort::from_analysis(family, &analysed)
+}
+
 /// The record of a parsed file.
 pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRecord {
     let score = &loaded.score.score;
@@ -78,11 +107,12 @@ pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRec
                 .get(usize::from(track.instrument.0))
                 .map_or(0, |instrument| instrument.midi_program);
             let span = track_info::note_span(track, &facts);
+            let family = instrument_family(program, facts.is_percussion);
             TrackRecord {
                 index: u8::try_from(index).unwrap_or(u8::MAX),
                 name: track.name.clone(),
                 instrument: instrument_name(program, facts.is_percussion).to_owned(),
-                family: instrument_family(program, facts.is_percussion).to_owned(),
+                family: family.to_owned(),
                 tuning_name: facts.tuning_name.map(str::to_owned),
                 string_count: facts.string_count,
                 capo: facts.capo,
@@ -95,6 +125,7 @@ pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRec
                 pitch_low: span.lowest,
                 pitch_high: span.highest,
                 style: track_style::track_style(score, track),
+                effort: track_effort(score, track, family, facts.has_tab),
                 melody: melody::track_melody(track, facts.is_percussion),
             }
         })
@@ -213,6 +244,15 @@ mod tests {
         assert_eq!(drums.style, None);
         let melody_style = melody.style.expect("a style");
         assert!(melody_style.single > 0.5, "{melody_style:?}");
+        // Guitar and bass tracks get an effort (19.3), the drums none.
+        let rhythm = &record.tracks[0];
+        assert!(
+            rhythm
+                .effort
+                .is_some_and(|effort| effort.score > 0.0 && effort.level.is_some())
+        );
+        assert!(record.tracks[3].effort.is_some());
+        assert_eq!(drums.effort, None);
     }
 
     #[test]

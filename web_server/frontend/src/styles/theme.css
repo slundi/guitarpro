@@ -51,6 +51,11 @@
   --error-border: #8f3c3c;
   --warning-text: #b07a5a;
   --info-border: #2a4f6f;
+  /* Track effort levels (19.3): badges, timeline shading */
+  --effort-easy: #5aa86a;
+  --effort-medium: #c9b03f;
+  --effort-hard: #d9823b;
+  --effort-very-hard: #d4504a;
 
   /* Instrument view */
   --note: #e8c46a;
@@ -108,6 +113,10 @@
   --error-border: #d98a8a;
   --warning-text: #8f4f2a;
   --info-border: #8ab4d4;
+  --effort-easy: #4a9a5a;
+  --effort-medium: #c4a42a;
+  --effort-hard: #d97a2e;
+  --effort-very-hard: #d24a44;
 
   --note: #f0b429;
   --note-text: #8a5a00;

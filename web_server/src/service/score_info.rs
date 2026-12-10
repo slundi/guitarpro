@@ -3,9 +3,15 @@
 
 use serde::Serialize;
 
+use guitarpro::model::optimized::global::Score;
+use guitarpro::model::optimized::track::Track;
+
+use super::index::family::instrument_family;
+use super::index::record::analysed_effort;
 use super::score_file::LoadedFile;
 use super::track_info;
 use super::track_style::{PlayingStyle, track_style};
+use crate::store::index::effort::{self, EffortLevel, TrackEffort};
 use crate::store::userdata::favorite_tracks::FavoriteTrack;
 
 #[derive(Serialize)]
@@ -82,6 +88,46 @@ pub struct TrackInfo {
     occupancy: Vec<[u16; 2]>,
     /// How the track is played (shares); `null` for drums and silent tracks.
     style: Option<PlayingStyle>,
+    /// The fretting-hand effort (19.3); `null` but for a guitar or bass tab
+    /// track with a note.
+    effort: Option<TrackEffort>,
+    /// Each bar it's played on, with its effort: the timeline's shading
+    /// (computed at open, not indexed). Empty without an effort.
+    effort_bars: Vec<BarEffortInfo>,
+}
+
+/// A bar's fretting-hand effort: its beats' mean, and the level it would
+/// give a track.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq)]
+pub struct BarEffortInfo {
+    /// 1-based.
+    bar: u16,
+    effort: f32,
+    level: EffortLevel,
+}
+
+/// The effort of a track of `family` and of each of its bars.
+fn efforts(
+    score: &Score,
+    track: &Track,
+    family: &str,
+    has_tab: bool,
+) -> (Option<TrackEffort>, Vec<BarEffortInfo>) {
+    let Some(analysed) = analysed_effort(score, track, family, has_tab) else {
+        return (None, Vec::new());
+    };
+    let bars = analysed
+        .bars
+        .iter()
+        .filter_map(|bar| {
+            Some(BarEffortInfo {
+                bar: bar.bar.0.saturating_add(1),
+                effort: bar.mean,
+                level: effort::level(family, bar.mean)?,
+            })
+        })
+        .collect();
+    (TrackEffort::from_analysis(family, &analysed), bars)
 }
 
 /// The `/info` track list of a session.
@@ -96,6 +142,12 @@ pub(crate) fn track_infos(loaded: &LoadedFile) -> Vec<TrackInfo> {
         .map(|(index, track)| {
             let facts = track_info::instrument_facts(score, track);
             let occupancy = track_info::occupancy(track, measure_count);
+            let program = score
+                .instruments
+                .get(usize::from(track.instrument.0))
+                .map_or(0, |instrument| instrument.midi_program);
+            let family = instrument_family(program, facts.is_percussion);
+            let (effort, effort_bars) = efforts(score, track, family, facts.has_tab);
             TrackInfo {
                 index: u8::try_from(index).unwrap_or(u8::MAX),
                 name: track.name.clone(),
@@ -111,6 +163,8 @@ pub(crate) fn track_infos(loaded: &LoadedFile) -> Vec<TrackInfo> {
                 fill_ratio: occupancy.fill_ratio,
                 occupancy: occupancy.ranges,
                 style: track_style(score, track),
+                effort,
+                effort_bars,
             }
         })
         .collect()
@@ -216,6 +270,34 @@ mod tests {
     }
 
     #[test]
+    fn guitar_and_bass_tracks_get_an_effort_and_their_bars_one() {
+        let tracks = infos("Demo v5.gp5");
+        let (rhythm, melody, bass, drums) = (&tracks[0], &tracks[2], &tracks[3], &tracks[4]);
+        let effort = rhythm.effort.expect("the rhythm guitar's effort");
+        assert!(effort.score > 0.0 && effort.level.is_some(), "{effort:?}");
+        assert_eq!(usize::from(effort.bars), rhythm.effort_bars.len());
+        // Bars are 1-based, in order; the hardest one is among them.
+        assert!(
+            rhythm
+                .effort_bars
+                .windows(2)
+                .all(|pair| pair[0].bar < pair[1].bar)
+        );
+        assert!(rhythm.effort_bars.iter().all(|bar| bar.bar >= 1));
+        let hardest = effort.hardest_bar.map(|bar| bar + 1);
+        let found = rhythm
+            .effort_bars
+            .iter()
+            .find(|bar| Some(bar.bar) == hardest);
+        assert!(found.is_some_and(|bar| (bar.effort - effort.hardest).abs() < 1e-5));
+        assert!(bass.effort.is_some_and(|effort| effort.level.is_some()));
+        // The melody is a tab for a choir: not fretted, no effort.
+        assert!(melody.has_tab);
+        assert_eq!((melody.effort, melody.effort_bars.len()), (None, 0));
+        assert_eq!((drums.effort, drums.effort_bars.len()), (None, 0));
+    }
+
+    #[test]
     fn a_solo_part_fills_few_measures() {
         let tracks = infos("Demo v5.gp5");
         let melody = &tracks[2];
@@ -310,6 +392,8 @@ mod tests {
             "fill_ratio",
             "occupancy",
             "style",
+            "effort",
+            "effort_bars",
         ] {
             assert!(json.get(key).is_some(), "missing {key}: {json}");
         }
@@ -321,5 +405,17 @@ mod tests {
         for key in ["single", "chords", "arpeggios", "thumb_bass"] {
             assert!(rhythm["style"][key].is_number(), "{key}: {rhythm}");
         }
+        for key in [
+            "score",
+            "level",
+            "bars",
+            "hardest_bar",
+            "hardest",
+            "drivers",
+        ] {
+            assert!(rhythm["effort"].get(key).is_some(), "{key}: {rhythm}");
+        }
+        let bar = &rhythm["effort_bars"][0];
+        assert!(bar["bar"].is_number() && bar["effort"].is_number() && bar["level"].is_string());
     }
 }

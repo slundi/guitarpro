@@ -78,6 +78,16 @@ import {
   tracksShownOnOpen,
 } from "./tracks";
 import {
+  type BarEffort,
+  type EffortBadge,
+  EFFORT_LEVELS,
+  barEffortIndex,
+  effortBadge,
+  effortFilterLabel,
+  hitEffortBadges,
+  parseEffortLevel,
+} from "./effort";
+import {
   type BarLyrics,
   type LyricBar,
   loadLyricChoices,
@@ -663,6 +673,7 @@ const timelineView = initTimelineView({
   loopTicks: () => api.playbackRange,
   order: () => trackOrder ?? fileOrder(api.score?.tracks.length ?? 0),
   setOrder: (order) => applyTrackOrder(order, true),
+  barEfforts: (track) => barEffortsOf(track),
 });
 api.scoreLoaded.on(() => timelineView.scoreLoaded());
 // A new model (another tab, a reload) gets the names back; the shown tracks
@@ -2587,11 +2598,23 @@ let singleSelect = false;
 /** The current score's track indicators from `/info` (10.1); empty until
  * they arrive. */
 let trackInfos: TrackInfo[] = [];
+/** The tracks' bar efforts by bar, from `trackInfos` (19.3). */
+let barEffortCache = new Map<number, Map<number, BarEffort>>();
+
+function barEffortsOf(track: number): Map<number, BarEffort> {
+  let found = barEffortCache.get(track);
+  if (!found) {
+    found = barEffortIndex(infoForTrack(trackInfos, track)?.effort_bars);
+    barEffortCache.set(track, found);
+  }
+  return found;
+}
 const PREF_HIDE_EMPTY_TRACKS = "hideEmptyTracks";
 
 function buildTrackList(tracks: Array<{ name: string }>): void {
   trackList.innerHTML = "";
   trackInfos = [];
+  barEffortCache = new Map();
   // A new score model: the previous one's projections are gone with it.
   lyricSources.clear();
   lyricOriginals.clear();
@@ -2715,6 +2738,21 @@ function buildIconSpan(className: string, icons: TrackIcon[]): HTMLSpanElement {
   return span;
 }
 
+/** Effort badges (19.3), each with its tooltip; `null` without one. */
+function buildEffortBadges(className: string, badges: EffortBadge[]): HTMLSpanElement | null {
+  if (badges.length === 0) return null;
+  const span = document.createElement("span");
+  span.className = className;
+  for (const badge of badges) {
+    const pill = document.createElement("span");
+    pill.className = `effort-badge effort-${badge.level}`;
+    pill.textContent = badge.text;
+    pill.title = badge.title;
+    span.append(pill);
+  }
+  return span;
+}
+
 /** Add the 10.1 indicators (icons, occupancy strip) to the track list once
  * the score's info is in. */
 function decorateTrackList(): void {
@@ -2726,9 +2764,13 @@ function decorateTrackList(): void {
     const body = item.querySelector<HTMLDivElement>(".track-body");
     if (!info || !head || !body) return;
     item.querySelector(".track-icons")?.remove();
+    item.querySelector(".track-efforts")?.remove();
     item.querySelector(".track-strip")?.remove();
 
     head.append(buildIconSpan("track-icons", trackIconsWithStyle(info, styleThreshold())));
+    const badge = effortBadge(info.effort);
+    const efforts = badge ? buildEffortBadges("track-efforts", [badge]) : null;
+    if (efforts) head.append(efforts);
 
     const strip = document.createElement("div");
     strip.className = "track-strip";
@@ -3140,7 +3182,10 @@ async function fetchScoreInfo(id: string): Promise<void> {
     void loadTrackOrder();
     updateScoreStar();
     trackInfos = info.tracks ?? [];
+    barEffortCache = new Map();
     decorateTrackList();
+    // The effort shading reads the tracks' bar efforts.
+    timelineView.refresh();
     refreshTrackStars();
     showFavoriteTrackOnce();
   } catch (e) {
@@ -4589,6 +4634,7 @@ const searchTempoMin = document.getElementById("search-tempo-min") as HTMLInputE
 const searchTempoMax = document.getElementById("search-tempo-max") as HTMLInputElement;
 const searchFamily  = document.getElementById("search-family") as HTMLSelectElement;
 const searchStrings = document.getElementById("search-strings") as HTMLSelectElement;
+const searchEffort = document.getElementById("search-effort") as HTMLSelectElement;
 const searchRangeRow = document.getElementById("search-range-row")!;
 const searchRangeLabel = document.getElementById("search-range-label")!;
 const searchRangeLow = document.getElementById("search-range-low") as HTMLSelectElement;
@@ -4729,6 +4775,7 @@ function currentInstrument(): InstrumentFilter {
     range_low: selectedNumber(searchRangeLow),
     range_high: selectedNumber(searchRangeHigh),
     octave_shift: searchOctaveShift.checked,
+    max_effort: parseEffortLevel(searchEffort.value),
   };
 }
 
@@ -4741,6 +4788,7 @@ function showRange(): void {
 /** The strings and range choices, set to the remembered instrument. */
 function initInstrumentFilters(): void {
   for (const count of STRING_CHOICES) searchStrings.append(new Option(`≤ ${count} strings`, String(count)));
+  for (const level of EFFORT_LEVELS) searchEffort.append(new Option(effortFilterLabel(level), level));
   for (let midi = RANGE_LOWEST; midi <= RANGE_HIGHEST; midi++) {
     searchRangeLow.append(new Option(rangeChoiceLabel(midi), String(midi)));
     searchRangeHigh.append(new Option(rangeChoiceLabel(midi), String(midi)));
@@ -4754,6 +4802,7 @@ function initInstrumentFilters(): void {
   searchRangeLow.value = saved.range_low === null ? "" : String(saved.range_low);
   searchRangeHigh.value = saved.range_high === null ? "" : String(saved.range_high);
   searchOctaveShift.checked = saved.octave_shift;
+  searchEffort.value = saved.max_effort;
   showRange();
 }
 
@@ -4774,7 +4823,7 @@ function onInstrumentChange(changed: HTMLElement): void {
 }
 
 initInstrumentFilters();
-for (const field of [searchStrings, searchRangeLow, searchRangeHigh, searchOctaveShift]) {
+for (const field of [searchStrings, searchEffort, searchRangeLow, searchRangeHigh, searchOctaveShift]) {
   field.addEventListener("change", () => onInstrumentChange(field));
 }
 
@@ -4909,7 +4958,7 @@ async function loadFacets(): Promise<void> {
 }
 
 function markActiveFilters(): void {
-  for (const field of [...SEARCH_SELECTS, searchStrings, searchRangeLow, searchRangeHigh, searchArtist, searchAlbum, searchGenre]) {
+  for (const field of [...SEARCH_SELECTS, searchStrings, searchEffort, searchRangeLow, searchRangeHigh, searchArtist, searchAlbum, searchGenre]) {
     field.classList.toggle("active", field.value.trim() !== "");
   }
   searchNotes.classList.toggle("invalid", notesProblem(searchNotes.value) !== null);
@@ -5166,7 +5215,10 @@ function buildSearchHitButton(hit: SearchHit): HTMLButtonElement {
   const title = document.createElement("span");
   title.className = "search-hit-title";
   title.textContent = hitTitle(hit);
-  head.append(title, buildIconSpan("search-hit-icons", hitIcons(hit.tracks, styleThreshold())), buildFormatTag(hit));
+  head.append(title, buildIconSpan("search-hit-icons", hitIcons(hit.tracks, styleThreshold())));
+  const efforts = buildEffortBadges("search-hit-efforts", hitEffortBadges(hit.tracks));
+  if (efforts) head.append(efforts);
+  head.append(buildFormatTag(hit));
   row.append(head);
 
   const sub = document.createElement("div");

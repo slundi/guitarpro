@@ -160,12 +160,23 @@ describe("isSearchActive / searchQueryString", () => {
     expect(parseSearchSort("title")).toBe("title");
     expect(parseSearchSort("most_versions")).toBe("most_versions");
     expect(parseSearchSort("fewest_versions")).toBe("fewest_versions");
+    expect(parseSearchSort("easiest")).toBe("easiest");
     expect(parseSearchSort("random")).toBe("");
     expect(parseSearchSort(null)).toBe("");
     expect(isVersionSort("most_versions")).toBe(true);
     expect(isVersionSort("fewest_versions")).toBe(true);
     expect(isVersionSort("title")).toBe(false);
     expect(isVersionSort("")).toBe(false);
+    expect(isVersionSort("easiest")).toBe(false);
+  });
+
+  it("asks for the easiest first with or without Songs", () => {
+    expect(searchQueryString({ ...EMPTY_SEARCH, q: "one", sort: "easiest" })).toBe("q=one&sort=easiest&limit=50");
+    expect(searchQueryString({ ...EMPTY_SEARCH, q: "one", songs: true, sort: "easiest" }))
+      .toBe("q=one&songs=true&sort=easiest&limit=50");
+    // A song's versions: the easiest first too.
+    expect(songVersionsQueryString({ ...EMPTY_SEARCH, songs: true, sort: "easiest" }, "k"))
+      .toBe("sort=easiest&limit=200&song=k");
   });
 
   it("filters typed artist / album text anywhere, a picked one exactly", () => {
@@ -594,13 +605,22 @@ describe("instrument filters", () => {
     expect(isSearchActive({ ...EMPTY_SEARCH, octave_shift: true })).toBe(false);
   });
 
+  it("send the effort with the instrument's filters", () => {
+    const state = { ...EMPTY_SEARCH, family: "Bass", max_strings: 4, max_effort: "medium" as const };
+    expect(searchQueryString(state)).toBe("family=Bass&strings=4&effort=medium&limit=50");
+    expect(isSearchActive({ ...EMPTY_SEARCH, max_effort: "very_hard" })).toBe(true);
+  });
+
   it("reads the remembered instrument, dropping what doesn't fit", () => {
     expect(parseSavedInstrument('{"max_strings":6,"range_low":48,"range_high":96,"octave_shift":true}')).toEqual({
       max_strings: 6,
       range_low: 48,
       range_high: 96,
       octave_shift: true,
+      max_effort: "",
     });
+    expect(parseSavedInstrument('{"max_effort":"hard"}')).toEqual({ ...NO_INSTRUMENT_FILTER, max_effort: "hard" });
+    expect(parseSavedInstrument('{"max_effort":"insane"}')).toEqual(NO_INSTRUMENT_FILTER);
     expect(parseSavedInstrument('{"max_strings":0,"range_low":5,"range_high":200,"octave_shift":"yes"}')).toEqual(
       NO_INSTRUMENT_FILTER,
     );

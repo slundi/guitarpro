@@ -8,7 +8,7 @@ use super::search::{album_group_key, artist_group_key, song_group_key};
 use super::{IndexError, text};
 
 /// Bump when the tables change.
-pub const SCHEMA_VERSION: i32 = 4;
+pub const SCHEMA_VERSION: i32 = 5;
 
 const DROP: &str = "
 DROP TABLE IF EXISTS files_text;
@@ -82,6 +82,19 @@ CREATE TABLE tracks (
     melody_pitches   TEXT,
     melody_intervals TEXT,
     melody_bars      BLOB,
+    -- The fretting-hand effort (see `effort.rs`): Guitar and Bass tracks
+    -- with a note only, else all NULL. The score, the bars played, the
+    -- hardest bar (0-based) and its effort, then what drives it.
+    effort_score      REAL,
+    effort_bars       INTEGER,
+    effort_hard_bar   INTEGER,
+    effort_hardest    REAL,
+    effort_span_mm    REAL,
+    effort_span_frets INTEGER,
+    effort_shifts     REAL,
+    effort_barres     REAL,
+    effort_nps        REAL,
+    effort_impossible INTEGER,
     PRIMARY KEY (file_id, idx)
 );
 CREATE INDEX tracks_family ON tracks(family);

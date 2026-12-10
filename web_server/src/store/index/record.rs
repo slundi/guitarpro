@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
+use super::effort::TrackEffort;
 use super::melody::Melody;
 use crate::store::fingerprint::Fingerprint;
 
@@ -66,6 +67,9 @@ pub struct TrackRecord {
     pub pitch_high: Option<u8>,
     /// `None` for drums and tracks without a note.
     pub style: Option<PlayingStyle>,
+    /// The fretting-hand effort (19.3): guitar and bass tracks with a
+    /// note only.
+    pub effort: Option<TrackEffort>,
     /// What a search by notes looks in; written, never read back.
     #[serde(skip)]
     pub melody: Option<Melody>,

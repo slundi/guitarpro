@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::effort::{EffortDrivers, TrackEffort};
 use super::melody::bar_marks_to_blob;
 use super::record::{IndexEntry, PlayingStyle};
 use super::search::{album_group_key, artist_group_key, song_group_key};
@@ -101,13 +102,19 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
                              capo, is_percussion, has_tab, has_lyrics, has_chords, fill_ratio,
                              melody_pitches, melody_intervals, melody_bars,
                              single_ratio, chord_ratio, arpeggio_ratio, thumb_bass_ratio,
-                             strings_used, pitch_low, pitch_high)
+                             strings_used, pitch_low, pitch_high,
+                             effort_score, effort_bars, effort_hard_bar, effort_hardest,
+                             effort_span_mm, effort_span_frets, effort_shifts, effort_barres,
+                             effort_nps, effort_impossible)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                 ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+                 ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30,
+                 ?31, ?32, ?33)",
     )?;
     for track in &record.tracks {
         let melody = track.melody.as_ref();
         let style = track.style.as_ref();
+        let effort = track.effort.as_ref();
+        let drivers = effort.map(|effort| &effort.drivers);
         insert_track.execute(params![
             file_id,
             track.index,
@@ -132,6 +139,16 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
             track.strings_used,
             track.pitch_low,
             track.pitch_high,
+            effort.map(|effort| f64::from(effort.score)),
+            effort.map(|effort| effort.bars),
+            effort.and_then(|effort| effort.hardest_bar),
+            effort.map(|effort| f64::from(effort.hardest)),
+            drivers.map(|drivers| f64::from(drivers.widest_span_mm)),
+            drivers.map(|drivers| drivers.widest_span_frets),
+            drivers.map(|drivers| f64::from(drivers.shifts_per_minute)),
+            drivers.map(|drivers| f64::from(drivers.barre_share)),
+            drivers.map(|drivers| f64::from(drivers.peak_notes_per_second)),
+            drivers.map(|drivers| drivers.impossible_shapes),
         ])?;
     }
 
@@ -370,6 +387,45 @@ pub fn fingerprints_under(
     Ok(found)
 }
 
+/// The effort columns of `tracks`, in the order [`effort_from_row`] reads.
+pub const EFFORT_COLUMNS: &str = "effort_score, effort_bars, effort_hard_bar, effort_hardest,
+     effort_span_mm, effort_span_frets, effort_shifts, effort_barres, effort_nps,
+     effort_impossible";
+
+/// The effort of a track of `family` in the 10 [`EFFORT_COLUMNS`] from
+/// `first`, its level derived; `None` when they're NULL.
+pub fn effort_from_row(
+    row: &rusqlite::Row<'_>,
+    first: usize,
+    family: &str,
+) -> rusqlite::Result<Option<TrackEffort>> {
+    let real = |offset: usize| -> rusqlite::Result<f32> {
+        Ok(row.get::<_, Option<f64>>(first + offset)?.unwrap_or(0.0) as f32)
+    };
+    let (Some(score), Some(bars)) = (
+        row.get::<_, Option<f64>>(first)?,
+        row.get::<_, Option<u16>>(first + 1)?,
+    ) else {
+        return Ok(None);
+    };
+    let drivers = EffortDrivers {
+        widest_span_mm: real(4)?,
+        widest_span_frets: row.get::<_, Option<u8>>(first + 5)?.unwrap_or(0),
+        shifts_per_minute: real(6)?,
+        barre_share: real(7)?,
+        peak_notes_per_second: real(8)?,
+        impossible_shapes: row.get::<_, Option<u32>>(first + 9)?.unwrap_or(0),
+    };
+    Ok(TrackEffort::new(
+        family,
+        score as f32,
+        bars,
+        row.get(first + 2)?,
+        real(3)?,
+        drivers,
+    ))
+}
+
 /// The playing style in the 4 columns from `first` (single, chord,
 /// arpeggio, thumb bass ratios); `None` when they're NULL.
 pub fn style_from_row(
@@ -524,7 +580,32 @@ pub(crate) mod tests {
             pitch_low: Some(40),
             pitch_high: Some(76),
             style: None,
+            effort: None,
             melody: None,
+        }
+    }
+
+    /// `track` of `family` with an effort of `score` on `bars` bars, its
+    /// hardest bar the 3rd.
+    pub(crate) fn effortful(index: u8, family: &str, score: f32, bars: u16) -> TrackRecord {
+        let drivers = crate::store::index::effort::EffortDrivers {
+            widest_span_mm: 80.0,
+            widest_span_frets: 4,
+            shifts_per_minute: 30.0,
+            barre_share: 0.25,
+            peak_notes_per_second: 9.5,
+            impossible_shapes: 1,
+        };
+        TrackRecord {
+            effort: crate::store::index::effort::TrackEffort::new(
+                family,
+                score,
+                bars,
+                Some(2),
+                score * 1.5,
+                drivers,
+            ),
+            ..track(index, &format!("{family} {index}"), family)
         }
     }
 

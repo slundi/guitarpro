@@ -459,16 +459,24 @@ export interface TimelineLayout {
   played: boolean;
   duration: boolean;
   collapse: boolean;
+  /** Guitar and bass bars colored by their effort (19.3), not by how busy
+   * they are. */
+  effort: boolean;
 }
 
-export const DEFAULT_LAYOUT: TimelineLayout = { played: false, duration: false, collapse: false };
+export const DEFAULT_LAYOUT: TimelineLayout = { played: false, duration: false, collapse: false, effort: false };
 
 /** The switches from a stored string (anything unreadable: all off). */
 export function parseLayout(raw: string | null): TimelineLayout {
   try {
     const value = JSON.parse(raw ?? "null") as Partial<TimelineLayout> | null;
     if (!value || typeof value !== "object") return { ...DEFAULT_LAYOUT };
-    return { played: value.played === true, duration: value.duration === true, collapse: value.collapse === true };
+    return {
+      played: value.played === true,
+      duration: value.duration === true,
+      collapse: value.collapse === true,
+      effort: value.effort === true,
+    };
   } catch {
     return { ...DEFAULT_LAYOUT };
   }

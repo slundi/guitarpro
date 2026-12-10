@@ -15,6 +15,7 @@ import {
   trackIcons,
 } from "./tracks";
 import type { GroupBy } from "./grouping";
+import { type EffortLevel, type TrackEffort, parseEffortLevel } from "./effort";
 
 /** A track as the index keeps it (`GET /api/search`). */
 export interface IndexedTrack {
@@ -40,6 +41,9 @@ export interface IndexedTrack {
   pitch_high?: number | null;
   /** How it's played; `null` for drums and silent tracks. */
   style?: PlayingStyle | null;
+  /** The fretting-hand effort (19.3); `null` but for guitar and bass
+   * tracks with a note. */
+  effort?: TrackEffort | null;
 }
 
 export interface SearchHit {
@@ -199,6 +203,8 @@ export interface SearchState {
   range_low: number | null;
   range_high: number | null;
   octave_shift: boolean;
+  /** A guitar or bass track (the same one) at most this hard; "": any. */
+  max_effort: EffortLevel | "";
   has_lyrics: "" | "true" | "false";
   /** Of the file's sure MusicBrainz match: a genre (the song's, else the
    * album's, else the artist's), typed text anywhere in one or exactly
@@ -223,11 +229,15 @@ export interface SearchState {
 }
 
 /** "": relevance with free text, else artist, album, title. The version
- * sorts count the versions the search finds, with `songs` only. */
-export type SearchSort = "" | "title" | "most_versions" | "fewest_versions";
+ * sorts count the versions the search finds, with `songs` only. Easiest:
+ * by the easiest track the instrument filters accept (songs by their
+ * easiest version). */
+export type SearchSort = "" | "title" | "most_versions" | "fewest_versions" | "easiest";
+
+const SORTS: readonly SearchSort[] = ["title", "most_versions", "fewest_versions", "easiest"];
 
 export function parseSearchSort(value: string | null): SearchSort {
-  return value === "title" || value === "most_versions" || value === "fewest_versions" ? value : "";
+  return SORTS.find((sort) => sort === value) ?? "";
 }
 
 /** A sort by the versions of a song (it needs a row per song). */
@@ -250,6 +260,7 @@ export const EMPTY_SEARCH: SearchState = {
   range_low: null,
   range_high: null,
   octave_shift: false,
+  max_effort: "",
   has_lyrics: "",
   genre: "",
   genre_exact: false,
@@ -339,12 +350,13 @@ export function isSearchActive(state: SearchState): boolean {
     state.tempo_max !== null ||
     state.max_strings !== null ||
     state.range_low !== null ||
-    state.range_high !== null
+    state.range_high !== null ||
+    state.max_effort !== ""
   );
 }
 
-/** Where the instrument filters (strings, range, octave shift) are
- * remembered (local storage): the user's own instrument. */
+/** Where the instrument filters (strings, range, octave shift, effort)
+ * are remembered (local storage): the user's own instrument and level. */
 export const PREF_SEARCH_INSTRUMENT = "searchInstrument";
 
 /** The strings choices: at most this many. */
@@ -359,6 +371,7 @@ export interface InstrumentFilter {
   range_low: number | null;
   range_high: number | null;
   octave_shift: boolean;
+  max_effort: EffortLevel | "";
 }
 
 export const NO_INSTRUMENT_FILTER: InstrumentFilter = {
@@ -366,6 +379,7 @@ export const NO_INSTRUMENT_FILTER: InstrumentFilter = {
   range_low: null,
   range_high: null,
   octave_shift: false,
+  max_effort: "",
 };
 
 /** A whole number from `low` to `high`, else null. */
@@ -387,6 +401,7 @@ export function parseSavedInstrument(text: string | null): InstrumentFilter {
       range_low: low,
       range_high: low !== null && high !== null && high < low ? null : high,
       octave_shift: saved.octave_shift === true,
+      max_effort: parseEffortLevel(saved.max_effort),
     };
   } catch {
     return { ...NO_INSTRUMENT_FILTER };
@@ -475,6 +490,7 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   if (state.octave_shift && (state.range_low !== null || state.range_high !== null)) {
     params.set("octave_shift", "true");
   }
+  if (state.max_effort !== "") params.set("effort", state.max_effort);
   if (state.favorite) params.set("favorite", "true");
   const notes = state.notes.trim();
   if (notes) {
@@ -484,7 +500,9 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   if (state.group !== "none") params.set("group", state.group);
   if (state.songs) params.set("songs", "true");
   // The version sorts need a row per song.
-  if (state.sort === "title" || (state.songs && isVersionSort(state.sort))) params.set("sort", state.sort);
+  if (state.sort === "title" || state.sort === "easiest" || (state.songs && isVersionSort(state.sort))) {
+    params.set("sort", state.sort);
+  }
   params.set("limit", String(limit));
   if (offset > 0) params.set("offset", String(offset));
   return params.toString();

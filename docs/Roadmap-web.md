@@ -666,7 +666,7 @@ the music gives.
       score bar resets all
       - checked live in headless Firefox on Demo v5 (C5 arpeggio, Bb/F
       voicing, reload, Escape)
-- [ ] 19.3 **Track effort in the index** (next schema version: one full
+- [x] 19.3 **Track effort in the index** (next schema version: one full
       re-index, started from Settings as always): per tab track a level
       (easy … very hard) with its score, its hardest bar and what drives it
       (widest stretch, shifts per minute, share of barres, peak notes per
@@ -674,9 +674,36 @@ the music gives.
       ≡ Songs gets an "easiest first" version sort and a filter "effort up
       to", both on the same track as the instrument filters. The timeline
       gets a per-bar effort shading switch (computed at open, not stored)
-
-Open: the level thresholds, calibrated on a sample of tabs known easy and
-hard before 19.3 stores them.
+      Done as:
+      - calibrated on 3,000 random library files and 373 of songs known
+      easy and hard: thresholds (where medium / hard / very hard start)
+      guitar 2.5 / 4 / 6, bass 1.25 / 2 / 3 (a bass scores about half);
+      guitar ≈ 42 % easy, 37 % medium, 15 % hard, 5 % very hard. Known:
+      Smoke on the Water 3.5, Seven Nation Army 3.9–4.8, Cliffs of Dover
+      4.4, Scarified 5.4–8.2, Eruption ≈ 10; Teen Town (bass) 3.5. The
+      effort costs about what parsing does (≈ 6.5 ms a file)
+      - only **Guitar and Bass** family tab tracks get an effort (GP tabs of
+      keys, strings, vocals score up to 300+ on impossible shapes); a track
+      played on **fewer than 8 bars** keeps its score but gets no level (a
+      few grace notes far apart made 100–500)
+      - schema v5: the score, bars played, hardest bar and its effort, and
+      the drivers are stored; the **level is derived** in code
+      (`store/index/effort.rs`), so thresholds retune without a re-index.
+      Families compare through a position (0–1 easy … 3+ very hard, linear
+      inside a level), the same in SQL
+      - `effort=easy|medium|hard|very_hard` is in the same-track `EXISTS` as
+      family, tunings, strings and range; `sort=easiest` joins each file's
+      easiest accepted track (none last), songs come by their easiest
+      version and a song's versions list easiest first. It isn't a version
+      sort: it doesn't turn ≡ Songs on. The filter is remembered with the
+      strings and range (the player's level)
+      - `/info` computes the effort at open, with each bar's effort and
+      level; the timeline's ✋ switch colors guitar and bass bars by it
+      (other tracks keep their busy shading), hover tells the bar's effort
+      - checked live in headless Firefox on `test/` (re-index, filter,
+      sort, badges, sidebar, timeline). Seen there: Demo v5's Solo Guitar
+      bar 41 reads as 242 beats in a 4/4 bar, so its "busiest bar" says
+      142 notes per second (an overflowing bar, left to the model)
 
 ### Later
 

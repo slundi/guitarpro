@@ -321,9 +321,10 @@ describe("columns", () => {
 
 describe("parseLayout", () => {
   it("reads the switches, all off when unreadable", () => {
-    expect(parseLayout(null)).toEqual({ played: false, duration: false, collapse: false });
-    expect(parseLayout("{oops")).toEqual({ played: false, duration: false, collapse: false });
-    expect(parseLayout("3")).toEqual({ played: false, duration: false, collapse: false });
-    expect(parseLayout('{"played":true,"collapse":"yes"}')).toEqual({ played: true, duration: false, collapse: false });
+    expect(parseLayout(null)).toEqual({ played: false, duration: false, collapse: false, effort: false });
+    expect(parseLayout("{oops")).toEqual({ played: false, duration: false, collapse: false, effort: false });
+    expect(parseLayout("3")).toEqual({ played: false, duration: false, collapse: false, effort: false });
+    expect(parseLayout('{"played":true,"collapse":"yes"}')).toEqual({ played: true, duration: false, collapse: false, effort: false });
+    expect(parseLayout('{"effort":true}')).toEqual({ played: false, duration: false, collapse: false, effort: true });
   });
 });

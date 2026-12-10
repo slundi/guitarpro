@@ -280,6 +280,8 @@
 /* Country names are long ("🇬🇧 United Kingdom (12)"); the grouping isn't a
    filter and needn't stretch over a row of its own once the row wraps. */
 .search-filters #search-country { flex-basis: 130px; }
+/* "Effort ≤ very hard" / "Difficulté ≤ difficile" read whole. */
+.search-filters #search-effort { flex-basis: 120px; }
 .search-filters #search-group { flex: 0 1 150px; }
 /* The sort isn't a filter either: as wide as its longest label. */
 .search-filters #search-sort { flex: 0 1 auto; }

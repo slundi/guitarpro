@@ -3,11 +3,14 @@
 // scrolling down), the cells on a canvas (hundreds of bars × tracks stay
 // cheap), the cursor and the loop range as overlays. Click a cell to go to
 // its bar, drag across cells to loop them. Three layout switches (13.3):
-// played order, width = duration, collapse runs. Rules in timeline.ts.
+// played order, width = duration, collapse runs; and the effort shading
+// (19.3): guitar and bass bars colored by their effort. Rules in
+// timeline.ts.
 
 import { formColor } from "./analysis";
 import type { FormSection } from "./analysis";
 import { element } from "./domKit";
+import { type BarEffort, barEffortLabel, effortColorVar } from "./effort";
 import { t } from "./i18n";
 import {
   type HeaderBar,
@@ -59,6 +62,9 @@ export interface TimelineDeps {
   loopTicks(): { startTick: number; endTick: number } | null;
   /** The tracks in the order shown (13.2). */
   order(): number[];
+  /** A track's bar efforts by bar (1-based), computed at open; empty but
+   * for guitar and bass tracks. */
+  barEfforts(track: number): Map<number, BarEffort>;
   /** Show the tracks in `order` (`null`: the file's) and keep it. */
   setOrder(order: number[] | null): void;
 }
@@ -144,7 +150,10 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
     played: document.getElementById("timeline-played") as HTMLButtonElement,
     duration: document.getElementById("timeline-duration") as HTMLButtonElement,
     collapse: document.getElementById("timeline-collapse") as HTMLButtonElement,
+    effort: document.getElementById("timeline-effort") as HTMLButtonElement,
   };
+  const legend = panel.querySelector<HTMLElement>(".timeline-legend");
+  const corner = panel.querySelector<HTMLElement>(".timeline-corner");
   resetOrder.addEventListener("click", () => deps.setOrder(null));
 
   let cells: TimelineCell[][] = [];
@@ -170,14 +179,18 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
 
   // ── Layout switches (13.3) ────────────────────────────────────────────────
 
+  const SWITCHES = ["played", "duration", "collapse", "effort"] as const;
+
   function showSwitches(): void {
-    for (const key of ["played", "duration", "collapse"] as const) {
+    for (const key of SWITCHES) {
       switches[key].setAttribute("aria-pressed", String(layout[key]));
       switches[key].classList.toggle("active", layout[key]);
     }
+    legend?.classList.toggle("effort", layout.effort);
+    if (corner) corner.title = layout.effort ? t("timeline.effortLegend") : t("timeline.legend");
   }
 
-  for (const key of ["played", "duration", "collapse"] as const) {
+  for (const key of SWITCHES) {
     switches[key].addEventListener("click", () => {
       layout = { ...layout, [key]: !layout[key] };
       try {
@@ -350,16 +363,28 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
     const fill = cssVar("--accent", "#7bc");
     const dot = cssVar("--text-faint", "#777");
     const line = cssVar("--border-soft", "#333");
+    const effortFills = new Map(
+      (["easy", "medium", "hard", "very_hard"] as const).map((level) => [level, cssVar(effortColorVar(level), fill)]),
+    );
     const shown = new Set(deps.shownTracks());
     context.clearRect(0, 0, width, height);
     rowOrder().forEach((trackIndex, row) => {
       const trackCells = cells[trackIndex] ?? [];
       const y = row * ROW_HEIGHT;
       const dim = shown.has(trackIndex) ? 1 : 0.35;
+      // Effort shading: a guitar or bass track's bars by their effort.
+      const efforts = layout.effort ? deps.barEfforts(trackIndex) : null;
+      const byEffort = efforts !== null && efforts.size > 0;
       for (const column of columns) {
-        const cell = trackCells[steps[column.first].bar];
+        const bar = steps[column.first].bar;
+        const cell = trackCells[bar];
         if (!cell) continue;
-        if (cell.level === 0) {
+        const effort = byEffort ? efforts.get(bar + 1) : undefined;
+        if (effort) {
+          context.globalAlpha = 0.9 * dim;
+          context.fillStyle = effortFills.get(effort.level) ?? fill;
+          context.fillRect(column.x + 1, y + 2, Math.max(column.width - 2, 1), ROW_HEIGHT - 4);
+        } else if (cell.level === 0 || byEffort) {
           context.globalAlpha = 0.6 * dim;
           context.fillStyle = dot;
           context.fillRect(column.x + column.width / 2 - 1, y + ROW_HEIGHT / 2 - 1, 2, 2);
@@ -574,7 +599,9 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
       notes: (count) => t("timeline.notes", { count }),
       empty: t("timeline.empty"),
     });
-    bodyCanvas.title = isRun(column) ? `${label}\n${t("timeline.expand")}` : label;
+    const effort = layout.effort ? deps.barEfforts(track).get(steps[column.first].bar + 1) : undefined;
+    const withEffort = effort ? `${label} · ${barEffortLabel(effort)}` : label;
+    bodyCanvas.title = isRun(column) ? `${withEffort}\n${t("timeline.expand")}` : withEffort;
   });
   for (const canvas of [bodyCanvas, headerCanvas]) {
     canvas.addEventListener("mousedown", (event) => {

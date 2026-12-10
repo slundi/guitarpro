@@ -64,6 +64,22 @@
   line-height: 1;
 }
 .track-icon { cursor: help; }
+/* Track effort badges (19.3): the sidebar's and the search rows'. */
+.track-efforts, .search-hit-efforts { display: flex; gap: 2px; flex-shrink: 0; }
+.effort-badge {
+  padding: 0 4px;
+  border-radius: 7px;
+  font-size: 0.64rem;
+  line-height: 13px;
+  white-space: nowrap;
+  /* Dark on every level's color, in both themes. */
+  color: #111;
+  cursor: help;
+}
+.effort-badge.effort-easy { background: var(--effort-easy); }
+.effort-badge.effort-medium { background: var(--effort-medium); }
+.effort-badge.effort-hard { background: var(--effort-hard); }
+.effort-badge.effort-very_hard { background: var(--effort-very-hard); }
 .track-strip {
   position: relative;
   height: 5px;

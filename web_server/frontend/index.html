@@ -71,6 +71,8 @@
                 <select id="search-family" aria-label="Instrument" title="A track of this instrument; with the tuning, strings and range, all on that same track" data-i18n-aria-label="search.instrument" data-i18n-title="search.instrument.title"><option value="" data-i18n="search.instrument">Instrument</option></select>
                 <!-- Filled by main.ts (STRING_CHOICES); remembered with the range -->
                 <select id="search-strings" aria-label="Strings" title="A track playable on this many strings: counts the strings its notes use, so a 7-string part never on its low B fits a 6-string (remembered)" data-i18n-aria-label="search.strings" data-i18n-title="search.strings.title"><option value="" data-i18n="search.strings">Strings</option></select>
+                <!-- Filled by main.ts (effort.ts levels); remembered with the strings and range -->
+                <select id="search-effort" aria-label="Effort" title="A guitar or bass track at most this hard for the fretting hand (with the instrument, tuning, strings and range: all on that same track; remembered). Tracks played on fewer than 8 bars have no level" data-i18n-aria-label="effort.filter" data-i18n-title="effort.filter.title"><option value="" data-i18n="effort.filter">Effort</option></select>
                 <select id="search-lyrics" aria-label="Lyrics" data-i18n-aria-label="search.lyrics">
                   <option value="" data-i18n="search.lyrics">Lyrics</option>
                   <option value="true" data-i18n="search.lyrics.with">With lyrics</option>
@@ -95,6 +97,7 @@
                   <option value="title" data-i18n="search.sort.byTitle">Sort: title</option>
                   <option value="most_versions" data-i18n="search.sort.most">Sort: most versions</option>
                   <option value="fewest_versions" data-i18n="search.sort.fewest">Sort: fewest versions</option>
+                  <option value="easiest" data-i18n="search.sort.easiest">Sort: easiest first</option>
                 </select>
                 <!-- A row per song: the versions of one found in several files behind its line -->
                 <button type="button" id="search-songs" class="search-songs" aria-pressed="false" title="One line per song (same artist and title): a song found in several files opens to list them" data-i18n-title="search.songs.title">≡ <span data-i18n="search.songs">Songs</span></button>
@@ -461,6 +464,7 @@
                 <button type="button" id="timeline-played" class="timeline-switch" aria-pressed="false" title="Played order: the bars as they sound, repeats and jumps unrolled" aria-label="Played order" data-i18n-title="timeline.played.title" data-i18n-aria-label="timeline.played.label">↪</button>
                 <button type="button" id="timeline-duration" class="timeline-switch" aria-pressed="false" title="Width = duration: each bar as wide as it lasts (tempo and time signature)" aria-label="Width = duration" data-i18n-title="timeline.duration.title" data-i18n-aria-label="timeline.duration.label">↔</button>
                 <button type="button" id="timeline-collapse" class="timeline-switch" aria-pressed="false" title="Collapse runs: bars playing the same in every track (or empty) as one ×N block — click it to open it" aria-label="Collapse runs" data-i18n-title="timeline.collapse.title" data-i18n-aria-label="timeline.collapse.label">×N</button>
+                <button type="button" id="timeline-effort" class="timeline-switch" aria-pressed="false" title="Effort shading: guitar and bass bars colored by how hard they are for the fretting hand (easy green … very hard red); other tracks keep how busy they are" aria-label="Effort shading" data-i18n-title="timeline.effort.title" data-i18n-aria-label="timeline.effort.label">✋</button>
               </span>
             </span>
           </div>
