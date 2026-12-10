@@ -1,5 +1,6 @@
 mod arrangement;
 mod common;
+mod effort;
 mod gp345_beat_effects;
 mod gp345_chords;
 mod gp345_metadata;

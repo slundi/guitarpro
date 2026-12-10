@@ -583,7 +583,7 @@ the music gives.
       where alphaTab has whole rests (bar 38 has quarter triplets);
       `Chords.gp3` and `the-beatles-let_it_be.gp3` read other frets and
       durations than alphaTab (GP3 reader misparse)
-- [ ] 19.1 **Effort model** (`guitarpro/src/analysis/effort.rs`), for
+- [x] 19.1 **Effort model** (`guitarpro/src/analysis/effort.rs`), for
       fretted tracks with tab (guitar, bass, ukulele…):
       - shape cost: fret span (wider low on the neck), fingers needed with a
       barre, stretch between adjacent fingers, high positions, muted
@@ -592,6 +592,33 @@ the music gives.
       divided by the time available (tempo × durations)
       - per beat, per bar, per track; unit tests on known shapes (open C <
       F barre < wide jazz voicings) and runs
+
+      Chosen: the model does its **own fingering search** (19.0's overlay
+      fingering stays as is); a track's score is the **90th percentile** of
+      its bar efforts, the hardest bar apart.
+      - `Neck`: fret positions in mm from the scale length, guessed from the
+      tuning: guitar 648, 7–8 strings 686, bass 864, ukulele/mandolin 380
+      - `shape_fingerings(shape, neck)`: every playable assignment (a
+      higher fret takes a higher finger; one finger flat on one fret is a
+      barre, not over an open string or a lower fret, two barres never on
+      one fret), cheapest first. Cost: 0.5 a finger, a barre 1 + 0.2 per
+      string past two (+0.75 not the index), 3 × squared stretch past rest
+      (index–middle 45 mm, middle–ring 36, ring–pinky 30), crowding past
+      two fingers on a fret, cramped high frets, 0.04 a fret above 12, 0.3
+      a muted string inside a 3+ note chord. Past 140 mm of span, or with
+      no assignment: impossible (+8, still counted)
+      - `move_cost(from, to, seconds, neck)`: 0.5 to shift at all + 0.5 per
+      36 mm travelled, 0.5 per finger placed, 0.1 per finger lifted, ×
+      0.5 s ÷ the time between the onsets (at least 0.05 s)
+      - `sequence_effort` / `track_effort(score, track)`: best path over
+      the shapes (open-string beats leave the hand free), beat = shape +
+      move in, bar = mean (peak kept), drivers for 19.3: widest span,
+      shifts per minute, barre share, peak notes per second, impossible
+      shapes. Tempo per bar from the timeline (mid-bar tempo events
+      ignored); dead (x), tapped, grace notes left out
+      - references: open E, Am, C, G, D 1.57; B7 2.47; Bm barre 3.77; F
+      barre 3.97; frets 1–5 spread 4.48. All GP test files take ~0.1 s
+      together
 - [ ] 19.2 **Chord alternatives**: click a chord above the staff (the
       detected ones of Overlays › Chords, or the file's own) → a popover
       with two lists, each with diagrams, sorted by effort (the shape, plus

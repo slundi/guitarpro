@@ -1,4 +1,5 @@
 pub mod chords;
+pub mod effort;
 pub mod fingering;
 pub mod form;
 pub mod repeats;
