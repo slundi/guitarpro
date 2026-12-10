@@ -153,6 +153,7 @@ import {
   searchQueryString,
   suggestQueryString,
   snippetSegments,
+  latestRequest,
 } from "./search";
 import {
   type ActiveTab,
@@ -4427,21 +4428,21 @@ for (const field of [searchStrings, searchRangeLow, searchRangeHigh, searchOctav
 }
 
 /** Artist and album suggestions; albums of the artist, when one is set. */
-async function loadSuggestions(field: "artist" | "album", text: string): Promise<FacetCount[]> {
-  const res = await fetch(`/api/search/suggest?${suggestQueryString(field, text, readSearchState())}`);
+async function loadSuggestions(field: "artist" | "album", text: string, signal: AbortSignal): Promise<FacetCount[]> {
+  const res = await fetch(`/api/search/suggest?${suggestQueryString(field, text, readSearchState())}`, { signal });
   return res.ok ? await res.json() as FacetCount[] : [];
 }
 
 const artistSuggest = attachSuggest({
   input: searchArtist,
   list: document.getElementById("search-artist-list") as HTMLUListElement,
-  load: (text) => loadSuggestions("artist", text),
+  load: (text, signal) => loadSuggestions("artist", text, signal),
   onChange: (immediate) => onSearchChange(immediate),
 });
 const albumSuggest = attachSuggest({
   input: searchAlbum,
   list: document.getElementById("search-album-list") as HTMLUListElement,
-  load: (text) => loadSuggestions("album", text),
+  load: (text, signal) => loadSuggestions("album", text, signal),
   onChange: (immediate) => onSearchChange(immediate),
 });
 
@@ -4449,6 +4450,9 @@ const albumSuggest = attachSuggest({
 let indexStatus: IndexStatus | null = null;
 /** Bumped by every search, so a slow answer to an older one is ignored. */
 let searchSeq = 0;
+/** The search in flight: a newer one (or none) aborts it, and the server
+ * stops its query. */
+const searchRequests = latestRequest();
 
 function readSearchState(): SearchState {
   const lyrics = searchLyrics.value;
@@ -4564,6 +4568,7 @@ function onSearchChange(immediate: boolean): void {
   if (!isSearchActive(readSearchState())) {
     debouncedSearch.cancel();
     searchSeq += 1;
+    searchRequests.cancel();
     showDirectoryListing();
     return;
   }
@@ -4585,6 +4590,7 @@ async function runSearch(offset: number): Promise<void> {
     return;
   }
   searchSeq += 1;
+  const signal = searchRequests.next();
   // Half-typed notes ("C") wait for more instead of asking the server.
   const problem = notesProblem(state.notes);
   if (problem) {
@@ -4594,7 +4600,7 @@ async function runSearch(offset: number): Promise<void> {
   const seq = searchSeq;
   if (offset === 0) searchInfo.textContent = "Searching…";
   try {
-    const res = await fetch(`/api/search?${searchQueryString(state, offset)}`);
+    const res = await fetch(`/api/search?${searchQueryString(state, offset)}`, { signal });
     if (seq !== searchSeq) return;
     if (!res.ok) {
       const err = await parseApiError(res);
@@ -5840,7 +5846,7 @@ async function togglePin(artist: ArtistRef): Promise<void> {
 const artistsAdd = attachSuggest({
   input: artistsAddInput,
   list: document.getElementById("artists-add-list") as HTMLUListElement,
-  load: (text) => loadSuggestions("artist", text),
+  load: (text, signal) => loadSuggestions("artist", text, signal),
   onChange: (immediate) => {
     // Typing filters the pinned artists; a picked suggestion is pinned;
     // Enter opens the only artist left.

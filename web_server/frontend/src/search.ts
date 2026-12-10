@@ -792,3 +792,28 @@ export function debounce<Args extends unknown[]>(
     cancel,
   };
 }
+
+/** Requests of which only the latest matters (each keystroke's search):
+ * starting one aborts the one before, so the server stops it too. */
+export interface LatestRequest {
+  /** The signal of a new request; the one before is aborted. */
+  next: () => AbortSignal;
+  /** Abort the request in flight, if any. */
+  cancel: () => void;
+}
+
+export function latestRequest(): LatestRequest {
+  let controller: AbortController | null = null;
+  const cancel = () => {
+    controller?.abort();
+    controller = null;
+  };
+  return {
+    next: () => {
+      cancel();
+      controller = new AbortController();
+      return controller.signal;
+    },
+    cancel,
+  };
+}

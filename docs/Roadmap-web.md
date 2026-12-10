@@ -450,10 +450,10 @@ matches):
   (`SEARCH_BENCH_INDEX`, read-only). Baseline, every keystroke over the
   150 ms target:
 
-  | median per keystroke | plain  | ≡ Songs | grouped | suggest |
-  | -------------------- | ------ | ------- | ------- | ------- |
-  | synthetic            | 2.5 s  | 2.5 s   | 3.6 s   | 0.64 s  |
-  | real (179k files)    | 1.9 s  | 2.0 s   | 2.7 s   | 0.37 s  |
+  | median per keystroke | plain | ≡ Songs | grouped | suggest |
+  | -------------------- | ----- | ------- | ------- | ------- |
+  | synthetic            | 2.5 s | 2.5 s   | 3.6 s   | 0.64 s  |
+  | real (179k files)    | 1.9 s | 2.0 s   | 2.7 s   | 0.37 s  |
 
   Worst on the real index: "master of p" 6.8 s plain, 9.9 s grouped. A
   word in a MusicBrainz name puts count, page and groups on the slow path
@@ -486,10 +486,10 @@ matches):
   - The index's connections attach MusicBrainz (`set_musicbrainz` at
     wiring).
 
-  | median per keystroke | plain   | ≡ Songs | grouped | suggest |
-  | -------------------- | ------- | ------- | ------- | ------- |
-  | synthetic            | 46 ms   | 87 ms   | 59 ms   | 0.64 s  |
-  | real (179k files)    | 11 ms   | 17 ms   | 16 ms   | 0.37 s  |
+  | median per keystroke | plain | ≡ Songs | grouped | suggest |
+  | -------------------- | ----- | ------- | ------- | ------- |
+  | synthetic            | 46 ms | 87 ms   | 59 ms   | 0.64 s  |
+  | real (179k files)    | 11 ms | 17 ms   | 16 ms   | 0.37 s  |
 
   "master of p" on the real index went from 6.8 s to 17 ms. Still over
   150 ms:
@@ -498,10 +498,24 @@ matches):
     song or group page ranks every matching file: that is 17.4;
   - plain "t" (155 ms);
   - artist suggestions (not touched).
-- [ ] 17.3 **Cancel stale searches**: `AbortController` on the client;
-      on the server, a dropped request interrupts its query
-      (`Connection::get_interrupt_handle` from a drop guard around the
-      blocking task)
+- 17.3 ✅ **Cancel stale searches**
+  - **Client:** `latestRequest()` (`search.ts`) aborts the previous
+    request when a new one starts, or when the search is cleared. It
+    covers the search list (Library, an artist's view) and the artist and
+    album suggestions, including Favorites › Artists. The sequence check
+    still drops late answers.
+  - **Server:** `cancellable` (`service/index/mod.rs`) runs search, paths,
+    suggest and facets. A drop guard raises a flag when axum drops the
+    request's future, which happens when the client aborts or disconnects.
+  - **Why not `get_interrupt_handle`:** a progress handler checks the flag
+    every 10k SQLite steps. An interrupt only stops the statement running
+    at that moment, and a search runs several in a row, so an interrupt
+    between two of them would be lost. This needs rusqlite's `hooks`
+    feature, which adds no crate.
+  - **Log:** the request's total says done, cancelled or failed.
+  - **Checked on the real index:** a ≡ Songs "t" that takes 1.7 s in full
+    stopped about 1 ms after its client gave up at 300 ms. Nothing ran
+    after the stopped statement.
 - [ ] 17.4 If ≡ Songs or grouping are still slow after 17.2: a stored
       group artist key on `files` (the sure match's name key, else
       `artist_key`), updated with the matches like 17.2, so songs and

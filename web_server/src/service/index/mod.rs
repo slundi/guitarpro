@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -27,7 +28,7 @@ pub use crate::store::index::search::{
 use crate::store::index::store::{counts_under, last_run};
 use crate::store::index::text::NamesOf;
 use crate::store::index::timing::timed;
-use crate::store::index::{LibraryIndex, RunProgress};
+use crate::store::index::{IndexError, LibraryIndex, RunProgress};
 use crate::store::userdata::{UserLibrary, favorites};
 
 const DISABLED: &str = "The library index is disabled on this server (--no-index)";
@@ -79,6 +80,58 @@ pub struct LibraryService {
 /// [`LibraryIndex::connect`]).
 fn search_connection(index: &LibraryIndex) -> Result<rusqlite::Connection, ServiceError> {
     Ok(timed("connect", || index.connect())?)
+}
+
+/// How many SQLite virtual machine steps a search runs between two looks
+/// at its cancel flag: a fraction of a millisecond.
+const CANCEL_CHECK_STEPS: i32 = 10_000;
+
+/// Raises a search's cancel flag when dropped while armed: the request's
+/// future was dropped (the client aborted it or went away), so the query
+/// stops instead of running to the end for nobody.
+struct CancelOnDrop {
+    cancelled: Arc<AtomicBool>,
+    armed: bool,
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            self.cancelled.store(true, Ordering::Release);
+            tracing::debug!("search cancelled: its request was dropped");
+        }
+    }
+}
+
+/// Run `work` on a search connection in the blocking pool, stopped if the
+/// returned future is dropped before it ends (the statement running then
+/// fails with "interrupted").
+///
+/// A progress handler reads the flag, not
+/// [`rusqlite::Connection::get_interrupt_handle`]: an interrupt only stops
+/// the statement running when it comes, and a search runs several in a
+/// row (count, page, snippets…), so one between two would be lost.
+async fn cancellable<T: Send + 'static>(
+    index: Arc<LibraryIndex>,
+    work: impl FnOnce(&rusqlite::Connection) -> Result<T, ServiceError> + Send + 'static,
+) -> Result<T, ServiceError> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let mut guard = CancelOnDrop {
+        cancelled: Arc::clone(&cancelled),
+        armed: true,
+    };
+    let outcome = blocking(move || {
+        let mut conn = search_connection(&index)?;
+        conn.progress_handler(
+            CANCEL_CHECK_STEPS,
+            Some(move || cancelled.load(Ordering::Acquire)),
+        )
+        .map_err(IndexError::from)?;
+        work(&conn)
+    })
+    .await;
+    guard.armed = false;
+    outcome
 }
 
 impl LibraryService {
@@ -193,15 +246,15 @@ impl LibraryService {
         })
     }
 
-    /// Search the indexed files under the root, the favorites marked.
+    /// Search the indexed files under the root, the favorites marked;
+    /// stopped if the request is dropped ([`cancellable`]).
     pub async fn search(&self, params: SearchParams) -> Result<SearchResults, ServiceError> {
         let index = self.index()?;
         let root = self.root.clone();
         let userdata = self.userdata.clone();
-        blocking(move || {
+        cancellable(index, move |conn| {
             let favorites = favorite_paths(userdata.as_deref());
-            let conn = search_connection(&index)?;
-            Ok(search::search(&conn, &root, &params, &favorites)?)
+            Ok(search::search(conn, &root, &params, &favorites)?)
         })
         .await
     }
@@ -216,23 +269,20 @@ impl LibraryService {
         let index = self.index()?;
         let root = self.root.clone();
         let userdata = self.userdata.clone();
-        blocking(move || {
+        cancellable(index, move |conn| {
             let favorites = favorite_paths(userdata.as_deref());
-            let conn = search_connection(&index)?;
-            Ok(search::search_paths(
-                &conn, &root, &params, &favorites, cap,
-            )?)
+            Ok(search::search_paths(conn, &root, &params, &favorites, cap)?)
         })
         .await
     }
 
-    /// Artists or albums with the typed text in them, with their counts.
+    /// Artists or albums with the typed text in them, with their counts;
+    /// stopped if the request is dropped.
     pub async fn suggest(&self, params: SuggestParams) -> Result<Vec<FacetCount>, ServiceError> {
         let index = self.index()?;
         let root = self.root.clone();
-        blocking(move || {
-            let conn = search_connection(&index)?;
-            Ok(search::suggest(&conn, &root, &params)?)
+        cancellable(index, move |conn| {
+            Ok(search::suggest(conn, &root, &params)?)
         })
         .await
     }
@@ -241,11 +291,7 @@ impl LibraryService {
     pub async fn facets(&self) -> Result<Facets, ServiceError> {
         let index = self.index()?;
         let root = self.root.clone();
-        blocking(move || {
-            let conn = search_connection(&index)?;
-            Ok(search::facets(&conn, &root)?)
-        })
-        .await
+        cancellable(index, move |conn| Ok(search::facets(conn, &root)?)).await
     }
 }
 
@@ -350,6 +396,92 @@ mod tests {
                 .total,
             1
         );
+        Ok(())
+    }
+
+    /// Counts to a billion: minutes, unless stopped.
+    const ENDLESS: &str = "WITH RECURSIVE counter(step) AS (SELECT 1 UNION ALL \
+         SELECT step + 1 FROM counter WHERE step < 1000000000) SELECT count(*) FROM counter";
+
+    /// The SQLite error code of the endless query (`None` if it ended).
+    fn run_endless(conn: &rusqlite::Connection) -> Option<rusqlite::ErrorCode> {
+        conn.query_row(ENDLESS, [], |row| row.get::<_, i64>(0))
+            .err()
+            .and_then(|err| err.sqlite_error_code())
+    }
+
+    /// What the search reported from the blocking pool, waiting at most
+    /// 5 s (the endless query left running would take minutes).
+    async fn reported(
+        receiver: std::sync::mpsc::Receiver<Option<rusqlite::ErrorCode>>,
+    ) -> Result<Option<rusqlite::ErrorCode>, Box<dyn std::error::Error>> {
+        Ok(tokio::task::spawn_blocking(move || {
+            receiver.recv_timeout(std::time::Duration::from_secs(5))
+        })
+        .await??)
+    }
+
+    #[tokio::test]
+    async fn a_dropped_search_stops_its_running_statement() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir()?;
+        let index = Arc::new(LibraryIndex::open(&dir.path().join("index.db"))?);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let search = cancellable(index, move |conn| {
+            let _ = sender.send(run_endless(conn));
+            Ok(())
+        });
+        let waited = tokio::time::timeout(std::time::Duration::from_millis(50), search).await;
+        assert!(waited.is_err(), "the endless query can't end in 50 ms");
+        assert_eq!(
+            reported(receiver).await?,
+            Some(rusqlite::ErrorCode::OperationInterrupted)
+        );
+        Ok(())
+    }
+
+    /// The statement after the drop stops too: an interrupt handle would
+    /// have been lost between the two.
+    #[tokio::test]
+    async fn a_dropped_search_stops_its_next_statements() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir()?;
+        let index = Arc::new(LibraryIndex::open(&dir.path().join("index.db"))?);
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let search = cancellable(index, move |conn| {
+            // Between two statements when the request goes.
+            wait.recv()
+                .map_err(|err| ServiceError::Internal(err.to_string()))?;
+            let _ = sender.send(run_endless(conn));
+            Ok(())
+        });
+        let waited = tokio::time::timeout(std::time::Duration::from_millis(50), search).await;
+        assert!(waited.is_err(), "the search waits for the go");
+        go.send(())?;
+        assert_eq!(
+            reported(receiver).await?,
+            Some(rusqlite::ErrorCode::OperationInterrupted)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_search_that_ends_keeps_its_outcome() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let index = Arc::new(LibraryIndex::open(&dir.path().join("index.db"))?);
+        let counted = cancellable(index, |conn| {
+            Ok(conn
+                .query_row(
+                    "WITH RECURSIVE counter(step) AS (SELECT 1 UNION ALL \
+                     SELECT step + 1 FROM counter WHERE step < 100000) SELECT count(*) FROM counter",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(IndexError::from)?)
+        })
+        .await?;
+        assert_eq!(counted, 100_000, "many checks, none of them stopping it");
         Ok(())
     }
 }

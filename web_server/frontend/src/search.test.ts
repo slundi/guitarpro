@@ -9,6 +9,7 @@ import {
   type SearchHit,
   debounce,
   facetLabel,
+  latestRequest,
   countryName,
   formatCount,
   formatLength,
@@ -410,6 +411,27 @@ describe("formatIndexStatus", () => {
     expect(runSummary({ type: "done", files: 1, failed: 2, indexed: 3, removed: 4 })).toBe(
       "1 file indexed · 2 failed · 4 removed",
     );
+  });
+});
+
+describe("latestRequest", () => {
+  it("aborts the request before when the next one starts", () => {
+    const requests = latestRequest();
+    const first = requests.next();
+    expect(first.aborted).toBe(false);
+    const second = requests.next();
+    expect(first.aborted).toBe(true);
+    expect(second.aborted).toBe(false);
+  });
+
+  it("cancels the request in flight, and nothing twice", () => {
+    const requests = latestRequest();
+    requests.cancel();
+    const only = requests.next();
+    requests.cancel();
+    expect(only.aborted).toBe(true);
+    requests.cancel();
+    expect(requests.next().aborted).toBe(false);
   });
 });
 

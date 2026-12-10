@@ -867,7 +867,7 @@ pub fn search(
     let _span = search_span("search", params).entered();
     let filter = filter_of(conn, root, params, favorites)?;
     let results = search_filtered(conn, root, params, favorites, filter);
-    log_total("search", start);
+    log_total("search", start, &results);
     results
 }
 
@@ -907,6 +907,19 @@ pub fn search_paths(
 ) -> Result<(Vec<String>, u64), IndexError> {
     let start = Instant::now();
     let _span = search_span("paths", params).entered();
+    let paths = paths_of(conn, root, params, favorites, cap);
+    log_total("paths", start, &paths);
+    paths
+}
+
+/// [`search_paths`], untimed.
+fn paths_of(
+    conn: &Connection,
+    root: &Path,
+    params: &SearchParams,
+    favorites: &HashSet<String>,
+    cap: u32,
+) -> Result<(Vec<String>, u64), IndexError> {
     let Filter {
         full_text,
         condition,
@@ -935,7 +948,6 @@ pub fn search_paths(
             .collect::<Result<_, _>>()?;
         Ok(paths)
     })?;
-    log_total("paths", start);
     Ok((paths, u64::try_from(total).unwrap_or(0)))
 }
 
@@ -1778,7 +1790,7 @@ pub fn suggest(
     )
     .entered();
     let suggestions = suggestions(conn, root, params);
-    log_total("suggest", start);
+    log_total("suggest", start, &suggestions);
     suggestions
 }
 

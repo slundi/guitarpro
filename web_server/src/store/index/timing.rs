@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use tracing::Level;
 
+use super::IndexError;
+
 /// A statement taking this long or longer is logged as a warning.
 pub const SLOW_STATEMENT: Duration = Duration::from_millis(100);
 
@@ -46,9 +48,25 @@ pub fn timed<T>(step: &'static str, run: impl FnOnce() -> T) -> T {
     outcome
 }
 
-/// Log a whole request's time (`what`: search, suggest…), from `start`.
-pub fn log_total(what: &'static str, start: Instant) {
-    tracing::debug!(what, ms = millis(start.elapsed()), "search request done");
+/// Log a whole request's time (`what`: search, suggest…), from `start`,
+/// and how it ended: done, cancelled (its request was dropped, see
+/// `service::index::cancellable`) or failed.
+pub fn log_total<T>(what: &'static str, start: Instant, outcome: &Result<T, IndexError>) {
+    let ms = millis(start.elapsed());
+    match outcome {
+        Ok(_) => tracing::debug!(what, ms, "search request done"),
+        Err(err) if is_cancelled(err) => tracing::debug!(what, ms, "search request cancelled"),
+        Err(err) => tracing::debug!(what, ms, "search request failed: {err}"),
+    }
+}
+
+/// Whether `err` is a statement stopped by its connection's progress
+/// handler or an interrupt.
+pub fn is_cancelled(err: &IndexError) -> bool {
+    matches!(
+        err,
+        IndexError::Sqlite(sqlite) if sqlite.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted)
+    )
 }
 
 #[cfg(test)]
@@ -84,11 +102,36 @@ mod tests {
     #[test]
     fn a_timed_statement_gives_its_outcome_and_logs_its_step() {
         let (outcome, steps) = steps_of(|| {
-            let found = timed("count", || 42);
-            log_total("search", Instant::now());
+            let found: Result<i32, IndexError> = timed("count", || Ok(42));
+            log_total("search", Instant::now(), &found);
             found
         });
-        assert_eq!(outcome, 42);
+        assert_eq!(outcome.ok(), Some(42));
         assert_eq!(steps, ["count"]);
+    }
+
+    #[test]
+    fn only_an_interrupted_statement_is_cancelled() -> rusqlite::Result<()> {
+        let mut conn = rusqlite::Connection::open_in_memory()?;
+        conn.progress_handler(1, Some(|| true))?;
+        let stopped: Result<i64, IndexError> = conn
+            .query_row("SELECT 1", [], |row| row.get(0))
+            .map_err(IndexError::from);
+        log_total("search", Instant::now(), &stopped);
+        assert!(stopped.as_ref().is_err_and(is_cancelled), "{stopped:?}");
+
+        conn.progress_handler(0, None::<fn() -> bool>)?;
+        let failed: Result<i64, IndexError> = conn
+            .query_row("SELECT * FROM nowhere", [], |row| row.get(0))
+            .map_err(IndexError::from);
+        log_total("search", Instant::now(), &failed);
+        assert!(
+            failed.as_ref().is_err_and(|err| !is_cancelled(err)),
+            "{failed:?}"
+        );
+        assert!(!is_cancelled(&IndexError::Io(std::io::Error::other(
+            "disk"
+        ))));
+        Ok(())
     }
 }

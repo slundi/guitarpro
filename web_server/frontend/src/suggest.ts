@@ -5,13 +5,14 @@
 // The DOM half; the pure helpers (moving the highlight, the matched part)
 // are in `search.ts`.
 
-import { type FacetCount, SUGGEST_DEBOUNCE_MS, debounce, formatCount, matchRange, moveActive } from "./search";
+import { type FacetCount, SUGGEST_DEBOUNCE_MS, debounce, formatCount, latestRequest, matchRange, moveActive } from "./search";
 
 export interface SuggestOptions {
   input: HTMLInputElement;
   list: HTMLUListElement;
-  /** The suggestions for the typed text ("" for the most used). */
-  load: (text: string) => Promise<FacetCount[]>;
+  /** The suggestions for the typed text ("" for the most used); `signal`
+   * aborts when newer text is loaded or the list closes. */
+  load: (text: string, signal: AbortSignal) => Promise<FacetCount[]>;
   /** The field changed: typed (`false`, wait for a pause) or picked /
    * Enter (`true`, search now). */
   onChange: (immediate: boolean) => void;
@@ -31,9 +32,12 @@ export function attachSuggest({ input, list, load, onChange }: SuggestOptions): 
   let active = -1;
   /** Bumped by each load, so a slow answer to older text is dropped. */
   let seq = 0;
+  /** The load in flight, aborted by the next one or by closing. */
+  const requests = latestRequest();
 
   const close = (): void => {
     seq += 1;
+    requests.cancel();
     list.hidden = true;
     input.setAttribute("aria-expanded", "false");
     input.removeAttribute("aria-activedescendant");
@@ -103,7 +107,7 @@ export function attachSuggest({ input, list, load, onChange }: SuggestOptions): 
     const mine = ++seq;
     let found: FacetCount[];
     try {
-      found = await load(typed);
+      found = await load(typed, requests.next());
     } catch {
       found = [];
     }
