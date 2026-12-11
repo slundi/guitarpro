@@ -1,0 +1,77 @@
+/* ── Mixer (bottom panel): a strip per track, the master volume ───────── */
+#bottom-tabs button[hidden] { display: none; }
+#midi-dialog .midi-lyrics[hidden] { display: none; }
+
+#mixer-panel {
+  flex-shrink: 0;
+  max-height: 230px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-soft);
+}
+#mixer-panel[hidden] { display: none; }
+#bottom-tabs:not([hidden]) ~ #mixer-panel { border-top: none; }
+
+#mixer-header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 10px;
+  font-size: 0.76rem;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border-soft);
+}
+.mixer-master { display: flex; align-items: center; gap: 6px; }
+.mixer-master input { width: 140px; }
+#mixer-master-value { min-width: 3.4em; text-align: right; font-variant-numeric: tabular-nums; }
+#mixer-reset-all { font-size: 0.74rem; padding: 1px 8px; }
+#mixer-notice { color: var(--text-muted); font-style: italic; }
+#mixer-notice[hidden] { display: none; }
+.mixer-hint { margin-left: auto; color: var(--text-faint); font-size: 0.7rem; }
+
+#mixer-strips { overflow-y: auto; min-height: 0; padding: 2px 0 4px; }
+.mixer-strip {
+  display: grid;
+  grid-template-columns: 1.4em minmax(8em, 14em) auto auto minmax(12em, 1fr) minmax(12em, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 10px;
+  font-size: 0.76rem;
+  color: var(--text-soft);
+}
+.mixer-strip:hover { background: var(--bg-hover); }
+.mixer-number { color: var(--text-faint); text-align: right; font-variant-numeric: tabular-nums; }
+.mixer-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mixer-name.mixer-shared { text-decoration: underline dotted var(--text-faint); }
+.mixer-strip.hidden-track .mixer-name { color: var(--text-faint); font-style: italic; }
+/* Silenced by a mute or another track's solo: its strip fades. */
+.mixer-strip.silenced .mixer-name,
+.mixer-strip.silenced .mixer-volume,
+.mixer-strip.silenced .mixer-pan { opacity: 0.45; }
+
+.mixer-mute, .mixer-solo {
+  width: 22px;
+  padding: 0;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+.mixer-mute.active { background: var(--effort-very-hard, #c44); border-color: transparent; color: #fff; }
+.mixer-solo.active { background: var(--effort-medium, #db3); border-color: transparent; color: #111; }
+
+.mixer-volume, .mixer-pan { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.mixer-volume input, .mixer-pan input { flex: 1; min-width: 60px; }
+.mixer-slider-label { color: var(--text-muted); font-size: 0.7rem; }
+.mixer-volume output, .mixer-pan output {
+  min-width: 3.6em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+.mixer-strip.changed .mixer-volume output,
+.mixer-strip.changed .mixer-pan output { color: var(--accent-text); }
+.mixer-reset { padding: 0 5px; font-size: 0.72rem; }
+

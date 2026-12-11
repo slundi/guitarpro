@@ -16,6 +16,8 @@ Reads `.gp3`, `.gp4`, `.gp5`, `.gpx` (Guitar Pro 6), `.gp` (Guitar Pro 7+) and
   style) and an occupancy strip, transpose (view only), print, SVG export
 - **Playback**: SoundFont player, speed, loop over bars, count-in, metronome,
   an instrument view (strings or piano) and a game mode
+- **Mixer**: volume, pan, mute and solo per track while playing, a master
+  volume; kept per tab and usable in the MIDI export
 - **Overlays**: repeats, form sections (A / B / A'), fingering, detected chords
   (names or diagrams), simile marks, lyrics shown on another track
 - **Track timeline**: tracks × bars, busy shading, played order, track reorder
@@ -28,7 +30,7 @@ Reads `.gp3`, `.gp4`, `.gp5`, `.gpx` (Guitar Pro 6), `.gp` (Guitar Pro 7+) and
 - **MusicBrainz**: covers, artist, album, year and song length for matched files
 - **Editing** (opt-in): write title, artist, album… into the files, rename them,
   organize the library into `<letter>/<artist>/<title>` folders
-- Export a track selection or the whole score as GP5 / GPX
+- Export a track selection or the whole score as GP5 / GPX / MIDI
 - UI in English and French, dark and light themes
 
 ## Quick start
@@ -188,6 +190,8 @@ message rather than mangled.
 | `i`       | Cycle instrument view (Off / Auto / Strings / Piano) |
 | `Shift+G` | Toggle game mode                                     |
 | `Shift+T` | Toggle the track timeline                            |
+| `Shift+M` | Toggle the mixer                                     |
+| `1`–`9`   | Mixer open: solo the nth track (`Shift`: mute)       |
 | `,` / `.` | Speed −5 % / +5 %                                    |
 | `l`       | Toggle looping                                       |
 | `Shift+L` | Set a loop (click the first and last bar)            |

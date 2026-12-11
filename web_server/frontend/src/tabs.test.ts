@@ -113,6 +113,7 @@ describe("activating, updating, closing", () => {
       loop: null,
       position: null,
       setups: null,
+      mix: {},
     };
     expect(tabLabel(tab)).toBe("song.gp5");
     expect(tabLabel({ ...tab, path: null })).toBe("Untitled");
@@ -128,6 +129,7 @@ describe("saving and restoring", () => {
     transpose: -2,
     chords: [],
     timeline: true,
+    mixer: true,
     bottomTab: "timeline" as const,
   };
   const loop = { firstBar: 4, lastBar: 7, looping: true };
@@ -139,7 +141,7 @@ describe("saving and restoring", () => {
     expect(saved.tabs.map((tab) => tab.path)).toEqual(["/m/a.gp5", "/m/c.gp"]);
     // The active c.gp is now the second saved tab.
     expect(saved.active).toBe(1);
-    expect(saved.tabs[1]).toEqual({ path: "/m/c.gp", title: "C", view, tracks: [1], loop, position, setups: { 1: 7 } });
+    expect(saved.tabs[1]).toEqual({ path: "/m/c.gp", title: "C", view, tracks: [1], loop, position, setups: { 1: 7 }, mix: {} });
   });
 
   it("restores the setups shown, dropping garbage", () => {
@@ -174,12 +176,25 @@ describe("saving and restoring", () => {
     expect(fromSaved(before).tabs[0].view?.chords).toEqual([]);
   });
 
-  it("restores a view saved before the timeline with it closed", () => {
-    const { timeline: _, bottomTab: __, ...older } = view;
+  it("restores a view saved before the timeline or the mixer with them closed", () => {
+    const { timeline: _, mixer: ___, bottomTab: __, ...older } = view;
     const saved = { version: 1, tabs: [{ path: "/m/a.gp5", title: "A", view: older }], active: 0 };
-    expect(fromSaved(saved).tabs[0].view).toMatchObject({ timeline: false, bottomTab: "instrument" });
-    const odd = { ...saved, tabs: [{ path: "/m/a.gp5", title: "A", view: { ...view, timeline: "yes", bottomTab: "drums" } }] };
-    expect(fromSaved(odd).tabs[0].view).toMatchObject({ timeline: false, bottomTab: "instrument" });
+    expect(fromSaved(saved).tabs[0].view).toMatchObject({ timeline: false, mixer: false, bottomTab: "instrument" });
+    const odd = { ...saved, tabs: [{ path: "/m/a.gp5", title: "A", view: { ...view, timeline: "yes", mixer: 1, bottomTab: "drums" } }] };
+    expect(fromSaved(odd).tabs[0].view).toMatchObject({ timeline: false, mixer: false, bottomTab: "instrument" });
+    const mixing = { ...saved, tabs: [{ path: "/m/a.gp5", title: "A", view: { ...view, bottomTab: "mixer" } }] };
+    expect(fromSaved(mixing).tabs[0].view).toMatchObject({ mixer: true, bottomTab: "mixer" });
+  });
+
+  it("keeps each tab's mix, dropping garbage", () => {
+    const mix = { 1: { volume: 90, pan: 20, mute: true, solo: false } };
+    const state = updateTab(threeTabs(), "t3", { mix });
+    const restored = fromSaved(JSON.parse(JSON.stringify(toSaved(state))));
+    expect(restored.tabs[1].mix).toEqual(mix);
+    expect(restored.tabs[0].mix).toEqual({});
+    const saved = { version: 1, tabs: [{ path: "/m/a.gp5", mix: { 0: { volume: 300, pan: -5 }, x: {}, 2: "loud" } }], active: 0 };
+    expect(fromSaved(saved).tabs[0].mix).toEqual({ 0: { volume: 127, pan: 0, mute: false, solo: false } });
+    expect(fromSaved({ ...saved, tabs: [{ path: "/m/a.gp5" }] }).tabs[0].mix).toEqual({});
   });
 
   it("round-trips into unopened tabs", () => {

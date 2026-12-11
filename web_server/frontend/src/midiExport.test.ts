@@ -9,6 +9,7 @@ describe("midiRequest", () => {
       format: "mid",
       lyrics: false,
       transpose: 0,
+      mix: [],
     });
   });
 
@@ -23,6 +24,11 @@ describe("midiRequest", () => {
     expect(midiRequest([0], false, -3, new Set()).transpose).toBe(-3);
     expect(midiRequest([0], false, 15, new Set()).transpose).toBe(12);
     expect(midiRequest([0], false, -40, new Set()).transpose).toBe(-12);
+  });
+
+  it("sends the mixer's levels of the picked tracks only", () => {
+    const mix = [{ track: 0, volume: 90, pan: 10 }, { track: 2, volume: 30, pan: 64 }];
+    expect(midiRequest([2, 1], false, 0, new Set(), mix).mix).toEqual([{ track: 2, volume: 30, pan: 64 }]);
   });
 });
 

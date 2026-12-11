@@ -10,8 +10,8 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-CcHXQrb5.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-BvDgAM20.css">
+    <script type="module" crossorigin src="/assets/index-Ccj0RVwY.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BkT8VkCl.css">
   </head>
   <body>
     <!-- Translations: data-i18n sets an element's text (a span holding only
@@ -347,6 +347,8 @@
 
         <!-- Track timeline (Part 13.1) in the bottom panel: src/timelineView.ts -->
         <button id="timeline-btn" aria-pressed="false" title="Track timeline at the bottom: every track × every bar, how busy each bar is (Shift+T)" data-i18n-title="timeline.button.title">▤ <span data-i18n="timeline.button">Timeline</span></button>
+        <!-- Mixer in the bottom panel: src/mixerView.ts -->
+        <button id="mixer-btn" aria-pressed="false" title="Mixer at the bottom: each track's volume, pan, mute and solo while playing (Shift+M)" data-i18n-title="mixer.button.title">🎚️ <span data-i18n="mixer.button">Mixer</span></button>
 
         <div id="section-nav" title="Section navigation ([ / ])" data-i18n-title="sections.title">
           <button id="prev-section-btn" title="Previous section ([)" data-i18n-title="sections.previous.title">‹</button>
@@ -441,10 +443,11 @@
       </div>
     </div>
 
-    <!-- Bottom panel tabs, shown when the instrument view and the timeline are both on -->
+    <!-- Bottom panel tabs, shown when more than one of the instrument view, the timeline and the mixer is on -->
     <div id="bottom-tabs" role="tablist" aria-label="Bottom panel" data-i18n-aria-label="timeline.tabs" hidden>
       <button role="tab" data-bottom="instrument" aria-selected="true">🎸 <span data-i18n="instrument.menu">Instrument</span></button>
       <button role="tab" data-bottom="timeline" aria-selected="false">▤ <span data-i18n="timeline.button">Timeline</span></button>
+      <button role="tab" data-bottom="mixer" aria-selected="false">🎚️ <span data-i18n="mixer.button">Mixer</span></button>
     </div>
 
     <!-- Track timeline: tracks × bars (names fixed on the left, header on top) -->
@@ -477,6 +480,21 @@
           <div id="timeline-drop" hidden></div>
         </div>
       </div>
+    </section>
+
+    <!-- Mixer: a strip per track (volume, pan, mute, solo) and the master volume -->
+    <section id="mixer-panel" hidden aria-label="Mixer" data-i18n-aria-label="mixer.label">
+      <div id="mixer-header">
+        <label class="mixer-master" title="Master volume of the playback, for every score (double-click: 100 %)" data-i18n-title="mixer.master.title">
+          <span data-i18n="mixer.master">Master</span>
+          <input type="range" id="mixer-master" min="0" max="100" step="1" value="100" aria-label="Master" data-i18n-aria-label="mixer.master">
+          <output id="mixer-master-value">100 %</output>
+        </label>
+        <button type="button" id="mixer-reset-all" title="Every track back to the file's volume and pan, none muted or solo" data-i18n-title="mixer.resetAll.title" disabled>↺ <span data-i18n="mixer.resetAll">File's mix</span></button>
+        <span id="mixer-notice" hidden></span>
+        <span class="mixer-hint" data-i18n="mixer.hint">1–9 solo · Shift+1–9 mute</span>
+      </div>
+      <div id="mixer-strips" role="list"></div>
     </section>
 
     <!-- Instrument view: the notes being played, on strings or a piano -->
@@ -575,6 +593,8 @@
         <button id="midi-none" class="midi-pick" data-i18n="midi.none">None</button>
       </div>
       <div id="midi-track-list"></div>
+      <label class="midi-lyrics" title="Lyric events on the tracks that sing them (🎤)" data-i18n-title="midi.lyrics.title"><input type="checkbox" id="midi-lyrics" checked> <span data-i18n="midi.lyrics">Lyrics</span></label>
+      <label class="midi-lyrics" id="midi-mixer-wrap" title="Write the volume and pan set in the mixer instead of the file's (with tracks muted or solo, the tracks heard start checked)" data-i18n-title="midi.mixer.title" hidden><input type="checkbox" id="midi-mixer" checked> <span data-i18n="midi.mixer">Mixer's volume and pan</span></label>
       <div class="midi-hint" data-i18n="midi.hint">As heard: repeats played, transposition applied, written tempo, section markers.</div>
       <div id="midi-summary"></div>
       <div class="extract-row">
@@ -695,6 +715,8 @@
               <tr><td><kbd>i</kbd></td><td data-i18n="shortcuts.instrument">Cycle instrument view (Off / Auto / Strings / Piano)</td></tr>
               <tr><td><kbd>Shift</kbd>+<kbd>G</kbd></td><td data-i18n="shortcuts.game">Toggle game mode (Esc leaves)</td></tr>
               <tr><td><kbd>Shift</kbd>+<kbd>T</kbd></td><td data-i18n="shortcuts.timeline">Toggle the track timeline</td></tr>
+              <tr><td><kbd>Shift</kbd>+<kbd>M</kbd></td><td data-i18n="shortcuts.mixer">Toggle the mixer</td></tr>
+              <tr><td><kbd>1</kbd>–<kbd>9</kbd> / <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>9</kbd></td><td data-i18n="shortcuts.mixerTracks">Mixer open: solo / mute the nth track</td></tr>
               <tr><td><kbd>,</kbd> / <kbd>.</kbd></td><td data-i18n="shortcuts.tempo">Tempo −5 % / +5 %</td></tr>
               <tr><td><kbd>l</kbd></td><td data-i18n="shortcuts.loop">Toggle looping</td></tr>
               <tr><td><kbd>m</kbd></td><td data-i18n="shortcuts.metronome">Toggle metronome</td></tr>

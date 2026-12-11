@@ -13,21 +13,32 @@ export interface MidiRequest {
   lyrics: boolean;
   /** The tab's transposition, in semitones (−12 to 12). */
   transpose: number;
+  /** The mixer's volume and pan (0–127) of the tracks it changed. */
+  mix: MidiMix[];
+}
+
+export interface MidiMix {
+  track: number;
+  volume: number;
+  pan: number;
 }
 
 /** The request for `picked` (in the file's order), with the lyrics when
- * asked and some picked track sings, and the tab's transposition. */
+ * asked and some picked track sings, the tab's transposition, and the
+ * mixer's levels of the picked tracks. */
 export function midiRequest(
   picked: readonly number[],
   lyrics: boolean,
   transpose: number,
   singing: ReadonlySet<number>,
+  mix: readonly MidiMix[] = [],
 ): MidiRequest {
   return {
     tracks: [...picked],
     format: "mid",
     lyrics: lyrics && picked.some((index) => singing.has(index)),
     transpose: Math.max(-12, Math.min(12, Math.trunc(transpose))),
+    mix: mix.filter((entry) => picked.includes(entry.track)),
   };
 }
 

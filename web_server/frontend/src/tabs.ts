@@ -7,6 +7,7 @@
 // vitest. `main.ts` renders them.
 
 import { type ChordPick, readChordPicks } from "./chordAlternatives";
+import { EMPTY_MIX, type MixerState, readMixer } from "./mixer";
 import { clampTranspose } from "./transpose";
 
 /** How a score is shown; each score tab keeps its own. */
@@ -24,12 +25,14 @@ export interface ViewState {
   chords: ChordPick[];
   /** The track timeline is open (bottom panel). */
   timeline: boolean;
-  /** The bottom panel's tab shown when the instrument view and the
-   * timeline are both on. */
+  /** The mixer is open (bottom panel). */
+  mixer: boolean;
+  /** The bottom panel's tab shown when more than one of the instrument
+   * view, the timeline and the mixer is on. */
   bottomTab: BottomTab;
 }
 
-export type BottomTab = "instrument" | "timeline";
+export type BottomTab = "instrument" | "timeline" | "mixer";
 
 export interface LoopState {
   /** 0-based bar indexes. */
@@ -62,6 +65,8 @@ export interface ScoreTab {
   /** By track index: the track setup shown instead of its default;
    * `null`: the defaults. */
   setups: Record<string, number> | null;
+  /** The mixer's changes to the file's mix (view only). */
+  mix: MixerState;
 }
 
 export type ActiveTab = { kind: "library" } | { kind: "favorites" } | { kind: "gear" } | { kind: "score"; key: string };
@@ -129,6 +134,7 @@ export function openScoreTab(
     loop: null,
     position: null,
     setups: null,
+    mix: EMPTY_MIX,
   };
   return {
     state: { tabs: [...state.tabs, tab], active: { kind: "score", key: tab.key }, nextKey: state.nextKey + 1 },
@@ -167,6 +173,7 @@ interface SavedTab {
   loop: LoopState | null;
   position: PositionState | null;
   setups: Record<string, number> | null;
+  mix: MixerState;
 }
 
 export interface SavedTabs {
@@ -180,7 +187,7 @@ export interface SavedTabs {
  * reopened) and which tab was active. */
 export function toSaved(state: TabsState): SavedTabs {
   const kept = state.tabs.filter((tab): tab is ScoreTab & { path: string } => tab.path !== null);
-  const tabs = kept.map(({ path, title, view, tracks, loop, position, setups }) => ({
+  const tabs = kept.map(({ path, title, view, tracks, loop, position, setups, mix }) => ({
     path,
     title,
     view,
@@ -188,6 +195,7 @@ export function toSaved(state: TabsState): SavedTabs {
     loop,
     position,
     setups,
+    mix,
   }));
   let active: SavedTabs["active"] = state.active.kind === "score" ? "library" : state.active.kind;
   if (state.active.kind === "score") {
@@ -203,12 +211,12 @@ const isNumber = (value: unknown): value is number => typeof value === "number" 
 
 function readView(raw: unknown): ViewState | null {
   if (!isRecord(raw)) return null;
-  const { mode, layout, zoomPct, instrument, transpose, chords, timeline, bottomTab } = raw;
+  const { mode, layout, zoomPct, instrument, transpose, chords, timeline, mixer, bottomTab } = raw;
   if (typeof mode !== "string" || typeof layout !== "string" || !isNumber(zoomPct) || typeof instrument !== "string") {
     return null;
   }
   // Saved before transposing or chord alternatives existed: as written;
-  // before the timeline: closed.
+  // before the timeline or the mixer: closed.
   return {
     mode,
     layout,
@@ -217,7 +225,8 @@ function readView(raw: unknown): ViewState | null {
     transpose: clampTranspose(transpose),
     chords: readChordPicks(chords),
     timeline: timeline === true,
-    bottomTab: bottomTab === "timeline" ? "timeline" : "instrument",
+    mixer: mixer === true,
+    bottomTab: bottomTab === "timeline" || bottomTab === "mixer" ? bottomTab : "instrument",
   };
 }
 
@@ -267,6 +276,7 @@ export function fromSaved(raw: unknown): TabsState {
       loop: readLoop(saved.loop),
       position: readPosition(saved.position),
       setups: readSetups(saved.setups),
+      mix: readMixer(saved.mix),
     });
   }
   let active: ActiveTab = raw.active === "favorites" ? FAVORITES : raw.active === "gear" ? GEAR : LIBRARY;

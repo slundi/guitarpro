@@ -54,6 +54,7 @@ pub fn run(args: &ExportMidiArgs) -> anyhow::Result<()> {
         tracks,
         lyrics: args.lyrics,
         transpose: args.transpose,
+        ..MidiExportOptions::default()
     };
     let bytes = score_to_midi(&score, &options)?;
     let output = args

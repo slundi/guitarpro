@@ -2,13 +2,13 @@
 //! read from or written out of a session (the viewer's file, conversions,
 //! track extraction, `/info`, the thumbnail and the backing track).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bytes::Bytes;
 use guitarpro::Song;
-use guitarpro::audio::midi_export::MidiExportOptions;
+use guitarpro::audio::midi_export::{ChannelMix, MidiExportOptions};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -292,12 +292,15 @@ fn selection(tracks: &[usize], invert: bool, total: usize) -> Result<Vec<bool>, 
 }
 
 /// What a MIDI export takes besides its tracks.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MidiChoices {
     /// Write the lyrics of the tracks that sing them.
     pub lyrics: bool,
     /// Semitones to move the pitched notes by (the viewer's transposition).
     pub transpose: i8,
+    /// By score track: the channel volume and pan (0–127) set instead of
+    /// the file's (the viewer's mixer).
+    pub mix: BTreeMap<usize, ChannelMix>,
 }
 
 impl MidiChoices {
@@ -306,6 +309,7 @@ impl MidiChoices {
             tracks,
             lyrics: self.lyrics,
             transpose: self.transpose,
+            mix: self.mix,
         }
     }
 }
@@ -524,7 +528,7 @@ mod tests {
         let sung = scores.session(sung.id).await?;
         let lyrics = MidiChoices {
             lyrics: true,
-            transpose: 0,
+            ..MidiChoices::default()
         };
         let plain = scores
             .export(Arc::clone(&sung), ExportFormat::Mid, MidiChoices::default())
@@ -574,12 +578,55 @@ mod tests {
         assert_eq!(midi_tracks(&others.bytes), 5);
 
         let too_far = MidiChoices {
-            lyrics: false,
             transpose: 13,
+            ..MidiChoices::default()
         };
         assert!(matches!(
             scores
-                .extract(demo, vec![0], false, ExportFormat::Mid, too_far)
+                .extract(
+                    Arc::clone(&demo),
+                    vec![0],
+                    false,
+                    ExportFormat::Mid,
+                    too_far
+                )
+                .await,
+            Err(ServiceError::Invalid { .. })
+        ));
+
+        // The mixer's volume and pan go to the channel setup.
+        let mixed = MidiChoices {
+            mix: BTreeMap::from([(0, ChannelMix { volume: 42, pan: 7 })]),
+            ..MidiChoices::default()
+        };
+        let mixed = scores
+            .extract(Arc::clone(&demo), vec![0], false, ExportFormat::Mid, mixed)
+            .await?;
+        assert!(
+            mixed
+                .bytes
+                .windows(3)
+                .any(|event| event[1..] == [7, 42] && event[0] & 0xf0 == 0xb0)
+        );
+        assert!(
+            mixed
+                .bytes
+                .windows(3)
+                .any(|event| event[1..] == [10, 7] && event[0] & 0xf0 == 0xb0)
+        );
+        let loud = MidiChoices {
+            mix: BTreeMap::from([(
+                0,
+                ChannelMix {
+                    volume: 128,
+                    pan: 64,
+                },
+            )]),
+            ..MidiChoices::default()
+        };
+        assert!(matches!(
+            scores
+                .extract(demo, vec![0], false, ExportFormat::Mid, loud)
                 .await,
             Err(ServiceError::Invalid { .. })
         ));

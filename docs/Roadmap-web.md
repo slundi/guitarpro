@@ -96,6 +96,46 @@ numbers, click to place the cursor. Later additions:
   loop / Shift+L + two clicks, or drag), loop toggle `l`, count-in
   (`src/practice.ts`)
 - **Metronome** (`m`), persisted like count-in
+- **Mixer** ✅ (`src/mixer.ts`, `src/mixerView.ts`): a third bottom-panel
+  tab beside Instrument and Timeline (toolbar 🎚️ Mixer, Shift+M)
+  - **User's choices:**
+    - placement: the bottom panel, one strip per track in the view's
+      order (13.2): M, S, volume, pan, ↺;
+    - pan applies when the slider is let go;
+    - kept per tab, like the transposition (view only);
+    - extras: a master volume, strips starting at the file's mix with ↺
+      back to it, the mix in the MIDI export (18.3), and 1–9 solo /
+      Shift+1–9 mute while the mixer shows.
+  - **Levels:** MIDI's 0–127 (CC7 volume, CC10 pan, 64 the center),
+    shown as a percentage and as L/C/R. A track starts at alphaTab's
+    `playbackInfo` level ×8, as alphaTab's MIDI generator writes it.
+  - **Live:** volume, mute and solo go straight to the synthesizer
+    (`changeTrackVolume`/`Mute`/`Solo`). The volume is sent as a factor
+    of the MIDI's channel volume. alphaTab has no live pan, so the pan is
+    written into `playbackInfo.balance` and the MIDI is made again 300 ms
+    after the slider is let go (arrow keys step it). Playback then goes
+    on from the same tick, playing again if it was, without a count-in.
+    A volume raised from 0 in the file also makes the MIDI again (no
+    factor of 0 is heard).
+  - **Defaults I picked:**
+    - every strip's mute, solo and volume is sent again after each MIDI
+      load, so a transposition or a chord rewrite keeps the mix; all 16
+      channels are unmuted and un-soloed first (volumes are left alone: the
+      metronome has a channel there), because alphaTab keeps channel states
+      from the last score;
+    - a mute wins over a solo, as in alphaTab's synthesizer;
+    - hidden tracks are listed in italics: they still play;
+    - tracks sharing a channel in alphaTab change together, and their
+      names say so (dotted underline and tooltip);
+    - a score with a recorded audio track (GP8) shows a notice and
+      disabled strips; only the master volume applies;
+    - the master volume is 0–100 %, one browser preference for every
+      score (`masterVolume`), double-click for 100 %; double-click on a
+      track's volume gives the file's, on its pan the center.
+  - **Checked:** a headless Firefox run on `Demo v5.gp5` covering solo,
+    mute (keys too), the volume factor, a pan rebuilt while playing (the
+    player resumes), the MIDI dialog request and file, and the mix kept
+    over a reload.
 
 ## Part 5 — Analysis Overlays ✅
 
@@ -602,6 +642,20 @@ matches):
       graces, lyrics and verses;
     - a headless Firefox run of the dialog: 8 lyric events with the box
       checked, none without it.
+- 18.3 ✅ **The mixer's levels in the export** (user's choice, see the Mixer
+  in Part 4)
+  - `MidiExportOptions.mix`: by score track, a `ChannelMix {volume, pan}`
+    (0–127) written as CC7/CC10 instead of the file's. A value over 127
+    is refused (`MixOutOfRange`), and so is a track that doesn't exist.
+    A track that isn't picked is ignored.
+  - `POST /extract` takes `mix: [{track, volume, pan}]`; 400 when out of
+    range.
+  - **⋯ › Export MIDI…** gets a **Mixer's volume and pan** checkbox,
+    shown when the tab's mixer changed something and checked by default.
+    It sends the levels of the picked tracks the mixer changed. When the
+    mixer mutes or solos tracks, the tracks heard start checked instead
+    of the shown ones, since hidden tracks play too.
+  - The CLI has no mix option.
 
 ### Later
 

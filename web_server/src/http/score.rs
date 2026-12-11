@@ -14,6 +14,7 @@ use crate::http::error::ApiError;
 use crate::service::score_file::ExportFormat;
 use crate::service::scores::MidiChoices;
 use crate::state::AppState;
+use guitarpro::audio::midi_export::ChannelMix;
 
 /// `GET /api/score/:id/raw`: the file for the viewer.
 pub async fn raw(State(state): State<AppState>, session: Session) -> Result<Response, ApiError> {
@@ -38,7 +39,7 @@ pub async fn download(
 ) -> Result<Response, ApiError> {
     let midi = MidiChoices {
         lyrics: query.lyrics,
-        transpose: 0,
+        ..MidiChoices::default()
     };
     let file = state
         .scores
@@ -61,6 +62,19 @@ pub struct ExtractRequest {
     /// MIDI: semitones to move the pitched notes by (−12 to 12).
     #[serde(default)]
     transpose: i8,
+    /// MIDI: the mixer's volume and pan (0–127) of some tracks, set
+    /// instead of the file's.
+    #[serde(default)]
+    mix: Vec<MixEntry>,
+}
+
+/// One track of [`ExtractRequest::mix`].
+#[derive(Deserialize)]
+pub struct MixEntry {
+    /// 0-based score track index.
+    track: usize,
+    volume: u8,
+    pan: u8,
 }
 
 /// `POST /api/score/:id/extract`: a copy of the score with only some tracks.
@@ -72,6 +86,17 @@ pub async fn extract(
     let midi = MidiChoices {
         lyrics: req.lyrics,
         transpose: req.transpose,
+        mix: req
+            .mix
+            .iter()
+            .map(|entry| {
+                let levels = ChannelMix {
+                    volume: entry.volume,
+                    pan: entry.pan,
+                };
+                (entry.track, levels)
+            })
+            .collect(),
     };
     let file = state
         .scores
@@ -340,5 +365,50 @@ mod tests {
             audio_response(&state, unknown, None).await.status(),
             StatusCode::NOT_FOUND
         );
+    }
+
+    /// `POST /api/score/{id}/extract` with `body` through the real router.
+    async fn extract_response(state: &AppState, id: Uuid, body: &str) -> Response {
+        let request = Request::post(format!("/api/score/{id}/extract"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_owned()))
+            .unwrap_or_default();
+        crate::http::api_routes()
+            .with_state(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap_or_else(|never| match never {})
+    }
+
+    #[tokio::test]
+    async fn a_midi_extract_takes_the_mixers_volume_and_pan()
+    -> Result<(), crate::service::error::ServiceError> {
+        let state = AppState::new("/".into());
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/Demo v5.gp5");
+        let id = state.scores.preload(&path).await?.id;
+        let mixed = extract_response(
+            &state,
+            id,
+            r#"{"tracks":[1],"format":"mid","mix":[{"track":1,"volume":21,"pan":100}]}"#,
+        )
+        .await;
+        assert_eq!(mixed.status(), StatusCode::OK);
+        let bytes = body_of(mixed).await;
+        let control = |controller: u8, value: u8| {
+            bytes
+                .windows(3)
+                .any(|event| event[0] & 0xf0 == 0xb0 && event[1..] == [controller, value])
+        };
+        assert!(control(7, 21));
+        assert!(control(10, 100));
+
+        let loud = extract_response(
+            &state,
+            id,
+            r#"{"tracks":[1],"format":"mid","mix":[{"track":1,"volume":128,"pan":64}]}"#,
+        )
+        .await;
+        assert_eq!(loud.status(), StatusCode::BAD_REQUEST);
+        Ok(())
     }
 }

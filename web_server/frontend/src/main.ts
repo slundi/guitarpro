@@ -402,6 +402,8 @@ import { initSetupFilesPage } from "./setupFilesPage";
 import { type ScoreLike, initSetupsView } from "./setupsView";
 import { type TickLookup, type TimelineScore, type TimelineStep, playedSteps } from "./timeline";
 import { initTimelineView } from "./timelineView";
+import { initMixerView } from "./mixerView";
+import { EMPTY_MIX, type MixerState, exportMix, isSilenced, mixerShortcut } from "./mixer";
 import { type OrderedTrack, type TrackOrder, fileOrder, inOrder, isFileOrder, resolveOrder, savedOrder } from "./trackOrder";
 import { midiFileName, midiRequest, singingTracks } from "./midiExport";
 
@@ -676,13 +678,38 @@ const timelineView = initTimelineView({
   barEfforts: (track) => barEffortsOf(track),
 });
 api.scoreLoaded.on(() => timelineView.scoreLoaded());
+
+// ── Mixer: bottom panel, beside the instrument view and the timeline ─────────
+const mixerView = initMixerView({
+  api,
+  order: () => trackOrder ?? fileOrder(api.score?.tracks.length ?? 0),
+  shownTracks: () => api.tracks.map((track) => track.index),
+  state: () => activeScoreTab(tabs)?.mix ?? EMPTY_MIX,
+  setState: (mix) => {
+    const tab = activeScoreTab(tabs);
+    if (!tab) return;
+    tabs = updateTab(tabs, tab.key, { mix });
+    persistTabs();
+  },
+  // The recorded audio plays instead of the synthesizer (GP8).
+  backingTrack: () => Boolean((api.score as unknown as { backingTrack?: { rawAudioFile?: unknown } } | null)?.backingTrack?.rawAudioFile),
+  rebuildMidi: () => {
+    tickCacheStale = true;
+    api.loadMidiForScore();
+  },
+  readPref,
+  writePref,
+});
+// Before its MIDI is made: the file's levels noted, the tab's put on it.
+api.scoreLoaded.on((score) => mixerView.scoreLoaded(score));
 // A new model (another tab, a reload) gets the names back; the shown tracks
 // decide which tracks the sidebar lists.
 api.scoreLoaded.on(() => setupsView.scoreLoaded());
 api.renderStarted.on(() => {
   setupsView.tracksChanged();
-  // Hidden tracks are greyed in the timeline.
+  // Hidden tracks are greyed in the timeline and the mixer.
   timelineView.refresh();
+  mixerView.refresh();
 });
 
 // ── Sync toolbar state from localStorage ──────────────────────────────────────
@@ -2672,6 +2699,7 @@ function applyTrackOrder(order: TrackOrder, save: boolean): void {
     if (sorted.some((track, position) => track !== shown[position])) api.renderTracks(sorted);
   }
   timelineView.refresh();
+  mixerView.refresh();
   if (save && currentScorePath && score) void saveTrackOrder(currentScorePath, score.tracks.map((track) => track.name));
 }
 
@@ -3510,30 +3538,43 @@ let instrumentDrawnKey: string | null = null;
  * score's: don't read it. */
 let tickCacheStale = false;
 
-// ── Bottom panel: Instrument | Timeline (Part 13.1) ──────────────────────────
-// One panel: with both on, its tabs pick which shows (the other keeps its
-// state); it closes when both are off. Game mode needs the instrument.
+// ── Bottom panel: Instrument | Timeline | Mixer (Part 13.1) ──────────────────
+// One panel: with more than one on, its tabs pick which shows (the others
+// keep their state); it closes when all are off. Game mode needs the
+// instrument.
 const timelinePanel = document.getElementById("timeline-panel")!;
 const timelineBtn = document.getElementById("timeline-btn") as HTMLButtonElement;
+const mixerPanel = document.getElementById("mixer-panel")!;
+const mixerBtn = document.getElementById("mixer-btn") as HTMLButtonElement;
 const bottomTabs = document.getElementById("bottom-tabs")!;
 const bottomTabButtons = bottomTabs.querySelectorAll<HTMLButtonElement>("[data-bottom]");
 let timelineOpen = false;
+let mixerOpen = false;
 let bottomTab: BottomTab = "instrument";
+
+/** The bottom panel's tabs that are on, in the tab strip's order. */
+function openBottomTabs(): BottomTab[] {
+  const open: BottomTab[] = [];
+  if (effectiveInstrumentPref() !== "off" && instrumentTracks.length > 0) open.push("instrument");
+  if (timelineOpen && api.score !== null) open.push("timeline");
+  if (mixerOpen && api.score !== null) open.push("mixer");
+  return open;
+}
 
 /** The bottom panel's tab to show, or `null` when it's closed. */
 function activeBottomTab(): BottomTab | null {
-  const instrument = effectiveInstrumentPref() !== "off" && instrumentTracks.length > 0;
-  const timeline = timelineOpen && api.score !== null;
-  if (instrument && (gameMode || !timeline)) return "instrument";
-  if (instrument && timeline) return bottomTab;
-  return timeline ? "timeline" : null;
+  const open = openBottomTabs();
+  if (gameMode && open.includes("instrument")) return "instrument";
+  return open.includes(bottomTab) ? bottomTab : open[0] ?? null;
 }
 
-/** Show the tabs (both on) and the timeline (its tab active). */
+/** Show the tabs (more than one on), the timeline or the mixer (its tab
+ * active). */
 function layoutBottomPanel(active: BottomTab | null): void {
-  const both = effectiveInstrumentPref() !== "off" && instrumentTracks.length > 0 && timelineOpen && api.score !== null && !gameMode;
-  bottomTabs.hidden = !both;
+  const open = openBottomTabs();
+  bottomTabs.hidden = open.length < 2 || gameMode;
   bottomTabButtons.forEach((button) => {
+    button.hidden = !open.includes(button.dataset.bottom as BottomTab);
     const selected = button.dataset.bottom === active;
     button.setAttribute("aria-selected", String(selected));
     button.classList.toggle("active", selected);
@@ -3541,6 +3582,7 @@ function layoutBottomPanel(active: BottomTab | null): void {
   const wasHidden = timelinePanel.hidden;
   timelinePanel.hidden = active !== "timeline";
   if (wasHidden && !timelinePanel.hidden) timelineView.shown();
+  mixerPanel.hidden = active !== "mixer";
 }
 
 function setTimelineOpen(open: boolean): void {
@@ -3550,10 +3592,19 @@ function setTimelineOpen(open: boolean): void {
   refreshInstrument();
 }
 
+function setMixerOpen(open: boolean): void {
+  mixerOpen = open;
+  if (open) bottomTab = "mixer";
+  reflectToggle(mixerBtn, open);
+  refreshInstrument();
+}
+
 timelineBtn.addEventListener("click", () => setTimelineOpen(!timelineOpen));
+mixerBtn.addEventListener("click", () => setMixerOpen(!mixerOpen));
 bottomTabButtons.forEach((button) =>
   button.addEventListener("click", () => {
-    bottomTab = button.dataset.bottom === "timeline" ? "timeline" : "instrument";
+    const picked = button.dataset.bottom;
+    bottomTab = picked === "timeline" || picked === "mixer" ? picked : "instrument";
     refreshInstrument();
   })
 );
@@ -4267,6 +4318,13 @@ document.addEventListener("keydown", (e) => {
   // The Edit info dialog has its own keys (Esc closes it).
   if (isMetadataEditorOpen() || isOrganizerOpen()) return;
 
+  // The mixer, while shown: 1–9 solo, Shift+1–9 mute (by key position).
+  const mixerKey = mixerShortcut(e.code, e.shiftKey);
+  if (mixerKey && mixerView.shortcut(mixerKey.action, mixerKey.position)) {
+    e.preventDefault();
+    return;
+  }
+
   // Handle keys by e.key (single-source dispatch)
   switch (e.key) {
     case " ":
@@ -4329,6 +4387,12 @@ document.addEventListener("keydown", (e) => {
       if (api.score) {
         e.preventDefault();
         setTimelineOpen(!timelineOpen);
+      }
+      return;
+    case "M":
+      if (api.score) {
+        e.preventDefault();
+        setMixerOpen(!mixerOpen);
       }
       return;
     case "?":
@@ -6858,6 +6922,8 @@ const midiSummary   = document.getElementById("midi-summary")!;
 const midiAll       = document.getElementById("midi-all") as HTMLButtonElement;
 const midiNone      = document.getElementById("midi-none") as HTMLButtonElement;
 const midiLyrics    = document.getElementById("midi-lyrics") as HTMLInputElement;
+const midiMixerWrap = document.getElementById("midi-mixer-wrap")!;
+const midiMixer     = document.getElementById("midi-mixer") as HTMLInputElement;
 const midiDownload  = document.getElementById("midi-download-btn") as HTMLButtonElement;
 const midiClose     = document.getElementById("midi-close-btn") as HTMLButtonElement;
 
@@ -6878,19 +6944,45 @@ function updateMidiSummary(): void {
   midiSummary.textContent = parts.join(" · ");
 }
 
-/** Every track in the view's order, the shown ones checked. */
+/** The active tab's mixer. */
+function currentMix(): MixerState {
+  return activeScoreTab(tabs)?.mix ?? EMPTY_MIX;
+}
+
+/** Whether the export takes the mixer: it changed something, and it's
+ * asked. */
+function midiUsesMixer(): boolean {
+  return !midiMixerWrap.hidden && midiMixer.checked;
+}
+
+/** Check the shown tracks; with the mixer muting or soloing some, the
+ * tracks heard instead (hidden tracks play too). */
+function checkMidiTracks(): void {
+  const shown = new Set(api.tracks.map((track) => track.index));
+  const mix = currentMix();
+  const count = api.score?.tracks.length ?? 0;
+  const heard = midiUsesMixer() && Array.from({ length: count }, (_, index) => index).some((index) => isSilenced(mix, index));
+  midiTrackList.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((box) => {
+    const index = parseInt(box.dataset.index ?? "-1", 10);
+    box.checked = heard ? !isSilenced(mix, index) : shown.has(index);
+  });
+  updateMidiSummary();
+}
+
+/** Every track in the view's order, the shown ones checked (or those heard,
+ * see `checkMidiTracks`). */
 function openMidiDialog(): void {
   const score = api.score;
   if (!score) return;
-  const shown = new Set(api.tracks.map((track) => track.index));
   const singing = singingTracks(trackInfos);
+  midiMixerWrap.hidden = Object.keys(currentMix()).length === 0;
+  midiMixer.checked = true;
   midiTrackList.innerHTML = "";
   for (const track of inOrder(score.tracks, trackOrder)) {
     const label = document.createElement("label");
     const box = document.createElement("input");
     box.type = "checkbox";
     box.dataset.index = String(track.index);
-    box.checked = shown.has(track.index);
     box.addEventListener("change", updateMidiSummary);
     const name = document.createElement("span");
     const mark = track.isPercussion ? " 🥁" : singing.has(track.index) ? " 🎤" : "";
@@ -6899,7 +6991,7 @@ function openMidiDialog(): void {
     label.append(box, name);
     midiTrackList.append(label);
   }
-  updateMidiSummary();
+  checkMidiTracks();
   midiDialog.classList.add("visible");
 }
 
@@ -6919,7 +7011,8 @@ async function downloadMidi(): Promise<void> {
   if (!score || !id || picked.length === 0) return;
   const title = score.title.trim() || (currentFileName ?? "").replace(/\.[^.]+$/, "");
   const fileName = midiFileName(title, picked.map((index) => score.tracks[index]?.name ?? ""));
-  const request = midiRequest(picked, midiLyrics.checked, transposeSemitones, singingTracks(trackInfos));
+  const mix = midiUsesMixer() ? exportMix(currentMix(), picked) : [];
+  const request = midiRequest(picked, midiLyrics.checked, transposeSemitones, singingTracks(trackInfos), mix);
   midiDownload.disabled = true;
   try {
     const res = await postJson(`/api/score/${id}/extract`, request);
@@ -6948,6 +7041,7 @@ async function downloadMidi(): Promise<void> {
 saveasMidiBtn.addEventListener("click", openMidiDialog);
 midiAll.addEventListener("click", () => setAllMidiTracks(true));
 midiNone.addEventListener("click", () => setAllMidiTracks(false));
+midiMixer.addEventListener("change", checkMidiTracks);
 midiDownload.addEventListener("click", () => void downloadMidi());
 midiClose.addEventListener("click", closeMidiDialog);
 // Its track list belongs to the score it was opened on.
@@ -7570,6 +7664,7 @@ function currentView(): ViewState {
     transpose: transposeSemitones,
     chords: chordPicks,
     timeline: timelineOpen,
+    mixer: mixerOpen,
     bottomTab,
   };
 }
@@ -7591,6 +7686,8 @@ function applyView(view: ViewState): void {
   api.updateSettings();
   timelineOpen = view.timeline;
   reflectToggle(timelineBtn, timelineOpen);
+  mixerOpen = view.mixer;
+  reflectToggle(mixerBtn, mixerOpen);
   setInstrumentPref(parseInstrumentPref(view.instrument));
   // After the instrument (asking for it picks its tab): the tab's own.
   bottomTab = view.bottomTab;

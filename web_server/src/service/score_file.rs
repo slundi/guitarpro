@@ -409,6 +409,9 @@ pub fn encode_midi(score: &Score, options: &MidiExportOptions) -> Result<Vec<u8>
     }
     score_to_midi(score, options).map_err(|err| match err {
         MidiExportError::TooLong { .. } => ServiceError::ScoreTooLarge(err.to_string()),
+        MidiExportError::MixOutOfRange { .. } => {
+            ServiceError::invalid("Invalid mix", err.to_string())
+        }
         _ => ServiceError::invalid("Invalid track selection", err.to_string()),
     })
 }

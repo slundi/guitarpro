@@ -1,10 +1,12 @@
 //! MIDI export ([`score_to_midi`]) of real files, read back with a small
 //! Standard MIDI File reader.
 
+use std::collections::BTreeMap;
+
 use super::common::read_file;
 use crate::audio::midi_export::{
-    BEND_RANGE_SEMITONES, DIVISION, MAX_PLAYED_BARS, MidiExportError, MidiExportOptions,
-    score_to_midi,
+    BEND_RANGE_SEMITONES, ChannelMix, DIVISION, MAX_PLAYED_BARS, MidiExportError,
+    MidiExportOptions, score_to_midi,
 };
 use crate::convert::optimized::legacy::legacy_song_to_loaded_score;
 use crate::model::legacy::song::Song;
@@ -463,6 +465,102 @@ fn a_score_playing_too_many_bars_is_refused() {
             ..
         })
     ));
+}
+
+/// The values of controller `controller` set at tick 0 on `track`.
+fn setup_control(file: &ReadFile, track: usize, controller: u8) -> Vec<u8> {
+    file.tracks[track]
+        .iter()
+        .filter(|event| event.tick == 0 && event.status() == 0xb0 && event.bytes[1] == controller)
+        .map(|event| event.bytes[2])
+        .collect()
+}
+
+#[test]
+fn a_mix_sets_the_volume_and_pan_of_its_tracks_only() {
+    let score = score("test/Demo v5.gp5");
+    let plain = all(&score);
+    let mut mix = BTreeMap::new();
+    mix.insert(1, ChannelMix { volume: 33, pan: 0 });
+    let mixed = export(
+        &score,
+        &MidiExportOptions {
+            mix,
+            ..Default::default()
+        },
+    );
+    // Track 1 is the file's second track (after the conductor).
+    assert_eq!(setup_control(&mixed, 2, 7), vec![33]);
+    assert_eq!(setup_control(&mixed, 2, 10), vec![0]);
+    // The others keep the file's.
+    for track in [1, 3] {
+        assert_eq!(
+            setup_control(&mixed, track, 7),
+            setup_control(&plain, track, 7)
+        );
+        assert_eq!(
+            setup_control(&mixed, track, 10),
+            setup_control(&plain, track, 10)
+        );
+    }
+    // The notes don't change.
+    assert_eq!(mixed.notes(2), plain.notes(2));
+}
+
+#[test]
+fn a_mix_of_a_track_not_picked_is_left_out() {
+    let score = score("test/Demo v5.gp5");
+    let mut mix = BTreeMap::new();
+    mix.insert(0, ChannelMix { volume: 5, pan: 5 });
+    let file = export(
+        &score,
+        &MidiExportOptions {
+            tracks: vec![1],
+            mix,
+            ..Default::default()
+        },
+    );
+    assert_eq!(file.tracks.len(), 2);
+    assert!(!setup_control(&file, 1, 7).contains(&5));
+}
+
+#[test]
+fn a_mix_out_of_range_or_of_an_unknown_track_is_refused() {
+    let score = score("test/Demo v5.gp5");
+    let count = score.tracks.len();
+    let refused = |track: usize, volume: u8, pan: u8| {
+        let mut mix = BTreeMap::new();
+        mix.insert(track, ChannelMix { volume, pan });
+        score_to_midi(
+            &score,
+            &MidiExportOptions {
+                mix,
+                ..Default::default()
+            },
+        )
+    };
+    assert_eq!(
+        refused(0, 128, 64),
+        Err(MidiExportError::MixOutOfRange {
+            track: 0,
+            value: 128
+        })
+    );
+    assert_eq!(
+        refused(0, 100, 200),
+        Err(MidiExportError::MixOutOfRange {
+            track: 0,
+            value: 200
+        })
+    );
+    assert_eq!(
+        refused(count, 100, 64),
+        Err(MidiExportError::UnknownTrack {
+            index: count,
+            count
+        })
+    );
+    assert!(refused(0, 127, 127).is_ok());
 }
 
 #[test]

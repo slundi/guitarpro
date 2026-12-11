@@ -6,7 +6,7 @@
 //! map, the time signatures, a marker where each played pass of a section
 //! starts), then one named track per picked score track, in the order
 //! picked, all ending together. Each track gets its own channel where it
-//! can (drums on channel 10), with its program, bank, volume and pan.
+//! can (drums on channel 10), with its program, bank, volume and pan (or the mix asked, [`ChannelMix`]).
 //!
 //! What a note plays ([`notes`]): its velocity (the note's own, else the
 //! dynamic in effect; ghost notes softer, accents louder), dead and palm
@@ -20,7 +20,7 @@ mod lyrics;
 mod notes;
 mod smf;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use thiserror::Error;
 
@@ -58,6 +58,16 @@ pub struct MidiExportOptions {
     pub lyrics: bool,
     /// Semitones to move every pitched note by (drums stay).
     pub transpose: i8,
+    /// By score track (0-based): the channel volume and pan to set instead
+    /// of the file's (a mixer's). A track not picked is left out.
+    pub mix: BTreeMap<usize, ChannelMix>,
+}
+
+/// A track's channel volume (CC 7) and pan (CC 10, 64 the center), 0–127.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelMix {
+    pub volume: u8,
+    pub pan: u8,
 }
 
 /// Why a score can't be exported.
@@ -69,6 +79,8 @@ pub enum MidiExportError {
     DuplicateTrack(usize),
     #[error("the score plays {played} bars, more than the {max} an export writes")]
     TooLong { played: usize, max: usize },
+    #[error("track {track}'s mix value {value} is out of the MIDI range 0–127")]
+    MixOutOfRange { track: usize, value: u8 },
 }
 
 /// One bar as the score plays it.
@@ -109,6 +121,7 @@ pub fn score_to_midi(
     options: &MidiExportOptions,
 ) -> Result<Vec<u8>, MidiExportError> {
     let picked = picked_tracks(score, &options.tracks)?;
+    check_mix(score, &options.mix)?;
     let bars = played_bars(score)?;
     let (conductor, tempo) = conductor_events(score, &bars);
     let instruments: Vec<Option<&Instrument>> = picked
@@ -137,6 +150,7 @@ pub fn score_to_midi(
             channel,
             transpose: options.transpose,
             lyrics: options.lyrics,
+            mix: options.mix.get(&index).copied(),
         };
         let name = if track.name.trim().is_empty() {
             instrument
@@ -167,6 +181,26 @@ pub fn score_to_midi(
         });
     }
     Ok(smf::write_file(DIVISION, &chunks, end))
+}
+
+/// The mix's tracks exist and its values are MIDI data bytes.
+fn check_mix(score: &Score, mix: &BTreeMap<usize, ChannelMix>) -> Result<(), MidiExportError> {
+    let count = score.tracks.len();
+    for (&track, levels) in mix {
+        if track >= count {
+            return Err(MidiExportError::UnknownTrack {
+                index: track,
+                count,
+            });
+        }
+        if let Some(value) = [levels.volume, levels.pan]
+            .into_iter()
+            .find(|&value| value > 127)
+        {
+            return Err(MidiExportError::MixOutOfRange { track, value });
+        }
+    }
+    Ok(())
 }
 
 /// The tracks to write, checked: `tracks`, or all of them when empty.

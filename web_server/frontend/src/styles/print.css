@@ -18,6 +18,7 @@
   #sidebar         { display: none !important; }
   .at-cursors      { display: none !important; }
   #instrument-panel { display: none !important; }
+  #mixer-panel      { display: none !important; }
   #game-view        { display: none !important; }
   body.game-mode #score-container { display: block !important; }
   #score-container { overflow: visible; }

@@ -37,6 +37,8 @@ pub(crate) struct TrackContext<'a> {
     pub channel: u8,
     pub transpose: i8,
     pub lyrics: bool,
+    /// The volume and pan asked instead of the instrument's.
+    pub mix: Option<super::ChannelMix>,
 }
 
 impl TrackContext<'_> {
@@ -193,6 +195,9 @@ fn setup_events(context: &TrackContext<'_>, bends: bool) -> Vec<Event> {
     };
     let mut events = Vec::new();
     let Some(instrument) = context.instrument else {
+        if let Some(mix) = context.mix {
+            events.extend([control(7, mix.volume), control(10, mix.pan)]);
+        }
         return events;
     };
     if let Some(bank) = instrument.midi_bank {
@@ -206,11 +211,20 @@ fn setup_events(context: &TrackContext<'_>, bends: bool) -> Vec<Event> {
             program: instrument.midi_program & 0x7f,
         },
     ));
-    if let Some(volume) = instrument.volume {
-        events.push(control(7, channel_level(volume * 127.0)));
+    let volume = context.mix.map(|mix| mix.volume).or_else(|| {
+        instrument
+            .volume
+            .map(|volume| channel_level(volume * 127.0))
+    });
+    if let Some(volume) = volume {
+        events.push(control(7, volume));
     }
-    if let Some(pan) = instrument.pan {
-        events.push(control(10, channel_level(pan * 64.0 + 64.0)));
+    let pan = context
+        .mix
+        .map(|mix| mix.pan)
+        .or_else(|| instrument.pan.map(|pan| channel_level(pan * 64.0 + 64.0)));
+    if let Some(pan) = pan {
+        events.push(control(10, pan));
     }
     if bends {
         // RPN 0 (pitch bend sensitivity), then RPN null.
