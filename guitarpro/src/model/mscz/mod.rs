@@ -17,10 +17,10 @@ pub mod mscx;
 
 pub use mscx::{
     Instrument, MetaTag, Mscx, MscxBarLine, MscxBeat, MscxBeatKind, MscxChordMark, MscxDuration,
-    MscxDurationKind, MscxDynamic, MscxGrace, MscxHarmony, MscxJump, MscxKeyMode, MscxKeySig,
-    MscxLocation, MscxMarker, MscxMeasure, MscxMeasureMark, MscxNote, MscxSegment, MscxSlurEnd,
-    MscxStaff, MscxTimeSig, MscxVoice, MscxVolta, MscxVoltaMark, Part, Staff, StaffMeasureCount,
-    StringData,
+    MscxDurationKind, MscxDynamic, MscxFingering, MscxGrace, MscxHarmony, MscxJump, MscxKeyMode,
+    MscxKeySig, MscxLocation, MscxMarker, MscxMeasure, MscxMeasureMark, MscxNote,
+    MscxRehearsalMark, MscxSegment, MscxSlurEnd, MscxStaff, MscxTimeSig, MscxVoice, MscxVolta,
+    MscxVoltaMark, Part, Staff, StaffMeasureCount, StringData,
 };
 
 /// A single entry inside an MSCZ archive.

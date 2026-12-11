@@ -12,7 +12,7 @@ use crate::io::mscz::parse_mscx;
 use crate::model::optimized::{
     LoadedScore,
     beat::{Beat, Dynamic},
-    effect::{BeatEvent, HairpinKind},
+    effect::{BeatEvent, HairpinKind, RehearsalEnclosure, SpanLineEvent, SpanLineKind},
     note::{Articulation, NoteValue, Ornament, PitchStep, TieType},
     timeline::{BarlineStyle, EndingKind, JumpKind},
 };
@@ -1284,6 +1284,190 @@ fn several_dynamics_or_chord_symbols_before_one_beat_report_the_earlier() -> GpR
     assert_eq!(
         report.get("Harmony (several before one beat, last kept)"),
         1
+    );
+    Ok(())
+}
+
+/// Fingerings are kept as printed, in order, with their kind: a
+/// keyboard's 5 stays "5", a string number stays one.
+#[test]
+fn fingerings_round_trip_as_printed() -> GpResult<()> {
+    use crate::model::optimized::note::{Fingering, FingeringKind};
+    const NOTE: &str = "<ChordLine><subtype>2</subtype></ChordLine>
+            <Note><pitch>60</pitch><tpc>14</tpc></Note>";
+    let xml = MSCX_NOTATION.replacen(
+        NOTE,
+        "<ChordLine><subtype>2</subtype></ChordLine>
+            <Note><pitch>60</pitch><tpc>14</tpc>
+              <Fingering><text>5</text></Fingering>
+              <Fingering><style>guitar_fingering_lh</style><text>T</text></Fingering>
+              <Fingering><style>RH Guitar Fingering</style><text>p</text></Fingering>
+              <Fingering><style>string_number</style><text>2</text></Fingering>
+            </Note>",
+        1,
+    );
+    assert_ne!(xml, MSCX_NOTATION);
+    let outcome = mscx_to_loaded_score(&parse_mscx(&xml)?);
+    let main = &beats(&outcome.score, 0, 0)?[0];
+    let fingering = |text: &str, kind| Fingering {
+        text: text.to_string(),
+        kind,
+    };
+    assert_eq!(
+        main.notes[0].fingerings,
+        vec![
+            fingering("5", FingeringKind::Plain),
+            fingering("T", FingeringKind::LeftHand),
+            fingering("p", FingeringKind::RightHand),
+            fingering("2", FingeringKind::StringNumber),
+        ]
+    );
+    assert_eq!(main.notes[0].left_finger, None);
+    let written = loaded_score_to_mscx(&outcome.score).raw_xml;
+    let fingerings: Vec<String> = written
+        .split("<Fingering>")
+        .skip(1)
+        .filter_map(|rest| rest.split("</Fingering>").next())
+        .map(|inner| inner.split_whitespace().collect())
+        .collect();
+    assert_eq!(
+        fingerings,
+        vec![
+            "<text>5</text>",
+            "<style>guitar_fingering_lh</style><text>T</text>",
+            "<style>guitar_fingering_rh</style><text>p</text>",
+            "<style>string_number</style><text>2</text>",
+        ],
+        "{written}"
+    );
+    Ok(())
+}
+
+/// A `<RehearsalMark>` goes on the beat it precedes and is written back
+/// there; one after a voice's last beat has no beat and is reported.
+#[test]
+fn rehearsal_marks_round_trip() -> GpResult<()> {
+    const NOTE: &str = "<Chord><acciaccatura/>";
+    let xml = MSCX_NOTATION
+        .replacen(
+            NOTE,
+            "<RehearsalMark><style>rehearsal_mark</style><text>A</text></RehearsalMark>
+          <Chord><acciaccatura/>",
+            1,
+        )
+        .replacen(
+            "<BarLine><subtype>double</subtype></BarLine>",
+            "<RehearsalMark><text>B</text></RehearsalMark>
+          <BarLine><subtype>double</subtype></BarLine>",
+            1,
+        );
+    let labels = |score: &LoadedScore| -> GpResult<Vec<String>> {
+        Ok(beats(score, 0, 0)?
+            .iter()
+            .flat_map(|beat| &beat.events)
+            .filter_map(|event| match event {
+                BeatEvent::Rehearsal(mark) => Some(mark.label.clone()),
+                _ => None,
+            })
+            .collect())
+    };
+    let outcome = mscx_to_loaded_score(&parse_mscx(&xml)?);
+    assert_eq!(labels(&outcome.score)?, vec!["A"]);
+    let main = &beats(&outcome.score, 0, 0)?[0];
+    assert!(
+        main.events
+            .iter()
+            .any(|event| matches!(event, BeatEvent::Rehearsal(_)))
+    );
+    assert_eq!(
+        outcome.report.get("RehearsalMark (after the last beat)"),
+        1,
+        "{:?}",
+        outcome.report
+    );
+    let written = loaded_score_to_mscx(&outcome.score).raw_xml;
+    let reread = mscx_to_loaded_score(&parse_mscx(&written)?);
+    assert_eq!(labels(&reread.score)?, vec!["A"]);
+    Ok(())
+}
+
+#[test]
+fn rehearsal_mark_enclosure_round_trips() -> GpResult<()> {
+    const NOTE: &str = "<Chord><acciaccatura/>";
+    let xml = MSCX_NOTATION.replacen(
+        NOTE,
+        "<RehearsalMark><style>rehearsal_mark</style><frameType>2</frameType><text>C</text></RehearsalMark>
+          <Chord><acciaccatura/>",
+        1,
+    );
+    let outcome = mscx_to_loaded_score(&parse_mscx(&xml)?);
+    let mark = beats(&outcome.score, 0, 0)?[0]
+        .events
+        .iter()
+        .find_map(|e| match e {
+            BeatEvent::Rehearsal(r) => Some(r),
+            _ => None,
+        })
+        .ok_or(GpError::MissingState {
+            field: "rehearsal mark",
+        })?;
+    assert_eq!(mark.enclosure, RehearsalEnclosure::Circle);
+    let written = loaded_score_to_mscx(&outcome.score).raw_xml;
+    assert!(
+        written.contains("<frameType>2</frameType>"),
+        "circle enclosure missing from output:\n{written}"
+    );
+    let reread = mscx_to_loaded_score(&parse_mscx(&written)?);
+    let mark2 = beats(&reread.score, 0, 0)?[0]
+        .events
+        .iter()
+        .find_map(|e| match e {
+            BeatEvent::Rehearsal(r) => Some(r),
+            _ => None,
+        })
+        .ok_or(GpError::MissingState {
+            field: "rehearsal mark round-trip",
+        })?;
+    assert_eq!(mark2.enclosure, RehearsalEnclosure::Circle);
+    Ok(())
+}
+
+#[test]
+fn span_line_export_produces_text_line_spanner() -> GpResult<()> {
+    let outcome = mscx_to_loaded_score(&parse_mscx(MSCX_NOTATION)?);
+    let mut score = outcome.score;
+    let track = &mut score.score.tracks[0];
+    let measures: Vec<_> = track.measures.keys().copied().collect();
+    let m0 = present(track.measures.get_mut(&measures[0]), "measure 0")?;
+    present(m0.voices.get_mut(&0), "voice 0")?.beats[0]
+        .events
+        .push(BeatEvent::SpanLine(SpanLineEvent {
+            id: 1,
+            kind: SpanLineKind::BracketStart,
+        }));
+    let m1 = present(track.measures.get_mut(&measures[1]), "measure 1")?;
+    present(m1.voices.get_mut(&0), "voice 0")?.beats[0]
+        .events
+        .push(BeatEvent::SpanLine(SpanLineEvent {
+            id: 1,
+            kind: SpanLineKind::Stop,
+        }));
+    let written = loaded_score_to_mscx(&score).raw_xml;
+    assert!(
+        written.contains("<TextLine>"),
+        "TextLine spanner missing from output:\n{written}"
+    );
+    assert!(
+        written.contains("<lineStyle>0</lineStyle>"),
+        "lineStyle missing from TextLine body:\n{written}"
+    );
+    assert!(
+        written.contains("</TextLine>"),
+        "TextLine closing tag missing:\n{written}"
+    );
+    assert!(
+        written.contains("<endHookType>1</endHookType>"),
+        "endHookType missing from BracketStart TextLine:\n{written}"
     );
     Ok(())
 }

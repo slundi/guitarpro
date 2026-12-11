@@ -14,14 +14,14 @@ use crate::io::mscz::parse::parse_fraction;
 use crate::model::legacy::enums::DirectionSign;
 use crate::model::mscz::{
     Instrument as MscxInstrument, MetaTag, Mscx, MscxBeat, MscxBeatKind, MscxChordMark,
-    MscxDuration, MscxDurationKind, MscxGrace, MscxHarmony, MscxKeySig, MscxLocation, MscxMeasure,
-    MscxNote, MscxSegment, MscxStaff, MscxTimeSig, MscxVoice, Part as MscxPart,
-    Staff as MscxPartStaff,
+    MscxDuration, MscxDurationKind, MscxFingering, MscxGrace, MscxHarmony, MscxKeySig,
+    MscxLocation, MscxMeasure, MscxNote, MscxSegment, MscxStaff, MscxTimeSig, MscxVoice,
+    Part as MscxPart, Staff as MscxPartStaff,
 };
 use crate::model::optimized::{
     LoadedScore,
     beat::{Beat, Duration, GraceNote, Slur, SlurKind, Voice},
-    effect::{BeatEvent, HairpinEvent, HairpinKind},
+    effect::{BeatEvent, HairpinEvent, HairpinKind, RehearsalEnclosure, RehearsalEvent},
     global::{
         Instrument, InstrumentId, InstrumentKind, MeasureIndex, PartGroup, SCORE_FORMAT_VERSION,
         Score, StaffId, TrackId, Transpose,
@@ -30,8 +30,8 @@ use crate::model::optimized::{
         ChordSymbol, Creator, Identification, KeySignature, Metadata, Mode, TimeSignature, Work,
     },
     note::{
-        Articulation, Note, NoteValue, Notehead, Ornament, Pitch, Technique, TechniqueKind,
-        TechniqueParams, TieType,
+        Articulation, Fingering, FingeringKind, Note, NoteValue, Notehead, Ornament, Pitch,
+        Technique, TechniqueKind, TechniqueParams, TieType,
     },
     timeline::{Barline, BarlineStyle, JumpKind, MeasureDef, NavigationEvent, set_ending},
     track::{Clef, MeasureData, StaffDef, StaffDisplay, Track},
@@ -1465,6 +1465,9 @@ fn report_unheld(segment: &MscxSegment, place: &str, report: &mut LossReport) {
     for _ in &segment.fermatas {
         report.note(format!("Fermata ({place})"));
     }
+    for _ in &segment.rehearsal_marks {
+        report.note(format!("RehearsalMark ({place})"));
+    }
     for _ in &segment.hairpin_starts {
         report.note(format!("HairPin ({place})"));
     }
@@ -1612,7 +1615,7 @@ fn set_fermata(beat: &mut Beat) {
 }
 
 /// The segment elements written before a beat: dynamic, chord symbol,
-/// fermata and hairpin start. A dynamic or chord symbol the beat already
+/// fermata, rehearsal mark and hairpin start. A dynamic or chord symbol the beat already
 /// has (written after these) is kept, and this one reported.
 fn add_segment_elements(out: &mut Beat, segment: &MscxSegment, report: &mut LossReport) {
     report_superseded(segment, report);
@@ -1640,6 +1643,19 @@ fn add_segment_elements(out: &mut Beat, segment: &MscxSegment, report: &mut Loss
     if !segment.fermatas.is_empty() {
         set_fermata(out);
     }
+    // MuseScore draws a rehearsal mark in a box by default.
+    out.events
+        .extend(segment.rehearsal_marks.iter().map(|mark| {
+            let enclosure = match mark.frame_type {
+                Some(0) => RehearsalEnclosure::None,
+                Some(2) => RehearsalEnclosure::Circle,
+                _ => RehearsalEnclosure::Box,
+            };
+            BeatEvent::Rehearsal(RehearsalEvent {
+                label: mark.text.clone(),
+                enclosure,
+            })
+        }));
     // Before the beat's hairpin stops: hairpins pair in event order, and
     // a segment carried over grace chords comes after the beat's own.
     out.events.splice(
@@ -1778,6 +1794,32 @@ fn convert_pitch(midi: u8, tpc: Option<i8>, report: &mut LossReport) -> Option<P
     Some(midi_to_pitch(midi as i8))
 }
 
+/// A `<Fingering>` by its text style: MuseScore 4's names
+/// (`guitar_fingering_lh`) and 3's ("LH Guitar Fingering") alike.
+fn fingering_from_mscx(fingering: &MscxFingering) -> Fingering {
+    let style: String = fingering
+        .style
+        .as_deref()
+        .unwrap_or_default()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let kind = if style.contains("stringnumber") {
+        FingeringKind::StringNumber
+    } else if style.contains("fingeringlh") || style.starts_with("lhguitar") {
+        FingeringKind::LeftHand
+    } else if style.contains("fingeringrh") || style.starts_with("rhguitar") {
+        FingeringKind::RightHand
+    } else {
+        FingeringKind::Plain
+    };
+    Fingering {
+        text: fingering.text.clone(),
+        kind,
+    }
+}
+
 /// A note, or `None` (dropped and reported) when its pitch is out of the
 /// model's range.
 fn convert_note(note: &MscxNote, report: &mut LossReport) -> Option<Note> {
@@ -1807,6 +1849,7 @@ fn convert_note(note: &MscxNote, report: &mut LossReport) -> Option<Note> {
         articulations: Vec::new(),
         left_finger: None,
         right_finger: None,
+        fingerings: note.fingerings.iter().map(fingering_from_mscx).collect(),
         notehead: note.head.as_deref().and_then(notehead_from_name),
         stem: None,
         accidental: None,

@@ -326,6 +326,7 @@ pub fn convert_note(
         articulations,
         left_finger,
         right_finger,
+        fingerings: Vec::new(),
         notehead,
         stem,
         accidental,

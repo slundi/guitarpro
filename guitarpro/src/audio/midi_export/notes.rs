@@ -798,6 +798,7 @@ mod tests {
             gp_ornament: None,
             gp_note_duration: None,
             gp_note_tuplet: None,
+            fingerings: Vec::new(),
         };
         assert_eq!(note_velocity(&note, None), DEFAULT_VELOCITY);
         assert_eq!(note_velocity(&note, Some(49)), 49);

@@ -13,10 +13,10 @@ use crate::error::{GpError, GpResult};
 use crate::model::mscz::mscx::dynamic_glyph_letters;
 use crate::model::mscz::{
     Instrument, MetaTag, Mscx, MscxBarLine, MscxBeat, MscxBeatKind, MscxChordMark, MscxDuration,
-    MscxDurationKind, MscxDynamic, MscxGrace, MscxHarmony, MscxJump, MscxKeyMode, MscxKeySig,
-    MscxLocation, MscxMarker, MscxMeasure, MscxMeasureMark, MscxNote, MscxSegment, MscxSlurEnd,
-    MscxStaff, MscxTimeSig, MscxVoice, MscxVolta, MscxVoltaMark, Part, Staff, StaffMeasureCount,
-    StringData,
+    MscxDurationKind, MscxDynamic, MscxFingering, MscxGrace, MscxHarmony, MscxJump, MscxKeyMode,
+    MscxKeySig, MscxLocation, MscxMarker, MscxMeasure, MscxMeasureMark, MscxNote,
+    MscxRehearsalMark, MscxSegment, MscxSlurEnd, MscxStaff, MscxTimeSig, MscxVoice, MscxVolta,
+    MscxVoltaMark, Part, Staff, StaffMeasureCount, StringData,
 };
 
 const SUPPORTED_MAJOR_MIN: u32 = 4;
@@ -622,6 +622,17 @@ fn parse_voice(
                         .to_string(),
                 });
             }
+            XmlEvent::Start(element) if element.name().as_ref() == "RehearsalMark" => {
+                let fields = read_fields(reader, buffer, "RehearsalMark")?;
+                if let Some(text) = descendant_text(&fields, "text").filter(|t| !t.is_empty()) {
+                    let frame_type =
+                        child_text(&fields, "frameType").and_then(|v| v.parse::<u8>().ok());
+                    pending.rehearsal_marks.push(MscxRehearsalMark {
+                        text: text.to_string(),
+                        frame_type,
+                    });
+                }
+            }
             XmlEvent::Start(element) if element.name().as_ref() == "Fermata" => {
                 let fields = read_fields(reader, buffer, "Fermata")?;
                 let subtype = child_text(&fields, "subtype").unwrap_or("fermataAbove");
@@ -923,6 +934,7 @@ fn parse_note(reader: &mut XmlReader<&[u8]>, buffer: &mut Vec<u8>) -> GpResult<M
         tie_end: false,
         glissando_start: false,
         glissando_subtype: 0,
+        fingerings: Vec::new(),
     };
 
     loop {
@@ -975,6 +987,18 @@ fn parse_note(reader: &mut XmlReader<&[u8]>, buffer: &mut Vec<u8>) -> GpResult<M
                     _ => {
                         scan_spanner(reader, buffer)?;
                     }
+                }
+            }
+            XmlEvent::Start(element) if element.name().as_ref() == "Fingering" => {
+                drop(element);
+                let fields = read_fields(reader, buffer, "Fingering")?;
+                if let Some(text) = descendant_text(&fields, "text").filter(|t| !t.is_empty()) {
+                    note.fingerings.push(MscxFingering {
+                        text: text.to_string(),
+                        style: descendant_text(&fields, "style")
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string),
+                    });
                 }
             }
             XmlEvent::End(element) if element.name().as_ref() == "Note" => break,

@@ -381,6 +381,39 @@ pub enum ArpeggiateKind {
 // Finger
 // ---------------------------------------------------------------------------
 
+/// A fingering as printed: its text and what kind of mark it is.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+pub struct Fingering {
+    /// Digits in whatever numbering the instrument uses (a keyboard's 1-5
+    /// from the thumb, a guitar's 1-4 from the index finger), or letters
+    /// (a guitar's "T" thumb, its right hand's "p", "i", "m", "a").
+    pub text: String,
+    #[serde(default, skip_serializing_if = "FingeringKind::is_plain")]
+    pub kind: FingeringKind,
+}
+
+/// What a [`Fingering`] marks, by MuseScore's text styles.
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq, Debug, Default)]
+pub enum FingeringKind {
+    /// A finger, in no particular numbering (`fingering`).
+    #[default]
+    Plain,
+    /// A guitar's left-hand finger: 1-4 from the index, "T" the thumb,
+    /// "0" an open string (`guitar_fingering_lh`).
+    LeftHand,
+    /// A guitar's right-hand finger: "p", "i", "m", "a", "c"
+    /// (`guitar_fingering_rh`).
+    RightHand,
+    /// A string's number, from 1 the highest (`string_number`).
+    StringNumber,
+}
+
+impl FingeringKind {
+    pub fn is_plain(&self) -> bool {
+        *self == FingeringKind::Plain
+    }
+}
+
 #[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Finger {
     Thumb,
@@ -464,6 +497,11 @@ pub struct Note {
     pub articulations: Vec<Articulation>,
     pub left_finger: Option<Finger>,
     pub right_finger: Option<Finger>,
+    /// Fingerings and string numbers as printed, in order (MuseScore's
+    /// `<Fingering>`s). Where set, notation formats write these rather
+    /// than `left_finger`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fingerings: Vec<Fingering>,
 
     // --- display ---
     pub notehead: Option<Notehead>,

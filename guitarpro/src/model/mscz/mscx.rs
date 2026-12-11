@@ -378,10 +378,20 @@ pub struct MscxSegment {
     pub superseded_harmonies: u32,
     /// `<Fermata>` subtypes.
     pub fermatas: Vec<String>,
+    /// `<RehearsalMark>` labels with optional `<frameType>` overrides.
+    pub rehearsal_marks: Vec<MscxRehearsalMark>,
     /// `<Spanner type="HairPin">` starts' `<HairPin><subtype>`s, in file
     /// order: 0/1 the crescendo/diminuendo hairpins, 2/3 their
     /// "cresc."/"dim." lines.
     pub hairpin_starts: Vec<u8>,
+}
+
+/// A `<RehearsalMark>` with its label and optional frame-type override.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MscxRehearsalMark {
+    pub text: String,
+    /// `<frameType>`: 0 = none, 1 = box (default when absent), 2 = circle.
+    pub frame_type: Option<u8>,
 }
 
 /// A mark inside a `<Chord>`, by its `<subtype>`.
@@ -615,4 +625,17 @@ pub struct MscxNote {
     /// The `<subtype>` inside the `<Glissando>` element: `0` = straight,
     /// `1` = wavy.
     pub glissando_subtype: u8,
+    /// Each `<Fingering>`, in order.
+    pub fingerings: Vec<MscxFingering>,
+}
+
+/// A `<Fingering>` under a `<Note>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MscxFingering {
+    /// `<text>`.
+    pub text: String,
+    /// `<style>`: `guitar_fingering_lh`, `guitar_fingering_rh` or
+    /// `string_number` (MuseScore 3: "LH Guitar Fingering", ...); none for
+    /// a plain fingering.
+    pub style: Option<String>,
 }
