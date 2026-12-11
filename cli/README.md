@@ -23,6 +23,7 @@ cargo build -p cli
 | `repeats`                         | Analyse repeat structures and simile marks                       |
 | `form`                            | Detect musical form (verse/chorus/bridge/…)                      |
 | `fingering`                       | Compute left-hand guitar fingering                               |
+| `export-midi`                     | Export a Standard MIDI File as the score plays (lyrics optional) |
 | `mscz list / extract / thumbnail` | Inspect and unpack MSCZ archives                                 |
 
 Run `score_tool <command> --help` for per-command options.
@@ -42,6 +43,9 @@ cargo run -p cli -- convert -i song.gp5  -o song.mscz
 cargo run -p cli -- mscz list -i song.mscz
 cargo run -p cli -- mscz thumbnail -i song.mscz --out cover.png
 cargo run -p cli -- mscz extract -i song.mscz -o ./unpacked
+
+# MIDI as it plays: tracks 2 then 0, with the vocal lyrics, a tone down
+cargo run -p cli -- export-midi -i song.gp5 -o song.mid --track-index 2,0 --lyrics --transpose=-2
 ```
 
 ## Supported formats

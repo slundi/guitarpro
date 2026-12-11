@@ -284,6 +284,8 @@ export const en = {
   "midi.tracks": "Tracks",
   "midi.all": "All",
   "midi.none": "None",
+  "midi.lyrics": "Lyrics",
+  "midi.lyrics.title": "Lyric events on the tracks that sing them (🎤)",
   "midi.hint": "As heard: repeats played, transposition applied, written tempo, section markers.",
   "midi.summary": { one: "{count} track in one .mid", other: "{count} tracks in one .mid" },
   "midi.pickOne": "Pick at least one track",

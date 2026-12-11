@@ -9,12 +9,14 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use guitarpro::Song;
+use guitarpro::audio::midi_export::{MidiExportError, MidiExportOptions, score_to_midi};
 use guitarpro::convert::legacy::loaded_score_to_legacy_song;
 use guitarpro::convert::mscz::{loaded_score_to_mscx, mscx_to_loaded_score};
 use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 use guitarpro::io::mscz::{read_mscz_bytes, write_mscz};
 use guitarpro::model::mscz::{MsczArchive, MsczEntry, MsczFile};
 use guitarpro::model::optimized::LoadedScore;
+use guitarpro::model::optimized::global::Score;
 use serde::Deserialize;
 
 use crate::service::error::ServiceError;
@@ -356,6 +358,8 @@ pub enum ExportFormat {
     Gp5,
     Gpx,
     Mscz,
+    /// A Standard MIDI File, as the score plays ([`encode_midi`]).
+    Mid,
 }
 
 impl ExportFormat {
@@ -364,19 +368,49 @@ impl ExportFormat {
             Self::Gp5 => "gp5",
             Self::Gpx => "gpx",
             Self::Mscz => "mscz",
+            Self::Mid => "mid",
         }
     }
 }
 
 /// Write `song` as `format`. The song was parsed fine, so a failure is
-/// the server's ([`ServiceError::Encode`]).
+/// the server's ([`ServiceError::Encode`]); a MIDI export can also refuse
+/// a score that plays too long ([`encode_midi`]).
 pub fn encode(song: &Song, format: ExportFormat) -> Result<Vec<u8>, ServiceError> {
     let encoded = match format {
         ExportFormat::Gp5 => song.write((5, 1, 0), None).map_err(|err| err.to_string()),
         ExportFormat::Gpx => song.write_gpx().map_err(|err| err.to_string()),
         ExportFormat::Mscz => encode_mscz(song),
+        ExportFormat::Mid => {
+            return encode_midi(
+                &legacy_song_to_loaded_score(song).score,
+                &MidiExportOptions::default(),
+            );
+        }
     };
     encoded.map_err(ServiceError::Encode)
+}
+
+/// The most semitones a MIDI export transposes by, either way (as the
+/// viewer does).
+pub const MAX_MIDI_TRANSPOSE: i8 = 12;
+
+/// `score` as a Standard MIDI File with `options` (tracks, lyrics,
+/// transposition). A score playing too long is refused, as is a track
+/// that isn't there or a transposition past [`MAX_MIDI_TRANSPOSE`] (400).
+pub fn encode_midi(score: &Score, options: &MidiExportOptions) -> Result<Vec<u8>, ServiceError> {
+    if options.transpose.unsigned_abs() > MAX_MIDI_TRANSPOSE.unsigned_abs() {
+        return Err(ServiceError::invalid(
+            "Invalid transposition",
+            format!(
+                "transpose must be between -{MAX_MIDI_TRANSPOSE} and {MAX_MIDI_TRANSPOSE} semitones"
+            ),
+        ));
+    }
+    score_to_midi(score, options).map_err(|err| match err {
+        MidiExportError::TooLong { .. } => ServiceError::ScoreTooLarge(err.to_string()),
+        _ => ServiceError::invalid("Invalid track selection", err.to_string()),
+    })
 }
 
 /// A song as an MSCZ archive. The archive contains only
@@ -611,6 +645,32 @@ mod tests {
                 "{format:?}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_song_encodes_to_midi_within_the_transposition_range() -> Result<(), ServiceError> {
+        let loaded = load_file_from_disk(&fixture("Demo v5.gp5"))?;
+        let bytes = encode(&loaded.song, ExportFormat::Mid)?;
+        assert_eq!(&bytes[..4], b"MThd");
+        // A conductor track and the five score tracks.
+        assert_eq!(u16::from_be_bytes([bytes[10], bytes[11]]), 6);
+        let mut options = MidiExportOptions {
+            transpose: -MAX_MIDI_TRANSPOSE,
+            ..MidiExportOptions::default()
+        };
+        assert!(encode_midi(&loaded.score.score, &options).is_ok());
+        options.transpose = MAX_MIDI_TRANSPOSE + 1;
+        assert!(matches!(
+            encode_midi(&loaded.score.score, &options),
+            Err(ServiceError::Invalid { .. })
+        ));
+        options.transpose = 0;
+        options.tracks = vec![9];
+        assert!(matches!(
+            encode_midi(&loaded.score.score, &options),
+            Err(ServiceError::Invalid { .. })
+        ));
         Ok(())
     }
 

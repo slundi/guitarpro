@@ -283,6 +283,8 @@ export const fr: Translations = {
   "midi.tracks": "Pistes",
   "midi.all": "Toutes",
   "midi.none": "Aucune",
+  "midi.lyrics": "Paroles",
+  "midi.lyrics.title": "Paroles en événements lyriques sur les pistes qui les chantent (🎤)",
   "midi.hint": "Tel qu'on l'entend : reprises jouées, transposition appliquée, tempo écrit, repères de sections.",
   "midi.summary": { one: "{count} piste dans un .mid", other: "{count} pistes dans un .mid" },
   "midi.pickOne": "Choisissez au moins une piste",

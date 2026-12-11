@@ -17,6 +17,7 @@ mod io_primitive;
 mod key_signatures;
 mod metadata_patch;
 mod midi_channels;
+mod midi_export;
 mod mscz;
 mod mscz_convert;
 mod mscz_docs;

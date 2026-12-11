@@ -12,6 +12,7 @@ use super::attachment;
 use super::extract::Session;
 use crate::http::error::ApiError;
 use crate::service::score_file::ExportFormat;
+use crate::service::scores::MidiChoices;
 use crate::state::AppState;
 
 /// `GET /api/score/:id/raw`: the file for the viewer.
@@ -23,28 +24,43 @@ pub async fn raw(State(state): State<AppState>, session: Session) -> Result<Resp
 #[derive(Deserialize)]
 pub struct DownloadQuery {
     format: ExportFormat,
+    /// MIDI: write the lyrics of the tracks that sing them.
+    #[serde(default)]
+    lyrics: bool,
 }
 
-/// `GET /api/score/:id/download?format=gp5|gpx|mscz`: the score converted.
+/// `GET /api/score/:id/download?format=gp5|gpx|mscz|mid[&lyrics=true]`:
+/// the score converted (a MIDI file with every track).
 pub async fn download(
     State(state): State<AppState>,
     session: Session,
     Query(query): Query<DownloadQuery>,
 ) -> Result<Response, ApiError> {
+    let midi = MidiChoices {
+        lyrics: query.lyrics,
+        transpose: 0,
+    };
     let file = state
         .scores
-        .export(session.into_inner(), query.format)
+        .export(session.into_inner(), query.format, midi)
         .await?;
     attachment(file.bytes, &file.file_name)
 }
 
 #[derive(Deserialize)]
 pub struct ExtractRequest {
-    /// 0-based track indices to keep (or exclude when invert=true)
+    /// 0-based track indices to keep (or exclude when invert=true); a
+    /// MIDI file has them in this order
     tracks: Vec<usize>,
     #[serde(default)]
     invert: bool,
     format: ExportFormat,
+    /// MIDI: write the lyrics of the tracks that sing them.
+    #[serde(default)]
+    lyrics: bool,
+    /// MIDI: semitones to move the pitched notes by (−12 to 12).
+    #[serde(default)]
+    transpose: i8,
 }
 
 /// `POST /api/score/:id/extract`: a copy of the score with only some tracks.
@@ -53,9 +69,19 @@ pub async fn extract(
     session: Session,
     Json(req): Json<ExtractRequest>,
 ) -> Result<Response, ApiError> {
+    let midi = MidiChoices {
+        lyrics: req.lyrics,
+        transpose: req.transpose,
+    };
     let file = state
         .scores
-        .extract(session.into_inner(), req.tracks, req.invert, req.format)
+        .extract(
+            session.into_inner(),
+            req.tracks,
+            req.invert,
+            req.format,
+            midi,
+        )
         .await?;
     attachment(file.bytes, &file.file_name)
 }

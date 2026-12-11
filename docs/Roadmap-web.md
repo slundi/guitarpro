@@ -539,13 +539,73 @@ matches):
   runs over the whole score with `AlphaSynthMidiFileHandler` in SMF1 mode
   (no alphaTab-only events; per-note bends become pitch wheel, so a bend
   bends the whole channel); the file is laid out by `writeMidiFile`, each
-  event writing its own bytes
+  event writing its own bytes (replaced by 18.2's server export)
+- 18.2 ✅ **MIDI writer in Rust**, with optional lyrics
+  (`guitarpro/src/audio/midi_export/`: `score_to_midi(score, options)`,
+  options = tracks in order, `lyrics`, `transpose`)
+  - **Same file layout as 18.1:**
+    - a conductor track first: title, copyright, tempo map, time
+      signatures, and a marker on each played pass of a section;
+    - then one named track per picked track, all ending together;
+    - 960 ticks a quarter.
+  - **Play order:** from `Arrangement`, at most `MAX_PLAYED_BARS` (10,000)
+    bars, else refused. Ties are joined; tuplets are timed as written.
+    A `%` measure repeat, or a GP simile mark on an empty bar, plays the
+    bar it repeats.
+  - **Tempo:** each bar starts at the tempo in effect where it's written,
+    so a D.C. plays the opening tempo again. Changes inside a bar come
+    from tempo events and GP mix tables.
+  - **Channels:** each track keeps its score channel when it's free,
+    else takes the first free one; drums go on channel 10. The setup at
+    tick 0 is program, bank, CC7 and CC10. GP3–5 volume and balance are
+    on a 0–16 scale and are multiplied by 8, as alphaTab does.
+  - **Notes (user's choice: "core + bends"):**
+    - velocity: the note's own, else the dynamic in effect, else forte;
+      ghost −16, accent +16, heavy accent +32;
+    - dead notes sound 31 ms, palm mutes 83 ms (alphaTab's fixed
+      times); staccato is halved;
+    - let ring holds until a rest or a note on the same string, at most
+      a bar;
+    - GP3–5 grace effects, GP6–7 grace beats and MusicXML/MSCZ grace
+      notes play before the beat, or on it when marked so;
+    - bends and the whammy bar drive the pitch wheel, with a range of
+      ±12 semitones set by RPN only on tracks that bend; it re-centers
+      on the next unbent note;
+    - the capo is added and the transposition applied (not to drums).
+  - **Not rendered:** vibrato, trills, tremolo picking, slides, harmonics,
+    swing, and mix-table volume or pan changes.
+  - **Lyrics (user's choices):**
+    - FF 05 lyric events on the track that sings them, at each
+      syllable's onset, on every pass;
+    - line n is sung on repeat pass n. The choice is made per bar: a bar
+      without line n sings the first line it has;
+    - each syllable ends with "-" when the word goes on, else its
+      elision sign or a space.
+  - **Overfull bars** (from misread files) drop their beats past the
+    bar's end.
+  - **CLI:** `score_tool export-midi -i in.gp5 [-o out.mid]
+    [--track-index 2,0] [--tracks name,…] [--lyrics]
+    [--transpose=-3]`.
+  - **Server:**
+    - `GET /api/score/:id/download?format=mid[&lyrics=true]`: all tracks;
+    - `POST /api/score/:id/extract {tracks, invert, format: "mid",
+      lyrics, transpose}`: tracks in the order given; transpose must be
+      within ±12 (400 otherwise).
+  - **⋯ › Export MIDI…** now calls `/extract`. It has a **Lyrics**
+    checkbox, enabled when a picked track sings (🎤 in the list), and
+    sends the tab's transposition. View-only chord rewrites (19.2) aren't
+    exported.
+  - **Checked:**
+    - a strict SMF reader in the tests (every note ends, all tracks end
+      together) on every GP test file;
+    - fixture tests: repeats, tempo, capo, bends, palm mute, dead notes,
+      graces, lyrics and verses;
+    - a headless Firefox run of the dialog: 8 lyric events with the box
+      checked, none without it.
 
 ### Later
 
-- A MIDI writer in the `guitarpro` crate (repeats, ties, tuplets, bends as
-  pitch wheel): `score_tool export-midi`, `format=mid` on extract /
-  download, MIDI export from a list selection
+- MIDI export from a list selection (batch, one .zip)
 
 ---
 

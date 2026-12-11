@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use guitarpro::Song;
+use guitarpro::audio::midi_export::MidiExportOptions;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -15,7 +16,7 @@ use super::blocking;
 use super::favorites::record_recent;
 use super::paths::RootedPath;
 use super::score_file::{
-    ExportFormat, LoadedFile, encode, load_file_from_disk, session_from_bytes,
+    ExportFormat, LoadedFile, encode, encode_midi, load_file_from_disk, session_from_bytes,
 };
 use super::score_info::{ScoreInfo, score_info};
 use super::sessions::SessionStore;
@@ -145,14 +146,22 @@ impl ScoreService {
     }
 
     /// The score converted to `format` (encoded from the shared session,
-    /// without copying the song).
+    /// without copying the song). A MIDI file has every track, with `midi`.
     pub async fn export(
         &self,
         file: Arc<LoadedFile>,
         format: ExportFormat,
+        midi: MidiChoices,
     ) -> Result<Download, ServiceError> {
         let file_name = format!("{}.{}", file.stem(), format.extension());
-        let bytes = blocking(move || encode(&file.song, format)).await?;
+        let bytes = blocking(move || {
+            if format == ExportFormat::Mid {
+                encode_midi(&file.score.score, &midi.options(Vec::new()))
+            } else {
+                encode(&file.song, format)
+            }
+        })
+        .await?;
         Ok(Download {
             bytes: bytes.into(),
             file_name,
@@ -160,18 +169,24 @@ impl ScoreService {
     }
 
     /// A copy of the score with only some tracks: `tracks` (0-based), or
-    /// all the others with `invert`.
+    /// all the others with `invert`. A MIDI file has them in the order
+    /// given (with `invert`, the score's), with `midi`.
     pub async fn extract(
         &self,
         file: Arc<LoadedFile>,
         tracks: Vec<usize>,
         invert: bool,
         format: ExportFormat,
+        midi: MidiChoices,
     ) -> Result<Download, ServiceError> {
         let keep = selection(&tracks, invert, file.song.tracks.len())?;
         let file_name = format!("{}_extracted.{}", file.stem(), format.extension());
-        // The song is copied (it's changed), off the async workers.
         let bytes = blocking(move || {
+            if format == ExportFormat::Mid {
+                let picked = midi_order(&tracks, invert, &keep);
+                return encode_midi(&file.score.score, &midi.options(picked));
+            }
+            // The song is copied (it's changed), off the async workers.
             let mut song = file.song.clone();
             keep_tracks(&mut song, &keep);
             encode(&song, format)
@@ -274,6 +289,40 @@ fn selection(tracks: &[usize], invert: bool, total: usize) -> Result<Vec<bool>, 
         ));
     }
     Ok(keep)
+}
+
+/// What a MIDI export takes besides its tracks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MidiChoices {
+    /// Write the lyrics of the tracks that sing them.
+    pub lyrics: bool,
+    /// Semitones to move the pitched notes by (the viewer's transposition).
+    pub transpose: i8,
+}
+
+impl MidiChoices {
+    fn options(self, tracks: Vec<usize>) -> MidiExportOptions {
+        MidiExportOptions {
+            tracks,
+            lyrics: self.lyrics,
+            transpose: self.transpose,
+        }
+    }
+}
+
+/// The tracks a MIDI extract writes, in order: `tracks` as given (each
+/// once), or with `invert` the kept ones in the score's order. `keep` is
+/// the checked [`selection`].
+fn midi_order(tracks: &[usize], invert: bool, keep: &[bool]) -> Vec<usize> {
+    if invert {
+        return (0..keep.len()).filter(|&index| keep[index]).collect();
+    }
+    let mut seen = HashSet::new();
+    tracks
+        .iter()
+        .copied()
+        .filter(|index| seen.insert(*index))
+        .collect()
 }
 
 /// Keep the tracks whose `keep` flag is set, renumbered from 1. The lyrics'
@@ -433,15 +482,115 @@ mod tests {
         assert_eq!(viewer.file_name, "Demo v5.gp5");
         assert_eq!(viewer.bytes, file.bytes);
 
-        let gpx = scores.export(Arc::clone(&file), ExportFormat::Gpx).await?;
+        let gpx = scores
+            .export(Arc::clone(&file), ExportFormat::Gpx, MidiChoices::default())
+            .await?;
         assert_eq!(gpx.file_name, "Demo v5.gpx");
         let extracted = scores
-            .extract(Arc::clone(&file), vec![2], false, ExportFormat::Gp5)
+            .extract(
+                Arc::clone(&file),
+                vec![2],
+                false,
+                ExportFormat::Gp5,
+                MidiChoices::default(),
+            )
             .await?;
         assert_eq!(extracted.file_name, "Demo v5_extracted.gp5");
         let info = scores.info(file).await?;
         assert_eq!((info.path.is_some(), info.favorite), (true, false));
         Ok(())
+    }
+
+    /// The track count in a MIDI file's header (the conductor included).
+    fn midi_tracks(bytes: &[u8]) -> u16 {
+        assert_eq!(&bytes[..4], b"MThd");
+        u16::from_be_bytes([bytes[10], bytes[11]])
+    }
+
+    fn has_lyric(bytes: &[u8]) -> bool {
+        bytes.windows(2).any(|pair| pair == [0xff, 0x05])
+    }
+
+    #[tokio::test]
+    async fn a_score_exports_as_midi() -> Result<(), ServiceError> {
+        let root = fixture_path("")
+            .canonicalize()
+            .map_err(|source| ServiceError::Read {
+                path: fixture_path(""),
+                source,
+            })?;
+        let scores = service(&root);
+        let sung = scores.open(&root.join("test.gp").to_string_lossy()).await?;
+        let sung = scores.session(sung.id).await?;
+        let lyrics = MidiChoices {
+            lyrics: true,
+            transpose: 0,
+        };
+        let plain = scores
+            .export(Arc::clone(&sung), ExportFormat::Mid, MidiChoices::default())
+            .await?;
+        assert_eq!(plain.file_name, "test.mid");
+        assert_eq!(midi_tracks(&plain.bytes), 2);
+        assert!(!has_lyric(&plain.bytes));
+        let with_lyrics = scores
+            .export(Arc::clone(&sung), ExportFormat::Mid, lyrics)
+            .await?;
+        assert!(has_lyric(&with_lyrics.bytes));
+
+        let demo = scores
+            .open(&root.join("Demo v5.gp5").to_string_lossy())
+            .await?;
+        let demo = scores.session(demo.id).await?;
+        let picked = scores
+            .extract(
+                Arc::clone(&demo),
+                vec![4, 0, 4],
+                false,
+                ExportFormat::Mid,
+                MidiChoices::default(),
+            )
+            .await?;
+        assert_eq!(picked.file_name, "Demo v5_extracted.mid");
+        assert_eq!(midi_tracks(&picked.bytes), 3);
+        // Track names in the order picked: the drums first.
+        let drums = picked
+            .bytes
+            .windows(b"Percussions".len())
+            .position(|window| window == b"Percussions");
+        let guitar = picked
+            .bytes
+            .windows(b"Rhythm Guitar".len())
+            .position(|window| window == b"Rhythm Guitar");
+        assert!(drums < guitar, "{drums:?} {guitar:?}");
+        let others = scores
+            .extract(
+                Arc::clone(&demo),
+                vec![0],
+                true,
+                ExportFormat::Mid,
+                MidiChoices::default(),
+            )
+            .await?;
+        assert_eq!(midi_tracks(&others.bytes), 5);
+
+        let too_far = MidiChoices {
+            lyrics: false,
+            transpose: 13,
+        };
+        assert!(matches!(
+            scores
+                .extract(demo, vec![0], false, ExportFormat::Mid, too_far)
+                .await,
+            Err(ServiceError::Invalid { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn midi_order_keeps_the_order_given() {
+        let keep = [true, false, true, true];
+        assert_eq!(midi_order(&[3, 0, 3, 2], false, &keep), vec![3, 0, 2]);
+        assert_eq!(midi_order(&[1], true, &keep), vec![0, 2, 3]);
     }
 
     #[tokio::test]
