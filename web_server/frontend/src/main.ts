@@ -61,6 +61,7 @@ import {
   speedFactor,
 } from "./practice";
 import {
+  DEFAULT_STYLE_THRESHOLD_PCT,
   MAX_STYLE_THRESHOLD_PCT,
   MIN_STYLE_THRESHOLD_PCT,
   PREF_HIDE_PERCUSSION,
@@ -207,6 +208,7 @@ import {
   showsDiagram,
 } from "./chords";
 import { type ChordSettingsFields, initChordSettings, readChordRules, showChordRules } from "./chordSettings";
+import { type DialogSettings, type SettingsChoices, exportSettings, importSettings, listForToast } from "./settingsFile";
 import {
   type Alternative,
   type AlternativeKind,
@@ -7336,25 +7338,98 @@ function showPendingLanguageNotice(): void {
 }
 showPendingLanguageNotice();
 
-function loadSettingsFromStorage(): void {
-  const mode      = localStorage.getItem(PREF_MODE)      ?? DEFAULT_MODE;
-  const layout    = localStorage.getItem(PREF_LAYOUT)    ?? DEFAULT_LAYOUT;
-  const scale     = parseFloat(localStorage.getItem(PREF_SCALE) ?? DEFAULT_SCALE);
-  const soundfont = localStorage.getItem(PREF_SOUNDFONT) ?? "";
-  const zoomPct   = Math.round((isNaN(scale) ? 1 : scale) * 100);
+/** The dialog's settings as kept now. */
+function storedSettings(): DialogSettings {
+  const mode   = localStorage.getItem(PREF_MODE)   ?? DEFAULT_MODE;
+  const layout = localStorage.getItem(PREF_LAYOUT) ?? DEFAULT_LAYOUT;
+  const scale  = parseFloat(localStorage.getItem(PREF_SCALE) ?? DEFAULT_SCALE);
+  return {
+    language: readLangMirror(browserStorage()),
+    uiTheme: parseUiTheme(readPref(PREF_UI_THEME)),
+    scoreTheme: parseScoreTheme(readPref(PREF_SCORE_THEME)),
+    notation: mode in staveProfileMap ? mode : DEFAULT_MODE,
+    layout: layout in layoutModeMap ? layout : DEFAULT_LAYOUT,
+    zoom: Math.round((isNaN(scale) ? 1 : scale) * 100),
+    gameColors: gameColoring,
+    styleIconsFrom: styleThreshold(),
+    hidePercussionOnOpen: loadFlag(browserStorage(), PREF_HIDE_PERCUSSION, false),
+    chords: chordRules,
+    soundFont: localStorage.getItem(PREF_SOUNDFONT) ?? "",
+    renamePattern: allowEdit ? savedRenamePattern : null,
+  };
+}
 
-  settingsLanguage.value   = readLangMirror(browserStorage());
-  settingsUiTheme.value    = parseUiTheme(readPref(PREF_UI_THEME));
-  settingsScoreTheme.value = parseScoreTheme(readPref(PREF_SCORE_THEME));
-  settingsMode.value     = mode in staveProfileMap ? mode : DEFAULT_MODE;
-  settingsLayout.value   = layout in layoutModeMap ? layout : DEFAULT_LAYOUT;
-  settingsZoom.value     = String(zoomPct);
-  settingsZoomVal.textContent = `${zoomPct}%`;
-  settingsSoundfont.value = soundfont;
-  settingsGameColors.value = gameColoring;
-  settingsStyleThreshold.value = String(styleThreshold());
-  settingsHidePercussion.checked = loadFlag(browserStorage(), PREF_HIDE_PERCUSSION, false);
-  showChordRules(settingsChordFields, chordRules);
+/** What Reset gives. */
+function defaultSettings(): DialogSettings {
+  return {
+    language: "auto",
+    uiTheme: parseUiTheme(null),
+    scoreTheme: parseScoreTheme(null),
+    notation: DEFAULT_MODE,
+    layout: DEFAULT_LAYOUT,
+    zoom: Math.round(parseFloat(DEFAULT_SCALE) * 100),
+    gameColors: parseNoteColoring(null),
+    styleIconsFrom: DEFAULT_STYLE_THRESHOLD_PCT,
+    hidePercussionOnOpen: false,
+    chords: defaultChordRules(),
+    soundFont: "",
+    renamePattern: allowEdit ? "" : null,
+  };
+}
+
+/** What each setting may be: the dialog's own options and ranges. */
+function settingsChoices(): SettingsChoices {
+  const options = (select: HTMLSelectElement) => [...select.options].map((option) => option.value);
+  return {
+    language: options(settingsLanguage),
+    uiTheme: options(settingsUiTheme),
+    scoreTheme: options(settingsScoreTheme),
+    notation: options(settingsMode),
+    layout: options(settingsLayout),
+    gameColors: options(settingsGameColors),
+    zoom: { min: Number(settingsZoom.min), max: Number(settingsZoom.max), step: Number(settingsZoom.step) },
+    styleIconsFrom: { min: MIN_STYLE_THRESHOLD_PCT, max: MAX_STYLE_THRESHOLD_PCT },
+  };
+}
+
+/** Show `values` in the dialog's fields (kept on Save). */
+function fillSettingsForm(values: DialogSettings): void {
+  settingsLanguage.value   = values.language;
+  settingsUiTheme.value    = values.uiTheme;
+  settingsScoreTheme.value = values.scoreTheme;
+  settingsMode.value       = values.notation;
+  settingsLayout.value     = values.layout;
+  settingsZoom.value       = String(values.zoom);
+  settingsZoomVal.textContent = `${values.zoom}%`;
+  settingsSoundfont.value  = values.soundFont;
+  settingsGameColors.value = values.gameColors;
+  settingsStyleThreshold.value = String(values.styleIconsFrom);
+  settingsHidePercussion.checked = values.hidePercussionOnOpen;
+  showChordRules(settingsChordFields, values.chords);
+  if (values.renamePattern !== null) settingsRenamePattern.value = values.renamePattern;
+}
+
+/** What the dialog's fields show, saved or not. */
+function readSettingsForm(): DialogSettings {
+  const zoom = parseInt(settingsZoom.value, 10);
+  return {
+    language: settingsLanguage.value,
+    uiTheme: settingsUiTheme.value,
+    scoreTheme: settingsScoreTheme.value,
+    notation: settingsMode.value,
+    layout: settingsLayout.value,
+    zoom: isNaN(zoom) ? 100 : zoom,
+    gameColors: settingsGameColors.value,
+    styleIconsFrom: clampStyleThreshold(settingsStyleThreshold.value),
+    hidePercussionOnOpen: settingsHidePercussion.checked,
+    chords: readChordRules(settingsChordFields),
+    soundFont: settingsSoundfont.value.trim(),
+    renamePattern: allowEdit ? settingsRenamePattern.value.trim() : null,
+  };
+}
+
+function loadSettingsFromStorage(): void {
+  fillSettingsForm(storedSettings());
   settingsSoundfontCurrent.textContent = currentSoundFont
     ? `In use: ${currentSoundFont.label}${soundFontReady ? "" : " (not loaded yet)"}`
     : "";
@@ -7727,6 +7802,49 @@ settingsBtn.addEventListener("click", openSettings);
 settingsClose.addEventListener("click", closeSettings);
 settingsSave.addEventListener("click", () => void saveSettings());
 settingsReset.addEventListener("click", resetSettings);
+
+// ── Settings › Export / Import (settingsFile.ts) ──────────────────────────────
+// Export saves what the fields show (saved or not); Import fills the fields,
+// kept on Save like typed values. Missing or no longer valid settings get
+// their default, and the toast says which.
+const settingsExport = document.getElementById("settings-export") as HTMLButtonElement;
+const settingsImport = document.getElementById("settings-import") as HTMLButtonElement;
+const settingsImportFile = document.getElementById("settings-import-file") as HTMLInputElement;
+
+settingsExport.addEventListener("click", () => {
+  const blob = new Blob([exportSettings(readSettingsForm())], { type: "application/json" });
+  saveBlob(blob, "guitar-io-settings.json").catch((e: unknown) =>
+    showToast("error", t("download.failed"), e instanceof Error ? e.message : String(e)),
+  );
+});
+
+settingsImport.addEventListener("click", () => settingsImportFile.click());
+
+settingsImportFile.addEventListener("change", async () => {
+  const file = settingsImportFile.files?.[0];
+  settingsImportFile.value = "";
+  if (!file) return;
+  let text: string;
+  try {
+    text = await file.text();
+  } catch (e) {
+    showToast("error", t("settings.import.failed"), e instanceof Error ? e.message : String(e));
+    return;
+  }
+  const result = importSettings(text, defaultSettings(), settingsChoices());
+  if (!result.ok) {
+    showToast("error", t("settings.import.failed"), t(result.error === "json" ? "settings.import.notJson" : "settings.import.notSettings"));
+    return;
+  }
+  const { settings, defaulted, ignored } = result.imported;
+  fillSettingsForm(settings);
+  const details = [
+    defaulted.length > 0 ? t("settings.import.defaulted", { names: listForToast(defaulted) }) : "",
+    ignored.length > 0 ? t("settings.import.ignored", { names: listForToast(ignored) }) : "",
+  ].filter((line) => line !== "").join(" · ");
+  // Long enough to read the names.
+  showToast(details === "" ? "success" : "info", t("settings.import.done"), details || undefined, details === "" ? undefined : 12000);
+});
 
 settingsZoom.addEventListener("input", () => {
   settingsZoomVal.textContent = `${settingsZoom.value}%`;

@@ -10,6 +10,7 @@ import {
   chordDiagram,
   chordDisplayOf,
   chordGroup,
+  chordRulesFrom,
   defaultChordRules,
   detectBar,
   detectTrack,
@@ -254,6 +255,15 @@ describe("display rules", () => {
     );
     expect(parsed.groups).toEqual({ ...DEFAULT_GROUP_DISPLAYS, minor: "name" });
     expect(parsed.exceptions).toEqual([{ root: 2, suffix: "m", display: "off" }]);
+  });
+
+  it("say which rules were defaulted and which were ignored", () => {
+    const read = chordRulesFrom({ groups: { minor: "name", sus: "bogus", nope: "off" }, exceptions: ["x"], extra: 1 });
+    expect(read.rules.groups.minor).toBe("name");
+    expect(read.defaulted).toEqual(["groups.major", "groups.power", "groups.sus", "groups.add", "groups.seventh", "groups.ninth", "groups.dim", "groups.aug"]);
+    expect(read.ignored).toEqual(["extra", "groups.nope", "exceptions[0]"]);
+    expect(chordRulesFrom(null)).toEqual({ rules: defaultChordRules(), defaulted: ["groups", "exceptions"], ignored: [] });
+    expect(chordRulesFrom({ groups: [] }).defaulted).toEqual(["groups", "exceptions"]);
   });
 
   it("keep one exception per chord: the last one, at the first one's place", () => {

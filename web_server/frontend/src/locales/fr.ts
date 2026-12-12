@@ -431,6 +431,16 @@ export const fr: Translations = {
   "settings.musicbrainz.import.title": "Lire en flux le dernier export JSON de MusicBrainz (environ 27 Go, une heure ou plus) et garder ce dont cette bibliothèque a besoin : aucune requête par partition",
   "settings.reset": "Réinitialiser",
   "settings.reset.title": "Revenir aux valeurs par défaut",
+  "settings.export": "Exporter…",
+  "settings.export.title": "Enregistrer ces réglages (tels que les champs les montrent) dans un fichier JSON",
+  "settings.import": "Importer…",
+  "settings.import.title": "Remplir les champs depuis un fichier de réglages JSON ; Enregistrer les garde. Un réglage absent du fichier prend sa valeur par défaut",
+  "settings.import.done": "Réglages importés : appuyez sur Enregistrer pour les garder",
+  "settings.import.defaulted": "Valeur par défaut : {names}",
+  "settings.import.ignored": "Ignorés : {names}",
+  "settings.import.failed": "Impossible d'importer les réglages",
+  "settings.import.notJson": "Le fichier n'est pas du JSON.",
+  "settings.import.notSettings": "Le fichier n'est pas un fichier de réglages guitar-io.",
 
   // ── Matériel (partie 12.1) ──
   "tabs.gear": "Matériel",

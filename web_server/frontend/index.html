@@ -885,6 +885,10 @@
         <!-- One Save / Reset for every section -->
         <div class="settings-actions">
           <button id="settings-reset" title="Restore defaults" data-i18n="settings.reset" data-i18n-title="settings.reset.title">Reset</button>
+          <!-- src/settingsFile.ts -->
+          <button id="settings-export" title="Save these settings (as the fields show them) to a JSON file" data-i18n="settings.export" data-i18n-title="settings.export.title">Export…</button>
+          <button id="settings-import" title="Fill the fields from a JSON settings file; Save keeps them. A setting missing from the file gets its default" data-i18n="settings.import" data-i18n-title="settings.import.title">Import…</button>
+          <input type="file" id="settings-import-file" accept=".json,application/json" hidden>
           <div style="flex:1"></div>
           <button id="settings-save" data-i18n="common.save">Save</button>
         </div>

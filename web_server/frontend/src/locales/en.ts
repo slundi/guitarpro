@@ -432,6 +432,16 @@ export const en = {
   "settings.musicbrainz.import.title": "Stream MusicBrainz's newest JSON dump (about 27 GB, an hour or more) and keep what this library needs: no request per score",
   "settings.reset": "Reset",
   "settings.reset.title": "Restore defaults",
+  "settings.export": "Export…",
+  "settings.export.title": "Save these settings (as the fields show them) to a JSON file",
+  "settings.import": "Import…",
+  "settings.import.title": "Fill the fields from a JSON settings file; Save keeps them. A setting missing from the file gets its default",
+  "settings.import.done": "Settings imported: press Save to keep them",
+  "settings.import.defaulted": "Set to default: {names}",
+  "settings.import.ignored": "Ignored: {names}",
+  "settings.import.failed": "Couldn't import the settings",
+  "settings.import.notJson": "The file isn't JSON.",
+  "settings.import.notSettings": "The file isn't a guitar-io settings file.",
 
   // ── Gear (Part 12.1) ──
   "tabs.gear": "Gear",

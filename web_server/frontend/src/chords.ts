@@ -345,35 +345,73 @@ export function uniqueExceptions(exceptions: readonly ChordException[]): ChordEx
   return [...byChord.values()];
 }
 
-/** The remembered rules (JSON); defaults for anything missing or unknown. */
-export function parseChordRules(json: string | null): ChordRules {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Rules read from a stored or imported value, and what of it wasn't used. */
+export interface ChordRulesRead {
+  rules: ChordRules;
+  /** Missing or no longer valid, so at its default: "groups.sus",
+   * "exceptions" (the whole list). */
+  defaulted: string[];
+  /** Not known, or an exception that isn't one any more: "groups.huge",
+   * "exceptions[2]", "colors". */
+  ignored: string[];
+}
+
+/** The rules in `value` (the stored JSON, parsed); each group missing or
+ * with a display that no longer exists at its default, each exception
+ * that isn't valid left out. */
+export function chordRulesFrom(value: unknown): ChordRulesRead {
   const rules = defaultChordRules();
-  if (json === null) return rules;
-  let stored: unknown;
-  try {
-    stored = JSON.parse(json);
-  } catch {
-    return rules;
-  }
-  if (typeof stored !== "object" || stored === null) return rules;
-  const { groups, exceptions } = stored as { groups?: unknown; exceptions?: unknown };
-  if (typeof groups === "object" && groups !== null) {
+  const defaulted: string[] = [];
+  const ignored: string[] = [];
+  if (!isRecord(value)) return { rules, defaulted: ["groups", "exceptions"], ignored };
+  for (const key of Object.keys(value)) if (key !== "groups" && key !== "exceptions") ignored.push(key);
+
+  const groups = value.groups;
+  if (isRecord(groups)) {
     for (const { group } of CHORD_GROUPS) {
-      const display = (groups as Record<string, unknown>)[group];
+      const display = groups[group];
       if (isChordDisplay(display)) rules.groups[group] = display;
+      else defaulted.push(`groups.${group}`);
     }
+    for (const key of Object.keys(groups)) {
+      if (!CHORD_GROUPS.some(({ group }) => group === key)) ignored.push(`groups.${key}`);
+    }
+  } else {
+    defaulted.push("groups");
   }
+
+  const exceptions = value.exceptions;
   if (Array.isArray(exceptions)) {
-    const valid = exceptions.flatMap((entry): ChordException[] => {
-      if (typeof entry !== "object" || entry === null) return [];
-      const { root, suffix, display } = entry as Record<string, unknown>;
-      if (typeof root !== "number" || !Number.isInteger(root) || root < 0 || root > 11) return [];
-      if (typeof suffix !== "string" || !CHORD_SUFFIXES.includes(suffix) || !isChordDisplay(display)) return [];
+    const valid = exceptions.flatMap((entry, index): ChordException[] => {
+      const { root, suffix, display } = isRecord(entry) ? entry : {};
+      const ok =
+        typeof root === "number" && Number.isInteger(root) && root >= 0 && root <= 11 &&
+        typeof suffix === "string" && CHORD_SUFFIXES.includes(suffix) && isChordDisplay(display);
+      if (!ok) {
+        ignored.push(`exceptions[${index}]`);
+        return [];
+      }
       return [{ root, suffix, display }];
     });
     rules.exceptions = uniqueExceptions(valid);
+  } else {
+    defaulted.push("exceptions");
   }
-  return rules;
+  return { rules, defaulted, ignored };
+}
+
+/** The remembered rules (JSON); defaults for anything missing or unknown. */
+export function parseChordRules(json: string | null): ChordRules {
+  if (json === null) return defaultChordRules();
+  try {
+    return chordRulesFrom(JSON.parse(json)).rules;
+  } catch {
+    return defaultChordRules();
+  }
 }
 
 export function serializeChordRules(rules: ChordRules): string {
