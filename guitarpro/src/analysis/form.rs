@@ -487,6 +487,7 @@ mod tests {
             articulations: vec![],
             left_finger: None,
             right_finger: None,
+            fingerings: Vec::new(),
             notehead: None,
             stem: None,
             accidental: None,

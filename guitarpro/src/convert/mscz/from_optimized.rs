@@ -23,10 +23,13 @@ use crate::model::mscz::{Mscx, MscxDynamic, MscxMeasureMark};
 use crate::model::optimized::{
     LoadedScore,
     beat::{Beat, Duration, GraceNote, SlurKind, Voice},
-    effect::{BeatEvent, HairpinKind},
+    effect::{BeatEvent, HairpinKind, RehearsalEnclosure, SpanLineKind},
     global::{Instrument, InstrumentKind, Transpose},
     metadata::{ChordSymbol, Metadata, TimeSignature, normalized_fifths},
-    note::{Articulation, Note, NoteValue, Notehead, Ornament, TechniqueKind, TechniqueParams},
+    note::{
+        Articulation, FingeringKind, Note, NoteValue, Notehead, Ornament, TechniqueKind,
+        TechniqueParams,
+    },
     timeline::{BarlineStyle, JumpKind, MeasureDef, ending_spans},
     track::{Clef, MeasureData, StaffDef, StaffDisplay, Track},
 };
@@ -255,7 +258,7 @@ fn write_master_staves(out: &mut String, score: &LoadedScore) {
 
 /// What a track's master staff needs beyond its measures: its first clef,
 /// its instrument's transposition, each measure's voices in written order
-/// and barline, its slurs' and hairpins' spanner ends, and (on the first
+/// and barline, its slurs' and spanners' ends, and (on the first
 /// staff) the voltas'.
 struct StaffContext<'a> {
     clef: Option<Clef>,
@@ -276,7 +279,7 @@ struct StaffContext<'a> {
     ties: HashMap<(BeatPosition, usize), Vec<SpannerEnd>>,
     /// Glissando ends per note: (beat, note index).
     glissandos: HashMap<(BeatPosition, usize), Vec<SpannerEnd>>,
-    hairpins: HashMap<BeatPosition, BeatSpanners>,
+    spanners: HashMap<BeatPosition, BeatSpanners>,
     /// Whether its dynamics are each for their own voice only: when they
     /// are in several voices, which the model gives levels of their own.
     voice_only_dynamics: bool,
@@ -327,7 +330,7 @@ impl<'a> StaffContext<'a> {
         let slurs = plan_slurs(&placed);
         let ties = plan_ties(&placed);
         let glissandos = plan_glissandos(&placed);
-        let hairpins = plan_hairpins(&placed);
+        let spanners = plan_spanners(&placed);
         let voice_only_dynamics = dynamics_voice_only(
             placed
                 .iter()
@@ -364,7 +367,7 @@ impl<'a> StaffContext<'a> {
             slurs,
             ties,
             glissandos,
-            hairpins,
+            spanners,
             voice_only_dynamics,
             volta_starts,
             volta_ends,
@@ -570,13 +573,13 @@ fn write_voice(
                         .map_or(&[][..], Vec::as_slice)
                 })
                 .collect();
-            let hairpins = staff.hairpins.get(&here);
+            let spanners = staff.spanners.get(&here);
             let measure_rest = fills_measure.then_some(measure_ticks);
             write_beat(
                 out,
                 beat,
                 (slurs, &ties, &glissandos),
-                hairpins,
+                spanners,
                 staff.transpose.as_ref(),
                 measure_rest,
                 staff.voice_only_dynamics,
@@ -735,7 +738,7 @@ fn write_beat(
     beat: &Beat,
     // The chord's slur ends, each note's tie ends, and each note's glissando ends.
     (slurs, ties, glissandos): (&[SpannerEnd], &[&[SpannerEnd]], &[&[SpannerEnd]]),
-    hairpins: Option<&BeatSpanners>,
+    spanners: Option<&BeatSpanners>,
     transpose: Option<&Transpose>,
     measure_rest: Option<u32>,
     voice_only_dynamics: bool,
@@ -783,6 +786,28 @@ fn write_beat(
         .ok();
         writeln!(out, "            </StaffText>").ok();
     }
+    for event in &beat.events {
+        if let BeatEvent::Rehearsal(rehearsal) = event {
+            writeln!(out, "          <RehearsalMark>").ok();
+            writeln!(out, "            <style>rehearsal_mark</style>").ok();
+            match rehearsal.enclosure {
+                RehearsalEnclosure::None => {
+                    writeln!(out, "            <frameType>0</frameType>").ok();
+                }
+                RehearsalEnclosure::Circle => {
+                    writeln!(out, "            <frameType>2</frameType>").ok();
+                }
+                RehearsalEnclosure::Box => {}
+            }
+            writeln!(
+                out,
+                "            <text>{}</text>",
+                xml_escape(&rehearsal.label)
+            )
+            .ok();
+            writeln!(out, "            </RehearsalMark>").ok();
+        }
+    }
     let fermata = beat.fermata
         || beat
             .notes
@@ -793,7 +818,7 @@ fn write_beat(
         writeln!(out, "            <subtype>fermataAbove</subtype>").ok();
         writeln!(out, "            </Fermata>").ok();
     }
-    for spanner in hairpins.map_or(&[][..], |h| h.before.as_slice()) {
+    for spanner in spanners.map_or(&[][..], |h| h.before.as_slice()) {
         write_spanner(out, "          ", spanner);
     }
     // All grace chords go before their main chord, those after it too:
@@ -840,7 +865,7 @@ fn write_beat(
         writeln!(out, "            <symbol>{symbol}</symbol>").ok();
         writeln!(out, "            </Breath>").ok();
     }
-    for spanner in hairpins.map_or(&[][..], |h| h.after.as_slice()) {
+    for spanner in spanners.map_or(&[][..], |h| h.after.as_slice()) {
         write_spanner(out, "          ", spanner);
     }
 }
@@ -1063,7 +1088,65 @@ fn write_note(
     for gliss in glissandos {
         write_spanner(out, "              ", gliss);
     }
+    // Fingerings as printed; else the left-hand finger, numbered as on a
+    // guitar (from the index finger).
+    let fingerings: Vec<(&str, FingeringKind)> = if note.fingerings.is_empty() {
+        note.left_finger
+            .map(|finger| (guitar_finger_digit(finger), FingeringKind::LeftHand))
+            .into_iter()
+            .chain(
+                note.right_finger
+                    .and_then(|finger| guitar_finger_letter(finger))
+                    .map(|letter| (letter, FingeringKind::RightHand)),
+            )
+            .collect()
+    } else {
+        note.fingerings
+            .iter()
+            .map(|f| (f.text.as_str(), f.kind))
+            .collect()
+    };
+    for (text, kind) in fingerings {
+        writeln!(out, "              <Fingering>").ok();
+        let style = match kind {
+            FingeringKind::Plain => None,
+            FingeringKind::LeftHand => Some("guitar_fingering_lh"),
+            FingeringKind::RightHand => Some("guitar_fingering_rh"),
+            FingeringKind::StringNumber => Some("string_number"),
+        };
+        if let Some(style) = style {
+            writeln!(out, "                <style>{style}</style>").ok();
+        }
+        writeln!(out, "                <text>{}</text>", xml_escape(text)).ok();
+        writeln!(out, "              </Fingering>").ok();
+    }
     writeln!(out, "              </Note>").ok();
+}
+
+/// A left-hand finger as MuseScore's left-hand guitar fingering writes it:
+/// 1-4 from the index finger, "T" the thumb, "0" an open string.
+fn guitar_finger_digit(finger: crate::model::optimized::note::Finger) -> &'static str {
+    use crate::model::optimized::note::Finger;
+    match finger {
+        Finger::Thumb => "T",
+        Finger::Open => "0",
+        Finger::Index => "1",
+        Finger::Middle => "2",
+        Finger::Ring => "3",
+        Finger::Pinky => "4",
+    }
+}
+
+fn guitar_finger_letter(finger: crate::model::optimized::note::Finger) -> Option<&'static str> {
+    use crate::model::optimized::note::Finger;
+    match finger {
+        Finger::Thumb => Some("p"),
+        Finger::Index => Some("i"),
+        Finger::Middle => Some("m"),
+        Finger::Ring => Some("a"),
+        Finger::Pinky => Some("c"),
+        Finger::Open => None,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1474,7 +1557,7 @@ fn write_spanner(out: &mut String, indent: &str, spanner: &SpannerEnd) {
     writeln!(out, "{indent}  </Spanner>").ok();
 }
 
-/// A beat's hairpin starts (before it) and ends (after it).
+/// A beat's spanner starts (before it) and ends (after it).
 #[derive(Default)]
 struct BeatSpanners {
     before: Vec<SpannerEnd>,
@@ -1482,13 +1565,13 @@ struct BeatSpanners {
 }
 
 /// An open hairpin's start: its beat, the beat's tick and the subtype.
-type OpenHairpin = (BeatPosition, u32, u8);
+type OpenSpanner = (BeatPosition, u32, u8);
 
-/// Pairs each hairpin's start and stop events by id. The start element
-/// goes before its beat, the end element after the beat it stops on, each
-/// locating the other: MuseScore matches them by those locations. A
-/// hairpin without both ends is dropped.
-fn plan_hairpins(beats: &[PlacedBeat]) -> HashMap<BeatPosition, BeatSpanners> {
+/// Pairs each spanner's (hairpin, text line) start and stop events by id.
+/// The start element goes before its beat, the end element after the beat
+/// it stops on, each locating the other: MuseScore matches them by those
+/// locations. A spanner without both ends is dropped.
+fn plan_spanners(beats: &[PlacedBeat]) -> HashMap<BeatPosition, BeatSpanners> {
     let mut planned: HashMap<BeatPosition, BeatSpanners> = HashMap::new();
     // A hairpin starts where its beat does and stops where its beat ends:
     // (measure, tick, order, beat). Stops go first at a tick, but a beat
@@ -1509,8 +1592,8 @@ fn plan_hairpins(beats: &[PlacedBeat]) -> HashMap<BeatPosition, BeatSpanners> {
     moments.sort_by_key(|&(position, tick, order, _)| (position, tick, order));
     // (voice, id) → open hairpins' (beat, its tick, subtype), oldest first:
     // ids are numbered per voice and may repeat once they wrap.
-    let mut open: HashMap<(u8, u8), VecDeque<OpenHairpin>> = HashMap::new();
-    for (_, _, order, index) in moments {
+    let mut open: HashMap<(u8, u8), VecDeque<OpenSpanner>> = HashMap::new();
+    for &(_, _, order, index) in &moments {
         let starting = order == START;
         let placed = &beats[index];
         let here = placed.at;
@@ -1549,13 +1632,75 @@ fn plan_hairpins(beats: &[PlacedBeat]) -> HashMap<BeatPosition, BeatSpanners> {
             let fractions = placed.end_tick as i64 - start_tick as i64;
             let voices = here.1 as i64 - at.1 as i64;
             let body = format!(
-                "            <HairPin>\n              <subtype>{subtype}</subtype>\n              </HairPin>\n"
+                "            <HairPin>\n              <subtype>{subtype}</subtype>\n            </HairPin>\n"
             );
             let (from, to) = SpannerEnd::pair("HairPin", Some(body), measures, fractions, voices);
             planned.entry(at).or_default().before.push(from);
             planned.entry(here).or_default().after.push(to);
         }
     }
+
+    // --- Span lines (TextLine) ---
+    type OpenLine = (BeatPosition, u32, &'static str, bool);
+    let mut open_lines: HashMap<(u8, u8), VecDeque<OpenLine>> = HashMap::new();
+    for &(_, _, order, index) in &moments {
+        let starting = order == START;
+        let placed = &beats[index];
+        let here = placed.at;
+        let lines = placed.beat.events.iter().filter_map(|event| match event {
+            BeatEvent::SpanLine(sl) => Some(sl),
+            _ => None,
+        });
+        for sl in lines {
+            if starting {
+                if sl.kind != SpanLineKind::Stop {
+                    let subtype = match sl.kind {
+                        SpanLineKind::DashesStart => "1",
+                        _ => "0",
+                    };
+                    let is_bracket = sl.kind == SpanLineKind::BracketStart;
+                    open_lines
+                        .entry((placed.voice_id, sl.id))
+                        .or_default()
+                        .push_back((here, placed.tick, subtype, is_bracket));
+                }
+                continue;
+            }
+            if sl.kind != SpanLineKind::Stop {
+                continue;
+            }
+            let key = Some((placed.voice_id, sl.id))
+                .filter(|key| open_lines.get(key).is_some_and(|q| !q.is_empty()))
+                .or_else(|| {
+                    open_lines
+                        .iter()
+                        .filter(|((_, id), q)| *id == sl.id && !q.is_empty())
+                        .map(|(&key, _)| key)
+                        .min()
+                });
+            let Some((at, start_tick, subtype, is_bracket)) = key
+                .and_then(|key| open_lines.get_mut(&key))
+                .and_then(VecDeque::pop_front)
+            else {
+                continue;
+            };
+            let measures = (here.0 - at.0) as i64;
+            let fractions = placed.end_tick as i64 - start_tick as i64;
+            let voices = here.1 as i64 - at.1 as i64;
+            let hook = if is_bracket {
+                "\n              <endHookType>1</endHookType>"
+            } else {
+                ""
+            };
+            let body = format!(
+                "            <TextLine>\n              <lineStyle>{subtype}</lineStyle>{hook}\n            </TextLine>\n"
+            );
+            let (from, to) = SpannerEnd::pair("TextLine", Some(body), measures, fractions, voices);
+            planned.entry(at).or_default().before.push(from);
+            planned.entry(here).or_default().after.push(to);
+        }
+    }
+
     planned
 }
 

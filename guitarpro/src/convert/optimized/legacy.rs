@@ -1068,6 +1068,7 @@ fn build_note(legacy_note: &LNote, strings: &[(i8, i8)]) -> Note {
         articulations,
         left_finger: convert_finger(&legacy_note.effect.left_hand_finger),
         right_finger: convert_finger(&legacy_note.effect.right_hand_finger),
+        fingerings: Vec::new(),
         notehead,
         stem: None,
         accidental: None,
