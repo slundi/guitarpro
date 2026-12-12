@@ -3,12 +3,24 @@ import { describe, expect, it } from "vitest";
 import {
   type ChordBar,
   type ChordNote,
+  CHORD_GROUPS,
+  CHORD_SUFFIXES,
+  DEFAULT_GROUP_DISPLAYS,
   beatTicks,
   chordDiagram,
+  chordDisplayOf,
+  chordGroup,
+  defaultChordRules,
   detectBar,
   detectTrack,
   identifyChord,
+  parseChordRules,
   parseChordsMode,
+  rootLabel,
+  rulesShowDiagrams,
+  serializeChordRules,
+  showsDiagram,
+  uniqueExceptions,
 } from "./chords";
 
 const name = (pitches: number[], power = true, flats = false): string | null =>
@@ -142,10 +154,127 @@ describe("diagrams", () => {
     expect(chordDiagram([fretted(1, 3)], 0)).toBeNull();
   });
 
-  it("remember the mode", () => {
-    expect(parseChordsMode("diagrams")).toBe("diagrams");
-    expect(parseChordsMode("names")).toBe("names");
+  it("remember the mode, the former Names and Diagrams as on", () => {
+    expect(parseChordsMode("on")).toBe("on");
+    expect(parseChordsMode("diagrams")).toBe("on");
+    expect(parseChordsMode("names")).toBe("on");
+    expect(parseChordsMode("off")).toBe("off");
     expect(parseChordsMode("x")).toBe("off");
     expect(parseChordsMode(null)).toBe("off");
+  });
+});
+
+describe("display rules", () => {
+  const chord = (pitches: number[]) => {
+    const found = identifyChord(pitches, false, true);
+    if (!found) throw new Error(`no chord in ${pitches.join(" ")}`);
+    return found;
+  };
+  const am = chord([57, 64, 69, 72]);
+  const dmOverA = chord([57, 62, 65, 69]);
+  const bm7b5 = chord([59, 62, 65, 69]);
+
+  it("put every detected chord type in exactly one group", () => {
+    const counts = new Map<string, number>();
+    for (const { suffixes } of CHORD_GROUPS) for (const suffix of suffixes) counts.set(suffix, (counts.get(suffix) ?? 0) + 1);
+    for (const value of counts.values()) expect(value).toBe(1);
+    // Every template's type is in a group (one chord of each kind).
+    const detected = ["", "m", "5", "sus2", "sus4", "7sus4", "add9", "madd9", "7", "maj7", "m7", "m(maj7)", "9", "maj9", "m9", "dim", "dim7", "m7b5", "aug", "aug(maj7)"];
+    expect([...CHORD_SUFFIXES].sort()).toEqual([...detected].sort());
+  });
+
+  it("group the in-between types by the chord they sound like", () => {
+    expect(chordGroup("m7b5")).toBe("dim");
+    expect(chordGroup("7sus4")).toBe("sus");
+    expect(chordGroup("m(maj7)")).toBe("seventh");
+    expect(chordGroup("5")).toBe("power");
+    expect(chordGroup("")).toBe("major");
+    expect(chordGroup("unknown")).toBe("major");
+  });
+
+  it("show names for major and minor, a diagram for their slash chords, diagrams for the rest", () => {
+    const rules = defaultChordRules();
+    expect(dmOverA.name).toBe("Dm/A");
+    expect(chordDisplayOf(am, rules)).toBe("slash");
+    expect(showsDiagram(am, chordDisplayOf(am, rules))).toBe(false);
+    expect(showsDiagram(dmOverA, chordDisplayOf(dmOverA, rules))).toBe(true);
+    expect(chordDisplayOf(bm7b5, rules)).toBe("diagram");
+    expect(showsDiagram(bm7b5, "diagram")).toBe(true);
+    expect(showsDiagram(dmOverA, "name")).toBe(false);
+    expect(showsDiagram(dmOverA, "off")).toBe(false);
+  });
+
+  it("let a chord's exception win over its group, its slash chords included", () => {
+    const rules = defaultChordRules();
+    rules.groups.minor = "name";
+    rules.exceptions = [{ root: 2, suffix: "m", display: "diagram" }];
+    expect(chordDisplayOf(dmOverA, rules)).toBe("diagram");
+    expect(chordDisplayOf(am, rules)).toBe("name");
+    // Same root, other type: the group's.
+    expect(chordDisplayOf({ root: 2, suffix: "m7" }, rules)).toBe("diagram");
+    rules.groups.seventh = "off";
+    expect(chordDisplayOf({ root: 2, suffix: "m7" }, rules)).toBe("off");
+  });
+
+  it("match the root by pitch class (A# and Bb are one)", () => {
+    const rules = defaultChordRules();
+    rules.exceptions = [{ root: 10, suffix: "", display: "off" }];
+    expect(chordDisplayOf(identifyChord([58, 62, 65], true, true) ?? am, rules)).toBe("off");
+    expect(chordDisplayOf(identifyChord([58, 62, 65], false, true) ?? am, rules)).toBe("off");
+    expect(rootLabel(10)).toBe("A#/Bb");
+    expect(rootLabel(0)).toBe("C");
+  });
+
+  it("round-trip through storage", () => {
+    const rules = defaultChordRules();
+    rules.groups.power = "off";
+    rules.exceptions = [
+      { root: 11, suffix: "m", display: "diagram" },
+      { root: 5, suffix: "", display: "diagram" },
+    ];
+    expect(parseChordRules(serializeChordRules(rules))).toEqual(rules);
+  });
+
+  it("fall back to defaults for what's missing or wrong", () => {
+    expect(parseChordRules(null)).toEqual(defaultChordRules());
+    expect(parseChordRules("not json")).toEqual(defaultChordRules());
+    expect(parseChordRules("42")).toEqual(defaultChordRules());
+    const parsed = parseChordRules(
+      JSON.stringify({
+        groups: { minor: "name", sus: "bogus", nope: "off" },
+        exceptions: [
+          { root: 12, suffix: "m", display: "off" },
+          { root: 1.5, suffix: "m", display: "off" },
+          { root: 2, suffix: "m13", display: "off" },
+          { root: 2, suffix: "m", display: "huge" },
+          "x",
+          { root: 2, suffix: "m", display: "off" },
+        ],
+      }),
+    );
+    expect(parsed.groups).toEqual({ ...DEFAULT_GROUP_DISPLAYS, minor: "name" });
+    expect(parsed.exceptions).toEqual([{ root: 2, suffix: "m", display: "off" }]);
+  });
+
+  it("keep one exception per chord: the last one, at the first one's place", () => {
+    expect(
+      uniqueExceptions([
+        { root: 2, suffix: "m", display: "off" },
+        { root: 5, suffix: "", display: "name" },
+        { root: 2, suffix: "m", display: "diagram" },
+      ]),
+    ).toEqual([
+      { root: 2, suffix: "m", display: "diagram" },
+      { root: 5, suffix: "", display: "name" },
+    ]);
+  });
+
+  it("tell whether any chord may get a diagram", () => {
+    const rules = defaultChordRules();
+    expect(rulesShowDiagrams(rules)).toBe(true);
+    for (const { group } of CHORD_GROUPS) rules.groups[group] = "name";
+    expect(rulesShowDiagrams(rules)).toBe(false);
+    rules.exceptions = [{ root: 0, suffix: "", display: "slash" }];
+    expect(rulesShowDiagrams(rules)).toBe(true);
   });
 });

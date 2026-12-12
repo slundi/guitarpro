@@ -254,9 +254,154 @@ export function chordDiagram(notes: ChordNote[], stringCount: number): ChordDiag
   return { strings, firstFret };
 }
 
-export type ChordsMode = "off" | "names" | "diagrams";
+/** Overlays › Chords: the file's own chord symbols (off) or the detected
+ * ones, each shown as its `ChordRules` say (on). */
+export type ChordsMode = "off" | "on";
 
-/** The remembered mode; "off" for anything else. */
+/** The remembered mode; "off" for anything else. The former Names and
+ * Diagrams modes are "on" now. */
 export function parseChordsMode(value: string | null): ChordsMode {
-  return value === "names" || value === "diagrams" ? value : "off";
+  return value === "on" || value === "names" || value === "diagrams" ? "on" : "off";
+}
+
+// ── Display rules (Settings › Score & tabs › Chords) ─────────────────────────
+// Each chord type is in one group; a group has one display, and an exception
+// (a root and a type) has its own. Rules match the name shown: the sounding
+// chord, so a transposed Am shape shown as Bm follows Bm's rule.
+
+/** Hidden, its name, its name plus a diagram for a slash chord only (Dm/A:
+ * the name doesn't say how it's played), or its name and a diagram. */
+export type ChordDisplay = "off" | "name" | "slash" | "diagram";
+
+export const CHORD_DISPLAYS: readonly ChordDisplay[] = ["off", "name", "slash", "diagram"];
+
+export type ChordGroup = "major" | "minor" | "power" | "sus" | "add" | "seventh" | "ninth" | "dim" | "aug";
+
+/** Every group with its chord types, in the settings' order. A type with a
+ * 7th goes with the chord it sounds like (m7b5 dim, 7sus4 sus); m(maj7)
+ * with the 7th chords. A slash chord is in its type's group (Dm/A: minor). */
+export const CHORD_GROUPS: ReadonlyArray<{ group: ChordGroup; suffixes: readonly string[] }> = [
+  { group: "major", suffixes: [""] },
+  { group: "minor", suffixes: ["m"] },
+  { group: "power", suffixes: ["5"] },
+  { group: "sus", suffixes: ["sus2", "sus4", "7sus4"] },
+  { group: "add", suffixes: ["add9", "madd9"] },
+  { group: "seventh", suffixes: ["7", "maj7", "m7", "m(maj7)"] },
+  { group: "ninth", suffixes: ["9", "maj9", "m9"] },
+  { group: "dim", suffixes: ["dim", "dim7", "m7b5"] },
+  { group: "aug", suffixes: ["aug", "aug(maj7)"] },
+];
+
+/** Every chord type, by group. */
+export const CHORD_SUFFIXES: readonly string[] = CHORD_GROUPS.flatMap(({ suffixes }) => suffixes);
+
+/** The group of chord type `suffix`; an unknown one is major's. */
+export function chordGroup(suffix: string): ChordGroup {
+  return CHORD_GROUPS.find(({ suffixes }) => suffixes.includes(suffix))?.group ?? "major";
+}
+
+/** The chords everyone knows show their name (a slash chord its diagram
+ * too); the others their diagram. */
+export const DEFAULT_GROUP_DISPLAYS: Readonly<Record<ChordGroup, ChordDisplay>> = {
+  major: "slash",
+  minor: "slash",
+  power: "slash",
+  sus: "diagram",
+  add: "diagram",
+  seventh: "diagram",
+  ninth: "diagram",
+  dim: "diagram",
+  aug: "diagram",
+};
+
+/** One chord shown otherwise than its group: its root's pitch class (A# and
+ * Bb are one) and its type. */
+export interface ChordException {
+  root: number;
+  suffix: string;
+  display: ChordDisplay;
+}
+
+export interface ChordRules {
+  groups: Record<ChordGroup, ChordDisplay>;
+  /** One per root and type, in the order added. */
+  exceptions: ChordException[];
+}
+
+export function defaultChordRules(): ChordRules {
+  return { groups: { ...DEFAULT_GROUP_DISPLAYS }, exceptions: [] };
+}
+
+function isChordDisplay(value: unknown): value is ChordDisplay {
+  return typeof value === "string" && (CHORD_DISPLAYS as readonly string[]).includes(value);
+}
+
+/** `exceptions` with one per root and type: the last one given wins, kept
+ * at the place of the first. */
+export function uniqueExceptions(exceptions: readonly ChordException[]): ChordException[] {
+  // Setting a key already there keeps its place.
+  const byChord = new Map<string, ChordException>();
+  for (const exception of exceptions) byChord.set(`${exception.root}/${exception.suffix}`, { ...exception });
+  return [...byChord.values()];
+}
+
+/** The remembered rules (JSON); defaults for anything missing or unknown. */
+export function parseChordRules(json: string | null): ChordRules {
+  const rules = defaultChordRules();
+  if (json === null) return rules;
+  let stored: unknown;
+  try {
+    stored = JSON.parse(json);
+  } catch {
+    return rules;
+  }
+  if (typeof stored !== "object" || stored === null) return rules;
+  const { groups, exceptions } = stored as { groups?: unknown; exceptions?: unknown };
+  if (typeof groups === "object" && groups !== null) {
+    for (const { group } of CHORD_GROUPS) {
+      const display = (groups as Record<string, unknown>)[group];
+      if (isChordDisplay(display)) rules.groups[group] = display;
+    }
+  }
+  if (Array.isArray(exceptions)) {
+    const valid = exceptions.flatMap((entry): ChordException[] => {
+      if (typeof entry !== "object" || entry === null) return [];
+      const { root, suffix, display } = entry as Record<string, unknown>;
+      if (typeof root !== "number" || !Number.isInteger(root) || root < 0 || root > 11) return [];
+      if (typeof suffix !== "string" || !CHORD_SUFFIXES.includes(suffix) || !isChordDisplay(display)) return [];
+      return [{ root, suffix, display }];
+    });
+    rules.exceptions = uniqueExceptions(valid);
+  }
+  return rules;
+}
+
+export function serializeChordRules(rules: ChordRules): string {
+  return JSON.stringify({ groups: rules.groups, exceptions: uniqueExceptions(rules.exceptions) });
+}
+
+/** How `chord` shows: its exception's display, else its group's. */
+export function chordDisplayOf(chord: Pick<ChordName, "root" | "suffix">, rules: ChordRules): ChordDisplay {
+  const exception = rules.exceptions.find((entry) => entry.root === chord.root && entry.suffix === chord.suffix);
+  return exception?.display ?? rules.groups[chordGroup(chord.suffix)];
+}
+
+/** Whether `chord` shown as `display` has a diagram (where it can have one:
+ * a track shown as tab). */
+export function showsDiagram(chord: Pick<ChordName, "bass">, display: ChordDisplay): boolean {
+  return display === "diagram" || (display === "slash" && chord.bass !== null);
+}
+
+/** Whether any chord can get a diagram under `rules`. */
+export function rulesShowDiagrams(rules: ChordRules): boolean {
+  return [...Object.values(rules.groups), ...rules.exceptions.map((entry) => entry.display)].some(
+    (display) => display === "slash" || display === "diagram",
+  );
+}
+
+/** A root's name for picking one: "C", "C#/Db", … */
+export function rootLabel(root: number): string {
+  const sharp = pitchClassName(root, false);
+  const flat = pitchClassName(root, true);
+  return sharp === flat ? sharp : `${sharp}/${flat}`;
 }

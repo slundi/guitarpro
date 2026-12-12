@@ -194,12 +194,19 @@ import { attachSuggest } from "./suggest";
 import {
   type ChordBar,
   type ChordNote,
+  type ChordRules,
   type ChordsMode,
   beatTicks,
   chordDiagram,
+  chordDisplayOf,
+  defaultChordRules,
   detectTrack,
+  parseChordRules,
   parseChordsMode,
+  serializeChordRules,
+  showsDiagram,
 } from "./chords";
+import { type ChordSettingsFields, initChordSettings, readChordRules, showChordRules } from "./chordSettings";
 import {
   type Alternative,
   type AlternativeKind,
@@ -2118,12 +2125,16 @@ api.scoreLoaded.on((score) => chordPicksLoaded(score));
 // ── Chords overlay (Overlays › Chords) ────────────────────────────────────────
 // The chords each pitched track's notes make, struck together or as an
 // arpeggio (chords.ts), put on the loaded model as alphaTab chords: names
-// above the staff, or diagrams with their names ("in score"). The file's own
-// chord symbols are hidden meanwhile and come back with Off. Names are the
-// sounding chords (a transposition moves them); diagrams are the shapes.
+// above the staff, with a diagram ("in score") as Settings › Score & tabs ›
+// Chords says for each chord group (chordRules). The file's own chord
+// symbols are hidden meanwhile and come back with Off. Names are the
+// sounding chords (a transposition moves them, and the rules follow the
+// name); diagrams are the shapes.
 const PREF_CHORDS = "chordsMode";
+const PREF_CHORD_RULES = "chordRules";
 const chordsButtons = document.querySelectorAll<HTMLButtonElement>(".chords-btn");
 let chordsMode: ChordsMode = parseChordsMode(readPref(PREF_CHORDS));
+let chordRules: ChordRules = parseChordRules(readPref(PREF_CHORD_RULES));
 
 /** What the file had: each staff's chords, the beats naming one, and
  * where alphaTab shows diagrams. */
@@ -2214,7 +2225,9 @@ function applyChords(score: alphaTab.model.Score): void {
   // Detected only: the file's chords stay hidden (their list on top too).
   for (const [beat] of original.beats) beat.chordId = null;
   score.stylesheet.globalDisplayChordDiagramsOnTop = false;
-  score.stylesheet.globalDisplayChordDiagramsInScore = chordsMode === "diagrams";
+  // Diagrams in the score only when one is drawn: the flag makes alphaTab
+  // keep their height above every staff showing a chord.
+  let anyDiagram = false;
   let next = 0;
   for (const track of score.tracks) {
     if (track.staves.every((staff) => staff.isPercussion)) continue;
@@ -2223,14 +2236,18 @@ function applyChords(score: alphaTab.model.Score): void {
       for (const detected of found) {
         const beat = bars[index].beats.get(detected.onset);
         if (!beat) continue;
+        const display = chordDisplayOf(detected.chord, chordRules);
+        if (display === "off") continue;
         const staff = beat.voice.bar.staff;
         const chord = new alphaTab.model.Chord();
         chord.name = detected.chord.name;
         chord.showName = true;
         chord.showFingering = false;
         // A shape only for a track shown as tab; others show the name.
-        const diagram = staff.showTablature ? chordDiagram(detected.notes, staff.tuning.length) : null;
+        const diagram =
+          staff.showTablature && showsDiagram(detected.chord, display) ? chordDiagram(detected.notes, staff.tuning.length) : null;
         chord.showDiagram = diagram !== null;
+        anyDiagram ||= diagram !== null;
         chord.strings = diagram?.strings ?? [];
         chord.firstFret = diagram?.firstFret ?? 1;
         const chordId = `detected-${next++}`;
@@ -2241,6 +2258,14 @@ function applyChords(score: alphaTab.model.Score): void {
       }
     });
   }
+  score.stylesheet.globalDisplayChordDiagramsInScore = anyDiagram;
+}
+
+/** New rules from Settings: kept, and shown on the score now. */
+function setChordRules(rules: ChordRules): void {
+  chordRules = rules;
+  writePref(PREF_CHORD_RULES, serializeChordRules(rules));
+  if (chordsMode !== "off" && api.score && scoreReady) applyChords(api.score);
 }
 
 function showChordsMode(): void {
@@ -7269,6 +7294,12 @@ const settingsHidePercussion = document.getElementById("settings-hide-percussion
 const settingsStyleThreshold = document.getElementById("settings-style-threshold") as HTMLInputElement;
 settingsStyleThreshold.min = String(MIN_STYLE_THRESHOLD_PCT);
 settingsStyleThreshold.max = String(MAX_STYLE_THRESHOLD_PCT);
+const settingsChordFields: ChordSettingsFields = {
+  groups: document.getElementById("settings-chord-groups")!,
+  exceptions: document.getElementById("settings-chord-exceptions")!,
+  add: document.getElementById("settings-chord-add") as HTMLButtonElement,
+};
+initChordSettings(settingsChordFields);
 const settingsLanguage = document.getElementById("settings-language") as HTMLSelectElement;
 const settingsLanguageAuto = document.getElementById("settings-language-auto") as HTMLOptionElement;
 settingsLanguageAuto.textContent = t("settings.language.auto", {
@@ -7323,6 +7354,7 @@ function loadSettingsFromStorage(): void {
   settingsGameColors.value = gameColoring;
   settingsStyleThreshold.value = String(styleThreshold());
   settingsHidePercussion.checked = loadFlag(browserStorage(), PREF_HIDE_PERCUSSION, false);
+  showChordRules(settingsChordFields, chordRules);
   settingsSoundfontCurrent.textContent = currentSoundFont
     ? `In use: ${currentSoundFont.label}${soundFontReady ? "" : " (not loaded yet)"}`
     : "";
@@ -7641,6 +7673,8 @@ function applySettings(): void {
   localStorage.setItem(PREF_STYLE_THRESHOLD, String(clampStyleThreshold(settingsStyleThreshold.value)));
   // Applies to the next fresh open, not to the scores open now.
   saveFlag(browserStorage(), PREF_HIDE_PERCUSSION, settingsHidePercussion.checked);
+  // Drawn by the render below.
+  setChordRules(readChordRules(settingsChordFields));
   // The Files lists are fetched again when opened; the sidebar is redrawn now.
   decorateTrackList();
 
@@ -7669,6 +7703,8 @@ function resetSettings(): void {
   localStorage.removeItem(PREF_GAME_COLORS);
   localStorage.removeItem(PREF_STYLE_THRESHOLD);
   localStorage.removeItem(PREF_HIDE_PERCUSSION);
+  setChordRules(defaultChordRules());
+  localStorage.removeItem(PREF_CHORD_RULES);
   decorateTrackList();
   gameColoring = parseNoteColoring(null);
   requestGameFrame();

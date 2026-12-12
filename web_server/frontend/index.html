@@ -324,8 +324,7 @@
               <span class="menu-label" data-i18n="overlays.chords">Chords</span>
               <div class="btn-group">
                 <button class="chords-btn active" data-chords="off" aria-pressed="true" title="No chords (the file's own chord symbols show)" data-i18n="common.off" data-i18n-title="chords.off.title">Off</button>
-                <button class="chords-btn" data-chords="names" aria-pressed="false" title="Chord names above the staff: F5, Am, Dm/A" data-i18n="chords.names" data-i18n-title="chords.names.title">Names</button>
-                <button class="chords-btn" data-chords="diagrams" aria-pressed="false" title="A chord diagram with its name above the staff (stringed tracks; names elsewhere)" data-i18n="chords.diagrams" data-i18n-title="chords.diagrams.title">Diagrams</button>
+                <button class="chords-btn" data-chords="on" aria-pressed="false" title="Chord names above the staff, with a diagram as Settings › Score &amp; tabs › Chords says for each group" data-i18n="chords.on" data-i18n-title="chords.on.title">On</button>
               </div>
             </div>
           </div>
@@ -828,6 +827,16 @@
               <span data-i18n="settings.hidePercussion">Hide percussion tracks on open</span>
             </label>
             <span class="settings-hint" data-i18n="settings.hidePercussion.hint">A score opened for the first time leaves its drum tracks unchecked in Tracks; they are still heard. A favorite track still decides.</span>
+          </div>
+
+          <!-- Rows built by src/chordSettings.ts -->
+          <div class="settings-field">
+            <span data-i18n="settings.chords">Chords overlay (Overlays › Chords: On)</span>
+            <div id="settings-chord-groups" class="settings-chord-groups"></div>
+            <span class="settings-subtitle" data-i18n="settings.chords.exceptions">Exceptions: a chord shown otherwise than its group</span>
+            <div id="settings-chord-exceptions" class="settings-chord-exceptions"></div>
+            <button type="button" id="settings-chord-add" class="settings-chord-add" data-i18n="settings.chords.addException">+ Add exception</button>
+            <span class="settings-hint" data-i18n="settings.chords.hint">Diagrams only on tracks shown as tab. A slash chord (Dm/A) follows its chord's group and exception (Dm). Transposed, the chord name shown decides.</span>
           </div>
 
           <label class="settings-field">

@@ -264,6 +264,32 @@ kbd {
 }
 .settings-check-row input { accent-color: var(--control); }
 
+/* Settings › Score & tabs › Chords: a row per group, then the exceptions. */
+.settings-chord-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: center;
+}
+.chord-group { display: contents; }
+.settings-subtitle { margin-top: 6px; }
+.settings-chord-exceptions { display: flex; flex-direction: column; gap: 4px; }
+.chord-exception { display: flex; align-items: center; gap: 6px; }
+.chord-exception .chord-display { flex: 1; min-width: 0; }
+.chord-exception-remove,
+.settings-chord-add {
+  background: var(--bg-input);
+  color: var(--text-soft);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 3px 8px;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.settings-chord-add { align-self: flex-start; }
+.chord-exception-remove:hover,
+.settings-chord-add:hover { border-color: var(--border-focus); }
+
 .settings-zoom-row {
   display: flex;
   align-items: center;
