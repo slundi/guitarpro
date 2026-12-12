@@ -4,7 +4,8 @@ Goal: a native app for Linux, macOS and Windows that wraps the web viewer
 (`web_server` + its frontend) in a window, while `score_server` stays
 available as it is (browser, Docker, NixOS module).
 
-Status (2026-12-06): phase 1 done (option A). Phase 2 (option B) planned.
+Status (2026-12-12): phase 2 done (option B, custom protocol) and checked
+on Linux; macOS and Windows not checked yet. Phase 3 planned.
 
 ## Decisions
 
@@ -22,8 +23,9 @@ Status (2026-12-06): phase 1 done (option A). Phase 2 (option B) planned.
   preload) and `web_server::frontend` (API + frontend router, embedded with
   the `embed` feature) are used by both binaries.
 - **Downloads** (exports, "Save as GP5/GPX") are saved in the OS Downloads
-  folder under the suggested name, `(1)` added when the file exists — what
-  wry proposes on all three OSes; the app only accepts and logs them.
+  folder under the suggested name, `(1)` added before the last extension
+  when the file exists. Since phase 2 the app writes them itself (see
+  below).
 - **Files**: a score path on the command line opens it (`guitar-io
   song.gp5`), which also makes "Open with" work on Linux and Windows. No file
   associations yet (phase 3).
@@ -33,10 +35,10 @@ Status (2026-12-06): phase 1 done (option A). Phase 2 (option B) planned.
   `deny.toml` (`cssparser`, `cssparser-macros`, `selectors`, `dtoa-short`,
   `option-ext`).
 
-## Phase 1 — Embedded localhost server (option A) ✅
+## Phase 1 — Embedded localhost server (option A) ✅ (replaced by phase 2)
 
-The app runs the axum router inside itself and the window loads it like a
-browser.
+The app ran the axum router inside itself and the window loaded it like a
+browser. The listener and the access token below are gone since phase 2.
 
 - `server::start` builds the state, preloads the file, binds
   `127.0.0.1:0` (the OS picks a free port) and serves on Tauri's Tokio
@@ -58,47 +60,70 @@ Checked on Linux (WebKitGTK 2.52, Xvfb): the Library, a preloaded score
 rendered by alphaTab, the SoundFont found. Not checked yet: macOS, Windows,
 audio output, downloads of `blob:` URLs on macOS.
 
-## Phase 2 — Custom protocol, no TCP port (option B)
+## Phase 2 — Custom protocol, no TCP port (option B) ✅ (Linux)
 
-Replace the localhost server by a Tauri custom protocol (`gio://`) that hands
-each request to the same axum `Router`. No port is opened, so no token is
-needed, and the app can't clash with a `score_server` on the same machine.
-`score_server` is unchanged.
+A Tauri custom protocol (`gio://`) hands each request to the same axum
+`Router`. No port is opened, so no token is needed, and the app can't clash
+with a `score_server` on the same machine. `score_server` is unchanged.
 
-Estimated at 4–6 days in all, of which phase 1 already did ~1 (startup moved
-into the lib). Steps:
+- **Bridge** (`desktop/src/protocol.rs`):
+  `register_asynchronous_uri_scheme_protocol("gio", …)` turns the webview's
+  `http::Request<Vec<u8>>` into an axum request, runs `Router::oneshot` and
+  sends the collected body back. The router is `web_server::frontend::app`:
+  the API and the embedded frontend without CORS (every request is
+  same-origin and nothing else can reach the scheme) and without
+  compression (`Accept-Encoding` is removed: nothing to gain in memory, and
+  the webview may not decode it). Uploads arrive whole in the `Vec<u8>`.
+  Origins: `gio://localhost` on Linux/macOS, `http://gio.localhost` on
+  Windows. The window opens at `<origin>/[?id=<preloaded score>]`. The TCP
+  listener and `web_server::http::access_token` are removed.
+- **Live progress** (`desktop/src/stream.rs`, `frontend/src/eventStream.ts`):
+  custom-scheme responses arrive in one piece, so the SSE progress of index
+  runs (`POST /api/index/rebuild`) and duplicate scans (`POST
+  /api/duplicates`) would only show at the end. `postEventStream()` uses
+  `fetch` + the body reader in a browser; under Tauri it calls the
+  `stream_request` command, which sends the same request to the same router
+  and forwards each chunk of the SSE body on a Tauri `Channel`, then an
+  `end` event (status, and the body of a failure). A non-2xx answer (409
+  while a run is going) becomes a `Response` again on the page, so the
+  callers' error handling is the same in both transports. Aborting calls
+  `cancel_stream`, which drops the body: the job sees its sends fail, as
+  when a browser goes away. A page served from an app-registered scheme
+  counts as local for Tauri, so app commands need no capability file
+  (there is no app ACL manifest).
+- **Downloads** (`desktop/src/download.rs`, `frontend/src/save.ts`):
+  WebKitGTK starts no download for what a custom scheme serves — neither a
+  `gio://` attachment nor a blob link made by a `gio://` page (phase 1 on
+  `127.0.0.1` saved both). Every save of the page goes through
+  `saveBlob(blob, name)`: a download link in a browser, the `save_download`
+  command under Tauri (raw bytes as the body, the name percent-encoded in
+  `X-File-Name`), which writes to the Downloads folder with `create_new`
+  and `(n)` before the last extension (`My.Song (1).gp5`). The "Download
+  as GP5/GPX" links fetch the file and call `saveBlob` under Tauri.
+  `on_download` stays for anything the webview still downloads itself.
+- **Drag & drop**: unchanged (`disable_drag_drop_handler`, the page's drop
+  zone).
 
-1. **Spike (½ day, do first)**: bridge only, embedded frontend; open a score
-   and press play on Linux (WebKitGTK), macOS (WKWebView) and Windows
-   (WebView2). This answers the main risk: alphaTab's worker and
-   AudioWorklet loaded from a custom scheme on WebKit.
-2. **Protocol bridge (½ day)**:
-   `register_asynchronous_uri_scheme_protocol("gio", …)` → convert the Tauri
-   `http::Request<Vec<u8>>` to an axum `Request<Body>` (same `http` 1.x
-   types), `Router::oneshot`, collect the body with `axum::body::to_bytes`,
-   respond. Uploads (`Multipart`) arrive whole in the `Vec<u8>`: fine.
-   Origins: `gio://localhost` on Linux/macOS, `http://gio.localhost` on
-   Windows. All 34 frontend `fetch` calls use relative `/api/...` URLs, so
-   nothing changes there. Drop the access token and the TCP listener.
-3. **Live progress for the two streaming jobs (0–2 days)**: library rebuild
-   (`POST /api/index/rebuild`) and the duplicate scan (`POST
-   /api/duplicates`) stream progress as SSE, read with `fetch` + a body
-   reader (`frontend/src/sse.ts`). Tauri custom protocol responses are
-   buffered: the jobs still complete, but every progress message arrives at
-   the end. Options:
-   - accept it at first (no work; the progress bar stays empty);
-   - **Tauri Channel (preferred, ~1.5 days)**: two desktop commands read the
-     same event receiver the SSE handlers use and send each event to a
-     `Channel`; a small transport switch next to `readSseStream` uses fetch
-     in a browser and `invoke` + `Channel` under Tauri. The server code
-     doesn't change, but the page then needs Tauri IPC (capability for the
-     `gio` origin);
-   - a polling endpoint (`GET /api/jobs/{id}`), the same in both transports
-     but an API change in `web_server`.
-4. **Downloads and drag & drop**: unchanged from phase 1 (`on_download`,
-   `disable_drag_drop_handler`), checked again on the custom scheme.
-5. **Cross-OS check (~1 day)**: playback, uploads, exports, print, the
-   Library and Search on the three OSes.
+Checked on Linux (WebKitGTK 2.52, Xvfb), the page driven by a script:
+`gio://localhost` is a secure context, alphaTab's worker and AudioWorklet
+load, the SoundFont loads and playback runs to the end; a full index of
+`test/` shows its progress live (messages at 0.1, 0.2, 0.37 s… of a 0.6 s
+run), the duplicate scan too; the JSON export, "Download as GP5" twice
+(`Chords.gp5`, `Chords (1).gp5`) and a non-ASCII name are saved.
+
+Under Xvfb on an NVIDIA machine, WebKit crashes in NVIDIA's EGL Wayland
+platform: point `__EGL_EXTERNAL_PLATFORM_CONFIG_DIRS` at a folder with only
+the X11/GBM platform files of `/run/opengl-driver/share/egl/egl_external_platform.d/`.
+
+Still to do:
+
+- **Cross-OS check (~1 day)**: playback, uploads, exports, print, drag &
+  drop, the Library and Search on macOS (WKWebView) and Windows (WebView2);
+  the Windows build itself is checked (`cargo check --target
+  x86_64-pc-windows-gnu`).
+- Not checked on Linux: real drag & drop, audio output (no sound device
+  under Xvfb; the player runs), cancelling a duplicate scan live (the Rust
+  and JS tests cover it).
 
 ## Phase 3 — Polish and distribution
 
@@ -117,10 +142,10 @@ into the lib). Steps:
   console, so nothing shows. Show them in a dialog.
 - **Log file**: no console on Windows release builds; write logs to the
   user's log folder.
-- **Download feedback**: the page doesn't know a download finished; a
-  browser shows a download bar. Show where the file was saved. Also: wry
-  splits the suggested name at its first dot, so an existing `My.Song.gp5`
-  becomes `My (1).Song.gp5`.
+- **Download feedback**: a browser shows a download bar; the app saves
+  silently. `save_download` answers the saved path: show it (toast with
+  "Show in folder"). The name splitting of wry (`My (1).Song.gp5`) no
+  longer applies since phase 2 names the files itself.
 - **Print on macOS**: `window.print()` has a history of doing nothing in
   WKWebView; Tauri's `Webview::print()` may be needed there.
 - **Real icon** to replace the placeholder.

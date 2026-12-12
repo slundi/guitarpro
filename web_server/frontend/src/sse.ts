@@ -25,6 +25,18 @@ export function parseSseChunk(buffer: string): { messages: unknown[]; rest: stri
   return { messages, rest };
 }
 
+/** A function to hand the stream's text to, piece by piece: it calls
+ * `onMessage` with each event's payload once the event is complete. */
+export function sseFeeder(onMessage: (message: unknown) => void): (text: string) => void {
+  let buffer = "";
+  return (text) => {
+    buffer += text;
+    const parsed = parseSseChunk(buffer);
+    buffer = parsed.rest;
+    for (const message of parsed.messages) onMessage(message);
+  };
+}
+
 /** Read `body` to its end, calling `onMessage` with each event's payload. */
 export async function readSseStream(
   body: ReadableStream<Uint8Array>,
@@ -32,13 +44,10 @@ export async function readSseStream(
 ): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
-  let buffer = "";
+  const feed = sseFeeder(onMessage);
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const parsed = parseSseChunk(buffer);
-    buffer = parsed.rest;
-    for (const message of parsed.messages) onMessage(message);
+    feed(decoder.decode(value, { stream: true }));
   }
 }

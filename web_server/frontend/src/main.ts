@@ -334,7 +334,7 @@ import {
   similarityPercent,
 } from "./duplicates";
 import { type FileEntry, type Listing, breadcrumbs as breadcrumbTrail, entryIcon, filesUrl } from "./browser";
-import { readSseStream } from "./sse";
+import { postEventStream } from "./eventStream";
 import {
   type InstrumentPref,
   type InstrumentRange,
@@ -389,6 +389,7 @@ import {
   systemLanguages,
   t,
 } from "./i18n";
+import { fileNameFromDisposition, inDesktopApp, saveBlob, saveFromUrl } from "./save";
 import { readLangMirror, saveLanguage } from "./serverSettings";
 import { DEFAULT_RENAME_PATTERN, type SaveItem } from "./metadataEdit";
 import { isMetadataEditorOpen, openMetadataEditor } from "./metadataDialog";
@@ -4598,26 +4599,17 @@ async function runDupScan(): Promise<void> {
   };
 
   try {
-    const res = await fetch("/api/duplicates", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: dupAbortController.signal,
-    });
-
-    if (!res.ok) {
-      const err = await parseApiError(res);
+    const failed = await postEventStream(
+      "/api/duplicates",
+      body,
+      (message) => handleDupEvent(message as DupEvent),
+      dupAbortController.signal,
+    );
+    if (failed) {
+      const err = await parseApiError(failed);
       dupProgress.textContent = `Error: ${err.error}`;
       showToast("error", `Duplicate scan failed: ${err.error}`, err.detail);
-      return;
     }
-    if (!res.body) {
-      dupProgress.textContent = "Scan failed";
-      showToast("error", "Duplicate scan failed", "The server sent no progress stream");
-      return;
-    }
-
-    await readSseStream(res.body, (message) => handleDupEvent(message as DupEvent));
   } catch (err) {
     if ((err as Error).name !== "AbortError") {
       dupProgress.textContent = "Scan failed";
@@ -6806,14 +6798,9 @@ const findJsonBtn    = document.getElementById("find-json-btn")    as HTMLButton
 
 function downloadJson(data: unknown, filename: string): void {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  saveBlob(blob, filename).catch((e: unknown) =>
+    showToast("error", t("download.failed"), e instanceof Error ? e.message : String(e)),
+  );
 }
 
 function jsonFilename(suffix: string): string {
@@ -6896,16 +6883,12 @@ function downloadSvg(): void {
   }
   const svgStr = mergeSvgs(svgs);
   const blob = new Blob([svgStr], { type: "image/svg+xml" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
   const stem = document.title.replace(/[^\w\-]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") || "score";
-  a.download = `${stem}.svg`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-  showToast("success", "SVG saved", `${stem}.svg`);
+  saveBlob(blob, `${stem}.svg`)
+    .then(() => showToast("success", "SVG saved", `${stem}.svg`))
+    .catch((e: unknown) =>
+      showToast("error", t("download.failed"), e instanceof Error ? e.message : String(e)),
+    );
 }
 
 saveasSvgBtn.addEventListener("click", downloadSvg);
@@ -7021,14 +7004,7 @@ async function downloadMidi(): Promise<void> {
       showToast("error", `${t("midi.failed")}: ${err.error}`, err.detail);
       return;
     }
-    const url = URL.createObjectURL(await res.blob());
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    await saveBlob(await res.blob(), fileName);
     showToast("success", t("midi.saved"), fileName);
     closeMidiDialog();
   } catch (e) {
@@ -7056,6 +7032,28 @@ function updateSaveasLinks(): void {
   if (!currentScoreId) return;
   saveasGp5.href = `/api/score/${currentScoreId}/download?format=gp5`;
   saveasGpx.href = `/api/score/${currentScoreId}/download?format=gpx`;
+}
+
+// The desktop app's webview can't download a link: fetch the file and
+// have the app save it.
+for (const link of [saveasGp5, saveasGpx]) {
+  link.addEventListener("click", (event) => {
+    if (!inDesktopApp() || link.getAttribute("href") === "#") return;
+    event.preventDefault();
+    void saveLinkTarget(link.href);
+  });
+}
+
+async function saveLinkTarget(url: string): Promise<void> {
+  try {
+    const failed = await saveFromUrl(url, "score");
+    if (failed) {
+      const err = await parseApiError(failed);
+      showToast("error", t("download.failed"), err.detail || err.error);
+    }
+  } catch (e) {
+    showToast("error", t("download.failed"), e instanceof Error ? e.message : String(e));
+  }
 }
 
 // ── Track extraction (Part 8.1) ───────────────────────────────────────────────
@@ -7135,18 +7133,8 @@ async function runExtract(): Promise<void> {
     }
 
     const blob = await res.blob();
-    const disposition = res.headers.get("Content-Disposition") ?? "";
-    const fnMatch = disposition.match(/filename="([^"]+)"/);
-    const fileName = fnMatch ? fnMatch[1] : `extracted.${format}`;
-
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    const fileName = fileNameFromDisposition(res.headers.get("Content-Disposition"), `extracted.${format}`);
+    await saveBlob(blob, fileName);
 
     showToast("success", "Extract complete", fileName);
     closeExtractDialog();
@@ -7417,21 +7405,15 @@ async function startIndexRun(full: boolean): Promise<void> {
   setIndexButtonsEnabled(false);
   indexStatusText.textContent = "Starting…";
   try {
-    const res = await fetch("/api/index/rebuild", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ full }),
-    });
-    if (res.status === 409) {
+    const failed = await postEventStream("/api/index/rebuild", { full }, (message) =>
+      handleIndexEvent(message as IndexEvent),
+    );
+    if (failed?.status === 409) {
       showToast("info", "An index run is already in progress");
-      return;
-    }
-    if (!res.ok || !res.body) {
-      const err = await parseApiError(res);
+    } else if (failed) {
+      const err = await parseApiError(failed);
       showToast("error", `Indexing failed: ${err.error}`, err.detail);
-      return;
     }
-    await readSseStream(res.body, (message) => handleIndexEvent(message as IndexEvent));
   } catch (e) {
     showToast("error", "Indexing failed", e instanceof Error ? e.message : String(e));
   } finally {

@@ -292,6 +292,7 @@ export const en = {
   "midi.transposed": "transposed {label}",
   "midi.saved": "MIDI saved",
   "midi.failed": "MIDI export failed",
+  "download.failed": "Saving the file failed",
   "extract.label": "Extract tracks",
   "extract.format": "Format",
   "extract.invert": "Invert selection",

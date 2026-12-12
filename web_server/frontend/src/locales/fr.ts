@@ -291,6 +291,7 @@ export const fr: Translations = {
   "midi.transposed": "transposé {label}",
   "midi.saved": "MIDI enregistré",
   "midi.failed": "L'export MIDI a échoué",
+  "download.failed": "L'enregistrement du fichier a échoué",
   "extract.label": "Extraire des pistes",
   "extract.format": "Format",
   "extract.invert": "Inverser la sélection",

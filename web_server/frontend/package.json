@@ -10,7 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@coderline/alphatab": "^1.9.0"
+    "@coderline/alphatab": "^1.9.0",
+    "@tauri-apps/api": "^2.13.0"
   },
   "devDependencies": {
     "@coderline/alphatab-vite": "^1.9.0",

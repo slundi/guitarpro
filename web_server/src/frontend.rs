@@ -15,8 +15,22 @@ use crate::state::AppState;
 /// The router serving `state`. `port` is the one it listens on: with the
 /// `embed` feature, only pages from `http://localhost:<port>` and
 /// `http://127.0.0.1:<port>` may call the API from a browser.
+pub fn router(state: AppState, port: u16) -> Router {
+    app(state).layer(cors(port)).layer(CompressionLayer::new())
+}
+
+/// Dev mode: any page may call the API (Vite's dev server runs on another
+/// port).
 #[cfg(not(feature = "embed"))]
-pub fn router(state: AppState, _port: u16) -> Router {
+fn cors(_port: u16) -> CorsLayer {
+    CorsLayer::permissive()
+}
+
+/// The API and the frontend without CORS or compression, for a client
+/// that is the only one able to reach the router and whose requests are
+/// all same-origin: the desktop app's custom protocol.
+#[cfg(not(feature = "embed"))]
+pub fn app(state: AppState) -> Router {
     use tower_http::services::{ServeDir, ServeFile};
 
     let dist = concat!(env!("CARGO_MANIFEST_DIR"), "/frontend/dist");
@@ -32,8 +46,6 @@ pub fn router(state: AppState, _port: u16) -> Router {
     http::api_routes()
         .fallback_service(ServeDir::new(dist).fallback(ServeFile::new(index)))
         .with_state(state)
-        .layer(CorsLayer::permissive())
-        .layer(CompressionLayer::new())
 }
 
 #[cfg(feature = "embed")]
@@ -70,14 +82,34 @@ fn cache_control(path: &str) -> &'static str {
     }
 }
 
-/// The router serving `state`. `port` is the one it listens on: with the
-/// `embed` feature, only pages from `http://localhost:<port>` and
-/// `http://127.0.0.1:<port>` may call the API from a browser.
+/// Only pages from `http://localhost:<port>` and `http://127.0.0.1:<port>`
+/// may call the API from a browser.
 #[cfg(feature = "embed")]
-pub fn router(state: AppState, port: u16) -> Router {
+fn cors(port: u16) -> CorsLayer {
+    use axum::http::{HeaderValue, Method, header};
+
+    let origins: Vec<HeaderValue> = [
+        format!("http://localhost:{port}"),
+        format!("http://127.0.0.1:{port}"),
+    ]
+    .into_iter()
+    .filter_map(|origin| origin.parse().ok())
+    .collect();
+
+    CorsLayer::new()
+        .allow_origin(origins)
+        .allow_methods([Method::GET, Method::POST])
+        .allow_headers([header::CONTENT_TYPE])
+}
+
+/// The API and the frontend without CORS or compression, for a client
+/// that is the only one able to reach the router and whose requests are
+/// all same-origin: the desktop app's custom protocol.
+#[cfg(feature = "embed")]
+pub fn app(state: AppState) -> Router {
     use axum::{
         body::Body,
-        http::{HeaderValue, Method, StatusCode, Uri, header},
+        http::{StatusCode, Uri, header},
         response::{IntoResponse, Response},
         routing::get,
     };
@@ -118,24 +150,9 @@ pub fn router(state: AppState, port: u16) -> Router {
         serve_asset(path)
     }
 
-    let origins: Vec<HeaderValue> = [
-        format!("http://localhost:{port}"),
-        format!("http://127.0.0.1:{port}"),
-    ]
-    .into_iter()
-    .filter_map(|origin| origin.parse().ok())
-    .collect();
-
-    let cors = CorsLayer::new()
-        .allow_origin(origins)
-        .allow_methods([Method::GET, Method::POST])
-        .allow_headers([header::CONTENT_TYPE]);
-
     http::api_routes()
         .fallback(get(static_handler))
         .with_state(state)
-        .layer(cors)
-        .layer(CompressionLayer::new())
 }
 
 #[cfg(test)]

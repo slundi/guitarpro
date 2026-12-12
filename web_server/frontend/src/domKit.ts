@@ -2,6 +2,8 @@
 // presets): an element, a labelled field, inputs that report as you type,
 // and the server calls they make.
 
+import { saveBlob } from "./save";
+
 export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const created = document.createElement(tag);
   if (className) created.className = className;
@@ -57,15 +59,8 @@ export function postJson(url: string, body: unknown): Promise<Response> {
 
 /** Save `text` as a file named `filename` (the browser's download; the
  * desktop app saves it to Downloads). */
-export function downloadText(filename: string, text: string, type = "application/json"): void {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const link = element("a");
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+export function downloadText(filename: string, text: string, type = "application/json"): Promise<void> {
+  return saveBlob(new Blob([text], { type }), filename);
 }
 
 /** Lower case without accents, trimmed (the server's name keys). */

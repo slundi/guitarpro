@@ -664,7 +664,7 @@ export function initSetupsView(deps: SetupsViewDeps): SetupsView {
       }
       const document = await res.json() as unknown;
       const title = deps.title();
-      downloadText(exportFileName(title, trackName, setup.name), `${JSON.stringify(document, null, 2)}\n`);
+      await downloadText(exportFileName(title, trackName, setup.name), `${JSON.stringify(document, null, 2)}\n`);
     } catch (error) {
       deps.toast("error", t("transfer.exportFailed"), message(error));
     }

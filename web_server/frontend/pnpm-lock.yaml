@@ -11,6 +11,9 @@ importers:
       '@coderline/alphatab':
         specifier: ^1.9.0
         version: 1.9.0(@coderline/alphatab-vite@1.9.0(vite@7.3.8(@types/node@24.19.2)))
+      '@tauri-apps/api':
+        specifier: ^2.13.0
+        version: 2.13.0
     devDependencies:
       '@coderline/alphatab-vite':
         specifier: ^1.9.0
@@ -356,6 +359,9 @@ packages:
     resolution: {integrity: sha512-cD0egoYNA3Lx+HH+Eo76kr9aBvgd46fCKRU77BHIJCR2dMs01YD6HPpjUDiLc5ssdXhYQGEHt5PGn6oltVTL9Q==}
     cpu: [x64]
     os: [win32]
+
+  '@tauri-apps/api@2.13.0':
+    resolution: {integrity: sha512-O0uLpOZcFxbHMtkSv8sE6WNTuoUu4pOHtKQn0R6GPAFNJaOgaFa+LrR3emw1jRWA9ebVC8PZUS3Q2p881yFNrA==}
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
@@ -736,6 +742,8 @@ snapshots:
 
   '@rollup/rollup-win32-x64-msvc@4.69.1':
     optional: true
+
+  '@tauri-apps/api@2.13.0': {}
 
   '@types/chai@5.2.3':
     dependencies:
