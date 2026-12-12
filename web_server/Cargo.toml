@@ -46,6 +46,7 @@ toml-span = "0.7"
 tower-http = { version = "0.7", features = ["fs", "cors", "compression-gzip", "catch-panic"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+twox-hash = { version = "2.1.5", default-features = false, features = ["xxhash3_64", "std"] }
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 

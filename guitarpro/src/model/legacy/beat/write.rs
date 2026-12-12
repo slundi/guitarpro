@@ -41,7 +41,7 @@ pub(super) fn write_beat_v3(
         flags |= 0x08;
     }
     if let Some(mtc) = &beat.effect.mix_table_change
-        && mtc.is_just_wah()
+        && !mtc.is_just_wah()
     {
         flags |= 0x10;
     }
@@ -96,7 +96,7 @@ pub(super) fn write_beat(
         flags |= 0x08;
     }
     if let Some(mtc) = &beat.effect.mix_table_change
-        && (mtc.is_just_wah() || version.0 > 4)
+        && (!mtc.is_just_wah() || version.0 > 4)
     {
         flags |= 0x10;
     }

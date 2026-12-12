@@ -73,6 +73,38 @@ pub struct TrackRecord {
     /// What a search by notes looks in; written, never read back.
     #[serde(skip)]
     pub melody: Option<Melody>,
+    /// Its notation (`guitarpro::analysis::notation`), for the duplicates.
+    #[serde(skip)]
+    pub notation: TrackNotation,
+}
+
+/// A track's notation fingerprint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TrackNotation {
+    pub hash: u64,
+    /// Whether anything is written on it (an empty track doesn't count).
+    pub written: bool,
+}
+
+/// What the duplicate view compares a file by, besides its tracks'
+/// notation: the whole score's, and what tells copies of it apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileNotation {
+    /// `guitarpro::analysis::notation::NOTATION_HASH_VERSION` it was made
+    /// with: another one is made again by the next run.
+    pub version: u32,
+    /// The timeline and the written tracks, whatever their order.
+    pub score_hash: u64,
+    /// Time and key signatures, tempo, markers, repeats.
+    pub timeline_hash: u64,
+    /// The file's bytes: copies with the same are the same file.
+    pub bytes_hash: u64,
+    /// Each track's mixer settings (instrument, volume, pan, effects, mute,
+    /// solo), whatever the track order.
+    pub mixer_hash: u64,
+    pub tab_writer: Option<String>,
+    /// Notice, comments and instructions, where credits and ads go.
+    pub notes_text: Option<String>,
 }
 
 /// A readable file.
@@ -88,6 +120,7 @@ pub struct FileRecord {
     pub measure_count: u16,
     pub tracks: Vec<TrackRecord>,
     pub fingerprint: Fingerprint,
+    pub notation: FileNotation,
 }
 
 /// A file to write to the index: what it is on disk, and what was read.

@@ -7,6 +7,7 @@ use guitarpro::model::optimized::track::Track;
 use super::family::{instrument_family, instrument_name};
 use super::melody;
 use crate::service::fingerprint::Fingerprint;
+use crate::service::notation::file_notation;
 use crate::service::score_file::{LoadedFile, catch_parser_panic, load_file_from_disk};
 use crate::service::{track_info, track_style};
 use crate::store::index::effort::{self, TrackEffort};
@@ -96,6 +97,7 @@ pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRec
     let meta = &score.metadata;
     let measure_count = u16::try_from(score.timeline.len()).unwrap_or(u16::MAX);
     let lyrics_detected = track_info::lyrics_detected(&loaded.ext);
+    let (notation, track_notations) = file_notation(loaded);
     let tracks = score
         .tracks
         .iter()
@@ -127,6 +129,7 @@ pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRec
                 style: track_style::track_style(score, track),
                 effort: track_effort(score, track, family, facts.has_tab),
                 melody: melody::track_melody(track, facts.is_percussion),
+                notation: track_notations.get(index).copied().unwrap_or_default(),
             }
         })
         .collect();
@@ -147,6 +150,7 @@ pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRec
         measure_count,
         tracks,
         fingerprint: Fingerprint::from_song(&candidate.path, &loaded.song),
+        notation,
     }
 }
 

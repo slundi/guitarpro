@@ -15,7 +15,7 @@ use unicode_normalization::char::is_combining_mark;
 
 use super::effort::{self, EffortLevel};
 use super::melody::{NotePattern, bar_marks_from_blob};
-use super::record::TrackRecord;
+use super::record::{TrackNotation, TrackRecord};
 use super::store::{EFFORT_COLUMNS, effort_from_row, style_from_row};
 use super::text;
 use super::timing::{log_total, timed};
@@ -270,7 +270,7 @@ pub enum GroupBy {
 const GROUP_ARTIST: &str = "coalesce(ma.name, f.artist)";
 const GROUP_ALBUM: &str = "coalesce(mal.title, f.album)";
 /// The key it groups under: every spelling of a name meets (`''`: none).
-const GROUP_ARTIST_KEY: &str = "coalesce(nullif(ma.name_key, ''), f.artist_key, '')";
+pub(crate) const GROUP_ARTIST_KEY: &str = "coalesce(nullif(ma.name_key, ''), f.artist_key, '')";
 const GROUP_ALBUM_KEY: &str = "coalesce(album_group_key(mal.title), f.album_key, '')";
 
 impl GroupBy {
@@ -482,7 +482,8 @@ pub fn register_functions(conn: &Connection) -> Result<(), IndexError> {
 /// without MusicBrainz searches.
 const EMPTY_MUSICBRAINZ: &str = "
 CREATE TABLE mb.file_match (path TEXT PRIMARY KEY, artist_mbid TEXT, album_mbid TEXT,
-    song_mbid TEXT, confidence INTEGER NOT NULL, chosen_by TEXT NOT NULL);
+    song_mbid TEXT, confidence INTEGER NOT NULL, chosen_by TEXT NOT NULL,
+    matched_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE mb.mb_artist (mbid TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL,
     type TEXT, country TEXT, genres TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE mb.mb_artist_alias (artist_mbid TEXT NOT NULL, alias_key TEXT NOT NULL);
@@ -515,7 +516,7 @@ pub fn attach_musicbrainz(conn: &Connection, db_path: Option<&Path>) -> Result<(
 
 /// The files' sure MusicBrainz matches `fm`, their artist `ma`, album `mal`
 /// and song `ms` (all NULL for a file without one).
-fn mb_joins() -> String {
+pub(crate) fn mb_joins() -> String {
     format!(
         " LEFT JOIN mb.file_match fm ON fm.path = f.path AND {}
           LEFT JOIN mb.mb_artist ma ON ma.mbid = fm.artist_mbid
@@ -1759,6 +1760,7 @@ fn tracks_of(
                 pitch_high: row.get(19)?,
                 style: style_from_row(row, 13)?,
                 melody: None,
+                notation: TrackNotation::default(),
             },
         ))
     })?;

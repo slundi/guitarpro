@@ -151,24 +151,24 @@
           <div id="recents-list" class="saved-list"></div>
         </div>
         <div class="page-panel dup-pane" data-panel="duplicates" hidden>
-            <div class="dup-pane-label" data-i18n="dup.heading">Duplicate scanner</div>
-            <label>
-              <span data-i18n="dup.directory">Directory</span>
-              <input type="text" id="dup-dir-input" placeholder="Directory path…" data-i18n-placeholder="dup.directory.placeholder" autocomplete="off">
-            </label>
-            <label>
-              <span data-i18n="dup.threshold">Threshold</span>
-              <div class="dup-threshold-row">
-                <input type="range" id="dup-threshold-input" min="0" max="1" step="0.01" value="0.85">
-                <span id="dup-threshold-val">85%</span>
-              </div>
-            </label>
-            <label class="dup-checkbox-label">
-              <input type="checkbox" id="dup-recursive-input">
-              <span data-i18n="dup.recursive">Recursive</span>
-            </label>
-            <button id="dup-scan-btn" data-i18n="dup.scan">Scan for duplicates</button>
-            <div id="dup-progress"></div>
+            <div class="dup-pane-label" data-i18n="dup.heading">Duplicates</div>
+            <p class="dup-note" data-i18n="dup.note">Files with the same notation, whatever their format, texts, track order or mixer.</p>
+            <p id="dup-unavailable" class="dup-note" data-i18n="dup.unavailable" hidden>Duplicates need the library index.</p>
+            <div class="dup-controls">
+              <input type="search" id="dup-filter" placeholder="Filter by title, artist or path…" data-i18n-placeholder="dup.filter.placeholder" autocomplete="off">
+              <label class="dup-threshold-label" title="" data-i18n-title="dup.similar.title">
+                <span data-i18n="dup.similar">Similar notes within a song</span>
+                <span class="dup-threshold-row">
+                  <input type="range" id="dup-threshold-input" min="0.5" max="1" step="0.01" value="0.85">
+                  <span id="dup-threshold-val">85%</span>
+                </span>
+              </label>
+            </div>
+            <div id="dup-status"></div>
+            <div id="dup-not-hashed" hidden>
+              <span id="dup-not-hashed-text"></span>
+              <button id="dup-reindex" type="button" data-i18n="dup.reindex">Re-index</button>
+            </div>
             <div id="dup-results"></div>
         </div>
       </div>

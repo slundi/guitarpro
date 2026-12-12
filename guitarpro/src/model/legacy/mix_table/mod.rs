@@ -86,6 +86,8 @@ impl Default for MixTableChange {
     }
 }
 impl MixTableChange {
+    /// Whether the change holds a wah and nothing else: GP3–4 have no
+    /// wah, so such a change isn't written to them (every other is).
     pub(crate) fn is_just_wah(&self) -> bool {
         self.instrument.is_none()
             && self.volume.is_none()
@@ -95,6 +97,6 @@ impl MixTableChange {
             && self.phaser.is_none()
             && self.tremolo.is_none()
             && self.tempo.is_none()
-            && self.wah.is_none()
+            && self.wah.is_some()
     }
 }

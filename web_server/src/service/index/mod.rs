@@ -19,6 +19,9 @@ pub mod walk;
 use super::blocking;
 use crate::service::error::ServiceError;
 use crate::service::index::run::{RunSummary, run_index};
+use crate::service::library_duplicates::{
+    DuplicateCache, DuplicateQuery, LibraryDuplicates, library_duplicates,
+};
 pub use crate::store::index::melody::NotePattern;
 use crate::store::index::search;
 pub use crate::store::index::search::{
@@ -74,6 +77,8 @@ pub struct LibraryService {
     index: Option<Arc<LibraryIndex>>,
     userdata: Option<Arc<UserLibrary>>,
     root: PathBuf,
+    /// The last library-wide duplicates computed.
+    duplicates: Arc<DuplicateCache>,
 }
 
 /// An index connection for searching (MusicBrainz attached, see
@@ -144,6 +149,7 @@ impl LibraryService {
             index,
             userdata,
             root,
+            duplicates: Arc::default(),
         }
     }
 
@@ -255,6 +261,23 @@ impl LibraryService {
         cancellable(index, move |conn| {
             let favorites = favorite_paths(userdata.as_deref());
             Ok(search::search(conn, &root, &params, &favorites)?)
+        })
+        .await
+    }
+
+    /// The library-wide duplicates under the root (a page of groups);
+    /// stopped if the request is dropped ([`cancellable`]).
+    pub async fn duplicates(
+        &self,
+        query: DuplicateQuery,
+    ) -> Result<LibraryDuplicates, ServiceError> {
+        let index = self.index()?;
+        let root = self.root.clone();
+        let cache = Arc::clone(&self.duplicates);
+        cancellable(index, move |conn| {
+            Ok(timed("duplicates", || {
+                library_duplicates(conn, &root, &query, &cache)
+            })?)
         })
         .await
     }

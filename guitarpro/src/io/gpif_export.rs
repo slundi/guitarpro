@@ -355,9 +355,10 @@ fn build_beat_xml(
     let is_grace_beat =
         !beat.notes.is_empty() && beat.notes.iter().all(|n| n.effect.grace.is_some());
 
-    // Build note XMLs
+    // Build note XMLs. A GP3–5 rest note (a string and a value, shown as
+    // nothing) has no GPIF form: written, it would sound.
     if beat.status == BeatStatus::Normal {
-        for note in &beat.notes {
+        for note in beat.notes.iter().filter(|note| note.kind != NoteType::Rest) {
             let note_id = *next_note_id;
             *next_note_id += 1;
             note_ids.push(note_id);
@@ -557,6 +558,20 @@ impl SongGpifExportOps for Song {
     }
 }
 
+/// The tempo a GP3–5 mix table sets on a beat of bar `bar` (the first track
+/// with one), for a GPIF tempo automation.
+fn mix_table_tempo(song: &Song, bar: usize) -> Option<i32> {
+    song.tracks
+        .iter()
+        .filter_map(|track| track.measures.get(bar))
+        .flat_map(|measure| &measure.voices)
+        .flat_map(|voice| &voice.beats)
+        .find_map(|beat| {
+            let change = beat.effect.mix_table_change.as_ref()?;
+            change.tempo.as_ref().map(|item| i32::from(item.value))
+        })
+}
+
 fn write_gpif(song: &Song, gp7: bool) -> String {
     let mut xml = String::new();
     xml.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?><GPIF>");
@@ -599,15 +614,20 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
         "<Automation><Type>Tempo</Type><Value>{} 2</Value><Bar>0</Bar><Position>0</Position></Automation>",
         song.tempo
     ));
-    // Per-measure tempo changes
+    // Per-measure tempo changes: the bar's own (GP6–7), else a GP3–5 mix
+    // table's on a beat of the bar.
     for (i, mh) in song.measure_headers.iter().enumerate() {
         if i == 0 {
             continue;
         }
-        if mh.tempo > 0 {
+        let tempo = if mh.tempo > 0 {
+            Some(mh.tempo)
+        } else {
+            mix_table_tempo(song, i)
+        };
+        if let Some(tempo) = tempo {
             xml.push_str(&format!(
-                "<Automation><Type>Tempo</Type><Value>{} 2</Value><Bar>{i}</Bar><Position>0</Position></Automation>",
-                mh.tempo
+                "<Automation><Type>Tempo</Type><Value>{tempo} 2</Value><Bar>{i}</Bar><Position>0</Position></Automation>"
             ));
         }
     }

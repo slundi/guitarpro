@@ -12,6 +12,7 @@ use super::search::{album_group_key, artist_group_key, song_group_key};
 use super::text::{OwnText, file_name_text, remove_text, write_text};
 use super::{IndexError, root_range};
 use crate::store::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
+use guitarpro::analysis::notation::NOTATION_HASH_VERSION;
 use serde::Serialize;
 
 const LAST_RUN: &str = "last_run";
@@ -23,22 +24,50 @@ pub struct Known {
     pub mtime: i64,
 }
 
+/// What an index run needs to know of an indexed file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IndexedFile {
+    pub known: Known,
+    /// A readable file indexed without its notation fingerprint, or with
+    /// one of another version: read again, even unchanged.
+    pub stale_notation: bool,
+}
+
 fn size_to_sql(size: u64) -> i64 {
     i64::try_from(size).unwrap_or(i64::MAX)
 }
 
+/// A `u64` hash as SQLite keeps it: an `i64`, bit for bit.
+pub fn hash_to_sql(hash: u64) -> i64 {
+    i64::from_ne_bytes(hash.to_ne_bytes())
+}
+
+/// A hash as [`hash_to_sql`] stored it.
+pub fn hash_from_sql(stored: i64) -> u64 {
+    u64::from_ne_bytes(stored.to_ne_bytes())
+}
+
 /// The indexed files under `root`, by path.
-pub fn known_under(conn: &Connection, root: &Path) -> Result<HashMap<String, Known>, IndexError> {
+pub fn known_under(
+    conn: &Connection,
+    root: &Path,
+) -> Result<HashMap<String, IndexedFile>, IndexError> {
     let (lower, upper) = root_range(root);
-    let mut statement =
-        conn.prepare("SELECT path, size, mtime FROM files WHERE path >= ?1 AND path < ?2")?;
-    let rows = statement.query_map([&lower, &upper], |row| {
+    let mut statement = conn.prepare(
+        "SELECT f.path, f.size, f.mtime, f.error IS NULL AND coalesce(n.version, -1) != ?3
+         FROM files f LEFT JOIN notation n ON n.file_id = f.id
+         WHERE f.path >= ?1 AND f.path < ?2",
+    )?;
+    let rows = statement.query_map(params![&lower, &upper, NOTATION_HASH_VERSION], |row| {
         let size: i64 = row.get(1)?;
         Ok((
             row.get::<_, String>(0)?,
-            Known {
-                size: u64::try_from(size).unwrap_or(0),
-                mtime: row.get(2)?,
+            IndexedFile {
+                known: Known {
+                    size: u64::try_from(size).unwrap_or(0),
+                    mtime: row.get(2)?,
+                },
+                stale_notation: row.get(3)?,
             },
         ))
     })?;
@@ -92,6 +121,7 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
     )?;
     conn.execute("DELETE FROM tracks WHERE file_id = ?1", [file_id])?;
     conn.execute("DELETE FROM fingerprints WHERE file_id = ?1", [file_id])?;
+    conn.execute("DELETE FROM notation WHERE file_id = ?1", [file_id])?;
     remove_text(conn, file_id)?;
     let Some(record) = record else {
         return Ok(());
@@ -105,10 +135,10 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
                              strings_used, pitch_low, pitch_high,
                              effort_score, effort_bars, effort_hard_bar, effort_hardest,
                              effort_span_mm, effort_span_frets, effort_shifts, effort_barres,
-                             effort_nps, effort_impossible)
+                             effort_nps, effort_impossible, notation_hash, notation_written)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                  ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30,
-                 ?31, ?32, ?33)",
+                 ?31, ?32, ?33, ?34, ?35)",
     )?;
     for track in &record.tracks {
         let melody = track.melody.as_ref();
@@ -149,6 +179,8 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
             drivers.map(|drivers| f64::from(drivers.barre_share)),
             drivers.map(|drivers| f64::from(drivers.peak_notes_per_second)),
             drivers.map(|drivers| drivers.impossible_shapes),
+            hash_to_sql(track.notation.hash),
+            track.notation.written,
         ])?;
     }
 
@@ -163,6 +195,23 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
             i64::try_from(fingerprint.measure_count).unwrap_or(i64::MAX),
             fingerprint.title_norm,
             fingerprint.artist_norm,
+        ],
+    )?;
+
+    let notation = &record.notation;
+    conn.execute(
+        "INSERT INTO notation (file_id, version, score_hash, timeline_hash, bytes_hash, mixer_hash,
+                               tab_writer, notes_text)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            file_id,
+            notation.version,
+            hash_to_sql(notation.score_hash),
+            hash_to_sql(notation.timeline_hash),
+            hash_to_sql(notation.bytes_hash),
+            hash_to_sql(notation.mixer_hash),
+            notation.tab_writer,
+            notation.notes_text,
         ],
     )?;
 
@@ -550,7 +599,9 @@ pub fn set_last_run(conn: &Connection, when: i64) -> Result<(), IndexError> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::store::index::record::{Candidate, FileRecord, TrackRecord};
+    use crate::store::index::record::{
+        Candidate, FileNotation, FileRecord, TrackNotation, TrackRecord,
+    };
     use crate::store::index::schema;
 
     pub(crate) fn memory_db() -> Connection {
@@ -582,6 +633,7 @@ pub(crate) mod tests {
             style: None,
             effort: None,
             melody: None,
+            notation: TrackNotation::default(),
         }
     }
 
@@ -653,6 +705,15 @@ pub(crate) mod tests {
                     measure_count: 32,
                     title_norm: title.to_lowercase(),
                     artist_norm: artist.to_lowercase(),
+                },
+                notation: FileNotation {
+                    version: NOTATION_HASH_VERSION,
+                    score_hash: u64::MAX - 2,
+                    timeline_hash: 7,
+                    bytes_hash: 9,
+                    mixer_hash: 11,
+                    tab_writer: None,
+                    notes_text: None,
                 },
             }),
         }
@@ -734,6 +795,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_file_without_a_current_notation_is_stale() -> Result<(), IndexError> {
+        let conn = memory_db();
+        write_entry(&conn, &entry("/music/a.gp5", "A", "X", vec![]), 1)?;
+        write_entry(&conn, &entry("/music/b.gp5", "B", "X", vec![]), 1)?;
+        let stale = |conn: &Connection, path: &str| -> Result<bool, IndexError> {
+            Ok(known_under(conn, Path::new("/music"))?[path].stale_notation)
+        };
+        assert!(!stale(&conn, "/music/a.gp5")?);
+        // Indexed before the notation existed, or by another version.
+        conn.execute(
+            "DELETE FROM notation WHERE file_id = (SELECT id FROM files WHERE path = '/music/a.gp5')",
+            [],
+        )?;
+        conn.execute(
+            "UPDATE notation SET version = version + 1
+             WHERE file_id = (SELECT id FROM files WHERE path = '/music/b.gp5')",
+            [],
+        )?;
+        assert!(stale(&conn, "/music/a.gp5")?);
+        assert!(stale(&conn, "/music/b.gp5")?);
+        // Written again: current.
+        write_entry(&conn, &entry("/music/a.gp5", "A", "X", vec![]), 2)?;
+        assert!(!stale(&conn, "/music/a.gp5")?);
+        assert_eq!(count(&conn, "notation"), 2);
+        Ok(())
+    }
+
+    #[test]
     fn known_and_counts_stay_under_the_root() -> Result<(), IndexError> {
         let conn = memory_db();
         write_entry(&conn, &entry("/music/a.gp5", "A", "X", vec![]), 1)?;
@@ -745,11 +834,15 @@ pub(crate) mod tests {
         assert_eq!(paths, ["/music/a.gp5", "/music/sub/b.gp5"]);
         assert_eq!(
             known["/music/a.gp5"],
-            Known {
-                size: 100,
-                mtime: 5
+            IndexedFile {
+                known: Known {
+                    size: 100,
+                    mtime: 5
+                },
+                stale_notation: false,
             }
         );
+        assert!(!known["/music/sub/b.gp5"].stale_notation, "unreadable");
         assert_eq!(counts_under(&conn, Path::new("/music"))?, (1, 1));
         assert_eq!(counts_under(&conn, Path::new("/"))?, (2, 1));
         Ok(())

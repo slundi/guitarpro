@@ -159,7 +159,56 @@ playback tick, so it is right after repeats.
 
 `GET /api/files?path=` lists scores under `--root` (hidden entries skipped).
 `POST /api/duplicates { dir, threshold, recursive }` streams grouped results via
-SSE; fingerprints come from the index for unchanged files (10.3).
+SSE; fingerprints come from the index for unchanged files (10.3). The UI no
+longer uses it (CLI and tests only): see 7.1.
+
+### 7.1 Notation duplicates, library-wide ✅
+
+Copies of a score often differ only in what isn't notation: a GP3 saved as
+GP5 or GPX, another tab writer or advertising notice, tracks renamed or
+reordered, another mixer or layout. The index stores a **notation hash**
+(`guitarpro::analysis::notation`, xxHash3, `NOTATION_HASH_VERSION`):
+
+- **Per track** (`tracks.notation_hash`, `notation_written`): tuning, capo,
+  transpose, then every bar's voices: durations, tuplets, rests, notes (string
+  from the lowest, fret or pitch, not for tied notes), ties, techniques,
+  graces, harmonics (kind and fret), bends, dynamics, chord names, and the
+  lyrics lines anchored to the track. A track with nothing written doesn't count.
+- **Timeline** (`notation.timeline_hash`): time and key signatures per bar,
+  tempo (bar tempos, tempo events, GP mix-table tempos), markers, repeats,
+  endings, fermatas.
+- **Score** (`notation.score_hash`): the timeline and the written tracks'
+  hashes, sorted, so track order doesn't matter.
+- Ignored: titles, credits, notices, beat texts, track names and colors,
+  mixer, RSE, layout, file format.
+
+The `notation` table also keeps a bytes hash, a mixer hash, the tab writer and
+the notice text (≤ 400 characters), to show how copies differ. A file indexed
+without a current notation hash is re-read by the next incremental Re-index
+(no schema bump); the panel counts those not hashed yet.
+
+`GET /api/duplicates/library?q=&threshold=&offset=&limit=` groups files **by
+song** (the MusicBrainz recording when sure, else artist + title, joined when
+files share a notation). In a song, files with the same score hash form a
+**cluster**; clusters relate: **contains** (same timeline, all of the other's
+tracks), **shares N of M** tracks (naming those that differ), or **similar**
+notes (no track shared, note histograms ≥ threshold; off at 1). Songs with a
+cluster of ≥ 2 files or a relation are listed; the song's other notations are
+counted. Show only: nothing is deleted or suggested to keep. The groups are
+cached in the service by root, threshold and an index signature (file and
+MusicBrainz match counts, latest writes), so pages and text filters reuse them
+(~2 s to group 100k files once, then ~50 ms a page).
+
+Library › ⧉ Duplicates shows them: text filter, similar-notes slider, songs →
+notations (A, B…) → files (open on click, format, size, folder, "same bytes",
+"track order differs", "mixer differs", tab writer and notice), relations,
+"Show more" paging, and a Re-index button while files aren't hashed.
+
+Writer fixes found on the way (a GP3 saved again keeps its notation): a GP3
+mix table holding only a tempo was dropped as "just wah"; a GP3/4 tempo
+change kept the song tempo for later bars; GPIF export lost mix-table tempos
+and wrote GP3 rest notes. Still differing: GP5 tremolo picking isn't written
+to GPX.
 
 ## Part 8 — Track Extraction and Export ✅
 

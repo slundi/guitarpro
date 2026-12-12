@@ -12,7 +12,7 @@ use serde::Serialize;
 use super::record::build_entry;
 use super::walk::{Candidate, walk};
 use crate::store::index::store::{
-    counts_under, known_under, remove_paths, set_last_run, write_entry,
+    IndexedFile, counts_under, known_under, remove_paths, set_last_run, write_entry,
 };
 use crate::store::index::{IndexError, unix_now};
 
@@ -32,19 +32,22 @@ pub struct RunSummary {
     pub removed: usize,
 }
 
-/// The files to parse: all of them on a full run, else the new and changed.
+/// The files to parse: all of them on a full run, else the new and changed
+/// ones, and those indexed without a current notation fingerprint.
 fn needing_index(
     candidates: Vec<Candidate>,
-    known: &std::collections::HashMap<String, crate::store::index::store::Known>,
+    known: &std::collections::HashMap<String, IndexedFile>,
     full: bool,
 ) -> Vec<Candidate> {
     candidates
         .into_iter()
         .filter(|candidate| {
             full || candidate.path_text().is_none_or(|path| {
-                known
-                    .get(path)
-                    .is_none_or(|row| row.size != candidate.size || row.mtime != candidate.mtime)
+                known.get(path).is_none_or(|row| {
+                    row.known.size != candidate.size
+                        || row.known.mtime != candidate.mtime
+                        || row.stale_notation
+                })
             })
         })
         .collect()

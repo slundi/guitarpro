@@ -387,12 +387,14 @@ pub fn build_timeline(song: &Song) -> Vec<MeasureDef> {
     let mut first = true;
 
     for (i, header) in song.measure_headers.iter().enumerate() {
-        // GP7/GPX: mh.tempo is non-zero when a per-bar tempo automation exists.
-        // GP3/4/5: mh.tempo is always 0; use song-level tempo as fallback.
+        // GP7/GPX: mh.tempo is non-zero when a per-bar tempo automation exists;
+        // a bar without one keeps the tempo in effect (not the song's: after a
+        // change, that would set it back). GP3/4/5: mh.tempo is always 0, so
+        // the song-level tempo holds throughout.
         let tempo = if header.tempo > 0 {
             header.tempo as f32
         } else {
-            song.tempo as f32
+            prev_tempo
         };
         let time = TimeSignature {
             numerator: header.time_signature.numerator as u8,

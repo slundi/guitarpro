@@ -14,6 +14,7 @@ const DROP: &str = "
 DROP TABLE IF EXISTS files_text;
 DROP TABLE IF EXISTS files_fts;
 DROP TABLE IF EXISTS fingerprints;
+DROP TABLE IF EXISTS notation;
 DROP TABLE IF EXISTS tracks;
 DROP TABLE IF EXISTS files;
 DROP TABLE IF EXISTS meta;
@@ -95,6 +96,10 @@ CREATE TABLE tracks (
     effort_barres     REAL,
     effort_nps        REAL,
     effort_impossible INTEGER,
+    -- Its notation fingerprint (the u64 bit for bit) and whether anything
+    -- is written on it (see `notation`).
+    notation_hash     INTEGER,
+    notation_written  INTEGER,
     PRIMARY KEY (file_id, idx)
 );
 CREATE INDEX tracks_family ON tracks(family);
@@ -118,6 +123,28 @@ CREATE TABLE meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+";
+
+/// The duplicate view's notation fingerprints (added to version 5 in place):
+/// a file's row is made by the run that reads it, and a run reads again the
+/// readable files without one of the current version
+/// (`guitarpro::analysis::notation::NOTATION_HASH_VERSION`). The hashes are
+/// u64s bit for bit.
+const NOTATION: &str = "
+CREATE TABLE IF NOT EXISTS notation (
+    file_id       INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+    version       INTEGER NOT NULL,
+    -- The timeline and the written tracks, whatever their order.
+    score_hash    INTEGER NOT NULL,
+    timeline_hash INTEGER NOT NULL,
+    -- The file's bytes, and its mixer whatever the track order.
+    bytes_hash    INTEGER NOT NULL,
+    mixer_hash    INTEGER NOT NULL,
+    tab_writer    TEXT,
+    -- Notice, comments and instructions (cut).
+    notes_text    TEXT
+);
+CREATE INDEX IF NOT EXISTS notation_score ON notation(score_hash);
 ";
 
 /// Indexes added after their tables: created where missing, so a database
@@ -206,6 +233,14 @@ pub fn prepare(conn: &Connection) -> Result<(), IndexError> {
     if added {
         fill_keys(conn)?;
     }
+    // Added to version 5 in place, filled by the next run (which reads the
+    // files without a notation row).
+    for column in ["notation_hash", "notation_written"] {
+        if !has_column(conn, "tracks", column)? {
+            conn.execute_batch(&format!("ALTER TABLE tracks ADD COLUMN {column} INTEGER"))?;
+        }
+    }
+    conn.execute_batch(NOTATION)?;
     conn.execute_batch(INDEXES)?;
     // Added to version 4 in place (Roadmap-web 17.2), from `files_fts` and
     // the attached MusicBrainz database.
@@ -230,7 +265,14 @@ mod tests {
         prepare(&conn)?;
         assert_eq!(
             table_names(&conn)?,
-            ["files", "files_text", "fingerprints", "meta", "tracks"]
+            [
+                "files",
+                "files_text",
+                "fingerprints",
+                "meta",
+                "notation",
+                "tracks"
+            ]
         );
         let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         assert_eq!(version, SCHEMA_VERSION);
@@ -335,6 +377,38 @@ mod tests {
             |row| row.get(0),
         )?;
         assert_eq!(indexes, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_database_without_notation_gains_it_in_place() -> Result<(), IndexError> {
+        let conn = Connection::open_in_memory()?;
+        // The tables as they were before the notation, with a file.
+        conn.execute_batch(&format!(
+            "{} PRAGMA user_version = {SCHEMA_VERSION};",
+            CREATE.replace(
+                "    notation_hash     INTEGER,\n    notation_written  INTEGER,\n",
+                ""
+            )
+        ))?;
+        assert!(!has_column(&conn, "tracks", "notation_hash")?);
+        conn.execute(
+            "INSERT INTO files (path, size, mtime, format, indexed_at) VALUES ('/a.gp5', 1, 2, 'gp5', 3)",
+            [],
+        )?;
+        prepare(&conn)?;
+        assert!(has_column(&conn, "tracks", "notation_hash")?);
+        assert!(has_column(&conn, "tracks", "notation_written")?);
+        let (files, notations): (i64, i64) = conn.query_row(
+            "SELECT (SELECT count(*) FROM files), (SELECT count(*) FROM notation)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(
+            (files, notations),
+            (1, 0),
+            "kept; read again by the next run"
+        );
         Ok(())
     }
 

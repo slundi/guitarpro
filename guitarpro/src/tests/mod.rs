@@ -26,6 +26,7 @@ mod mscz_instruments;
 mod mscz_notation;
 mod mscz_spelling;
 mod musicxml_export;
+mod notation;
 mod real_world_regressions;
 mod roundtrip;
 mod roundtrip_mscz;

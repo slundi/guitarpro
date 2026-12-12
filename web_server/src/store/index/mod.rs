@@ -18,6 +18,7 @@ use thiserror::Error;
 
 use crate::app_dirs::{Kind, app_dir};
 
+pub mod duplicates;
 pub mod effort;
 pub mod melody;
 pub mod record;

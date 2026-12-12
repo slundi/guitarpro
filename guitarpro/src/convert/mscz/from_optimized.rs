@@ -1096,7 +1096,7 @@ fn write_note(
             .into_iter()
             .chain(
                 note.right_finger
-                    .and_then(|finger| guitar_finger_letter(finger))
+                    .and_then(guitar_finger_letter)
                     .map(|letter| (letter, FingeringKind::RightHand)),
             )
             .collect()

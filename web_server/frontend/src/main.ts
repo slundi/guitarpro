@@ -326,12 +326,23 @@ import {
   simileLabel,
 } from "./analysis";
 import {
-  type DupEvent,
-  type DupGroup,
-  eventText,
-  groupHeader,
+  DEFAULT_SIMILARITY,
+  type DuplicateGroup,
+  type LibraryDuplicates,
+  MIN_SIMILARITY,
+  clusterHeading,
+  copyCredits,
+  copyFlags,
+  copyFormat,
+  duplicatesUrl,
+  groupSummary,
+  moreText,
+  notHashedText,
+  notesLine,
   parentDir,
-  similarityPercent,
+  relationText,
+  thresholdText,
+  totalText,
 } from "./duplicates";
 import { type FileEntry, type Listing, breadcrumbs as breadcrumbTrail, entryIcon, filesUrl } from "./browser";
 import { postEventStream } from "./eventStream";
@@ -4427,18 +4438,8 @@ document.addEventListener("keydown", (e) => {
 
 const breadcrumbs      = document.getElementById("breadcrumbs")!;
 const fileList         = document.getElementById("file-list")!;
-const dupDirInput      = document.getElementById("dup-dir-input") as HTMLInputElement;
-const dupThresholdInput = document.getElementById("dup-threshold-input") as HTMLInputElement;
-const dupThresholdVal  = document.getElementById("dup-threshold-val")!;
-const dupRecursiveInput = document.getElementById("dup-recursive-input") as HTMLInputElement;
-const dupScanBtn       = document.getElementById("dup-scan-btn") as HTMLButtonElement;
-const dupProgress      = document.getElementById("dup-progress")!;
-const dupResults       = document.getElementById("dup-results")!;
+// The listing and breadcrumb logic is in `browser.ts`; this renders it.
 
-// The listing and breadcrumb logic is in `browser.ts`, the scan's texts in
-// `duplicates.ts`; this renders them.
-
-let dupAbortController: AbortController | null = null;
 /** The folder the Library shows (the root until one is opened). */
 let currentDir = "";
 
@@ -4462,7 +4463,6 @@ async function browseDir(path: string): Promise<void> {
     currentDir = data.current;
     renderBreadcrumbs(data.current);
     renderFileList(data.entries);
-    dupDirInput.value = data.current;
   } catch (e) {
     fileList.textContent = "Failed to fetch file list";
     showToast("error", "Directory list failed", e instanceof Error ? e.message : String(e));
@@ -4582,99 +4582,178 @@ async function openFilePath(path: string): Promise<boolean> {
   return true;
 }
 
-async function runDupScan(): Promise<void> {
-  if (dupAbortController) {
-    dupAbortController.abort();
+// ── Library duplicates (by song, from the index) ─────────────────────────────
+// The texts are in `duplicates.ts`; this fetches the pages and renders them.
+const dupFilter         = document.getElementById("dup-filter") as HTMLInputElement;
+const dupThresholdInput = document.getElementById("dup-threshold-input") as HTMLInputElement;
+const dupThresholdVal   = document.getElementById("dup-threshold-val")!;
+const dupStatus         = document.getElementById("dup-status")!;
+const dupNotHashed      = document.getElementById("dup-not-hashed")!;
+const dupNotHashedText  = document.getElementById("dup-not-hashed-text")!;
+const dupReindexBtn     = document.getElementById("dup-reindex") as HTMLButtonElement;
+const dupUnavailable    = document.getElementById("dup-unavailable")!;
+const dupResults        = document.getElementById("dup-results")!;
+/** The page in flight: a newer one aborts it, and the server stops. */
+const dupRequests = latestRequest();
+
+dupThresholdInput.min = String(MIN_SIMILARITY);
+dupThresholdInput.value = String(DEFAULT_SIMILARITY);
+dupThresholdVal.textContent = thresholdText(DEFAULT_SIMILARITY);
+
+/** Load the duplicates from `offset` (0: the first page, replacing those shown). */
+async function loadDuplicates(offset: number): Promise<void> {
+  const unavailable = indexStatus !== null && !indexStatus.enabled;
+  dupUnavailable.hidden = !unavailable;
+  if (unavailable) {
+    dupRequests.cancel();
+    dupStatus.textContent = "";
+    dupNotHashed.hidden = true;
+    dupResults.innerHTML = "";
+    return;
   }
-  dupAbortController = new AbortController();
-
-  dupProgress.textContent = "Starting scan…";
-  dupResults.innerHTML = "";
-  dupScanBtn.disabled = true;
-
-  const body = {
-    dir: dupDirInput.value,
+  const signal = dupRequests.next();
+  if (offset === 0) dupStatus.textContent = t("dup.loading");
+  const url = duplicatesUrl({
+    text: dupFilter.value,
     threshold: parseFloat(dupThresholdInput.value),
-    recursive: dupRecursiveInput.checked,
-  };
-
+    offset,
+  });
   try {
-    const failed = await postEventStream(
-      "/api/duplicates",
-      body,
-      (message) => handleDupEvent(message as DupEvent),
-      dupAbortController.signal,
-    );
-    if (failed) {
-      const err = await parseApiError(failed);
-      dupProgress.textContent = `Error: ${err.error}`;
-      showToast("error", `Duplicate scan failed: ${err.error}`, err.detail);
+    const res = await fetch(url, { signal });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      if (res.status === 503) {
+        dupUnavailable.hidden = false;
+        dupStatus.textContent = "";
+      } else {
+        dupStatus.textContent = t("dup.failed");
+        showToast("error", t("dup.failed"), err.detail ?? err.error);
+      }
+      return;
     }
-  } catch (err) {
-    if ((err as Error).name !== "AbortError") {
-      dupProgress.textContent = "Scan failed";
-    }
-  } finally {
-    dupScanBtn.disabled = false;
-    dupAbortController = null;
+    renderDuplicates(await res.json() as LibraryDuplicates, offset);
+  } catch (e) {
+    if ((e as Error).name === "AbortError") return;
+    dupStatus.textContent = t("dup.failed");
+    showToast("error", t("dup.failed"), e instanceof Error ? e.message : String(e));
   }
 }
 
-function handleDupEvent(event: DupEvent): void {
-  dupProgress.textContent = eventText(event);
-  if (event.type === "result" && event.groups.length > 0) renderDupResults(event.groups);
+function renderDuplicates(data: LibraryDuplicates, offset: number): void {
+  if (offset === 0) dupResults.innerHTML = "";
+  dupResults.querySelector(".search-more")?.remove();
+  dupStatus.textContent = totalText(data);
+  dupNotHashed.hidden = data.not_hashed === 0;
+  dupNotHashedText.textContent = notHashedText(data.not_hashed);
+  for (const group of data.groups) dupResults.append(buildDuplicateGroup(group));
+  const shown = offset + data.groups.length;
+  if (shown < data.total && data.groups.length > 0) {
+    const more = document.createElement("button");
+    more.className = "search-more";
+    more.textContent = moreText(shown, data.total);
+    more.addEventListener("click", () => void loadDuplicates(shown));
+    dupResults.append(more);
+  }
 }
 
-function renderDupResults(groups: DupGroup[]): void {
-  dupResults.innerHTML = "";
-  for (const [index, group] of groups.entries()) {
-    const card = document.createElement("div");
-    card.className = "dup-group";
+/** A song's card: its notations (each with its files), then how they relate. */
+function buildDuplicateGroup(group: DuplicateGroup): HTMLElement {
+  const card = document.createElement("div");
+  card.className = "dup-group";
+  const header = document.createElement("div");
+  header.className = "dup-group-header";
+  const title = document.createElement("span");
+  title.className = "dup-group-title";
+  title.textContent = group.artist ? `${group.title} — ${group.artist}` : group.title;
+  const summary = document.createElement("span");
+  summary.className = "dup-group-summary";
+  summary.textContent = groupSummary(group);
+  header.append(title, summary);
+  card.append(header);
 
-    const header = document.createElement("div");
-    header.className = "dup-group-header";
-    header.textContent = groupHeader(index, group);
-    card.appendChild(header);
-
-    for (const file of group.files) {
+  for (const [index, cluster] of group.clusters.entries()) {
+    const block = document.createElement("div");
+    block.className = "dup-cluster";
+    const heading = document.createElement("div");
+    heading.className = "dup-cluster-heading";
+    heading.textContent = clusterHeading(index, cluster);
+    block.append(heading);
+    for (const copy of cluster.files) {
       const item = document.createElement("div");
       item.className = "dup-file-item";
+      const name = document.createElement("button");
+      name.type = "button";
+      name.className = "dup-file-name";
+      name.textContent = copy.name;
+      name.title = copy.path;
+      name.addEventListener("click", () => void openFilePath(copy.path));
 
-      const nameLine = document.createElement("div");
-      nameLine.className = "dup-file-name";
-      nameLine.textContent = file.name;
-      nameLine.title = file.path;
+      const meta = document.createElement("div");
+      meta.className = "dup-file-meta";
+      const format = document.createElement("span");
+      format.className = "dup-format";
+      format.textContent = copyFormat(copy);
+      const folder = document.createElement("span");
+      folder.className = "dup-folder";
+      folder.textContent = parentDir(copy.path);
+      folder.title = copy.path;
+      meta.append(format, folder);
+      item.append(name, meta);
 
-      const metaLine = document.createElement("div");
-      metaLine.className = "dup-file-meta";
-
-      const simBadge = document.createElement("span");
-      simBadge.className = "dup-sim-badge";
-      simBadge.textContent = similarityPercent(file.similarity);
-
-      const pathSpan = document.createElement("span");
-      pathSpan.textContent = parentDir(file.path);
-      pathSpan.title = file.path;
-      pathSpan.style.overflow = "hidden";
-      pathSpan.style.textOverflow = "ellipsis";
-      pathSpan.style.whiteSpace = "nowrap";
-
-      metaLine.append(simBadge, pathSpan);
-      item.append(nameLine, metaLine);
-      card.appendChild(item);
+      const flags = copyFlags(copy, cluster);
+      if (flags.length > 0) {
+        const line = document.createElement("div");
+        line.className = "dup-flags";
+        for (const flag of flags) {
+          const badge = document.createElement("span");
+          badge.className = "dup-flag";
+          badge.textContent = flag;
+          line.append(badge);
+        }
+        item.append(line);
+      }
+      const credits = copyCredits(copy);
+      const notes = notesLine(copy);
+      if (credits || notes) {
+        const line = document.createElement("div");
+        line.className = "dup-credits";
+        line.textContent = [credits, notes].filter(Boolean).join(" · ");
+        line.title = [credits, copy.notes_text ?? ""].filter(Boolean).join("\n");
+        item.append(line);
+      }
+      block.append(item);
     }
-
-    dupResults.appendChild(card);
+    card.append(block);
   }
+
+  if (group.relations.length > 0) {
+    const list = document.createElement("ul");
+    list.className = "dup-relations";
+    for (const relation of group.relations) {
+      const entry = document.createElement("li");
+      entry.className = `dup-relation dup-relation-${relation.kind}`;
+      entry.textContent = relationText(relation);
+      list.append(entry);
+    }
+    card.append(list);
+  }
+  return card;
 }
 
-// ── Duplicate scan wiring ─────────────────────────────────────────────────────
+const reloadDuplicates = debounce(() => void loadDuplicates(0), SEARCH_DEBOUNCE_MS);
+dupFilter.addEventListener("input", () => reloadDuplicates.call());
 dupThresholdInput.addEventListener("input", () => {
-  const pct = Math.round(parseFloat(dupThresholdInput.value) * 100);
-  dupThresholdVal.textContent = `${pct}%`;
+  dupThresholdVal.textContent = thresholdText(parseFloat(dupThresholdInput.value));
 });
-
-dupScanBtn.addEventListener("click", () => void runDupScan());
+// A new threshold groups the library again (a second or two): on release.
+dupThresholdInput.addEventListener("change", () => void loadDuplicates(0));
+dupReindexBtn.addEventListener("click", () => {
+  dupReindexBtn.disabled = true;
+  void startIndexRun(false).finally(() => {
+    dupReindexBtn.disabled = false;
+    void loadDuplicates(0);
+  });
+});
 
 // ── Library search (Part 10.3) ────────────────────────────────────────────────
 const librarySearch = document.getElementById("library-search")!;
@@ -7872,6 +7951,7 @@ initPanelNav(libraryPage, (panel) => {
   placeSearch();
   if (panel === "search") searchInput.focus();
   if (panel === "review") void loadReview(false);
+  if (panel === "duplicates") void loadDuplicates(0);
 });
 initPanelNav(favoritesPage, (panel) => {
   // Artists has its own search; the favorites' field is for the others.

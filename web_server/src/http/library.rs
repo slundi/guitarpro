@@ -14,6 +14,9 @@ use crate::service::index::{
     DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, GroupBy, IndexStatus, NotePattern,
     NoteRange, SearchParams, SearchResults, SearchRow, SortBy, SuggestField, SuggestParams, clean,
 };
+use crate::service::library_duplicates::{
+    DEFAULT_LIMIT as DUPLICATES_DEFAULT_LIMIT, DuplicateQuery, LibraryDuplicates,
+};
 use crate::service::musicbrainz::{FileToLookUp, PRIORITY_SEARCH};
 use crate::state::AppState;
 use crate::store::index::effort::EffortLevel;
@@ -686,4 +689,36 @@ mod tests {
         };
         assert!(bad.into_params().is_err());
     }
+}
+
+#[derive(Deserialize, Default)]
+pub struct DuplicatesQuery {
+    q: Option<String>,
+    threshold: Option<f64>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+
+/// The similarity two notations of a song sharing no track need when the
+/// request doesn't say (the folder scan's default).
+const DEFAULT_SIMILARITY: f64 = 0.85;
+
+/// `GET /api/duplicates/library?q=&threshold=&offset=&limit=`: the scores
+/// of the whole library with the same notation as another, grouped by
+/// song, and how the notations of a song relate.
+pub async fn library_duplicates(
+    State(state): State<AppState>,
+    Query(query): Query<DuplicatesQuery>,
+) -> Result<Json<LibraryDuplicates>, ApiError> {
+    let query = DuplicateQuery {
+        text: clean(query.q),
+        threshold: query
+            .threshold
+            .filter(|threshold| threshold.is_finite())
+            .unwrap_or(DEFAULT_SIMILARITY)
+            .clamp(0.0, 1.0),
+        offset: query.offset.unwrap_or(0),
+        limit: query.limit.unwrap_or(DUPLICATES_DEFAULT_LIMIT),
+    };
+    Ok(Json(state.library.duplicates(query).await?))
 }
