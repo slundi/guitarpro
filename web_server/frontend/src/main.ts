@@ -402,6 +402,12 @@ import {
 } from "./i18n";
 import { fileNameFromDisposition, inDesktopApp, saveBlob, saveFromUrl } from "./save";
 import { readLangMirror, saveLanguage } from "./serverSettings";
+import {
+  parseSettingsSection,
+  PREF_SETTINGS_SECTION,
+  sectionForKey,
+  type SettingsSection,
+} from "./settingsSections";
 import { DEFAULT_RENAME_PATTERN, type SaveItem } from "./metadataEdit";
 import { isMetadataEditorOpen, openMetadataEditor } from "./metadataDialog";
 import { isOrganizerOpen, openOrganizer, type OrganizerHooks, resumeOrganizer } from "./organizeDialog";
@@ -6218,7 +6224,6 @@ async function saveRenamePattern(): Promise<boolean> {
       const err = await parseApiError(res);
       settingsRenameError.textContent = err.detail || err.error;
       settingsRenameError.hidden = false;
-      settingsRenamePattern.focus();
       return false;
     }
     savedRenamePattern = typed;
@@ -7329,8 +7334,40 @@ function reloadSoundFontIfChanged(previousOverride: string | null): void {
   void resolveSoundFont().then(applySoundFont);
 }
 
+const settingsNav = document.getElementById("settings-nav")!;
+const settingsTabs = settingsNav.querySelectorAll<HTMLButtonElement>("[role=tab]");
+const settingsPanels = settingsModal.querySelectorAll<HTMLElement>(".settings-panel");
+
+/** Show one section of Settings and remember it for the next opening.
+ * Fields keep what was typed in the others until Save or close. */
+function showSettingsSection(section: SettingsSection): void {
+  for (const tab of settingsTabs) {
+    const selected = tab.dataset.section === section;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.classList.toggle("active", selected);
+    tab.tabIndex = selected ? 0 : -1;
+  }
+  for (const panel of settingsPanels) panel.hidden = panel.dataset.section !== section;
+  writePref(PREF_SETTINGS_SECTION, section);
+}
+
+settingsNav.addEventListener("click", (event) => {
+  const tab = (event.target as HTMLElement).closest<HTMLButtonElement>("[role=tab]");
+  if (tab) showSettingsSection(parseSettingsSection(tab.dataset.section));
+});
+
+settingsNav.addEventListener("keydown", (event) => {
+  const current = parseSettingsSection((document.activeElement as HTMLElement | null)?.dataset.section);
+  const next = sectionForKey(current, event.key);
+  if (next === null) return;
+  event.preventDefault();
+  showSettingsSection(next);
+  settingsNav.querySelector<HTMLButtonElement>(`[data-section="${next}"]`)?.focus();
+});
+
 function openSettings(): void {
   loadSettingsFromStorage();
+  showSettingsSection(parseSettingsSection(readPref(PREF_SETTINGS_SECTION)));
   settingsModal.classList.add("visible");
   void refreshIndexStatus();
   void refreshMusicBrainzStatus();
@@ -7569,7 +7606,12 @@ function applyZoomScale(scale: number): void {
 /** Save: the rename pattern first (the server checks it; a refused one
  * keeps Settings open), then the rest. */
 async function saveSettings(): Promise<void> {
-  if (!(await saveRenamePattern())) return;
+  if (!(await saveRenamePattern())) {
+    // The error is under Library, maybe not the section shown.
+    showSettingsSection("library");
+    settingsRenamePattern.focus();
+    return;
+  }
   applySettings();
 }
 

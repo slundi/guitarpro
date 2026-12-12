@@ -358,6 +358,10 @@ export const fr: Translations = {
 
   // ── Réglages ──
   "settings.title": "Réglages",
+  "settings.sections": "Sections des réglages",
+  "settings.section.ui": "Interface",
+  "settings.section.score": "Partition et tablature",
+  "settings.section.library": "Bibliothèque",
   "settings.language": "Langue",
   "settings.language.auto": "Automatique ({language})",
   "settings.language.hint": "La changer recharge la page (les onglets ouverts depuis un envoi de fichier sont fermés).",

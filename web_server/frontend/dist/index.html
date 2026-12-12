@@ -10,8 +10,8 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-CMJwDSIT.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DGHKBxdI.css">
+    <script type="module" crossorigin src="/assets/index-CpweCK2R.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CLZsm9Lg.css">
   </head>
   <body>
     <!-- Translations: data-i18n sets an element's text (a span holding only
@@ -730,13 +730,21 @@
 
     <!-- Settings modal -->
     <div id="settings-modal" class="files-modal-overlay" role="dialog" aria-label="Settings" data-i18n-aria-label="settings.title">
-      <div class="files-modal-box" style="width:min(90vw, 460px)">
+      <div class="files-modal-box settings-box">
         <div class="files-modal-header">
           <span class="files-modal-title" data-i18n="settings.title">Settings</span>
           <div style="flex:1"></div>
           <button id="settings-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
         </div>
+        <div class="settings-layout">
+        <!-- Sections: src/settingsSections.ts; the last one shown is reopened -->
+        <nav id="settings-nav" role="tablist" aria-orientation="vertical" aria-label="Settings sections" data-i18n-aria-label="settings.sections">
+          <button role="tab" id="settings-tab-ui" data-section="ui" aria-controls="settings-panel-ui" aria-selected="true" data-i18n="settings.section.ui">User interface</button>
+          <button role="tab" id="settings-tab-score" data-section="score" aria-controls="settings-panel-score" aria-selected="false" tabindex="-1" data-i18n="settings.section.score">Score &amp; tabs</button>
+          <button role="tab" id="settings-tab-library" data-section="library" aria-controls="settings-panel-library" aria-selected="false" tabindex="-1" data-i18n="settings.section.library">Library</button>
+        </nav>
         <div class="settings-body">
+          <section class="settings-panel" id="settings-panel-ui" data-section="ui" role="tabpanel" aria-labelledby="settings-tab-ui">
           <!-- Kept on the server (user database), see src/serverSettings.ts -->
           <label class="settings-field">
             <span data-i18n="settings.language">Language</span>
@@ -756,7 +764,9 @@
               <option value="light" data-i18n="settings.theme.light">Light</option>
             </select>
           </label>
+          </section>
 
+          <section class="settings-panel" id="settings-panel-score" data-section="score" role="tabpanel" aria-labelledby="settings-tab-score" hidden>
           <label class="settings-field">
             <span data-i18n="settings.scoreTheme">Score / tab theme</span>
             <select id="settings-score-theme">
@@ -821,20 +831,14 @@
             <span class="settings-hint" data-i18n="settings.hidePercussion.hint">A score opened for the first time leaves its drum tracks unchecked in Tracks; they are still heard. A favorite track still decides.</span>
           </div>
 
-          <!-- Kept on the server; shown where files may be edited -->
-          <label class="settings-field edit-only" id="settings-rename-field">
-            <span data-i18n="settings.renamePattern">File names when renaming</span>
-            <input type="text" id="settings-rename-pattern" maxlength="200" spellcheck="false" placeholder="{artist} - {title}">
-            <span class="settings-hint" data-i18n="settings.renamePattern.hint">"Rename" in Edit info names files from this: {artist}, {title}, {album}. A name already taken gets (2), (3)…</span>
-            <span id="settings-rename-error" class="settings-hint settings-error" hidden></span>
-          </label>
-
           <label class="settings-field">
             <span data-i18n="settings.soundfont">SoundFont URL override (playback)</span>
             <input type="text" id="settings-soundfont" placeholder="Automatic: server SoundFont, else bundled Sonivox" data-i18n-placeholder="settings.soundfont.placeholder">
             <span id="settings-soundfont-current" class="settings-hint"></span>
           </label>
+          </section>
 
+          <section class="settings-panel" id="settings-panel-library" data-section="library" role="tabpanel" aria-labelledby="settings-tab-library" hidden>
           <div class="settings-field">
             <span data-i18n="settings.index">Library index (search)</span>
             <span id="index-status" class="settings-hint" aria-live="polite">…</span>
@@ -859,11 +863,22 @@
             </div>
           </div>
 
-          <div class="settings-actions">
-            <button id="settings-reset" title="Restore defaults" data-i18n="settings.reset" data-i18n-title="settings.reset.title">Reset</button>
-            <div style="flex:1"></div>
-            <button id="settings-save" data-i18n="common.save">Save</button>
-          </div>
+          <!-- Kept on the server; shown where files may be edited -->
+          <label class="settings-field edit-only" id="settings-rename-field">
+            <span data-i18n="settings.renamePattern">File names when renaming</span>
+            <input type="text" id="settings-rename-pattern" maxlength="200" spellcheck="false" placeholder="{artist} - {title}">
+            <span class="settings-hint" data-i18n="settings.renamePattern.hint">"Rename" in Edit info names files from this: {artist}, {title}, {album}. A name already taken gets (2), (3)…</span>
+            <span id="settings-rename-error" class="settings-hint settings-error" hidden></span>
+          </label>
+          </section>
+        </div>
+        </div>
+
+        <!-- One Save / Reset for every section -->
+        <div class="settings-actions">
+          <button id="settings-reset" title="Restore defaults" data-i18n="settings.reset" data-i18n-title="settings.reset.title">Reset</button>
+          <div style="flex:1"></div>
+          <button id="settings-save" data-i18n="common.save">Save</button>
         </div>
       </div>
     </div>

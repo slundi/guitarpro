@@ -359,6 +359,10 @@ export const en = {
 
   // ── Settings ──
   "settings.title": "Settings",
+  "settings.sections": "Settings sections",
+  "settings.section.ui": "User interface",
+  "settings.section.score": "Score & tabs",
+  "settings.section.library": "Library",
   "settings.language": "Language",
   "settings.language.auto": "Automatic ({language})",
   "settings.language.hint": "Changing it reloads the page (tabs opened from an upload are closed).",

@@ -176,12 +176,58 @@ kbd {
 }
 
 /* ── Settings modal ─────────────────────────────────────── */
+/* Section list on the left, the shown section scrolls on the right, Save /
+ * Reset stay under both. A fixed height so changing section doesn't resize. */
+.settings-box { width: min(92vw, 680px); height: min(calc(100vh - 80px), 560px); }
+
+.settings-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+#settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 0 0 auto;
+  width: 160px;
+  padding: 10px 8px;
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+
+#settings-nav button {
+  text-align: left;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.82rem;
+}
+#settings-nav button:hover { color: var(--text-strong); background: var(--bg-raised); }
+#settings-nav button.active { background: var(--bg-raised); border-color: var(--border); color: var(--text-strong); }
+
 .settings-body {
+  flex: 1;
+  min-width: 0;
   padding: 12px 16px 14px;
+  overflow-y: auto;
+}
+
+.settings-panel {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  overflow-y: auto;
+}
+.settings-panel[hidden] { display: none; }
+
+/* Narrow screens: sections become a row above the fields. */
+@media (max-width: 560px) {
+  .settings-layout { flex-direction: column; }
+  #settings-nav { flex-direction: row; width: auto; border-right: none; border-bottom: 1px solid var(--border); overflow-x: auto; }
+  #settings-nav button { white-space: nowrap; }
 }
 
 .settings-field {
@@ -240,7 +286,8 @@ kbd {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 4px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
 }
 
 .settings-index-actions { display: flex; flex-wrap: wrap; gap: 8px; }
