@@ -22,7 +22,7 @@ use crate::convert::mscz::to_optimized::{DIVISIONS, WHOLE_TICKS, measure_duratio
 use crate::model::mscz::{Mscx, MscxDynamic, MscxMeasureMark};
 use crate::model::optimized::{
     LoadedScore,
-    beat::{Beat, Duration, GraceNote, SlurKind, Voice},
+    beat::{Beat, Duration, GraceNote, SlurKind, Tuplet, Voice},
     effect::{BeatEvent, HairpinKind, RehearsalEnclosure, SpanLineKind},
     global::{Instrument, InstrumentKind, Transpose},
     metadata::{ChordSymbol, Metadata, TimeSignature, normalized_fifths},
@@ -553,13 +553,64 @@ fn write_voice(
         let fills_measure = matches!(&voice.beats[..], [beat] if beat.is_staff_rest()
             && beat.duration.tuplet.is_none()
             && layout.starts.first().copied().unwrap_or(0) == 0
-            && beat.duration.written_ticks(DIVISIONS) == measure_ticks);
+            && beat.duration.ticks(DIVISIONS) == measure_ticks);
+        // (ratio, written ticks, smallest base ticks, id, insert position)
+        let mut in_tuplet: Option<(Tuplet, u32, u32, u32, usize)> = None;
+        let mut tuplet_id: u32 = 0;
         for (beat_idx, beat) in voice.beats.iter().enumerate() {
             let here = (position, voice_idx, beat_idx);
+            let beat_tuplet = beat.duration.tuplet.filter(|t| t.actual != t.normal);
+            let should_close =
+                in_tuplet
+                    .as_ref()
+                    .is_some_and(|(open, written, base_ticks, ..)| {
+                        *written >= u32::from(open.actual.max(1)) * *base_ticks
+                            || beat_tuplet != Some(*open)
+                    });
+            if should_close
+                && let Some((ratio, written, base, id, pos)) = in_tuplet.take()
+            {
+                close_tuplet_group(out, &ratio, written, base, id, pos);
+            }
             if let Some(&gap) = layout.gaps.get(beat_idx)
                 && gap > 0
             {
-                write_gap(out, gap);
+                let rest = in_tuplet.as_ref().and_then(|(ratio, ..)| {
+                    let (a, n) = (u32::from(ratio.actual), u32::from(ratio.normal.max(1)));
+                    if gap * a % n != 0 {
+                        return None;
+                    }
+                    ticks_to_note_value(gap * a / n).map(|nv| (gap * a / n, nv))
+                });
+                if let Some((rw, nv)) = rest {
+                    writeln!(out, "          <Rest>").ok();
+                    let kind = duration_kind_name(nv);
+                    writeln!(out, "            <durationType>{kind}</durationType>").ok();
+                    writeln!(out, "          </Rest>").ok();
+                    if let Some((.., written, _, _, _)) = &mut in_tuplet {
+                        *written += rw;
+                    }
+                } else {
+                    if let Some((ratio, written, base, id, pos)) = in_tuplet.take() {
+                        close_tuplet_group(out, &ratio, written, base, id, pos);
+                    }
+                    write_gap(out, gap);
+                }
+            }
+            if let Some(ratio) = beat_tuplet {
+                if let Some((.., written, base_ticks, _, _)) = &mut in_tuplet {
+                    *written += beat.duration.written_ticks(DIVISIONS);
+                    *base_ticks = (*base_ticks).min(beat.duration.base.ticks(DIVISIONS));
+                } else {
+                    tuplet_id += 1;
+                    in_tuplet = Some((
+                        ratio,
+                        beat.duration.written_ticks(DIVISIONS),
+                        beat.duration.base.ticks(DIVISIONS),
+                        tuplet_id,
+                        out.len(),
+                    ));
+                }
             }
             let slurs = staff.slurs.get(&here).map_or(&[][..], Vec::as_slice);
             let ties: Vec<&[SpannerEnd]> = (0..beat.notes.len())
@@ -584,6 +635,9 @@ fn write_voice(
                 measure_rest,
                 staff.voice_only_dynamics,
             );
+        }
+        if let Some((ratio, written, base, id, pos)) = in_tuplet.take() {
+            close_tuplet_group(out, &ratio, written, base, id, pos);
         }
     }
     if let Some(primary) = primary {
@@ -773,19 +827,6 @@ fn write_beat(
         }
         writeln!(out, "            </Dynamic>").ok();
     }
-    for staff_text in &beat.staff_texts {
-        writeln!(out, "          <StaffText>").ok();
-        if staff_text.below {
-            writeln!(out, "            <placement>below</placement>").ok();
-        }
-        writeln!(
-            out,
-            "            <text>{}</text>",
-            xml_escape(&staff_text.text)
-        )
-        .ok();
-        writeln!(out, "            </StaffText>").ok();
-    }
     for event in &beat.events {
         if let BeatEvent::Rehearsal(rehearsal) = event {
             writeln!(out, "          <RehearsalMark>").ok();
@@ -807,6 +848,19 @@ fn write_beat(
             .ok();
             writeln!(out, "            </RehearsalMark>").ok();
         }
+    }
+    for staff_text in &beat.staff_texts {
+        writeln!(out, "          <StaffText>").ok();
+        if staff_text.below {
+            writeln!(out, "            <placement>below</placement>").ok();
+        }
+        writeln!(
+            out,
+            "            <text>{}</text>",
+            xml_escape(&staff_text.text)
+        )
+        .ok();
+        writeln!(out, "            </StaffText>").ok();
     }
     let fermata = beat.fermata
         || beat
@@ -1011,6 +1065,60 @@ fn grace_tag(grace: &GraceNote, value: NoteValue) -> &'static str {
         (false, NoteValue::ThirtySecond) => "grace32",
         (false, _) => "appoggiatura",
     }
+}
+
+fn ticks_to_note_value(ticks: u32) -> Option<NoteValue> {
+    let whole = DIVISIONS * 4;
+    if ticks == 0 || !whole.is_multiple_of(ticks) {
+        return None;
+    }
+    match whole / ticks {
+        1 => Some(NoteValue::Whole),
+        2 => Some(NoteValue::Half),
+        4 => Some(NoteValue::Quarter),
+        8 => Some(NoteValue::Eighth),
+        16 => Some(NoteValue::Sixteenth),
+        32 => Some(NoteValue::ThirtySecond),
+        64 => Some(NoteValue::SixtyFourth),
+        128 => Some(NoteValue::HundredTwentyEighth),
+        _ => None,
+    }
+}
+
+fn close_tuplet_group(
+    out: &mut String,
+    ratio: &Tuplet,
+    written: u32,
+    opener_base_ticks: u32,
+    id: u32,
+    insert_pos: usize,
+) {
+    let actual = u32::from(ratio.actual.max(1));
+    let base = if written > 0 && written.is_multiple_of(actual) {
+        ticks_to_note_value(written / actual)
+    } else {
+        None
+    }
+    .or_else(|| ticks_to_note_value(opener_base_ticks))
+    .unwrap_or(NoteValue::Quarter);
+
+    let mut def = String::new();
+    write_tuplet_def(&mut def, id, ratio, base);
+    out.insert_str(insert_pos, &def);
+    writeln!(out, "          <endTuplet/>").ok();
+}
+
+fn write_tuplet_def(out: &mut String, id: u32, ratio: &Tuplet, base_value: NoteValue) {
+    let base = duration_kind_name(base_value);
+    writeln!(out, "          <Tuplet id=\"{id}\">").ok();
+    writeln!(out, "            <normalNotes>{}</normalNotes>", ratio.normal).ok();
+    writeln!(out, "            <actualNotes>{}</actualNotes>", ratio.actual).ok();
+    writeln!(out, "            <baseNote>{base}</baseNote>").ok();
+    writeln!(out, "            <Number>").ok();
+    writeln!(out, "              <style>Tuplet</style>").ok();
+    writeln!(out, "              <text>{}</text>", ratio.actual).ok();
+    writeln!(out, "            </Number>").ok();
+    writeln!(out, "          </Tuplet>").ok();
 }
 
 /// `<dots>` goes first: MuseScore times a chord whose `<dots>` follows its
@@ -1307,7 +1415,7 @@ struct PlacedBeat<'a> {
 /// Where a voice's beats start in their measure: right after the beat
 /// before, or later at the beat's `tick_offset`, past a gap written as a
 /// `<location>` (an earlier `tick_offset` is a tuplet's, which the writer
-/// emits at its written length).
+/// emits at its played length).
 struct VoiceLayout {
     starts: Vec<u32>,
     /// The gap before each beat, after the one before (or the measure's
@@ -1326,7 +1434,7 @@ fn voice_layout(voice: &Voice) -> VoiceLayout {
         .map(|beat| {
             let start = tick.max(beat.tick_offset);
             let gap = start - tick;
-            tick = start.saturating_add(beat.duration.written_ticks(DIVISIONS));
+            tick = start.saturating_add(beat.duration.ticks(DIVISIONS));
             (start, gap)
         })
         .unzip();
@@ -1353,7 +1461,7 @@ fn beats_in_time_order<'a>(
                     at: (position, voice_idx, beat_idx),
                     voice_id: voice.voice_id,
                     tick,
-                    end_tick: tick.saturating_add(beat.duration.written_ticks(DIVISIONS)),
+                    end_tick: tick.saturating_add(beat.duration.ticks(DIVISIONS)),
                     beat,
                 });
             }

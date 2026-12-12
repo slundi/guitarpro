@@ -315,7 +315,7 @@ impl Duration {
     }
 }
 
-#[derive(Serialize, Deserialize, Copy, Clone, Debug)]
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Tuplet {
     pub actual: u8, // e.g. 3 (triplet plays 3 notes…)
     pub normal: u8, // …in the time of 2
