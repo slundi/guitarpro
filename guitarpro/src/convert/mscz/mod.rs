@@ -29,7 +29,8 @@
 //! XML.
 //!
 //! Not yet implemented:
-//! * `<Beam>` grouping and tuplets.
+//! * `<Beam>` grouping and tuplet parsing (MSCX to optimized; writing is
+//!   implemented).
 //! * Fret diagrams, lyrics, `<Trill>` and other line spanners.
 //! * Track groups (`<PartGroup>` in the MusicXML sense).
 
