@@ -75,8 +75,14 @@ button.active { background: var(--bg-active); border-color: var(--border-active)
 }
 #loop-range[hidden] { display: none; }
 #loop-clear-btn { padding: 0 4px; font-size: 0.7rem; line-height: 1.4; }
-#loop-save-btn { padding: 0 5px; font-size: 0.7rem; line-height: 1.4; }
-#loop-save-btn[hidden] { display: none; }
+
+/* ── Selection menu (Part 20.0) ─────────────────────────── */
+/* Fixed, placed from JS: the playback bar scrolls sideways (overflow), which
+ * would clip an absolute panel. Off-screen until placed. */
+#selection-menu > summary { padding: 0 5px; font-size: 0.7rem; line-height: 1.4; }
+#selection-menu > .selection-menu-panel { position: fixed; top: 100vh; left: 0; max-width: 320px; white-space: normal; }
+.selection-menu-heading { padding: 2px 8px 0; font-size: 0.74rem; font-weight: 600; color: var(--text); }
+.selection-menu-reason { padding: 0 8px 2px 16px; font-size: 0.7rem; color: var(--text-muted); }
 
 /* ── Licks & riffs ──────────────────────────────────────── */
 #lick-dialog {

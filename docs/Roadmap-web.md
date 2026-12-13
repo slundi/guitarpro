@@ -905,3 +905,115 @@ the music gives.
 - Write chosen alternatives into exports (like the lyrics projection) or the
   file (`--allow-edit`, a note patcher)
 - Fret limit and string count from the user's gear (Part 12 › Later)
+
+---
+
+## Part 20 — Selection actions
+
+What to do with the selected bars. The selection is the loop selection (4.3:
+Set loop + two clicks, or a drag); its track is the one the selection started
+on, as for licks (10.5). Everything here is **view-only** for now, per tab like
+transpose and chord alternatives (kept in the tab state, ↺ restores). Writing
+changes into the file comes later.
+
+- [x] 20.0 **Selection menu**: a "⋯" button in `#loop-range` next to ★ Save…,
+      and the same menu on a right-click inside the selection (the browser's
+      menu elsewhere). ★ Save as lick / riff moves into it. Items greyed out with
+      the reason when they don't apply (no tab, drums, no chords…)
+
+      Done as:
+      - `src/selectionMenu.ts` (pure, tested): `selectionActions(state)` lists
+        the items, each with the reason it's blocked (`PlainKey`) or `null`;
+        `barInSelection`, `placeAbove` / `placeAtPointer`, and
+        `renderSelectionMenu` (heading, items, the reason written under a
+        greyed-out item: a disabled button's tooltip doesn't always show). A
+        new item = an id, a label key, a block rule and a case in main.ts's
+        `pickSelectionAction`
+      - heading: "Lead · bars 5–8", or "Bars 5–8" while the track isn't known
+      - a right-click on a beat of a selected bar (any shown track) opens the
+        menu at the pointer, **for the track clicked** (it becomes the
+        selection's track). Elsewhere, during Set loop, or without a
+        selection: the browser's menu. alphaTab ignores non-left buttons, so
+        the right-click doesn't change the selection
+      - the panel is `position: fixed`, placed from JS: the playback bar
+        scrolls sideways (`overflow-x: auto`), which clips an absolute panel.
+        From ⋯ it opens above the button, from a right-click with its corner
+        on the pointer (moved left / up near the edges). Escape and a click
+        elsewhere close it like the other menus
+      - Save's reasons: user-data database not opened; score still rendering
+        (or bars not known); an uploaded file; several tracks shown and none
+        picked. `transport.saveLick*` messages replaced by `selection.*`
+      - checked live in headless Firefox on Demo v5: loop bars 2–3, ⋯ and
+        right-click placement, right-click outside not cancelled, Escape, an
+        outside click, Save → the lick dialog for "Rhythm Guitar · bars 2–3"
+- [ ] 20.1 **Export the selection as SVG / PNG**, plus **Copy as PNG** to the
+      clipboard
+      - render only those bars of the shown tracks in a hidden alphaTab
+      instance on the **loaded model** (`display.startBar` / `barCount`), so
+      transpose, chord rewrites and the other view-only changes show
+      - PNG: an SVG drawn as an image doesn't load web fonts, so the music font
+      must be inlined in the SVG (data URI) first, or the canvas engine used
+      - options: scale 1× / 2× / 3×, the score theme or a transparent background
+      - the clipboard needs a secure context: fine on localhost and in the
+      Tauri app, check over plain HTTP on a LAN
+- [ ] 20.2 **Copy as ASCII tab** (new: no text tab renderer exists yet): from
+      alphaTab's model on the client, so view-only changes and transposition
+      are kept. Line per string (tuning names), bar lines, fret numbers aligned
+      by onset; h p / \ b ~ x for the techniques that have a usual sign; wraps
+      at a width (80 by default)
+- [ ] 20.3 **Other positions for a passage**: the selected notes played
+      elsewhere on the neck with the **same pitches** (the sound doesn't
+      change), on the 19.1 effort model
+      - options: the best path over the whole passage, and one per hand
+      position the passage fits in (open, V, VII, XII…), each with its effort,
+      the best one highlighted. The cost includes the move in from the note
+      before the selection and out to the note after, as written
+      - each option shows its fingers (like the fingering overlay, Beside);
+      hovering previews it on the instrument panel
+      - stateless endpoint on `sequence_effort` / `shape_fingerings` (like
+      `/api/chords/alternatives`); applying reuses `chordRewrite.ts`'s
+      in-place rewrite (same notes, other strings / frets)
+- [ ] 20.4 **Remove bass**: four modes, picked in a submenu
+      - **(a) lowest note of each chord**: for a guitarist playing alongside a
+      bass player
+      - **(b) a bass that isn't the root**: Dm/A → Dm, using the chord overlay's
+      detection; chords in root position are left alone
+      - **(c) the low strings**: every note on the lowest string, or the two
+      lowest, single notes included (alternating bass in fingerpicking)
+      - **(d) a piano's left hand**: the lower staff of a grand-staff track
+      - removed notes go from the beat on alphaTab's model; a beat left
+      empty becomes a rest. Playback, the instrument panel and the overlays
+      follow; "↺ Bass back" restores
+- [ ] 20.5 **Find this passage in other scores**, two ways:
+      - **Melody** (no re-index): the selected bars' top note per beat, voice
+      by voice, sent to the 10.4 note search (`notes=`, `any_key` toggle).
+      At least **one full bar or 6 notes** (2–3 notes match thousands);
+      hits ranked by how long the match is
+      - **Exact bars** (schema bump, one re-index): a hash per bar per
+      pitched track, the per-track notation hash (7.1) cut by bar:
+      durations, tuplets, rests, pitches, ties. Consecutive bar hashes match
+      a selection of several bars
+      - results show track + bar and **open at that bar** (scroll + loop, like
+      licks)
+- [ ] 20.6 **Practice this**: loop the selection starting slower and
+      speed up every few passes up to a target (default: 70 % → 100 %, +5 %
+      every 2 passes); the current speed and pass shown next to the loop
+      label; stops raising at the target. There's no listening, so "pass"
+      means a loop played through, not a clean one
+
+### To decide
+
+- 20.5 exact bars: **storage size**. 179k files × ~6 tracks × ~100 bars is
+  ~100M rows as a plain table. Measure first on the real index; ideas: one
+  blob of 32-bit hashes per track + a lookup table for distinct hashes only,
+  skip empty / rest-only and repeated bars, no drums
+- 20.5 exact bars: pitches only (any string) or also string + fret ("same
+  tab"); in the written key only or any key as well
+- 20.2: the CLI could get the same renderer later (Rust), for batch / terminal
+- 20.4 (c): what counts as "low strings" on a 7-string or a bass
+- 20.4 (d): a one-staff piano track: split at a note (middle C?) or not offered
+
+### Later
+
+- Write 20.3 positions and 20.4 removed notes into the file (`--allow-edit`)
+- 20.1 / 20.2 for a whole track, or from a list selection (batch)

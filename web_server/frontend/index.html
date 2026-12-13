@@ -581,7 +581,10 @@
       </div>
       <span id="loop-range" hidden>
         <span id="loop-range-label"></span>
-        <button id="loop-save-btn" title="Save these bars of the track as a lick or riff" data-i18n-title="transport.saveLick.title" hidden>★ <span data-i18n="transport.saveLick">Save…</span></button>
+        <details class="menu" id="selection-menu">
+          <summary title="What to do with the selected bars (or right-click them)" aria-label="Selected bars" data-i18n-title="selection.menu.title" data-i18n-aria-label="selection.menu">⋯</summary>
+          <div class="menu-panel selection-menu-panel" id="selection-menu-panel" role="menu" aria-label="Selected bars" data-i18n-aria-label="selection.menu"></div>
+        </details>
         <button id="loop-clear-btn" title="Clear loop range" aria-label="Clear loop range" data-i18n-title="transport.clearLoop" data-i18n-aria-label="transport.clearLoop">✕</button>
       </span>
 

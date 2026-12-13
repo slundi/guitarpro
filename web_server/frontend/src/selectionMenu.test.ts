@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import {
+  type SelectionState,
+  barInSelection,
+  placeAbove,
+  placeAtPointer,
+  saveLickBlock,
+  selectionActions,
+} from "./selectionMenu";
+
+const ready: SelectionState = {
+  userdata: true,
+  scoreReady: true,
+  path: "/music/song.gp5",
+  bars: { firstBar: 4, lastBar: 7 },
+  track: 0,
+};
+
+describe("saving the selection as a lick", () => {
+  it("is allowed with everything known", () => {
+    expect(saveLickBlock(ready)).toBeNull();
+  });
+
+  it("needs the user-data database", () => {
+    expect(saveLickBlock({ ...ready, userdata: false })).toBe("selection.blocked.userdata");
+  });
+
+  it("waits for the render and the bars", () => {
+    expect(saveLickBlock({ ...ready, scoreReady: false })).toBe("selection.blocked.rendering");
+    expect(saveLickBlock({ ...ready, bars: null })).toBe("selection.blocked.rendering");
+  });
+
+  it("refuses an uploaded file", () => {
+    expect(saveLickBlock({ ...ready, path: null })).toBe("selection.blocked.upload");
+  });
+
+  it("needs a track", () => {
+    expect(saveLickBlock({ ...ready, track: null })).toBe("selection.blocked.track");
+  });
+
+  it("gives the first reason when several apply", () => {
+    expect(saveLickBlock({ ...ready, userdata: false, path: null, track: null })).toBe("selection.blocked.userdata");
+  });
+});
+
+describe("the selection menu's items", () => {
+  it("offers saving as a lick, with its reason when blocked", () => {
+    expect(selectionActions(ready)).toEqual([{ id: "saveLick", label: "selection.saveLick", blocked: null }]);
+    expect(selectionActions({ ...ready, path: null })[0].blocked).toBe("selection.blocked.upload");
+  });
+});
+
+describe("a bar inside the selection", () => {
+  it("counts both ends", () => {
+    const bars = { firstBar: 4, lastBar: 7 };
+    expect(barInSelection(bars, 4)).toBe(true);
+    expect(barInSelection(bars, 7)).toBe(true);
+    expect(barInSelection(bars, 3)).toBe(false);
+    expect(barInSelection(bars, 8)).toBe(false);
+  });
+
+  it("is never inside no selection", () => {
+    expect(barInSelection(null, 0)).toBe(false);
+  });
+});
+
+describe("where the menu opens", () => {
+  it("goes just above the ⋯ button", () => {
+    expect(placeAbove(300, 700, 200, 100, 1000)).toEqual({ left: 300, top: 596 });
+  });
+
+  it("stays inside the view from the ⋯ button", () => {
+    expect(placeAbove(900, 700, 200, 100, 1000)).toEqual({ left: 792, top: 596 });
+    expect(placeAbove(300, 50, 200, 100, 1000)).toEqual({ left: 300, top: 8 });
+  });
+
+  it("puts its corner on a right-click", () => {
+    expect(placeAtPointer(100, 100, 200, 100, 1000, 800)).toEqual({ left: 100, top: 100 });
+  });
+
+  it("opens left or up near the view's edges", () => {
+    expect(placeAtPointer(900, 100, 200, 100, 1000, 800)).toEqual({ left: 700, top: 100 });
+    expect(placeAtPointer(100, 750, 200, 100, 1000, 800)).toEqual({ left: 100, top: 650 });
+  });
+
+  it("stays inside a view smaller than it", () => {
+    expect(placeAtPointer(50, 50, 200, 900, 1000, 800)).toEqual({ left: 50, top: 8 });
+  });
+});

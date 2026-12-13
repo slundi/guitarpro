@@ -279,6 +279,16 @@ import {
 } from "./grouping";
 import { buildGroupSection, closeMenus, initMenus, initPanelNav, refreshMenuBadges, renderTabStrip, showPage, showPanel } from "./shell";
 import {
+  type SelectionActionId,
+  type SelectionState,
+  barInSelection,
+  placeAbove,
+  placeAtPointer,
+  renderSelectionMenu,
+  saveLickBlock,
+  selectionActions,
+} from "./selectionMenu";
+import {
   type LickFilter,
   type LickKind,
   type LickView,
@@ -493,6 +503,8 @@ const loopSetBtn        = document.getElementById("loop-set-btn") as HTMLButtonE
 const loopRange         = document.getElementById("loop-range")!;
 const loopRangeLabel    = document.getElementById("loop-range-label")!;
 const loopClearBtn      = document.getElementById("loop-clear-btn") as HTMLButtonElement;
+const selectionMenu     = document.getElementById("selection-menu") as HTMLDetailsElement;
+const selectionMenuPanel = document.getElementById("selection-menu-panel")!;
 const countInBtn        = document.getElementById("count-in-btn") as HTMLButtonElement;
 const metronomeBtn      = document.getElementById("metronome-btn") as HTMLButtonElement;
 const statusBar         = document.getElementById("status-bar")!;
@@ -6924,29 +6936,102 @@ interface LickSelection {
   bars: BarRange;
 }
 
-/** What "★ Save…" would save: a score opened from disk, a loop range of
- * whole bars and the track it was made on. */
-function lickSelection(): LickSelection | null {
-  if (!userdataAvailable || !scoreReady || !currentScorePath || !loopBars) return null;
+/** What the selection menu's items depend on (Part 20.0). The track: the
+ * one right-clicked or pressed last, else the only one shown. */
+function selectionState(): SelectionState {
   const rendered = api.tracks.map((track) => track.index);
   const track = rangeTrack ?? (rendered.length === 1 ? rendered[0] : null);
-  if (track === null) return null;
-  const scoreTrack = api.score?.tracks[track];
-  if (!scoreTrack) return null;
-  return { path: currentScorePath, track, trackName: scoreTrack.name, bars: loopBars };
+  return {
+    userdata: userdataAvailable,
+    scoreReady,
+    path: currentScorePath,
+    bars: loopBars,
+    track: track !== null && api.score?.tracks[track] ? track : null,
+  };
 }
 
-function updateLickSave(): void {
-  // Looked up here: called from the favorites code, which may run first.
-  const button = document.getElementById("loop-save-btn") as HTMLButtonElement | null;
-  if (!button) return;
-  const selection = lickSelection();
-  button.hidden = selection === null;
-  if (selection) {
-    const where = defaultLickName(selection.trackName, selection.track, selection.bars.firstBar, selection.bars.lastBar);
-    button.title = `Save ${where} as a lick or riff`;
+/** What "★ Save as lick or riff…" would save: a score opened from disk, a
+ * loop range of whole bars and the selection's track. */
+function lickSelection(): LickSelection | null {
+  const state = selectionState();
+  if (saveLickBlock(state) !== null || state.path === null || state.bars === null || state.track === null) return null;
+  const scoreTrack = api.score?.tracks[state.track];
+  if (!scoreTrack) return null;
+  return { path: state.path, track: state.track, trackName: scoreTrack.name, bars: state.bars };
+}
+
+/** "Lead · bars 5–8", or "Bars 5–8" while the track isn't known. */
+function selectionHeading(state: SelectionState): string {
+  if (state.bars === null) return loopRangeLabel.textContent ?? "";
+  const scoreTrack = state.track === null ? undefined : api.score?.tracks[state.track];
+  return scoreTrack && state.track !== null
+    ? defaultLickName(scoreTrack.name, state.track, state.bars.firstBar, state.bars.lastBar)
+    : formatBarRange(state.bars);
+}
+
+/** Where the open menu goes: at the right-click, else above its ⋯. */
+let selectionMenuPointer: { x: number; y: number } | null = null;
+
+function placeSelectionMenu(): void {
+  const width = selectionMenuPanel.offsetWidth;
+  const height = selectionMenuPanel.offsetHeight;
+  const place = selectionMenuPointer
+    ? placeAtPointer(selectionMenuPointer.x, selectionMenuPointer.y, width, height, window.innerWidth, window.innerHeight)
+    : (() => {
+      const anchor = selectionMenu.querySelector("summary")!.getBoundingClientRect();
+      return placeAbove(anchor.left, anchor.top, width, height, window.innerWidth);
+    })();
+  selectionMenuPanel.style.left = `${place.left}px`;
+  selectionMenuPanel.style.top = `${place.top}px`;
+}
+
+function pickSelectionAction(id: SelectionActionId): void {
+  switch (id) {
+    case "saveLick":
+      openLickDialog();
+      break;
   }
 }
+
+/** Redraw the selection menu's items for the current state (called when
+ * the loop range, the score or the user data change). */
+function updateLickSave(): void {
+  const state = selectionState();
+  renderSelectionMenu(selectionMenuPanel, selectionHeading(state), selectionActions(state), pickSelectionAction);
+  if (selectionMenu.open) placeSelectionMenu();
+}
+
+selectionMenu.addEventListener("toggle", () => {
+  if (selectionMenu.open) {
+    updateLickSave();
+    return;
+  }
+  selectionMenuPointer = null;
+  selectionMenuPanel.style.left = "";
+  selectionMenuPanel.style.top = "";
+});
+
+/** Open the menu at a right-click on (`x`, `y`). */
+function openSelectionMenuAt(x: number, y: number): void {
+  closeMenus(selectionMenu);
+  selectionMenuPointer = { x, y };
+  selectionMenu.open = true;
+  updateLickSave();
+}
+
+// A right-click inside the selected bars opens the menu there, for the
+// track clicked; anywhere else the browser's own menu.
+scoreContainer.addEventListener("contextmenu", (event) => {
+  if (!scoreReady || loopRange.hidden || loopSelection.phase !== "idle" || loopBars === null) return;
+  const box = atContainer.getBoundingClientRect();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const lookup = (api as any).renderer?.boundsLookup;
+  const beat = lookup?.getBeatAtPos(event.clientX - box.left, event.clientY - box.top) as alphaTab.model.Beat | null | undefined;
+  if (!beat || !barInSelection(loopBars, beat.voice.bar.masterBar.index)) return;
+  event.preventDefault();
+  rangeTrack = beat.voice.bar.staff.track.index;
+  openSelectionMenuAt(event.clientX, event.clientY);
+});
 
 function openLickDialog(): void {
   const selection = lickSelection();
@@ -6994,7 +7079,6 @@ async function saveLick(): Promise<void> {
   }
 }
 
-document.getElementById("loop-save-btn")!.addEventListener("click", openLickDialog);
 lickDialog.addEventListener("submit", (event) => {
   event.preventDefault();
   void saveLick();
