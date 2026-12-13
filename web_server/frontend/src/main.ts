@@ -210,6 +210,18 @@ import {
 import { type ChordSettingsFields, initChordSettings, readChordRules, showChordRules } from "./chordSettings";
 import { type DialogSettings, type SettingsChoices, exportSettings, importSettings, listForToast } from "./settingsFile";
 import {
+  DEFAULT_KEYMAP,
+  type KeyAction,
+  type Keymap,
+  type KeyEventLike,
+  actionFor,
+  keymapFromJson,
+  keymapToJson,
+  rowFor,
+  strokeLabel,
+} from "./keymap";
+import { initKeymapView, keyNames } from "./keymapView";
+import {
   type Alternative,
   type AlternativeKind,
   type Alternatives,
@@ -408,6 +420,7 @@ import {
   resolveLang,
   systemLanguages,
   t,
+  translateKey,
 } from "./i18n";
 import { fileNameFromDisposition, inDesktopApp, saveBlob, saveFromUrl } from "./save";
 import { readLangMirror, saveLanguage } from "./serverSettings";
@@ -430,7 +443,7 @@ import { type ScoreLike, initSetupsView } from "./setupsView";
 import { type TickLookup, type TimelineScore, type TimelineStep, playedSteps, sectionSpans } from "./timeline";
 import { initTimelineView } from "./timelineView";
 import { initMixerView } from "./mixerView";
-import { EMPTY_MIX, type MixerState, exportMix, isSilenced, levelFromAlphaTab, mixerShortcut, setTrackMix } from "./mixer";
+import { EMPTY_MIX, type MixerState, exportMix, isSilenced, levelFromAlphaTab, setTrackMix } from "./mixer";
 import { type MergeSaved, orderWithMerged } from "./merge";
 import { initMergeView } from "./mergeView";
 import { type OrderedTrack, type TrackOrder, fileOrder, inOrder, isFileOrder, resolveOrder, savedOrder } from "./trackOrder";
@@ -613,6 +626,38 @@ const PREF_MODE      = "staveProfile";
 const PREF_LAYOUT    = "layoutMode";
 const PREF_SCALE     = "scale";
 const PREF_SOUNDFONT = "soundFontUrl";
+
+/** Settings › Keyboard: the shortcuts as changed (keymap.ts JSON). */
+const PREF_KEYMAP = "keymap";
+
+/** The keyboard shortcuts in use; Settings › Keyboard changes them. */
+let keymap: Keymap = loadKeymap();
+
+function loadKeymap(): Keymap {
+  try {
+    const raw = browserStorage()?.getItem(PREF_KEYMAP) ?? null;
+    return raw === null ? DEFAULT_KEYMAP : keymapFromJson(JSON.parse(raw)).keymap;
+  } catch {
+    return DEFAULT_KEYMAP;
+  }
+}
+
+/** " (g)" after a tooltip: the action's first key, or nothing without one. */
+function shortcutHint(action: KeyAction): string {
+  const key = keymap.keys[action][0];
+  return key === undefined ? "" : ` (${strokeLabel(key, keyNames())})`;
+}
+
+/** Tooltips naming their shortcut (`data-shortcut`): the translated text
+ * and the action's key now. */
+function refreshShortcutTitles(): void {
+  document.querySelectorAll<HTMLElement>("[data-shortcut]").forEach((element) => {
+    const base = element.dataset.i18nTitle;
+    if (base === undefined) return;
+    element.title = translateKey(base) + shortcutHint(element.dataset.shortcut as KeyAction);
+  });
+}
+refreshShortcutTitles();
 
 const DEFAULT_MODE   = "notation-tab";
 const DEFAULT_LAYOUT = "page";
@@ -3503,6 +3548,7 @@ function updateTransportButtons(): void {
     soundFontReady,
     soundFontLabel: currentSoundFont?.label ?? null,
     playing: playerPlaying,
+    playKey: keymap.keys.playPause[0] ? strokeLabel(keymap.keys.playPause[0], keyNames()) : null,
   });
   playBtn.disabled = view.playDisabled;
   stopBtn.disabled = view.stopDisabled;
@@ -4376,7 +4422,6 @@ function dismissTopOverlay(): boolean {
   if (midiDialog.classList.contains("visible")) { closeMidiDialog(); return true; }
   if (mbPicker.classList.contains("visible")) { closePicker(); return true; }
   if (settingsModal.classList.contains("visible")) { closeSettings(); return true; }
-  if (shortcutsModal.classList.contains("visible")) { closeShortcuts(); return true; }
   if (closeMenus()) return true;
   return false;
 }
@@ -4384,110 +4429,123 @@ function dismissTopOverlay(): boolean {
 document.addEventListener("keydown", (e) => {
   const tag = (document.activeElement as HTMLElement)?.tagName?.toLowerCase();
   if (tag === "input" || tag === "select" || tag === "textarea") return;
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
   // The Edit info dialog has its own keys (Esc closes it).
   if (isMetadataEditorOpen() || isOrganizerOpen()) return;
 
-  // The mixer, while shown: 1–9 solo, Shift+1–9 mute (by key position).
-  const mixerKey = mixerShortcut(e.code, e.shiftKey);
-  if (mixerKey && mixerView.shortcut(mixerKey.action, mixerKey.position)) {
+  // Escape (fixed) first dismisses any open overlay, then leaves game mode,
+  // and only then stops playback.
+  if (e.key === "Escape") {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (dismissTopOverlay()) { e.preventDefault(); return; }
+    if (gameMode) { e.preventDefault(); setGameMode(false); return; }
+    tryStop();
+    return;
+  }
+  // Settings open: its fields and buttons get the keys (Space clicks).
+  if (settingsModal.classList.contains("visible")) return;
+
+  const pressed: KeyEventLike = {
+    key: e.key,
+    code: e.code,
+    ctrlKey: e.ctrlKey,
+    altKey: e.altKey,
+    shiftKey: e.shiftKey,
+    metaKey: e.metaKey,
+    altGraph: e.getModifierState("AltGraph"),
+  };
+  // The mixer, while shown: its rows of keys solo / mute the nth track.
+  const mixerKey = rowFor(keymap, pressed);
+  if (mixerKey && mixerView.shortcut(mixerKey.action === "mixerSolo" ? "solo" : "mute", mixerKey.position)) {
     e.preventDefault();
     return;
   }
 
-  // Handle keys by e.key (single-source dispatch)
-  switch (e.key) {
-    case " ":
-      // Space toggles playback. Prevent page-scroll default.
+  // The keys are the user's (Settings › Keyboard, keymap.ts).
+  switch (actionFor(keymap, pressed)) {
+    case "playPause":
+      // Prevent page-scroll default (Space).
       e.preventDefault();
       tryPlayPause();
       return;
-    case "Escape":
-      // Escape first dismisses any open overlay, otherwise stops playback.
-      if (dismissTopOverlay()) { e.preventDefault(); return; }
-      // Then it leaves game mode, and only then stops playback.
-      if (gameMode) { e.preventDefault(); setGameMode(false); return; }
-      tryStop();
-      return;
-    case "g":
+    case "jump":
       if (api.score) { e.preventDefault(); openJumpDialog(); }
       return;
-    case "e":
+    case "editInfo":
       if (canEditScore()) { e.preventDefault(); editCurrentScore(); }
       return;
-    case "[":
+    case "prevSection":
       e.preventDefault();
       prevSection();
       return;
-    case "]":
+    case "nextSection":
       e.preventDefault();
       nextSection();
       return;
-    case "+":
-    case "=":
+    case "zoomIn":
       e.preventDefault();
       setZoomPct(currentZoomPct() + ZOOM_STEP);
       return;
-    case "-":
-    case "_":
+    case "zoomOut":
       e.preventDefault();
       setZoomPct(currentZoomPct() - ZOOM_STEP);
       return;
-    case "t":
+    case "mode":
       e.preventDefault();
       cycleRenderingMode();
       return;
-    case "f":
+    case "fingering":
       e.preventDefault();
       toggleFingeringOverlay();
       return;
-    case "r":
+    case "repeats":
       e.preventDefault();
       toggleRepeatsOverlay();
       return;
-    case "i":
+    case "instrument":
       e.preventDefault();
       cycleInstrumentPref();
       return;
-    case "G":
+    case "game":
       e.preventDefault();
       setGameMode(!gameMode);
       return;
-    case "T":
+    case "timeline":
       if (api.score) {
         e.preventDefault();
         setTimelineOpen(!timelineOpen);
       }
       return;
-    case "M":
+    case "mixer":
       if (api.score) {
         e.preventDefault();
         setMixerOpen(!mixerOpen);
       }
       return;
-    case "?":
+    case "help":
       e.preventDefault();
-      openShortcuts();
+      openSettings("keys");
       return;
-    case "l":
+    case "loop":
       e.preventDefault();
       setLooping(!api.isLooping);
       return;
-    case "m":
+    case "metronome":
       e.preventDefault();
       toggleMetronome();
       return;
-    case "L":
+    case "setLoop":
       e.preventDefault();
       toggleLoopSelection();
       return;
-    case ",":
+    case "tempoDown":
       e.preventDefault();
       setSpeedPct(speedPct - SPEED_STEP_PCT);
       return;
-    case ".":
+    case "tempoUp":
       e.preventDefault();
       setSpeedPct(speedPct + SPEED_STEP_PCT);
+      return;
+    case null:
       return;
   }
 });
@@ -5995,7 +6053,7 @@ function canEditScore(): boolean {
 function refreshEditAffordance(): void {
   const editable = allowEdit && currentScorePath !== null;
   scoreTitle.classList.toggle("editable", editable);
-  scoreTitle.title = editable ? t("meta.titleClick") : "";
+  scoreTitle.title = editable ? t("meta.titleClick") + shortcutHint("editInfo") : "";
   // Looked up here: a score can load before this part of the page has run.
   const editInfo = document.getElementById("edit-info-btn");
   if (editInfo) editInfo.hidden = !editable;
@@ -7403,6 +7461,12 @@ function showPendingLanguageNotice(): void {
 }
 showPendingLanguageNotice();
 
+// Settings › Keyboard: the shortcut list, a draft until Save.
+const keymapView = initKeymapView({
+  container: document.getElementById("settings-panel-keys")!,
+  toast: (kind, title, detail) => showToast(kind, title, detail),
+});
+
 /** The dialog's settings as kept now. */
 function storedSettings(): DialogSettings {
   const mode   = localStorage.getItem(PREF_MODE)   ?? DEFAULT_MODE;
@@ -7421,6 +7485,7 @@ function storedSettings(): DialogSettings {
     chords: chordRules,
     soundFont: localStorage.getItem(PREF_SOUNDFONT) ?? "",
     renamePattern: allowEdit ? savedRenamePattern : null,
+    keys: keymap,
   };
 }
 
@@ -7439,6 +7504,7 @@ function defaultSettings(): DialogSettings {
     chords: defaultChordRules(),
     soundFont: "",
     renamePattern: allowEdit ? "" : null,
+    keys: DEFAULT_KEYMAP,
   };
 }
 
@@ -7472,6 +7538,7 @@ function fillSettingsForm(values: DialogSettings): void {
   settingsHidePercussion.checked = values.hidePercussionOnOpen;
   showChordRules(settingsChordFields, values.chords);
   if (values.renamePattern !== null) settingsRenamePattern.value = values.renamePattern;
+  keymapView.show(values.keys);
 }
 
 /** What the dialog's fields show, saved or not. */
@@ -7490,6 +7557,7 @@ function readSettingsForm(): DialogSettings {
     chords: readChordRules(settingsChordFields),
     soundFont: settingsSoundfont.value.trim(),
     renamePattern: allowEdit ? settingsRenamePattern.value.trim() : null,
+    keys: keymapView.value(),
   };
 }
 
@@ -7537,9 +7605,10 @@ settingsNav.addEventListener("keydown", (event) => {
   settingsNav.querySelector<HTMLButtonElement>(`[data-section="${next}"]`)?.focus();
 });
 
-function openSettings(): void {
+/** Open Settings on `section`, else on the one shown last. */
+function openSettings(section?: SettingsSection): void {
   loadSettingsFromStorage();
-  showSettingsSection(parseSettingsSection(readPref(PREF_SETTINGS_SECTION)));
+  showSettingsSection(section ?? parseSettingsSection(readPref(PREF_SETTINGS_SECTION)));
   settingsModal.classList.add("visible");
   void refreshIndexStatus();
   void refreshMusicBrainzStatus();
@@ -7634,6 +7703,7 @@ musicBrainzStart.addEventListener("click", () => void crawlLibrary("start"));
 musicBrainzStop.addEventListener("click", () => void crawlLibrary("stop"));
 
 function closeSettings(): void {
+  keymapView.cancel();
   settingsModal.classList.remove("visible");
 }
 
@@ -7817,6 +7887,7 @@ function applySettings(): void {
   setChordRules(readChordRules(settingsChordFields));
   // The Files lists are fetched again when opened; the sidebar is redrawn now.
   decorateTrackList();
+  setKeymap(keymapView.value());
 
   applyUiTheme(uiTheme);
   applyScoreTheme(scoreTheme);
@@ -7832,6 +7903,20 @@ function applySettings(): void {
   void applyLanguagePref(parseLangPref(settingsLanguage.value));
 }
 
+/** Use `next` as the shortcuts and keep it (none stored: the defaults). */
+function setKeymap(next: Keymap): void {
+  keymap = next;
+  try {
+    if (next === DEFAULT_KEYMAP) browserStorage()?.removeItem(PREF_KEYMAP);
+    else browserStorage()?.setItem(PREF_KEYMAP, JSON.stringify(keymapToJson(next)));
+  } catch {
+    // Kept for this page only.
+  }
+  refreshShortcutTitles();
+  refreshEditAffordance();
+  updateTransportButtons();
+}
+
 function resetSettings(): void {
   const previousSoundfont = localStorage.getItem(PREF_SOUNDFONT);
   localStorage.removeItem(PREF_MODE);
@@ -7845,6 +7930,7 @@ function resetSettings(): void {
   localStorage.removeItem(PREF_HIDE_PERCUSSION);
   setChordRules(defaultChordRules());
   localStorage.removeItem(PREF_CHORD_RULES);
+  setKeymap(DEFAULT_KEYMAP);
   decorateTrackList();
   gameColoring = parseNoteColoring(null);
   requestGameFrame();
@@ -7863,7 +7949,7 @@ function resetSettings(): void {
   void applyLanguagePref("auto");
 }
 
-settingsBtn.addEventListener("click", openSettings);
+settingsBtn.addEventListener("click", () => openSettings());
 settingsClose.addEventListener("click", closeSettings);
 settingsSave.addEventListener("click", () => void saveSettings());
 settingsReset.addEventListener("click", resetSettings);
@@ -7920,19 +8006,6 @@ settingsModal.addEventListener("mousedown", (e) => {
   if (e.target === settingsModal) closeSettings();
 });
 
-// ── Keyboard shortcuts help modal (Part 9.3) ─────────────────────────────────
-const shortcutsBtn   = document.getElementById("shortcuts-btn") as HTMLButtonElement;
-const shortcutsModal = document.getElementById("shortcuts-modal")!;
-const shortcutsClose = document.getElementById("shortcuts-close") as HTMLButtonElement;
-
-function openShortcuts(): void  { shortcutsModal.classList.add("visible"); }
-function closeShortcuts(): void { shortcutsModal.classList.remove("visible"); }
-
-shortcutsBtn.addEventListener("click", openShortcuts);
-shortcutsClose.addEventListener("click", closeShortcuts);
-shortcutsModal.addEventListener("mousedown", (e) => {
-  if (e.target === shortcutsModal) closeShortcuts();
-});
 // ── Tabs: Library, Favorites, one per open score ─────────────────────────────
 // Only the active score tab is loaded in alphaTab. Leaving a score tab
 // snapshots what it shows (tracks, loop, position, view); coming back loads

@@ -26,26 +26,28 @@ describe("parseSettingsSection", () => {
 
 describe("sectionForKey", () => {
   it("lists the sections in display order", () => {
-    expect(SETTINGS_SECTIONS).toEqual(["ui", "score", "library"]);
+    expect(SETTINGS_SECTIONS).toEqual(["ui", "score", "library", "keys"]);
   });
 
   it("moves down and wraps to the first", () => {
     expect(sectionForKey("ui", "ArrowDown")).toBe("score");
     expect(sectionForKey("score", "ArrowDown")).toBe("library");
-    expect(sectionForKey("library", "ArrowDown")).toBe("ui");
+    expect(sectionForKey("library", "ArrowDown")).toBe("keys");
+    expect(sectionForKey("keys", "ArrowDown")).toBe("ui");
     expect(sectionForKey("ui", "ArrowRight")).toBe("score");
   });
 
   it("moves up and wraps to the last", () => {
     expect(sectionForKey("library", "ArrowUp")).toBe("score");
     expect(sectionForKey("score", "ArrowUp")).toBe("ui");
-    expect(sectionForKey("ui", "ArrowUp")).toBe("library");
+    expect(sectionForKey("ui", "ArrowUp")).toBe("keys");
+    expect(sectionForKey("keys", "ArrowUp")).toBe("library");
     expect(sectionForKey("score", "ArrowLeft")).toBe("ui");
   });
 
   it("jumps to the ends with Home and End", () => {
-    expect(sectionForKey("library", "Home")).toBe("ui");
-    expect(sectionForKey("ui", "End")).toBe("library");
+    expect(sectionForKey("keys", "Home")).toBe("ui");
+    expect(sectionForKey("ui", "End")).toBe("keys");
   });
 
   it("ignores other keys", () => {

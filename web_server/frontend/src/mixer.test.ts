@@ -8,7 +8,6 @@ import {
   exportMix,
   isSilenced,
   levelFromAlphaTab,
-  mixerShortcut,
   panLabel,
   readMasterVolume,
   readMixer,
@@ -129,16 +128,6 @@ describe("shared channels", () => {
     expect(shared.get(2)).toEqual([0]);
     expect(shared.has(1)).toBe(false);
     expect(shared.has(3)).toBe(false);
-  });
-});
-
-describe("shortcuts", () => {
-  it("solos with 1–9, mutes with Shift, by key position", () => {
-    expect(mixerShortcut("Digit1", false)).toEqual({ action: "solo", position: 0 });
-    expect(mixerShortcut("Digit9", true)).toEqual({ action: "mute", position: 8 });
-    expect(mixerShortcut("Numpad3", false)).toEqual({ action: "solo", position: 2 });
-    expect(mixerShortcut("Digit0", false)).toBeNull();
-    expect(mixerShortcut("KeyM", true)).toBeNull();
   });
 });
 

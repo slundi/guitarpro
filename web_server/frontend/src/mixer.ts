@@ -143,14 +143,6 @@ export function sharedChannels(tracks: readonly TrackChannels[]): Map<number, nu
   return shared;
 }
 
-/** The mixer's keys while it's shown: 1–9 make the nth strip solo, with
- * Shift mute it (by key position, so any layout works); `null` otherwise. */
-export function mixerShortcut(code: string, shift: boolean): { action: "solo" | "mute"; position: number } | null {
-  const match = /^(?:Digit|Numpad)([1-9])$/.exec(code);
-  if (!match) return null;
-  return { action: shift ? "mute" : "solo", position: Number(match[1]) - 1 };
-}
-
 /** The master volume (0–100 %) from its preference; 100 when unset. */
 export function readMasterVolume(raw: string | null): number {
   if (raw === null || raw.trim() === "") return 100;

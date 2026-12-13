@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { defaultChordRules } from "./chords";
+import { DEFAULT_KEYMAP, assignKey, assignRow } from "./keymap";
 import {
   type DialogSettings,
   type SettingsChoices,
@@ -34,12 +35,16 @@ const defaults = (): DialogSettings => ({
   chords: defaultChordRules(),
   soundFont: "",
   renamePattern: "",
+  keys: DEFAULT_KEYMAP,
 });
 
 const custom = (): DialogSettings => {
   const chords = defaultChordRules();
   chords.groups.minor = "name";
   chords.exceptions = [{ root: 11, suffix: "m", display: "diagram" }];
+  const ctrlJ = { key: "j", code: "KeyJ", ctrl: true, alt: false, shift: false };
+  const jump = assignKey(DEFAULT_KEYMAP, "jump", 0, ctrlJ).keymap;
+  const keys = assignRow(jump, "mixerMute", { row: "function", modifier: "none" }).keymap;
   return {
     language: "fr",
     uiTheme: "light",
@@ -53,6 +58,7 @@ const custom = (): DialogSettings => {
     chords,
     soundFont: "/sf/piano.sf2",
     renamePattern: "{artist} - {title}",
+    keys,
   };
 };
 
@@ -92,6 +98,7 @@ describe("settings file", () => {
     expect(defaulted).toContain("score.zoom");
     expect(defaulted).toContain("score.chords");
     expect(defaulted).toContain("library.renamePattern");
+    expect(defaulted).toContain("keys");
     expect(defaulted).not.toContain("ui.uiTheme");
   });
 
@@ -175,7 +182,29 @@ describe("settings file", () => {
   it("imports a file with only its format: every setting at its default", () => {
     const { settings, defaulted } = imported(JSON.stringify({ format: SETTINGS_FORMAT }));
     expect(settings).toEqual(defaults());
-    expect(defaulted).toHaveLength(12);
+    expect(defaulted).toHaveLength(13);
+  });
+
+  it("reads the shortcuts one by one: invalid ones default, a shared key stays with the file's", () => {
+    const text = JSON.stringify({
+      format: SETTINGS_FORMAT,
+      keys: {
+        loop: [{ key: "g", code: "KeyG" }],
+        zoomIn: [{ key: "+", ctrl: "yes" }],
+        mixerSolo: null,
+        colors: [],
+      },
+    });
+    const { settings, defaulted, ignored } = imported(text);
+    expect(settings.keys.keys.loop).toEqual([{ key: "g", code: "KeyG", ctrl: false, alt: false, shift: false }]);
+    // "g" was the jump's default: the file gave it to loop.
+    expect(settings.keys.keys.jump).toEqual([]);
+    expect(settings.keys.keys.zoomIn).toEqual(DEFAULT_KEYMAP.keys.zoomIn);
+    expect(settings.keys.rows.mixerSolo).toBeNull();
+    expect(defaulted).toContain("keys.zoomIn");
+    expect(defaulted).toContain("keys.jump");
+    expect(defaulted).not.toContain("keys.loop");
+    expect(ignored).toEqual(expect.arrayContaining(["keys.colors", "keys.jump[0]"]));
   });
 
   it("shortens long lists for the toast", () => {

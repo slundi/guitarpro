@@ -7,7 +7,9 @@
 //     "score": { "scoreTheme", "notation", "layout", "zoom", "gameColors",
 //                "styleIconsFrom", "hidePercussionOnOpen", "chords",
 //                "soundFont" },
-//     "library": { "renamePattern" } }
+//     "library": { "renamePattern" },
+//     "keys": { "playPause": [{ "key", "code", "ctrl", "alt", "shift" }], …,
+//               "mixerSolo": { "row", "modifier" } | null, … } }
 //
 // Importing reads every setting the dialog has: one missing from the file,
 // or with a value that doesn't exist any more (an old option, a number out
@@ -15,6 +17,7 @@
 // Both are listed, for the toast. Pure functions: no DOM, no storage.
 
 import { type ChordRules, chordRulesFrom } from "./chords";
+import { type Keymap, SHORTCUT_IDS, keymapFromJson, keymapToJson } from "./keymap";
 
 export const SETTINGS_FORMAT = "guitar-io-settings";
 export const SETTINGS_VERSION = 1;
@@ -39,6 +42,8 @@ export interface DialogSettings {
   /** `null` when the server can't rename (no --allow-edit): neither
    * exported nor imported. Empty: the server's default pattern. */
   renamePattern: string | null;
+  /** Keyboard shortcuts. */
+  keys: Keymap;
 }
 
 /** What a setting may be: the dialog's own options and ranges. */
@@ -73,6 +78,7 @@ export function exportSettings(settings: DialogSettings): string {
         soundFont: settings.soundFont,
       },
       library,
+      keys: keymapToJson(settings.keys),
     },
     null,
     2,
@@ -101,6 +107,7 @@ const SECTION_KEYS: Record<string, readonly string[]> = {
   ui: ["language", "uiTheme"],
   score: ["scoreTheme", "notation", "layout", "zoom", "gameColors", "styleIconsFrom", "hidePercussionOnOpen", "chords", "soundFont"],
   library: ["renamePattern"],
+  keys: SHORTCUT_IDS,
 };
 const TOP_KEYS = ["format", "version", ...Object.keys(SECTION_KEYS)];
 
@@ -165,6 +172,7 @@ export function importSettings(
     chords: defaults.chords,
     soundFont: read("score", "soundFont", defaults.soundFont, anyText),
     renamePattern: defaults.renamePattern,
+    keys: defaults.keys,
   };
 
   // The chord rules: each group and exception on its own.
@@ -176,6 +184,16 @@ export function importSettings(
     settings.chords = found.rules;
     defaulted.push(...found.defaulted.map((path) => `score.chords.${path}`));
     ignored.push(...found.ignored.map((path) => `score.chords.${path}`));
+  }
+
+  // The shortcuts: each binding on its own; a key two share goes to one.
+  if (file.keys === undefined) {
+    defaulted.push("keys");
+  } else {
+    const found = keymapFromJson(sections.keys, defaults.keys);
+    settings.keys = found.keymap;
+    defaulted.push(...found.defaulted.map((path) => `keys.${path}`));
+    ignored.push(...found.dropped.map((path) => `keys.${path}`));
   }
 
   if (defaults.renamePattern === null) {

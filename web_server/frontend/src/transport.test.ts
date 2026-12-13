@@ -149,6 +149,12 @@ describe("transportView", () => {
     expect(view.playTitle).toContain("FluidR3Mono_GM.sf3");
   });
 
+  it("names the play key in the tooltip when it has one", () => {
+    expect(transportView({ ...ready, playKey: "Space" }).playTitle).toMatch(/^Play \/ pause \(Space\) — /);
+    expect(transportView({ ...ready, playKey: null }).playTitle).toMatch(/^Play \/ pause — /);
+    expect(transportView({ ...ready, hasBackingTrack: true, playKey: "p" }).playTitle).toBe("Play / pause original audio (p)");
+  });
+
   it("toggles the label between play and pause", () => {
     expect(transportView(ready).playLabel).toBe(PLAY_LABEL);
     expect(transportView({ ...ready, playing: true }).playLabel).toBe(PAUSE_LABEL);

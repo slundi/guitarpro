@@ -10,8 +10,8 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-Dt31nYb5.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DiGSTQsa.css">
+    <script type="module" crossorigin src="/assets/index-ZmZnilbT.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BiQnwbfH.css">
   </head>
   <body>
     <!-- Translations: data-i18n sets an element's text (a span holding only
@@ -29,7 +29,6 @@
         ＋ <span data-i18n="tabs.openFile">Open file</span>
         <input type="file" id="file-input" accept=".gp3,.gp4,.gp5,.gp,.gpx,.mscz">
       </label>
-      <button id="shortcuts-btn" title="Keyboard shortcuts (?)" data-i18n-title="tabs.shortcuts.title">?</button>
       <button id="settings-btn" title="Settings" data-i18n-title="tabs.settings.title">⚙</button>
     </nav>
 
@@ -310,7 +309,7 @@
         <details class="menu" id="overlays-menu">
           <summary title="Analysis overlays on the score" data-i18n-title="overlays.menu.title"><span data-i18n="overlays.menu">Overlays</span> ▾</summary>
           <div class="menu-panel" role="menu">
-            <button id="repeats-btn" role="menuitemcheckbox" title="Toggle repeat structure overlay (r)" data-i18n="overlays.repeats" data-i18n-title="overlays.repeats.title">Repeats</button>
+            <button id="repeats-btn" data-shortcut="repeats" role="menuitemcheckbox" title="Toggle repeat structure overlay" data-i18n="overlays.repeats" data-i18n-title="overlays.repeats.title">Repeats</button>
             <button id="form-btn"    role="menuitemcheckbox" title="Toggle form sections overlay" data-i18n="overlays.form" data-i18n-title="overlays.form.title">Form</button>
             <button id="setups-btn"  role="menuitemcheckbox" title="Each track setup part's preset above its bar (and the presets on top of a printout)" data-i18n="overlays.setups" data-i18n-title="overlays.setups.title">Setups</button>
             <div class="menu-row" role="group" aria-label="Fingering" title="Fingering (f toggles the last style)" data-i18n-aria-label="overlays.fingering" data-i18n-title="overlays.fingering.title">
@@ -332,7 +331,7 @@
         </details>
 
         <details class="menu" id="instrument-menu">
-          <summary title="Instrument view at the bottom: the notes being played on a fretboard or a piano (i)" data-i18n-title="instrument.menu.title"><span data-i18n="instrument.menu">Instrument</span> ▾</summary>
+          <summary data-shortcut="instrument" title="Instrument view at the bottom: the notes being played on a fretboard or a piano" data-i18n-title="instrument.menu.title"><span data-i18n="instrument.menu">Instrument</span> ▾</summary>
           <div class="menu-panel" role="menu">
             <div class="btn-group" role="group" aria-label="Instrument view" data-i18n-aria-label="instrument.view">
               <button class="instrument-btn active" data-instrument="off"     aria-pressed="true"  title="No instrument view" data-i18n="common.off" data-i18n-title="instrument.off.title">Off</button>
@@ -345,16 +344,16 @@
         </details>
 
         <!-- Track timeline (Part 13.1) in the bottom panel: src/timelineView.ts -->
-        <button id="timeline-btn" aria-pressed="false" title="Track timeline at the bottom: every track × every bar, how busy each bar is (Shift+T)" data-i18n-title="timeline.button.title">▤ <span data-i18n="timeline.button">Timeline</span></button>
+        <button id="timeline-btn" data-shortcut="timeline" aria-pressed="false" title="Track timeline at the bottom: every track × every bar, how busy each bar is" data-i18n-title="timeline.button.title">▤ <span data-i18n="timeline.button">Timeline</span></button>
         <!-- Mixer in the bottom panel: src/mixerView.ts -->
-        <button id="mixer-btn" aria-pressed="false" title="Mixer at the bottom: each track's volume, pan, mute and solo while playing (Shift+M)" data-i18n-title="mixer.button.title">🎚️ <span data-i18n="mixer.button">Mixer</span></button>
+        <button id="mixer-btn" data-shortcut="mixer" aria-pressed="false" title="Mixer at the bottom: each track's volume, pan, mute and solo while playing" data-i18n-title="mixer.button.title">🎚️ <span data-i18n="mixer.button">Mixer</span></button>
 
         <div id="section-nav" title="Section navigation ([ / ])" data-i18n-title="sections.title">
-          <button id="prev-section-btn" title="Previous section ([)" data-i18n-title="sections.previous.title">‹</button>
+          <button id="prev-section-btn" data-shortcut="prevSection" title="Previous section" data-i18n-title="sections.previous.title">‹</button>
           <span   id="section-indicator">–</span>
-          <button id="next-section-btn" title="Next section (])" data-i18n-title="sections.next.title">›</button>
+          <button id="next-section-btn" data-shortcut="nextSection" title="Next section" data-i18n-title="sections.next.title">›</button>
         </div>
-        <button id="jump-btn" title="Go to a bar (g)" data-i18n="jump.button" data-i18n-title="jump.button.title">Go to bar</button>
+        <button id="jump-btn" data-shortcut="jump" title="Go to a bar" data-i18n="jump.button" data-i18n-title="jump.button.title">Go to bar</button>
 
         <span id="status-bar"></span>
 
@@ -366,7 +365,7 @@
             <button id="saveas-svg" class="menu-item" role="menuitem" disabled title="Render must complete before export" data-i18n="actions.svg" data-i18n-title="actions.svg.title">Download as SVG</button>
             <button id="saveas-midi" class="menu-item" role="menuitem" title="Download the tracks you pick as a MIDI file, as heard" data-i18n="actions.midi" data-i18n-title="actions.midi.title">Export MIDI…</button>
             <div class="menu-sep"></div>
-            <button id="edit-info-btn" class="menu-item edit-only" role="menuitem" hidden title="Edit the title, artist, album… in the file (e)" data-i18n="actions.editInfo" data-i18n-title="actions.editInfo.title">Edit info…</button>
+            <button id="edit-info-btn" data-shortcut="editInfo" class="menu-item edit-only" role="menuitem" hidden title="Edit the title, artist, album… in the file" data-i18n="actions.editInfo" data-i18n-title="actions.editInfo.title">Edit info…</button>
             <button id="extract-btn" class="menu-item" role="menuitem" title="Extract selected tracks" data-i18n="actions.extract" data-i18n-title="actions.extract.title">Extract tracks…</button>
             <button id="print-btn" class="menu-item" role="menuitem" title="Print score" data-i18n="actions.print" data-i18n-title="actions.print.title">Print</button>
           </div>
@@ -452,6 +451,23 @@
     <!-- Track timeline: tracks × bars (names fixed on the left, header on top) -->
     <section id="timeline-panel" hidden aria-label="Track timeline" data-i18n-aria-label="timeline.label">
       <div id="timeline-resize" role="separator" aria-orientation="horizontal" title="Drag to resize" data-i18n-title="timeline.resize"></div>
+      <!-- Merging two tracks: the pair, the new track's name, what it takes, and saving it into the file -->
+      <div id="timeline-merge-bar" role="group" aria-label="Merge tracks" data-i18n-aria-label="merge.button.label" hidden>
+        <span class="merge-title" data-i18n="merge.title">Merge</span>
+        <label class="merge-pick" title="Its instrument, tuning and sound are the new track's; it wins where both play" data-i18n-title="merge.first.title">
+          <span class="merge-badge a">A</span>
+          <select id="merge-first" aria-label="First track" data-i18n-aria-label="merge.first.label"></select>
+        </label>
+        <button type="button" id="merge-swap" title="Swap the two tracks" aria-label="Swap the two tracks" data-i18n-title="merge.swap" data-i18n-aria-label="merge.swap">⇄</button>
+        <label class="merge-pick" title="Its notes fill the bars A doesn't play" data-i18n-title="merge.second.title">
+          <span class="merge-badge b">B</span>
+          <select id="merge-second" aria-label="Second track" data-i18n-aria-label="merge.second.label"></select>
+        </label>
+        <input type="text" id="merge-name" maxlength="100" aria-label="New track's name" data-i18n-aria-label="merge.name">
+        <span id="merge-summary" class="merge-summary" aria-live="polite"></span>
+        <button type="button" id="merge-save" data-i18n="merge.save">Add to the file…</button>
+        <button type="button" id="merge-cancel" title="Stop merging" aria-label="Stop merging" data-i18n-title="merge.cancel" data-i18n-aria-label="merge.cancel">✕</button>
+      </div>
       <div id="timeline-scroll">
         <div id="timeline-grid">
           <div class="timeline-corner" title="How busy a bar is: notes struck per quarter note — · none, ░ up to 1, ▒ up to 2, ▓ up to 4, █ more (a chord counts once)" data-i18n-title="timeline.legend">
@@ -459,6 +475,8 @@
               <span data-i18n="sidebar.tracks">Tracks</span>
               <!-- Shown when the tracks aren't in the file's order (13.2) -->
               <button type="button" id="timeline-reset-order" class="gear-tool" title="Back to the file's track order" aria-label="Back to the file's track order" data-i18n-title="timeline.resetOrder" data-i18n-aria-label="timeline.resetOrder" hidden>↺</button>
+              <!-- Merge two tracks into a new one (src/mergeView.ts) -->
+              <button type="button" id="timeline-merge" class="timeline-switch" aria-pressed="false" title="Merge two tracks into a new one (a lead and its solo or intro)…" aria-label="Merge tracks" data-i18n-title="merge.button.title" data-i18n-aria-label="merge.button.label">⊕</button>
             </span>
             <span class="timeline-corner-bottom">
               <span class="timeline-legend" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i></span>
@@ -526,7 +544,7 @@
 
     <!-- Playback: at the bottom, shown while a score is loaded -->
     <footer id="transport-bar" hidden>
-      <button id="play-btn" title="Play / pause (Space)" data-i18n-title="transport.play.title" disabled>▶ <span data-i18n="transport.play">Play</span></button>
+      <button id="play-btn" title="Play / pause" data-i18n-title="transport.play.title" disabled>▶ <span data-i18n="transport.play">Play</span></button>
       <button id="stop-btn" title="Stop and rewind (Escape)" aria-label="Stop" data-i18n-title="transport.stop.title" data-i18n-aria-label="transport.stop" disabled>■</button>
       <span id="transport-readout" role="timer" aria-live="off">
         <span id="transport-pos" title="Bar : beat" data-i18n-title="transport.position.title">– : –</span>
@@ -543,8 +561,8 @@
       </label>
 
       <div class="btn-group">
-        <button id="loop-btn" title="Toggle looping (l)" data-i18n-title="transport.loop.title" aria-pressed="false">⟲ <span data-i18n="transport.loop">Loop</span></button>
-        <button id="loop-set-btn" title="Set loop range: click the first and last bar (Shift+L)" data-i18n="transport.setLoop" data-i18n-title="transport.setLoop.title" aria-pressed="false" disabled>Set loop</button>
+        <button id="loop-btn" data-shortcut="loop" title="Toggle looping" data-i18n-title="transport.loop.title" aria-pressed="false">⟲ <span data-i18n="transport.loop">Loop</span></button>
+        <button id="loop-set-btn" data-shortcut="setLoop" title="Set loop range: click the first and last bar" data-i18n="transport.setLoop" data-i18n-title="transport.setLoop.title" aria-pressed="false" disabled>Set loop</button>
       </div>
       <span id="loop-range" hidden>
         <span id="loop-range-label"></span>
@@ -554,7 +572,7 @@
 
       <div class="btn-group">
         <button id="count-in-btn" title="One-bar metronome count-in before playback" data-i18n="transport.countIn" data-i18n-title="transport.countIn.title" aria-pressed="false">Count-in</button>
-        <button id="metronome-btn" title="Metronome click on every beat during playback (m)" data-i18n="transport.metronome" data-i18n-title="transport.metronome.title" aria-pressed="false">Metronome</button>
+        <button id="metronome-btn" data-shortcut="metronome" title="Metronome click on every beat during playback" data-i18n="transport.metronome" data-i18n-title="transport.metronome.title" aria-pressed="false">Metronome</button>
       </div>
 
       <div class="sep"></div>
@@ -691,42 +709,6 @@
       </div>
     </div>
 
-    <!-- Keyboard shortcuts modal -->
-    <div id="shortcuts-modal" class="files-modal-overlay" role="dialog" aria-label="Keyboard shortcuts" data-i18n-aria-label="shortcuts.title">
-      <div class="files-modal-box" style="width:min(90vw, 420px)">
-        <div class="files-modal-header">
-          <span class="files-modal-title" data-i18n="shortcuts.title">Keyboard shortcuts</span>
-          <div style="flex:1"></div>
-          <button id="shortcuts-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
-        </div>
-        <div class="shortcuts-body">
-          <table class="shortcuts-table">
-            <tbody>
-              <tr><td><kbd>Space</kbd></td><td data-i18n="shortcuts.playPause">Play / Pause</td></tr>
-              <tr><td><kbd>Esc</kbd></td><td data-i18n="shortcuts.stop">Stop / dismiss dialog</td></tr>
-              <tr><td><kbd>g</kbd></td><td data-i18n="shortcuts.jump">Jump to measure</td></tr>
-              <tr class="edit-only"><td><kbd>e</kbd></td><td data-i18n="shortcuts.editInfo">Edit the score's info (title, artist…)</td></tr>
-              <tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td data-i18n="shortcuts.sections">Previous / Next section</td></tr>
-              <tr><td><kbd>+</kbd> / <kbd>-</kbd></td><td data-i18n="shortcuts.zoom">Zoom in / out</td></tr>
-              <tr><td><kbd>t</kbd></td><td data-i18n="shortcuts.mode">Cycle rendering mode (N+T / Notation / Tab)</td></tr>
-              <tr><td><kbd>f</kbd></td><td data-i18n="shortcuts.fingering">Toggle fingering overlay</td></tr>
-              <tr><td><kbd>r</kbd></td><td data-i18n="shortcuts.repeats">Toggle repeats overlay</td></tr>
-              <tr><td><kbd>i</kbd></td><td data-i18n="shortcuts.instrument">Cycle instrument view (Off / Auto / Strings / Piano)</td></tr>
-              <tr><td><kbd>Shift</kbd>+<kbd>G</kbd></td><td data-i18n="shortcuts.game">Toggle game mode (Esc leaves)</td></tr>
-              <tr><td><kbd>Shift</kbd>+<kbd>T</kbd></td><td data-i18n="shortcuts.timeline">Toggle the track timeline</td></tr>
-              <tr><td><kbd>Shift</kbd>+<kbd>M</kbd></td><td data-i18n="shortcuts.mixer">Toggle the mixer</td></tr>
-              <tr><td><kbd>1</kbd>–<kbd>9</kbd> / <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>9</kbd></td><td data-i18n="shortcuts.mixerTracks">Mixer open: solo / mute the nth track</td></tr>
-              <tr><td><kbd>,</kbd> / <kbd>.</kbd></td><td data-i18n="shortcuts.tempo">Tempo −5 % / +5 %</td></tr>
-              <tr><td><kbd>l</kbd></td><td data-i18n="shortcuts.loop">Toggle looping</td></tr>
-              <tr><td><kbd>m</kbd></td><td data-i18n="shortcuts.metronome">Toggle metronome</td></tr>
-              <tr><td><kbd>Shift</kbd>+<kbd>L</kbd></td><td data-i18n="shortcuts.setLoop">Set loop range (click first and last bar; Esc cancels)</td></tr>
-              <tr><td><kbd>?</kbd></td><td data-i18n="shortcuts.help">Show this help</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
     <!-- Settings modal -->
     <div id="settings-modal" class="files-modal-overlay" role="dialog" aria-label="Settings" data-i18n-aria-label="settings.title">
       <div class="files-modal-box settings-box">
@@ -741,6 +723,7 @@
           <button role="tab" id="settings-tab-ui" data-section="ui" aria-controls="settings-panel-ui" aria-selected="true" data-i18n="settings.section.ui">User interface</button>
           <button role="tab" id="settings-tab-score" data-section="score" aria-controls="settings-panel-score" aria-selected="false" tabindex="-1" data-i18n="settings.section.score">Score &amp; tabs</button>
           <button role="tab" id="settings-tab-library" data-section="library" aria-controls="settings-panel-library" aria-selected="false" tabindex="-1" data-i18n="settings.section.library">Library</button>
+          <button role="tab" id="settings-tab-keys" data-section="keys" aria-controls="settings-panel-keys" aria-selected="false" tabindex="-1" data-i18n="settings.section.keys">Keyboard</button>
         </nav>
         <div class="settings-body">
           <section class="settings-panel" id="settings-panel-ui" data-section="ui" role="tabpanel" aria-labelledby="settings-tab-ui">
@@ -880,6 +863,9 @@
             <span id="settings-rename-error" class="settings-hint settings-error" hidden></span>
           </label>
           </section>
+
+          <!-- Filled by src/keymapView.ts -->
+          <section class="settings-panel" id="settings-panel-keys" data-section="keys" role="tabpanel" aria-labelledby="settings-tab-keys" hidden></section>
         </div>
         </div>
 

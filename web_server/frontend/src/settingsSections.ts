@@ -1,7 +1,7 @@
 /** Settings modal sections: which one is shown and how the keyboard moves
  * between them. The DOM wiring is in main.ts. */
 
-export const SETTINGS_SECTIONS = ["ui", "score", "library"] as const;
+export const SETTINGS_SECTIONS = ["ui", "score", "library", "keys"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 /** localStorage: the section Settings last showed, to reopen on it. */

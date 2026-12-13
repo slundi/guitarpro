@@ -230,8 +230,11 @@ Done ✅:
   UI dark/light, score white / light gray / warm paper / dark (`styles/theme.css`,
   `src/theme.ts`); UI language en / fr (`src/i18n.ts`, `src/locales/`);
   `score_server.toml`
-- 9.3 Shortcut help (`?`); the list is in the
-  [README](../web_server/README.md#keyboard-shortcuts)
+- 9.3 Shortcuts in **Settings › Keyboard** (`?` opens it), redefinable: up to
+  two keys per action (Ctrl / Alt allowed, browser keys refused), a key taken
+  from another action unbinds it there, mixer solo / mute as a key row + modifier,
+  Esc fixed; tooltips show the current key (`src/keymap.ts`, `src/keymapView.ts`).
+  Defaults in the [README](../web_server/README.md#keyboard-shortcuts)
 - 9.4 `just build-web`, `--features embed`, `score_server song.gp5` opens a
   file on launch, Docker image (`web_server/Dockerfile`), NixOS module
   (`nix/module.nix`), Windows build (folders through `src/app_dirs.rs`:

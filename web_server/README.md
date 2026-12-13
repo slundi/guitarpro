@@ -191,14 +191,19 @@ appended to the file; both originals stay and are muted in the tab's mixer.
 
 ## Keyboard shortcuts
 
+The default keys. **Settings › Keyboard** (or `?`) changes them: up to two keys per action, Ctrl
+and Alt combinations allowed; a key another action had moves to the new one. The mixer rows pick
+1–9, the numpad or F1–F9 with a modifier. `Esc` is fixed. Saved in the browser and in the
+settings file (Export / Import).
+
 | Key       | Action                                               |
 | --------- | ---------------------------------------------------- |
 | `Space`   | Play / Pause                                         |
-| `Esc`     | Stop / dismiss dialog                                |
+| `Esc`     | Stop / close a dialog / leave game mode (fixed)      |
 | `g`       | Go to bar                                            |
 | `e`       | Edit the score's info (with `--allow-edit`)          |
 | `[` / `]` | Previous / next section                              |
-| `+` / `-` | Zoom in / out                                        |
+| `+` / `-` | Zoom in / out (also `=` / `_`)                       |
 | `t`       | Cycle rendering mode (N+T / Notation / Tab)          |
 | `f`       | Toggle fingering overlay                             |
 | `r`       | Toggle repeats overlay                               |
@@ -211,7 +216,7 @@ appended to the file; both originals stay and are muted in the tab's mixer.
 | `l`       | Toggle looping                                       |
 | `Shift+L` | Set a loop (click the first and last bar)            |
 | `m`       | Toggle metronome                                     |
-| `?`       | Show the shortcut help                               |
+| `?`       | Settings › Keyboard                                  |
 
 ## Deployment
 

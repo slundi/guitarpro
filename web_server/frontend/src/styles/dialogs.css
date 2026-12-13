@@ -1,4 +1,4 @@
-/* Analysis JSON buttons, save-as popover, extract dialog, shortcuts and settings modals. */
+/* Analysis JSON buttons, save-as popover, extract dialog, settings modal and its key list. */
 
 /* ── Analysis JSON download button ─────────────────────── */
 .json-dl-btn {
@@ -138,12 +138,7 @@
   padding: 2px 0;
 }
 
-/* ── Keyboard shortcuts modal ───────────────────────────── */
-.shortcuts-body {
-  padding: 12px 16px 14px;
-  overflow-y: auto;
-}
-
+/* ── Shortcut list (Settings › Keyboard) ───────────────── */
 .shortcuts-table {
   width: 100%;
   border-collapse: collapse;
@@ -437,3 +432,69 @@ kbd {
 .org-result-title { margin: 0; font-size: 0.95rem; color: var(--text-strong); }
 .org-result-lines { margin: 0; padding-left: 18px; color: var(--text-soft); font-size: 0.82rem; }
 .org-result-row { padding: 2px 0 2px 12px; border-top: 1px solid var(--border-soft); font-size: 0.76rem; color: var(--text-soft); overflow-wrap: anywhere; }
+
+/* ── Settings › Keyboard (src/keymapView.ts) ────────────── */
+.keys-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.keys-hint { flex: 1; margin: 0; }
+.keys-defaults { flex: 0 0 auto; font-size: 0.76rem; }
+
+.keys-table td:first-child { width: auto; white-space: normal; }
+.keys-table td.key-cell {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+
+/* A key: click to record another; ✕ removes it. */
+.key-group { display: inline-flex; align-items: center; margin-left: 6px; }
+.key-slot {
+  min-width: 2.2em;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.key-slot:hover { border-color: var(--border); background: var(--bg-raised); }
+.key-slot.key-add { margin-left: 6px; color: var(--text-muted); }
+.key-slot.recording {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  background: var(--accent);
+}
+.key-clear {
+  padding: 0 3px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  cursor: pointer;
+  visibility: hidden;
+}
+.key-group:hover .key-clear,
+.key-clear:focus-visible { visibility: visible; }
+.key-clear:hover { color: var(--error-text); }
+
+.key-none, .key-fixed { margin-left: 6px; font-size: 0.72rem; color: var(--text-muted); }
+/* No key left (taken by another action or removed). */
+.keys-table tr.unbound td:first-child,
+.keys-table tr.unbound .key-none { color: var(--warning-text); }
+
+.keys-table select {
+  margin-left: 6px;
+  background: var(--bg-input);
+  color: var(--text-soft);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 4px;
+  font-size: 0.78rem;
+}
+/* The mixer rows' two menus stack rather than widen every line. */
+.keys-table tr[data-row] td.key-cell { white-space: normal; }
+.keys-table tr[data-row] select { margin: 2px 0 2px 6px; }

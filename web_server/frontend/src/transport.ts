@@ -89,6 +89,8 @@ export interface TransportInputs {
   soundFontReady: boolean;
   soundFontLabel: string | null;
   playing: boolean;
+  /** The play / pause key as shown ("Space"), or null when it has none. */
+  playKey?: string | null;
 }
 
 export interface TransportView {
@@ -104,6 +106,7 @@ export const PAUSE_LABEL = "⏸ Pause";
 /** Derive button state from the player state. Stop shares Play's
  * availability: it rewinds even when paused. */
 export function transportView(inputs: TransportInputs): TransportView {
+  const key = inputs.playKey ? ` (${inputs.playKey})` : "";
   const playLabel = inputs.playing ? PAUSE_LABEL : PLAY_LABEL;
   if (!inputs.scoreReady) {
     return { playDisabled: true, stopDisabled: true, playLabel, playTitle: "Load a score to play" };
@@ -113,7 +116,7 @@ export function transportView(inputs: TransportInputs): TransportView {
       playDisabled: false,
       stopDisabled: false,
       playLabel,
-      playTitle: "Play / pause original audio (Space)",
+      playTitle: `Play / pause original audio${key}`,
     };
   }
   if (!inputs.soundFontReady) {
@@ -123,6 +126,6 @@ export function transportView(inputs: TransportInputs): TransportView {
     playDisabled: false,
     stopDisabled: false,
     playLabel,
-    playTitle: `Play / pause (Space) — SoundFont: ${inputs.soundFontLabel ?? "?"}`,
+    playTitle: `Play / pause${key} — SoundFont: ${inputs.soundFontLabel ?? "?"}`,
   };
 }
