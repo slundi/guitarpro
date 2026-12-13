@@ -101,8 +101,10 @@ impl<'a> MatchFinder<'a> {
     }
 
     /// The longest earlier repeat of the bytes at `position`, as
-    /// `(offset back, length)`. The repeat may overlap `position` (a run of
-    /// zeros is offset 1): the decoder copies byte by byte.
+    /// `(offset back, length)`. The repeat never runs past `position`
+    /// (length ≤ offset): Guitar Pro and alphaTab copy at most `offset`
+    /// bytes of a back-reference, so an overlapping one (a run of zeros at
+    /// offset 1) would come out short there.
     fn longest(&self, position: usize) -> Option<(usize, usize)> {
         let key = self.hash(position)?;
         let limit = (self.data.len() - position).min(MAX_REFERENCE);
@@ -115,12 +117,11 @@ impl<'a> MatchFinder<'a> {
             if offset > MAX_REFERENCE {
                 break; // the chain only gets older
             }
-            if self.data[candidate + best_length] == self.data[position + best_length] {
-                let length = (0..limit)
-                    .take_while(|&index| {
-                        self.data[candidate + index] == self.data[position + index]
-                    })
-                    .count();
+            let reach = limit.min(offset);
+            if reach > best_length
+                && self.data[candidate + best_length] == self.data[position + best_length]
+            {
+                let length = self.common_length(candidate, position, reach);
                 if length > best_length {
                     best_length = length;
                     best = Some((offset, length));
@@ -132,7 +133,34 @@ impl<'a> MatchFinder<'a> {
             candidate = self.previous[candidate];
             steps += 1;
         }
+        // A repeat cut short by its own offset is periodic (a run of zeros):
+        // the chain only holds the nearest positions, so double the offset
+        // while the run fills it, each try reaching twice as far.
+        if let Some((offset, length)) = best {
+            let mut period = offset;
+            let mut filled = length == offset;
+            while filled && best_length < limit {
+                period *= 2;
+                if period > position.min(MAX_REFERENCE) {
+                    break;
+                }
+                let reach = limit.min(period);
+                let length = self.common_length(position - period, position, reach);
+                if length > best_length {
+                    best_length = length;
+                    best = Some((period, length));
+                }
+                filled = length == period;
+            }
+        }
         best
+    }
+
+    /// How many bytes from `candidate` and `position` agree, at most `reach`.
+    fn common_length(&self, candidate: usize, position: usize, reach: usize) -> usize {
+        (0..reach)
+            .take_while(|&index| self.data[candidate + index] == self.data[position + index])
+            .count()
     }
 }
 
@@ -595,4 +623,45 @@ pub fn read_gpx(data: &[u8]) -> GpResult<Gpif> {
         from_str(xml_str).map_err(|e| format!("XML parse error in score.gpif: {}", e))?;
 
     Ok(gpif)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// BCFZ decoded as Guitar Pro 6 and alphaTab do: a back-reference copies
+    /// at most `offset` bytes (never the bytes it is writing).
+    fn decode_like_guitar_pro(data: &[u8]) -> Vec<u8> {
+        let expected = i32::from_le_bytes([data[4], data[5], data[6], data[7]]) as usize;
+        let mut output = Vec::with_capacity(expected);
+        let mut bits = BitStream::new(&data[8..]);
+        while output.len() < expected && !bits.is_eof() {
+            if bits.read_bit() == 1 {
+                let width = bits.read_bits(4) as usize;
+                let offset = bits.read_bits_reversed(width) as usize;
+                let size = bits.read_bits_reversed(width) as usize;
+                let start = output.len() - offset;
+                for index in 0..size.min(offset) {
+                    output.push(output[start + index]);
+                }
+            } else {
+                for _ in 0..bits.read_bits_reversed(2) {
+                    output.push(bits.read_bits(8) as u8);
+                }
+            }
+        }
+        output
+    }
+
+    #[test]
+    fn guitar_pro_reads_what_we_compress() {
+        let mut runs = vec![0u8; 10_000];
+        runs.extend(b"abcabcabcabcabcabcabd".repeat(50));
+        runs.extend(vec![7u8; 5_000]);
+        for sample in [vec![0u8; 100_000], runs] {
+            let compressed = compress_bcfz(&sample);
+            assert!(decode_like_guitar_pro(&compressed) == sample);
+            assert_eq!(decompress_bcfz(&compressed).ok(), Some(sample));
+        }
+    }
 }
