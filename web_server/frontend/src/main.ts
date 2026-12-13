@@ -282,6 +282,7 @@ import {
   type SelectionActionId,
   type SelectionState,
   barInSelection,
+  copyTabBlock,
   exportImageBlock,
   placeAbove,
   placeAtPointer,
@@ -289,6 +290,19 @@ import {
   saveLickBlock,
   selectionActions,
 } from "./selectionMenu";
+import {
+  DEFAULT_ASCII_TAB_WIDTH,
+  MAX_ASCII_TAB_WIDTH,
+  MIN_ASCII_TAB_WIDTH,
+  PREF_ASCII_TAB_WIDTH,
+  type TabSign,
+  asciiTab,
+  clampAsciiTabWidth,
+  lineNames,
+  tabBars,
+  tabTitle,
+  tuningLine,
+} from "./asciiTab";
 import { type ImageOptions, PREF_IMAGE_EXPORT, imageFileName, imageTitle, parseImageOptions } from "./imageExport";
 import { type RenderedImage, canCopyImage, copyPng, renderBarsSvg, svgToPng } from "./imageRender";
 import {
@@ -6951,6 +6965,7 @@ function selectionState(): SelectionState {
     path: currentScorePath,
     bars: loopBars,
     track: track !== null && api.score?.tracks[track] ? track : null,
+    tabTrack: tabStaffOf(track) !== null,
   };
 }
 
@@ -6996,6 +7011,9 @@ function pickSelectionAction(id: SelectionActionId): void {
       break;
     case "exportImage":
       openImageDialog();
+      break;
+    case "copyTab":
+      copySelectionTab();
       break;
   }
 }
@@ -7247,6 +7265,86 @@ imageDialog.addEventListener("keydown", (event) => {
 });
 imageDialog.addEventListener("mousedown", (event) => event.stopPropagation());
 api.scoreLoaded.on(closeImageDialog);
+
+// ── Copy the selected bars as ASCII tab (Part 20.2) ──────────────────────────
+// Selection menu › Copy as ASCII tab: the selection's track from alphaTab's
+// model (so the view's transposition and changed chords are kept), spaced
+// by duration, wrapped at Settings › Score & tabs' width (src/asciiTab.ts).
+
+/** Settings › Score & tabs › ASCII tab's width. */
+function asciiTabWidth(): number {
+  try {
+    return clampAsciiTabWidth(browserStorage()?.getItem(PREF_ASCII_TAB_WIDTH));
+  } catch {
+    return clampAsciiTabWidth(null);
+  }
+}
+
+/** The staff of `track` with tab: stringed, not drums. */
+function tabStaffOf(track: number | null): alphaTab.model.Staff | null {
+  if (track === null) return null;
+  return api.score?.tracks[track]?.staves.find((staff) => !staff.isPercussion && staff.tuning.length > 0) ?? null;
+}
+
+function tabLegend(): Record<TabSign, string> {
+  return {
+    h: t("tab.legend.h"),
+    p: t("tab.legend.p"),
+    slideUp: t("tab.legend.slideUp"),
+    slideDown: t("tab.legend.slideDown"),
+    b: t("tab.legend.b"),
+    r: t("tab.legend.r"),
+    "~": t("tab.legend.vibrato"),
+    x: t("tab.legend.x"),
+    ghost: t("tab.legend.ghost"),
+    harmonic: t("tab.legend.harmonic"),
+  };
+}
+
+/** The selection as ASCII tab; `null` when it can't be written. */
+function selectionAsciiTab(): string | null {
+  const state = selectionState();
+  const staff = tabStaffOf(state.track);
+  const score = api.score;
+  if (copyTabBlock(state) !== null || !staff || !score || state.bars === null) return null;
+  const bars = staff.bars.slice(state.bars.firstBar, state.bars.lastBar + 1);
+  return asciiTab({
+    title: tabTitle(score.title, score.artist, staff.track.name, state.bars),
+    tuning: tuningLine(staff.tuning, staff.capo, { tuning: t("tab.tuning"), capo: t("tab.capo") }),
+    names: lineNames(staff.tuning),
+    bars: tabBars(bars, staff.tuning.length),
+    width: asciiTabWidth(),
+    legend: tabLegend(),
+  });
+}
+
+/** Put `text` on the clipboard: the async clipboard where the page may use
+ * it, else a hidden text area and the copy command (plain HTTP). */
+async function copyText(text: string): Promise<void> {
+  if (window.isSecureContext && typeof navigator.clipboard?.writeText === "function") {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.cssText = "position: fixed; left: -9999px; top: 0;";
+  document.body.append(area);
+  try {
+    area.select();
+    if (!document.execCommand("copy")) throw new Error("The browser refused to copy");
+  } finally {
+    area.remove();
+  }
+}
+
+function copySelectionTab(): void {
+  const text = selectionAsciiTab();
+  if (text === null) return;
+  copyText(text)
+    .then(() => showToast("success", t("tab.copied")))
+    .catch((e: unknown) => showToast("error", t("tab.copyFailed"), e instanceof Error ? e.message : String(e)));
+}
 document.addEventListener("mousedown", () => {
   if (lickDialog.classList.contains("visible")) closeLickDialog();
 });
@@ -7869,6 +7967,9 @@ const settingsHidePercussion = document.getElementById("settings-hide-percussion
 const settingsStyleThreshold = document.getElementById("settings-style-threshold") as HTMLInputElement;
 settingsStyleThreshold.min = String(MIN_STYLE_THRESHOLD_PCT);
 settingsStyleThreshold.max = String(MAX_STYLE_THRESHOLD_PCT);
+const settingsAsciiWidth = document.getElementById("settings-ascii-width") as HTMLInputElement;
+settingsAsciiWidth.min = String(MIN_ASCII_TAB_WIDTH);
+settingsAsciiWidth.max = String(MAX_ASCII_TAB_WIDTH);
 const settingsChordFields: ChordSettingsFields = {
   groups: document.getElementById("settings-chord-groups")!,
   exceptions: document.getElementById("settings-chord-exceptions")!,
@@ -7931,6 +8032,7 @@ function storedSettings(): DialogSettings {
     zoom: Math.round((isNaN(scale) ? 1 : scale) * 100),
     gameColors: gameColoring,
     styleIconsFrom: styleThreshold(),
+    asciiTabWidth: asciiTabWidth(),
     hidePercussionOnOpen: loadFlag(browserStorage(), PREF_HIDE_PERCUSSION, false),
     chords: chordRules,
     soundFont: localStorage.getItem(PREF_SOUNDFONT) ?? "",
@@ -7950,6 +8052,7 @@ function defaultSettings(): DialogSettings {
     zoom: Math.round(parseFloat(DEFAULT_SCALE) * 100),
     gameColors: parseNoteColoring(null),
     styleIconsFrom: DEFAULT_STYLE_THRESHOLD_PCT,
+    asciiTabWidth: DEFAULT_ASCII_TAB_WIDTH,
     hidePercussionOnOpen: false,
     chords: defaultChordRules(),
     soundFont: "",
@@ -7970,6 +8073,7 @@ function settingsChoices(): SettingsChoices {
     gameColors: options(settingsGameColors),
     zoom: { min: Number(settingsZoom.min), max: Number(settingsZoom.max), step: Number(settingsZoom.step) },
     styleIconsFrom: { min: MIN_STYLE_THRESHOLD_PCT, max: MAX_STYLE_THRESHOLD_PCT },
+    asciiTabWidth: { min: MIN_ASCII_TAB_WIDTH, max: MAX_ASCII_TAB_WIDTH },
   };
 }
 
@@ -7985,6 +8089,7 @@ function fillSettingsForm(values: DialogSettings): void {
   settingsSoundfont.value  = values.soundFont;
   settingsGameColors.value = values.gameColors;
   settingsStyleThreshold.value = String(values.styleIconsFrom);
+  settingsAsciiWidth.value = String(values.asciiTabWidth);
   settingsHidePercussion.checked = values.hidePercussionOnOpen;
   showChordRules(settingsChordFields, values.chords);
   if (values.renamePattern !== null) settingsRenamePattern.value = values.renamePattern;
@@ -8003,6 +8108,7 @@ function readSettingsForm(): DialogSettings {
     zoom: isNaN(zoom) ? 100 : zoom,
     gameColors: settingsGameColors.value,
     styleIconsFrom: clampStyleThreshold(settingsStyleThreshold.value),
+    asciiTabWidth: clampAsciiTabWidth(settingsAsciiWidth.value),
     hidePercussionOnOpen: settingsHidePercussion.checked,
     chords: readChordRules(settingsChordFields),
     soundFont: settingsSoundfont.value.trim(),
@@ -8335,6 +8441,7 @@ function applySettings(): void {
 
   setGameColoring(parseNoteColoring(settingsGameColors.value));
   localStorage.setItem(PREF_STYLE_THRESHOLD, String(clampStyleThreshold(settingsStyleThreshold.value)));
+  localStorage.setItem(PREF_ASCII_TAB_WIDTH, String(clampAsciiTabWidth(settingsAsciiWidth.value)));
   // Applies to the next fresh open, not to the scores open now.
   saveFlag(browserStorage(), PREF_HIDE_PERCUSSION, settingsHidePercussion.checked);
   // Drawn by the render below.
@@ -8381,6 +8488,7 @@ function resetSettings(): void {
   localStorage.removeItem(PREF_SCORE_THEME);
   localStorage.removeItem(PREF_GAME_COLORS);
   localStorage.removeItem(PREF_STYLE_THRESHOLD);
+  localStorage.removeItem(PREF_ASCII_TAB_WIDTH);
   localStorage.removeItem(PREF_HIDE_PERCUSSION);
   setChordRules(defaultChordRules());
   localStorage.removeItem(PREF_CHORD_RULES);

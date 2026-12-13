@@ -20,6 +20,7 @@ const choices: SettingsChoices = {
   gameColors: ["off", "string", "pitch", "finger"],
   zoom: { min: 50, max: 200, step: 10 },
   styleIconsFrom: { min: 1, max: 100 },
+  asciiTabWidth: { min: 40, max: 200 },
 };
 
 const defaults = (): DialogSettings => ({
@@ -31,6 +32,7 @@ const defaults = (): DialogSettings => ({
   zoom: 100,
   gameColors: "off",
   styleIconsFrom: 10,
+  asciiTabWidth: 80,
   hidePercussionOnOpen: false,
   chords: defaultChordRules(),
   soundFont: "",
@@ -54,6 +56,7 @@ const custom = (): DialogSettings => {
     zoom: 130,
     gameColors: "finger",
     styleIconsFrom: 25,
+    asciiTabWidth: 100,
     hidePercussionOnOpen: true,
     chords,
     soundFont: "/sf/piano.sf2",
@@ -114,6 +117,7 @@ describe("settings file", () => {
         zoom: 500,
         gameColors: "pitch",
         styleIconsFrom: 0,
+        asciiTabWidth: 300,
         hidePercussionOnOpen: "yes",
         soundFont: 42,
         chords: { groups: { minor: "diagrams", major: "name" }, exceptions: [] },
@@ -134,6 +138,7 @@ describe("settings file", () => {
         "score.layout",
         "score.zoom",
         "score.styleIconsFrom",
+        "score.asciiTabWidth",
         "score.hidePercussionOnOpen",
         "score.soundFont",
         "library.renamePattern",
@@ -182,7 +187,7 @@ describe("settings file", () => {
   it("imports a file with only its format: every setting at its default", () => {
     const { settings, defaulted } = imported(JSON.stringify({ format: SETTINGS_FORMAT }));
     expect(settings).toEqual(defaults());
-    expect(defaulted).toHaveLength(13);
+    expect(defaulted).toHaveLength(14);
   });
 
   it("reads the shortcuts one by one: invalid ones default, a shared key stays with the file's", () => {

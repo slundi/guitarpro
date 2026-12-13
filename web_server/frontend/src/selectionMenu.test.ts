@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type SelectionState,
   barInSelection,
+  copyTabBlock,
   exportImageBlock,
   placeAbove,
   placeAtPointer,
@@ -15,6 +16,7 @@ const ready: SelectionState = {
   path: "/music/song.gp5",
   bars: { firstBar: 4, lastBar: 7 },
   track: 0,
+  tabTrack: true,
 };
 
 describe("saving the selection as a lick", () => {
@@ -49,12 +51,13 @@ describe("the selection menu's items", () => {
     expect(selectionActions(ready)).toEqual([
       { id: "saveLick", label: "selection.saveLick", blocked: null },
       { id: "exportImage", label: "selection.exportImage", blocked: null },
+      { id: "copyTab", label: "selection.copyTab", blocked: null },
     ]);
   });
 
   it("gives each item its own reason", () => {
     const uploaded = selectionActions({ ...ready, path: null, userdata: false, track: null });
-    expect(uploaded.map((action) => action.blocked)).toEqual(["selection.blocked.userdata", null]);
+    expect(uploaded.map((action) => action.blocked)).toEqual(["selection.blocked.userdata", null, "selection.blocked.track"]);
   });
 });
 
@@ -101,5 +104,15 @@ describe("where the menu opens", () => {
 
   it("stays inside a view smaller than it", () => {
     expect(placeAtPointer(50, 50, 200, 900, 1000, 800)).toEqual({ left: 50, top: 8 });
+  });
+});
+
+describe("copying the selection as ASCII tab", () => {
+  it("needs the bars, a track and its tab", () => {
+    expect(copyTabBlock(ready)).toBeNull();
+    expect(copyTabBlock({ ...ready, path: null, userdata: false })).toBeNull();
+    expect(copyTabBlock({ ...ready, bars: null })).toBe("selection.blocked.rendering");
+    expect(copyTabBlock({ ...ready, track: null })).toBe("selection.blocked.track");
+    expect(copyTabBlock({ ...ready, tabTrack: false })).toBe("selection.blocked.noTab");
   });
 });

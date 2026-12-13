@@ -5,7 +5,7 @@
 //   { "format": "guitar-io-settings", "version": 1,
 //     "ui": { "language", "uiTheme" },
 //     "score": { "scoreTheme", "notation", "layout", "zoom", "gameColors",
-//                "styleIconsFrom", "hidePercussionOnOpen", "chords",
+//                "styleIconsFrom", "asciiTabWidth", "hidePercussionOnOpen", "chords",
 //                "soundFont" },
 //     "library": { "renamePattern" },
 //     "keys": { "playPause": [{ "key", "code", "ctrl", "alt", "shift" }], …,
@@ -35,6 +35,8 @@ export interface DialogSettings {
   gameColors: string;
   /** Percent of a track. */
   styleIconsFrom: number;
+  /** Characters a line of Copy as ASCII tab may take. */
+  asciiTabWidth: number;
   hidePercussionOnOpen: boolean;
   chords: ChordRules;
   /** Empty: automatic. */
@@ -56,6 +58,7 @@ export interface SettingsChoices {
   gameColors: readonly string[];
   zoom: { min: number; max: number; step: number };
   styleIconsFrom: { min: number; max: number };
+  asciiTabWidth: { min: number; max: number };
 }
 
 /** The file for `settings`. */
@@ -73,6 +76,7 @@ export function exportSettings(settings: DialogSettings): string {
         zoom: settings.zoom,
         gameColors: settings.gameColors,
         styleIconsFrom: settings.styleIconsFrom,
+        asciiTabWidth: settings.asciiTabWidth,
         hidePercussionOnOpen: settings.hidePercussionOnOpen,
         chords: settings.chords,
         soundFont: settings.soundFont,
@@ -105,7 +109,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const SECTION_KEYS: Record<string, readonly string[]> = {
   ui: ["language", "uiTheme"],
-  score: ["scoreTheme", "notation", "layout", "zoom", "gameColors", "styleIconsFrom", "hidePercussionOnOpen", "chords", "soundFont"],
+  score: ["scoreTheme", "notation", "layout", "zoom", "gameColors", "styleIconsFrom", "asciiTabWidth", "hidePercussionOnOpen", "chords", "soundFont"],
   library: ["renamePattern"],
   keys: SHORTCUT_IDS,
 };
@@ -153,6 +157,7 @@ export function importSettings(
 
   const zoom = choices.zoom;
   const styles = choices.styleIconsFrom;
+  const tabWidth = choices.asciiTabWidth;
   const settings: DialogSettings = {
     language: read("ui", "language", defaults.language, oneOf(choices.language)),
     uiTheme: read("ui", "uiTheme", defaults.uiTheme, oneOf(choices.uiTheme)),
@@ -167,6 +172,8 @@ export function importSettings(
     gameColors: read("score", "gameColors", defaults.gameColors, oneOf(choices.gameColors)),
     styleIconsFrom: read("score", "styleIconsFrom", defaults.styleIconsFrom, (value) =>
       typeof value === "number" && Number.isInteger(value) && value >= styles.min && value <= styles.max ? value : undefined),
+    asciiTabWidth: read("score", "asciiTabWidth", defaults.asciiTabWidth, (value) =>
+      typeof value === "number" && Number.isInteger(value) && value >= tabWidth.min && value <= tabWidth.max ? value : undefined),
     hidePercussionOnOpen: read("score", "hidePercussionOnOpen", defaults.hidePercussionOnOpen, (value) =>
       typeof value === "boolean" ? value : undefined),
     chords: defaults.chords,

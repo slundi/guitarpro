@@ -10,8 +10,8 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-slI20VzO.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DEOvjbGd.css">
+    <script type="module" crossorigin src="/assets/index--ph1932S.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BmaEgkDi.css">
   </head>
   <body>
     <!-- Translations: data-i18n sets an element's text (a span holding only
@@ -582,7 +582,10 @@
       </div>
       <span id="loop-range" hidden>
         <span id="loop-range-label"></span>
-        <button id="loop-save-btn" title="Save these bars of the track as a lick or riff" data-i18n-title="transport.saveLick.title" hidden>★ <span data-i18n="transport.saveLick">Save…</span></button>
+        <details class="menu" id="selection-menu">
+          <summary title="What to do with the selected bars (or right-click them)" aria-label="Selected bars" data-i18n-title="selection.menu.title" data-i18n-aria-label="selection.menu">⋯</summary>
+          <div class="menu-panel selection-menu-panel" id="selection-menu-panel" role="menu" aria-label="Selected bars" data-i18n-aria-label="selection.menu"></div>
+        </details>
         <button id="loop-clear-btn" title="Clear loop range" aria-label="Clear loop range" data-i18n-title="transport.clearLoop" data-i18n-aria-label="transport.clearLoop">✕</button>
       </span>
 
@@ -633,6 +636,36 @@
       <div class="extract-row">
         <button id="midi-download-btn" style="flex:1" data-i18n="common.download">Download</button>
         <button id="midi-close-btn" style="color:var(--text-muted)" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+      </div>
+    </div>
+
+    <!-- Export the selected bars as an image (Part 20.1): selection menu › Export image… -->
+    <div id="image-dialog" role="dialog" aria-label="Export image" data-i18n-aria-label="image.label">
+      <div id="image-place" class="image-place"></div>
+      <div class="extract-row" role="radiogroup" aria-label="Format" data-i18n-aria-label="image.format">
+        <span class="extract-label" data-i18n="image.format">Format</span>
+        <label><input type="radio" name="image-format" value="png"> PNG</label>
+        <label><input type="radio" name="image-format" value="svg"> SVG</label>
+      </div>
+      <div class="extract-row" id="image-scale-row" role="radiogroup" aria-label="Scale" data-i18n-aria-label="image.scale">
+        <span class="extract-label" data-i18n="image.scale">Scale</span>
+        <label><input type="radio" name="image-scale" value="1"> 1×</label>
+        <label><input type="radio" name="image-scale" value="2"> 2×</label>
+        <label><input type="radio" name="image-scale" value="3"> 3×</label>
+      </div>
+      <div class="extract-row" role="radiogroup" aria-label="Colors" data-i18n-aria-label="image.colors">
+        <span class="extract-label" data-i18n="image.colors">Colors</span>
+        <label><input type="radio" name="image-colors" value="theme"> <span data-i18n="image.colors.theme">Score theme</span></label>
+        <label><input type="radio" name="image-colors" value="print"> <span data-i18n="image.colors.print">Black on white</span></label>
+      </div>
+      <label class="image-check"><input type="checkbox" id="image-transparent"> <span data-i18n="image.transparent">Transparent background</span></label>
+      <label class="image-check"><input type="checkbox" id="image-title"> <span data-i18n="image.title">Title line</span></label>
+      <div class="midi-hint" data-i18n="image.hint">The shown tracks as on screen: transposition and changed chords included.</div>
+      <div id="image-status" class="midi-hint" role="status" aria-live="polite"></div>
+      <div class="extract-row">
+        <button id="image-download-btn" style="flex:1" data-i18n="common.download">Download</button>
+        <button id="image-copy-btn" title="Copy the image as PNG to the clipboard" data-i18n="image.copy" data-i18n-title="image.copy.title">Copy PNG</button>
+        <button id="image-close-btn" style="color:var(--text-muted)" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
       </div>
     </div>
 
@@ -819,6 +852,16 @@
               <span data-i18n="settings.styleIcons.ofTrack">% of a track</span>
             </span>
             <span class="settings-hint" data-i18n="settings.styleIcons.hint">Of its played beats (of its bars for the thumb bass). Tracks, Files and search.</span>
+          </label>
+
+          <label class="settings-field">
+            <span data-i18n="settings.asciiTab">ASCII tab (selection menu › Copy as ASCII tab)</span>
+            <span class="settings-threshold-row">
+              <span data-i18n="settings.asciiTab.upTo">Lines up to</span>
+              <input type="number" id="settings-ascii-width" min="40" max="200" step="1" inputmode="numeric">
+              <span data-i18n="settings.asciiTab.chars">characters</span>
+            </span>
+            <span class="settings-hint" data-i18n="settings.asciiTab.hint">Lines wrap between bars; a bar wider than that gets a line of its own.</span>
           </label>
 
           <div class="settings-field">

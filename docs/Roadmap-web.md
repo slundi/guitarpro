@@ -995,11 +995,44 @@ changes into the file comes later.
       Found, not fixed: ⋯ › Download as SVG (8.4) has no music font inside, so
       opened alone its glyphs are boxes, and in the dark score theme it's light
       gray on white. `standaloneFontCss` could fix it.
-- [ ] 20.2 **Copy as ASCII tab** (new: no text tab renderer exists yet): from
+- [x] 20.2 **Copy as ASCII tab** (new: no text tab renderer exists yet): from
       alphaTab's model on the client, so view-only changes and transposition
       are kept. Line per string (tuning names), bar lines, fret numbers aligned
       by onset; h p / \ b ~ x for the techniques that have a usual sign; wraps
       at a width (80 by default)
+
+      User's choices: the **selection's track** only; spacing **by duration**;
+      **copied straight away** (toast), the width in Settings › Score & tabs;
+      extras: **title line, tuning and capo line, bar numbers, legend**.
+
+      Done as:
+      - `src/asciiTab.ts` (pure, tested): `tabNote` / `tabBars` read the
+        fields of alphaTab's model (structural types: `NoteLike`, `BeatLike`,
+        `BarLike`), `lineNames`, `tuningLine`, `tabTitle`, `asciiTab`
+      - spacing: one column a 16th (240 ticks) to the next onset of any voice,
+        and always the text + 1; each bar starts with a dash, at least as wide
+        as its number. Voices share the lines (a string another voice uses at
+        that onset: the first note wins); tied notes not written again; grace
+        notes just before their note, taking no time; an empty bar drawn by its
+        length. Lines wrap between bars at the width; a wider bar goes alone
+      - signs: `x` dead, `(5)` ghost, `<12>` harmonic, `/5` `\5` slide in,
+        `5/` `5\` slide out (by the target fret), `7b9` bend (quarter tones ÷ 2)
+        and `r7` release, `5h` / `7p` (by the destination fret), `~` vibrato.
+        Palm mute, let ring and the rest have no usual sign: left out
+      - names: ASCII letters, sharps as `#`; the top line in small letters when
+        another line shares its name (e … E). Tuning line from the lowest string;
+        the capo from the staff, so the view's transposition shows as "Capo 2"
+        with the same frets
+      - greyed out with a reason for a track without tab (drums, keys, voice:
+        no stringed, non-percussion staff) or no track picked
+      - copy: `navigator.clipboard.writeText` in a secure context, else a
+        hidden text area + `execCommand("copy")` (plain HTTP on a LAN)
+      - setting `asciiTabWidth` 40–200 (default 80) in Settings › Score & tabs
+        and in the settings file (`score.asciiTabWidth`)
+      - checked live in headless Firefox: Demo v5 (C5 power chords on the right
+        strings, transposed +2 → "Capo 2", width 60 wraps into 3 systems, h and
+        ghost notes in the legend, a real click copies), `Effects.gp5` (every
+        sign above)
 - [ ] 20.3 **Other positions for a passage**: the selected notes played
       elsewhere on the neck with the **same pitches** (the sound doesn't
       change), on the 19.1 effort model

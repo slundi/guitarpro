@@ -20,9 +20,11 @@ export interface SelectionState {
   /** The selection's track: the one right-clicked or pressed last, else
    * the only one shown; `null` when several are shown and none was. */
   track: number | null;
+  /** The selection's track has tab: stringed, not drums. */
+  tabTrack: boolean;
 }
 
-export type SelectionActionId = "saveLick" | "exportImage";
+export type SelectionActionId = "saveLick" | "exportImage" | "copyTab";
 
 export interface SelectionAction {
   id: SelectionActionId;
@@ -45,11 +47,20 @@ export function exportImageBlock(state: SelectionState): PlainKey | null {
   return !state.scoreReady || state.bars === null ? "selection.blocked.rendering" : null;
 }
 
+/** Why the bars can't be copied as ASCII tab, or `null`. */
+export function copyTabBlock(state: SelectionState): PlainKey | null {
+  if (!state.scoreReady || state.bars === null) return "selection.blocked.rendering";
+  if (state.track === null) return "selection.blocked.track";
+  if (!state.tabTrack) return "selection.blocked.noTab";
+  return null;
+}
+
 /** The menu's items, in order. */
 export function selectionActions(state: SelectionState): SelectionAction[] {
   return [
     { id: "saveLick", label: "selection.saveLick", blocked: saveLickBlock(state) },
     { id: "exportImage", label: "selection.exportImage", blocked: exportImageBlock(state) },
+    { id: "copyTab", label: "selection.copyTab", blocked: copyTabBlock(state) },
   ];
 }
 
