@@ -134,6 +134,43 @@
 #timeline-cursor[hidden], #timeline-loop[hidden] { display: none; }
 #timeline-btn.active { background: var(--bg-raised); border-color: var(--border-active); color: var(--text-strong); }
 
+/* ── Merge tracks (⊕): the bar above the grid, the preview row under it ── */
+#timeline-merge { padding: 0 5px; font-size: 0.74rem; }
+#timeline-merge-bar {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 3px 10px 4px;
+  font-size: 0.74rem;
+  color: var(--text-soft);
+  border-bottom: 1px solid var(--border-soft);
+}
+#timeline-merge-bar[hidden] { display: none; }
+.merge-title { font-weight: 600; color: var(--text-strong); }
+.merge-pick { display: inline-flex; align-items: center; gap: 4px; }
+.merge-pick select { max-width: 180px; font-size: 0.74rem; }
+#merge-swap, #merge-cancel { padding: 0 6px; }
+#merge-name { width: 160px; font-size: 0.74rem; }
+.merge-summary { flex: 1 1 220px; color: var(--text-muted); cursor: help; }
+#merge-save { border-color: var(--accent); color: var(--accent-text); }
+#merge-save:disabled { border-color: var(--border); color: var(--text-faint); }
+.merge-badge {
+  flex-shrink: 0;
+  min-width: 13px;
+  padding: 0 2px;
+  border-radius: 3px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  color: var(--bg-panel);
+}
+.merge-badge.a { background: var(--accent); }
+.merge-badge.b { background: var(--effort-medium); }
+.timeline-name.merge-row { padding-left: 8px; color: var(--text-strong); font-weight: 600; }
+
 @media print {
   #bottom-tabs, #timeline-panel { display: none !important; }
 }

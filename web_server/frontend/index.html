@@ -451,6 +451,23 @@
     <!-- Track timeline: tracks × bars (names fixed on the left, header on top) -->
     <section id="timeline-panel" hidden aria-label="Track timeline" data-i18n-aria-label="timeline.label">
       <div id="timeline-resize" role="separator" aria-orientation="horizontal" title="Drag to resize" data-i18n-title="timeline.resize"></div>
+      <!-- Merging two tracks: the pair, the new track's name, what it takes, and saving it into the file -->
+      <div id="timeline-merge-bar" role="group" aria-label="Merge tracks" data-i18n-aria-label="merge.button.label" hidden>
+        <span class="merge-title" data-i18n="merge.title">Merge</span>
+        <label class="merge-pick" title="Its instrument, tuning and sound are the new track's; it wins where both play" data-i18n-title="merge.first.title">
+          <span class="merge-badge a">A</span>
+          <select id="merge-first" aria-label="First track" data-i18n-aria-label="merge.first.label"></select>
+        </label>
+        <button type="button" id="merge-swap" title="Swap the two tracks" aria-label="Swap the two tracks" data-i18n-title="merge.swap" data-i18n-aria-label="merge.swap">⇄</button>
+        <label class="merge-pick" title="Its notes fill the bars A doesn't play" data-i18n-title="merge.second.title">
+          <span class="merge-badge b">B</span>
+          <select id="merge-second" aria-label="Second track" data-i18n-aria-label="merge.second.label"></select>
+        </label>
+        <input type="text" id="merge-name" maxlength="100" aria-label="New track's name" data-i18n-aria-label="merge.name">
+        <span id="merge-summary" class="merge-summary" aria-live="polite"></span>
+        <button type="button" id="merge-save" data-i18n="merge.save">Add to the file…</button>
+        <button type="button" id="merge-cancel" title="Stop merging" aria-label="Stop merging" data-i18n-title="merge.cancel" data-i18n-aria-label="merge.cancel">✕</button>
+      </div>
       <div id="timeline-scroll">
         <div id="timeline-grid">
           <div class="timeline-corner" title="How busy a bar is: notes struck per quarter note — · none, ░ up to 1, ▒ up to 2, ▓ up to 4, █ more (a chord counts once)" data-i18n-title="timeline.legend">
@@ -458,6 +475,8 @@
               <span data-i18n="sidebar.tracks">Tracks</span>
               <!-- Shown when the tracks aren't in the file's order (13.2) -->
               <button type="button" id="timeline-reset-order" class="gear-tool" title="Back to the file's track order" aria-label="Back to the file's track order" data-i18n-title="timeline.resetOrder" data-i18n-aria-label="timeline.resetOrder" hidden>↺</button>
+              <!-- Merge two tracks into a new one (src/mergeView.ts) -->
+              <button type="button" id="timeline-merge" class="timeline-switch" aria-pressed="false" title="Merge two tracks into a new one (a lead and its solo or intro)…" aria-label="Merge tracks" data-i18n-title="merge.button.title" data-i18n-aria-label="merge.button.label">⊕</button>
             </span>
             <span class="timeline-corner-bottom">
               <span class="timeline-legend" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i></span>

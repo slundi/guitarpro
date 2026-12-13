@@ -1,6 +1,7 @@
 pub mod analysis;
 pub mod audio;
 pub mod convert;
+pub mod edit;
 pub mod error;
 pub mod io;
 pub mod model;

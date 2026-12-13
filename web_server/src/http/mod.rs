@@ -22,6 +22,7 @@ mod extract;
 mod files;
 mod gear;
 mod library;
+mod merge;
 mod metadata;
 mod musicbrainz;
 mod open;
@@ -120,6 +121,8 @@ pub fn api_routes() -> Router<AppState> {
         .route(SOUNDFONT_URL, get(soundfont::file))
         .route("/api/soundfont/info", get(soundfont::info))
         .route("/api/score/{id}/extract", post(score::extract))
+        .route("/api/score/{id}/merge", post(merge::save))
+        .route("/api/score/{id}/merge/preview", post(merge::preview))
         .route("/api/score/{id}/raw", get(score::raw))
         .route("/api/score/{id}/download", get(score::download))
         .route("/api/score/{id}/info", get(score::info))

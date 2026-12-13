@@ -410,15 +410,17 @@ Timeline when both are on): `src/timeline.ts`, `src/timelineView.ts`.
 - 13.3 **Layout switches** (one preference for every score): ↪ played order
   (repeats and jumps unrolled, a bar per pass), ↔ width = duration, ×N collapse
   runs of identical or empty bars
+- 13.4 **Merge tracks** (lead + solo, needs `--allow-edit`): ⊕ picks two
+  tracks, a preview row shows green where one plays, red where both do.
+  A wins clashes; click cycles A → B → both (as voices: 1/2/4 per bar in
+  GP3–4 / GP5 / GPX–GP–MSCZ), Shift+click a section. B is re-fretted by pitch
+  onto A's tuning, notes out of reach dropped (orange). The new track is
+  appended to the file (full re-encode, `.bak`, warning for GP7/MSCZ loss),
+  shown after A, originals muted. `guitarpro::edit::merge_tracks`,
+  `/api/score/{id}/merge[/preview]`
 
 ### Later
 
-- **Merge tracks** (lead + solo): select two rows, a preview row shows the
-  merge — green where only one plays, red where both play in the same bar
-  (pick per bar or per section which wins, or keep both as two voices), a
-  warning when the notes don't fit one instrument (strings, range). The
-  result is a new track, so it needs writing a file (a download, or the
-  server's copy of the score)
 - Reordering written into the file (export with the new order)
 - Per-bar playing style in the cells (♪ ≣ ⌇: the style analysis per bar),
   and each bar's pitch range as a line inside its cell

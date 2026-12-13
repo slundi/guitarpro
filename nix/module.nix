@@ -149,7 +149,8 @@ in
             type = lib.types.bool;
             default = false;
             description = ''
-              Let clients edit score metadata (title, artist…) in the files
+              Let clients edit score metadata (title, artist…) and merge
+              tracks in the files
               under {option}`services.guitar-io.settings.root`, which the
               service may then write: the folders must be writable by it
               (e.g. group-writable for a group in

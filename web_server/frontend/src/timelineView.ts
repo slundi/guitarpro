@@ -67,6 +67,22 @@ export interface TimelineDeps {
   barEfforts(track: number): Map<number, BarEffort>;
   /** Show the tracks in `order` (`null`: the file's) and keep it. */
   setOrder(order: number[] | null): void;
+  /** Merging tracks: the preview row under the tracks, `null` otherwise. */
+  mergeRow(): MergeRow | null;
+}
+
+/** An extra row under the tracks showing a merge (`mergeView.ts`). */
+export interface MergeRow {
+  label: string;
+  /** Short marks before some tracks' names (track index → "A"). */
+  badges: ReadonlyMap<number, string>;
+  /** Written bar `bar`'s cell (0-based); `null`: nothing to draw. */
+  cell(bar: number): { color: string; alpha: number; text: string; edge: string | null } | null;
+  /** The hover text of bar `bar`'s cell. */
+  hover(bar: number): string;
+  /** A click on bar `bar`'s cell; whether it was taken (else it goes to the
+   * bar, as on a track's row). */
+  click(bar: number, shift: boolean): boolean;
 }
 
 export interface TimelineView {
@@ -414,6 +430,50 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
     }
     context.stroke();
     context.setLineDash([]);
+    drawMergeRow(context, width);
+  }
+
+  /** The merge preview under the tracks, with a line above it. */
+  function drawMergeRow(context: CanvasRenderingContext2D, width: number): void {
+    const merge = deps.mergeRow();
+    if (!merge) return;
+    const y = cells.length * ROW_HEIGHT;
+    context.globalAlpha = 1;
+    context.strokeStyle = cssVar("--border", "#555");
+    context.beginPath();
+    context.moveTo(0, y + 0.5);
+    context.lineTo(width, y + 0.5);
+    context.stroke();
+    context.font = "9px system-ui, sans-serif";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    for (const column of columns) {
+      const cell = merge.cell(steps[column.first].bar);
+      if (!cell) continue;
+      const cellWidth = Math.max(column.width - 2, 1);
+      context.globalAlpha = cell.alpha;
+      context.fillStyle = cell.color;
+      context.fillRect(column.x + 1, y + 2, cellWidth, ROW_HEIGHT - 4);
+      if (cell.edge) {
+        context.globalAlpha = 1;
+        context.strokeStyle = cell.edge;
+        context.lineWidth = 2;
+        context.strokeRect(column.x + 2, y + 3, Math.max(cellWidth - 2, 1), ROW_HEIGHT - 6);
+        context.lineWidth = 1;
+      }
+      if (cell.text && context.measureText(cell.text).width <= cellWidth) {
+        context.globalAlpha = 1;
+        context.fillStyle = cssVar("--text-strong", "#fff");
+        context.fillText(cell.text, column.x + column.width / 2, y + ROW_HEIGHT / 2);
+      }
+    }
+    context.globalAlpha = 1;
+    context.textAlign = "start";
+  }
+
+  /** Rows on the grid: the tracks, and the merge preview while merging. */
+  function rowCount(): number {
+    return cells.length + (deps.mergeRow() ? 1 : 0);
   }
 
   /** The tracks in row order (the view's order; every track once). */
@@ -433,6 +493,7 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
   function drawNames(): void {
     names.innerHTML = "";
     const shown = new Set(deps.shownTracks());
+    const merge = deps.mergeRow();
     rowOrder().forEach((index, row) => {
       const name = trackNames[index] ?? "";
       const line = element("div", "timeline-name");
@@ -455,9 +516,19 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
       handle.addEventListener("pointerdown", (event) => startRowDrag(event, row));
       const label = element("span", "timeline-name-text", name);
       label.title = shown.has(index) ? name : `${name} — ${t("timeline.hiddenTrack")}`;
-      line.append(handle, label);
+      line.append(handle);
+      const badge = merge?.badges.get(index);
+      if (badge) line.append(element("span", `merge-badge ${badge === "A" ? "a" : "b"}`, badge));
+      line.append(label);
       names.append(line);
     });
+    if (merge) {
+      const line = element("div", "timeline-name merge-row");
+      const label = element("span", "timeline-name-text", merge.label);
+      label.title = merge.label;
+      line.append(label);
+      names.append(line);
+    }
     resetOrder.hidden = isFileOrder(rowOrder());
   }
 
@@ -528,7 +599,7 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
   }
 
   function placeOverlays(): void {
-    const height = HEADER_HEIGHT + cells.length * ROW_HEIGHT;
+    const height = HEADER_HEIGHT + rowCount() * ROW_HEIGHT;
     const left = cursorLeft();
     cursor.style.height = `${height}px`;
     cursor.hidden = left === null || columns.length === 0;
@@ -545,7 +616,7 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
   function draw(): void {
     if (panel.hidden) return;
     const width = Math.max(gridWidth(), 1);
-    const height = Math.max(cells.length * ROW_HEIGHT, 1);
+    const height = Math.max(rowCount() * ROW_HEIGHT, 1);
     grid.style.gridTemplateColumns = `${NAME_WIDTH}px ${width}px`;
     grid.style.gridTemplateRows = `${HEADER_HEIGHT}px ${height}px`;
     drawHeader(width);
@@ -589,6 +660,11 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
     const row = Math.floor((event.clientY - bodyCanvas.getBoundingClientRect().top) / ROW_HEIGHT);
     const track = row >= 0 && row < cells.length ? rowOrder()[row] : undefined;
     const column = index !== null ? columns[index] : undefined;
+    const merge = deps.mergeRow();
+    if (merge && row === cells.length) {
+      bodyCanvas.title = column ? `${columnWords(column)} · ${merge.hover(steps[column.first].bar)}` : "";
+      return;
+    }
     const cell = column && track !== undefined ? cells[track]?.[steps[column.first].bar] : undefined;
     if (!column || track === undefined || !cell) {
       bodyCanvas.title = "";
@@ -609,6 +685,13 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
       const index = columnUnder(event, canvas);
       if (index === null) return;
       event.preventDefault();
+      // The merge preview's own cells choose a take (a collapsed run opens
+      // first, as anywhere else).
+      const merge = deps.mergeRow();
+      const row = Math.floor((event.clientY - canvas.getBoundingClientRect().top) / ROW_HEIGHT);
+      if (canvas === bodyCanvas && merge && row === cells.length && !isRun(columns[index])) {
+        if (merge.click(steps[columns[index].first].bar, event.shiftKey)) return;
+      }
       drag = { from: index, to: index };
     });
   }

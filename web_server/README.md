@@ -89,7 +89,7 @@ score_server [OPTIONS] [FILE]
 | `--favorites <PATH>`   | `<data>/guitar-io/library.db`     | User data: favorites, recents, licks, gear, setups, settings |
 | `--musicbrainz <PATH>` | `<data>/guitar-io/musicbrainz.db` | MusicBrainz metadata database                                |
 | `--no-musicbrainz`     |                                   | No MusicBrainz (no network requests)                         |
-| `--allow-edit`         |                                   | Let the page write metadata into files and move them         |
+| `--allow-edit`         |                                   | Let the page write metadata and merged tracks, move files    |
 | `FILE`                 |                                   | Score to open on launch                                      |
 
 Logging follows `RUST_LOG` (default: the server's info lines, warnings from
@@ -173,6 +173,21 @@ Off unless the server runs with `--allow-edit` (the desktop app turns it on;
 
 GP3/4/5 store text in Windows-1252: a character outside it is refused with a
 message rather than mangled.
+
+### Merging tracks
+
+Timeline › ⊕ joins two tracks (a lead and its solo, say) into a new track
+appended to the file; both originals stay and are muted in the tab's mixer.
+
+- A preview row under the grid: green where only one track plays, red where
+  both do. The first track (A) wins a clash; click a cell to cycle A → B →
+  both (as voices, when the format has room), Shift+click for its section
+- Notes of a track in another tuning are re-fretted by pitch onto A's
+  strings; notes out of reach are marked orange and dropped
+- Unlike metadata edits, the whole file is re-encoded in its own format:
+  layout, styles and assets of `.gp` and `.mscz` files are lost (the page
+  asks first). Voices per bar: 1 in GP3/4, 2 in GP5, 4 in GPX/GP/MSCZ
+- `.bak` and the refusal of a file changed on disk work as for metadata
 
 ## Keyboard shortcuts
 

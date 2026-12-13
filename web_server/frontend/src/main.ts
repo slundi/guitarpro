@@ -427,10 +427,12 @@ import { initGearPage } from "./gearPage";
 import { initPresetPage } from "./presetPage";
 import { initSetupFilesPage } from "./setupFilesPage";
 import { type ScoreLike, initSetupsView } from "./setupsView";
-import { type TickLookup, type TimelineScore, type TimelineStep, playedSteps } from "./timeline";
+import { type TickLookup, type TimelineScore, type TimelineStep, playedSteps, sectionSpans } from "./timeline";
 import { initTimelineView } from "./timelineView";
 import { initMixerView } from "./mixerView";
-import { EMPTY_MIX, type MixerState, exportMix, isSilenced, mixerShortcut } from "./mixer";
+import { EMPTY_MIX, type MixerState, exportMix, isSilenced, levelFromAlphaTab, mixerShortcut, setTrackMix } from "./mixer";
+import { type MergeSaved, orderWithMerged } from "./merge";
+import { initMergeView } from "./mergeView";
 import { type OrderedTrack, type TrackOrder, fileOrder, inOrder, isFileOrder, resolveOrder, savedOrder } from "./trackOrder";
 import { midiFileName, midiRequest, singingTracks } from "./midiExport";
 
@@ -703,8 +705,31 @@ const timelineView = initTimelineView({
   order: () => trackOrder ?? fileOrder(api.score?.tracks.length ?? 0),
   setOrder: (order) => applyTrackOrder(order, true),
   barEfforts: (track) => barEffortsOf(track),
+  // Only called once the page is up, after `mergeView` below exists.
+  mergeRow: () => mergeView.row(),
 });
 api.scoreLoaded.on(() => timelineView.scoreLoaded());
+
+// ── Merge two tracks (timeline › ⊕): a new track written into the file ──────
+const mergeView = initMergeView({
+  tracks: () => {
+    const score = api.score;
+    if (!score) return null;
+    const drums = new Set(score.tracks.filter((track) => track.staves.every((staff) => staff.isPercussion)).map((track) => track.index));
+    return { names: score.tracks.map((track) => track.name), drums };
+  },
+  order: () => trackOrder ?? fileOrder(api.score?.tracks.length ?? 0),
+  sessionId: () => currentScoreId,
+  saveBlocked: () => (!allowEdit ? t("merge.blocked.edit") : currentScorePath === null ? t("merge.blocked.upload") : null),
+  sections: () => sectionSpans(activeFormTrack()?.sections ?? [], api.score?.masterBars.length ?? 0),
+  markers: () =>
+    api.score?.masterBars.map((bar) => (bar.section ? bar.section.text.trim() || bar.section.marker.trim() || null : null)) ?? [],
+  changed: () => timelineView.refresh(),
+  saved: (result, first, second) => showMergedTrack(result, first, second),
+  toast: (kind, title, detail) => showToast(kind, title, detail),
+  parseError: (res) => parseApiError(res),
+});
+api.scoreLoaded.on(() => mergeView.scoreLoaded());
 
 // ── Mixer: bottom panel, beside the instrument view and the timeline ─────────
 const mixerView = initMixerView({
@@ -6110,6 +6135,46 @@ function reloadOpenScore(): void {
   pendingRestore = findTab(tabs, tab.key) ?? null;
   favoriteTrackPending = false;
   loadScore(id);
+}
+
+/** A merged track was written into the open file (track `result.track`,
+ * from `first` and `second`): it's kept right after `first` in the file's
+ * view order, shown with the tracks shown, the two originals muted in this
+ * tab's mixer, then the score is loaded again from its reloaded session. */
+async function showMergedTrack(result: MergeSaved, first: number, second: number): Promise<void> {
+  const score = api.score;
+  const id = currentScoreId;
+  const tab = id ? findBySession(tabs, id) : undefined;
+  if (!score || !id || !tab) return;
+  const names = [...score.tracks.map((track) => track.name), result.name];
+  trackOrder = orderWithMerged(trackOrder ?? fileOrder(score.tracks.length), first, result.track);
+  if (currentScorePath) await saveTrackOrder(currentScorePath, names);
+
+  let mix = tab.mix;
+  for (const index of [first, second]) {
+    const info = score.tracks[index]?.playbackInfo;
+    const file = { volume: levelFromAlphaTab(info?.volume ?? 0), pan: levelFromAlphaTab(info?.balance ?? 8) };
+    mix = setTrackMix(mix, index, file, { mute: true });
+  }
+  const snapshot = snapshotOf(tab);
+  const shown = snapshot?.tracks ?? tab.tracks;
+  // Some tracks hidden: the new one joins those shown (all shown: all are).
+  const tracks = shown && shown.length < score.tracks.length ? [...shown, result.track] : null;
+  tabs = updateTab(tabs, tab.key, { ...snapshot, tracks, mix });
+  persistTabs();
+
+  const trackName = (index: number): string => score.tracks[index]?.name.trim() || t("setups.track", { number: index + 1 });
+  const details = [t("merge.done.muted", { first: trackName(first), second: trackName(second) })];
+  if (result.dropped_notes > 0) details.push(t("merge.done.dropped", { count: result.dropped_notes }));
+  if (result.shared_channel) details.push(t("merge.done.shared", { track: trackName(first) }));
+  if (result.backup) details.push(t("merge.done.backup"));
+  details.push(...(result.warnings ?? []));
+  showToast("success", t("merge.done", { name: result.name }), details.join("\n"));
+
+  pendingRestore = findTab(tabs, tab.key) ?? null;
+  favoriteTrackPending = false;
+  loadScore(id);
+  refreshLibrary();
 }
 
 // Each list's "Select" toggle and bar.
