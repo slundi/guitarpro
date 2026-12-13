@@ -148,6 +148,14 @@ All under `GET /api/score/:id/analysis/*`, drawn over alphaTab's output:
 - 5.3 **Fingering** — finger numbers per tab note, colour-coded; Overlays ›
   Fingering Off / Beside / Colored
 - 5.4 **Simile marks** — "%" glyph with the source range in a tooltip
+- 5.5 **Scales** — Overlays › Scales, client-side (`src/scales.ts`): the scale
+  of each shown track, passage by passage (14 scales: major, 3 minors, 2
+  pentatonics, blues, 5 modes, whole tone, diminished). Passages cut where the
+  notes leave the scale (a change lasts 2 bars or more), named by fit, notes
+  used and tonic (long, bass, strong-beat and last notes). Name above the bar
+  where it starts (on one line with the Setups labels), list in the sidebar
+  (click: go there), click a name for the other scales with their fit, the
+  notes dotted on the instrument view; names follow the transposition
 
 ## Part 6 — Navigation and Search ✅
 

@@ -17,6 +17,7 @@ import {
   fretCount,
   fretboardLayout,
   fretboardNotesSvg,
+  fretboardScaleSvg,
   fretboardSvg,
   instrumentTrack,
   isBlackKey,
@@ -30,6 +31,7 @@ import {
   pianoSvg,
   pitchName,
   resolveView,
+  scaleMarksKey,
   soundingNotes,
   whiteKeyCount,
 } from "./instrument";
@@ -358,5 +360,40 @@ describe("fretboard geometry", () => {
       { string: 1, fret: 13, pitch: 53, dead: false },
       { string: 0, fret: 0, pitch: 60, dead: false },
     ])).toBe("");
+  });
+});
+
+describe("scale marks", () => {
+  const aMinorPentatonic = { root: 9, pitchClasses: [9, 0, 2, 4, 7] };
+
+  it("dots every place of the scale on the neck, the root marked", () => {
+    const layout = fretboardLayout(1248, 6, 12);
+    const svg = fretboardScaleSvg(layout, track(), aMinorPentatonic);
+    // Low E string, frets 0–12: E G A C D E at 0 3 5 8 10 12.
+    expect(svg.match(/cy="102"/g)).toHaveLength(6);
+    // A on the low E string (fret 5) and the open A string are roots.
+    expect(svg).toContain('<circle class="scale-dot root" cx="488" cy="102" r="4.5"><title>A2</title>');
+    expect(svg).toContain('<circle class="scale-dot root" cx="28" cy="84" r="4.5"><title>A2</title>');
+    expect(svg.match(/scale-dot root/g)).toHaveLength(7);
+    expect(fretboardScaleSvg(layout, track(), null)).toBe("");
+  });
+
+  it("starts at the capo", () => {
+    const layout = fretboardLayout(1248, 6, 12);
+    const svg = fretboardScaleSvg(layout, track({ capo: 3 }), aMinorPentatonic);
+    expect(svg).not.toContain('cx="28"');
+    expect(svg).not.toContain(`cx="${38 + 1.5 * 100}"`);
+  });
+
+  it("dots the keys of the scale on the piano", () => {
+    const svg = pianoSvg(pianoLayout(700, 48, 59), [], aMinorPentatonic);
+    expect(svg.match(/class="scale-dot( root)?"/g)).toHaveLength(5);
+    expect(svg.match(/class="scale-dot root"/g)).toHaveLength(1);
+    expect(pianoSvg(pianoLayout(700, 48, 59), [])).not.toContain("scale-dot");
+  });
+
+  it("keys the marks for redraws", () => {
+    expect(scaleMarksKey(null)).toBe("");
+    expect(scaleMarksKey(aMinorPentatonic)).toBe("9:9.0.2.4.7");
   });
 });

@@ -4,6 +4,7 @@
 // Setups, alphaTab beat text, the file's own text kept) and the block the
 // print window gets above the score. Rules in setups.ts.
 
+import { type BeatTexts } from "./beatTexts";
 import { downloadText, element, labelled, postJson, textInput, toolButton } from "./domKit";
 import { type Control, type ControlValue, type GearItem, controlAccepts } from "./gear";
 import { t } from "./i18n";
@@ -48,6 +49,8 @@ export interface SetupsViewDeps {
   shownTracks(): number[];
   /** Render the score again (the overlay changed). */
   render(): void;
+  /** The text above beats, shared with the other overlays. */
+  texts: BeatTexts;
   /** The score's file on disk; `null` for an upload. */
   path(): string | null;
   /** The score's title (export file names). */
@@ -117,9 +120,6 @@ export function initSetupsView(deps: SetupsViewDeps): SetupsView {
   let shownKey = "";
   let bar = 0;
   let overlay = readOverlayPref();
-  /** Per model: the beats given a preset name, with their own text. */
-  const originals = new WeakMap<ScoreLike, Map<BeatLike, string | null>>();
-  let textShown = false;
 
   const trackNames = (): string[] => deps.score()?.tracks.map((track) => track.name) ?? [];
   const measures = (): number => deps.score()?.masterBars.length ?? 0;
@@ -129,48 +129,28 @@ export function initSetupsView(deps: SetupsViewDeps): SetupsView {
 
   // ── Overlay ───────────────────────────────────────────────────────────────
 
-  function clearText(score: ScoreLike): void {
-    const kept = originals.get(score);
-    if (!kept) return;
-    for (const [beat, text] of kept) beat.text = text;
-    kept.clear();
-  }
-
-  /** Put each shown setup's preset names above their bars (or take them off). */
-  function applyText(score: ScoreLike): boolean {
-    clearText(score);
-    if (!overlay || setups.length === 0) return false;
-    let kept = originals.get(score);
-    if (!kept) {
-      kept = new Map();
-      originals.set(score, kept);
-    }
+  /** Each shown setup's preset names above their bars (none when off). */
+  function labels(score: ScoreLike): Array<[BeatLike, string]> {
+    if (!overlay || setups.length === 0) return [];
     const names = score.tracks.map((track) => track.name);
     const choices = deps.choices() ?? {};
-    let any = false;
+    const entries: Array<[BeatLike, string]> = [];
     score.tracks.forEach((_, index) => {
       const setup = shownSetup(setupsOfTrack(setups, index, names), choices[String(index)]);
       if (!setup) return;
       for (const part of setup.parts) {
         const beat = score.tracks[index]?.staves[0]?.bars[part.bar]?.voices[0]?.beats[0];
-        if (!beat || !kept) continue;
-        if (!kept.has(beat)) kept.set(beat, beat.text);
-        const own = kept.get(beat);
-        const name = presetName(presets, part.preset_id);
-        beat.text = own ? `${name} — ${own}` : name;
-        any = true;
+        if (beat) entries.push([beat, presetName(presets, part.preset_id)]);
       }
     });
-    return any;
+    return entries;
   }
 
   function refreshText(): void {
     deps.changed?.();
     const score = deps.score();
     if (!score) return;
-    const before = textShown;
-    textShown = applyText(score);
-    if (before || textShown) deps.render();
+    if (deps.texts.set("setup", labels(score))) deps.render();
   }
 
   function showOverlayButton(): void {
@@ -842,13 +822,12 @@ export function initSetupsView(deps: SetupsViewDeps): SetupsView {
       setups = [];
       loadedPath = null;
       shownKey = "";
-      textShown = false;
       renderSection();
     },
     load,
     scoreLoaded() {
       const score = deps.score();
-      if (score) textShown = applyText(score);
+      if (score) deps.texts.set("setup", labels(score));
     },
     tracksChanged() {
       const key = deps.shownTracks().join(",");

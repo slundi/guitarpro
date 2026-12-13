@@ -10,8 +10,8 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-ZmZnilbT.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-BiQnwbfH.css">
+    <script type="module" crossorigin src="/assets/index-rFn07kjv.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-rqqGpvLN.css">
   </head>
   <body>
     <!-- Translations: data-i18n sets an element's text (a span holding only
@@ -312,6 +312,7 @@
             <button id="repeats-btn" data-shortcut="repeats" role="menuitemcheckbox" title="Toggle repeat structure overlay" data-i18n="overlays.repeats" data-i18n-title="overlays.repeats.title">Repeats</button>
             <button id="form-btn"    role="menuitemcheckbox" title="Toggle form sections overlay" data-i18n="overlays.form" data-i18n-title="overlays.form.title">Form</button>
             <button id="setups-btn"  role="menuitemcheckbox" title="Each track setup part's preset above its bar (and the presets on top of a printout)" data-i18n="overlays.setups" data-i18n-title="overlays.setups.title">Setups</button>
+            <button id="scales-btn"  role="menuitemcheckbox" title="The scale each shown track plays in, passage by passage: its name above the bar where it starts, the list in the sidebar, its notes on the instrument view. Click a scale name: the other scales that fit" data-i18n="overlays.scales" data-i18n-title="overlays.scales.title">Scales</button>
             <div class="menu-row" role="group" aria-label="Fingering" title="Fingering (f toggles the last style)" data-i18n-aria-label="overlays.fingering" data-i18n-title="overlays.fingering.title">
               <span class="menu-label" data-i18n="overlays.fingering">Fingering</span>
               <div class="btn-group">
@@ -397,6 +398,11 @@
         <div class="sidebar-divider" id="setups-divider" hidden></div>
         <div class="sidebar-label" id="setups-label" data-i18n="setups.label" hidden>Setups</div>
         <div id="setups-info"></div>
+
+        <!-- Overlays › Scales: the shown tracks' passages, src/scalesView.ts -->
+        <div class="sidebar-divider" id="scales-divider" hidden></div>
+        <div class="sidebar-label" id="scales-label" data-i18n="scales.label" hidden>Scales</div>
+        <div id="scales-info"></div>
 
         <div class="sidebar-divider" id="repeats-divider" style="display:none"></div>
         <div class="sidebar-label" id="repeats-label" style="display:none" data-i18n="overlays.repeats">Repeats</div>
@@ -534,6 +540,7 @@
         <p id="instrument-notice" hidden></p>
         <svg id="instrument-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Notes sounding now" data-i18n-aria-label="instrumentPanel.notes">
           <g id="instrument-base"></g>
+          <g id="instrument-scale"></g>
           <g id="instrument-overlay"></g>
         </svg>
       </div>

@@ -223,3 +223,41 @@
 .chord-diagram-open { fill: none; stroke: var(--text); stroke-width: 1; }
 .chord-diagram-muted { fill: var(--text-muted); font: 9px system-ui, sans-serif; text-anchor: middle; }
 .chord-diagram-label { fill: var(--text-dim); font: 8px system-ui, sans-serif; }
+
+/* ── Scales (Overlays › Scales) ─────────────────────────── */
+#scales-info {
+  padding: 0 10px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.scales-track {
+  margin-top: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.scales-note { margin: 0; font-size: 0.74rem; color: var(--text-faint); }
+.scales-item {
+  display: flex;
+  gap: 8px;
+  padding: 2px 4px;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  color: var(--text-soft);
+  font-size: 0.78rem;
+  text-align: left;
+  cursor: pointer;
+}
+.scales-item:hover { background: var(--bg-hover); }
+.scales-item.current { background: var(--bg-hover); color: var(--text-strong); box-shadow: inset 2px 0 0 var(--accent); }
+.scales-bars { min-width: 4.5em; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.scales-name.unknown { color: var(--text-faint); font-style: italic; }
+
+.scale-alt-list { display: grid; grid-template-columns: auto auto 1fr auto; gap: 2px 10px; align-items: baseline; }
+.scale-alt { display: contents; color: var(--text-soft); }
+.scale-alt.shown .scale-alt-name { color: var(--text-strong); font-weight: 600; }
+.scale-alt-fit { font-variant-numeric: tabular-nums; text-align: right; color: var(--text-dim); }
+.scale-alt-notes { color: var(--text-faint); }

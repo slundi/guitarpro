@@ -431,6 +431,45 @@ export function fretboardNotesSvg(layout: FretboardLayout, notes: SoundingNote[]
   return parts.join("");
 }
 
+/** A scale shown on the instrument (Overlays › Scales): its notes, dimmed
+ * behind the sounding ones, the root marked. */
+export interface ScaleMarks {
+  /** Pitch class, 0 = C. */
+  root: number;
+  pitchClasses: number[];
+}
+
+/** Identity of the marks drawn: redraw only when it changes. */
+export function scaleMarksKey(scale: ScaleMarks | null): string {
+  return scale ? `${scale.root}:${scale.pitchClasses.join(".")}` : "";
+}
+
+function scaleClass(scale: ScaleMarks | null, pitch: number): string | null {
+  if (!scale) return null;
+  const pc = ((pitch % 12) + 12) % 12;
+  if (pc === scale.root) return "scale-dot root";
+  return scale.pitchClasses.includes(pc) ? "scale-dot" : null;
+}
+
+/** Every place on the neck playing a note of `scale`, from the capo up. */
+export function fretboardScaleSvg(layout: FretboardLayout, track: InstrumentTrack, scale: ScaleMarks | null): string {
+  if (!scale) return "";
+  const parts: string[] = [];
+  const first = Math.min(track.capo, layout.frets);
+  for (let string = 1; string <= layout.strings; string++) {
+    const open = track.tuning[string - 1];
+    if (open === undefined) continue;
+    const posY = stringY(layout, string);
+    for (let fret = first; fret <= layout.frets; fret++) {
+      const kind = scaleClass(scale, open + fret);
+      if (!kind) continue;
+      const posX = round(fret === 0 ? OPEN_NOTE_X : fretCentreX(layout, fret));
+      parts.push(`<circle class="${kind}" cx="${posX}" cy="${posY}" r="4.5"><title>${pitchName(open + fret)}</title></circle>`);
+    }
+  }
+  return parts.join("");
+}
+
 export interface PianoLayout {
   width: number;
   height: number;
@@ -446,9 +485,10 @@ export function pianoLayout(availableWidth: number, low: number, high: number): 
   return { width: Math.round(keyWidth * whites), height: PIANO_HEIGHT, low, high, keyWidth };
 }
 
-/** The keyboard, with the sounding pitches lit. Drawn whole on each change:
- * a lit white key must stay under its black neighbours. */
-export function pianoSvg(layout: PianoLayout, notes: SoundingNote[]): string {
+/** The keyboard, with the sounding pitches lit and the notes of `scale`
+ * dotted. Drawn whole on each change: a lit white key must stay under its
+ * black neighbours. */
+export function pianoSvg(layout: PianoLayout, notes: SoundingNote[], scale: ScaleMarks | null = null): string {
   const lit = new Set(notes.filter((note) => !note.dead).map((note) => note.pitch));
   const parts: string[] = [];
   const blackHeight = round(layout.height * 0.62);
@@ -461,6 +501,11 @@ export function pianoSvg(layout: PianoLayout, notes: SoundingNote[]): string {
       `<rect class="${classes}" x="${posX}" y="0" width="${width}" height="${height}">`
         + `<title>${pitchName(key.pitch)}</title></rect>`,
     );
+    const dot = scaleClass(scale, key.pitch);
+    if (dot) {
+      const dotY = round((key.black ? blackHeight : layout.height - 14) - 8);
+      parts.push(`<circle class="${dot}" cx="${round(posX + width / 2)}" cy="${dotY}" r="${round(Math.min(4, width / 3))}"/>`);
+    }
     if (!key.black && key.pitch % 12 === 0) {
       parts.push(
         `<text class="key-label" x="${round(posX + width / 2)}" y="${layout.height - 6}">${pitchName(key.pitch)}</text>`,

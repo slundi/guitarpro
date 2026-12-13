@@ -71,6 +71,9 @@ body.game-mode #instrument-header { margin-bottom: 0; }
   text-anchor: middle;
   font-family: system-ui, sans-serif;
 }
+/* Overlays › Scales: the scale's notes, dimmed behind the sounding ones. */
+#instrument-svg .scale-dot      { fill: var(--accent); opacity: 0.3; }
+#instrument-svg .scale-dot.root { opacity: 0.7; }
 #instrument-svg .note circle { fill: var(--note); stroke: var(--bg-panel); stroke-width: 1.5; }
 #instrument-svg .note.open circle { fill: var(--bg-panel); stroke: var(--note); stroke-width: 2; }
 #instrument-svg .note.dead circle { fill: var(--note-dead); }

@@ -382,6 +382,7 @@ import {
   fretCount,
   fretboardLayout,
   fretboardNotesSvg,
+  fretboardScaleSvg,
   fretboardSvg,
   instrumentTrack,
   notesKey,
@@ -391,6 +392,7 @@ import {
   pianoLayout,
   pianoRange,
   pianoSvg,
+  scaleMarksKey,
   resolveView,
   soundingNotes,
 } from "./instrument";
@@ -440,6 +442,8 @@ import { initGearPage } from "./gearPage";
 import { initPresetPage } from "./presetPage";
 import { initSetupFilesPage } from "./setupFilesPage";
 import { type ScoreLike, initSetupsView } from "./setupsView";
+import { initScalesView } from "./scalesView";
+import { BeatTexts } from "./beatTexts";
 import { type TickLookup, type TimelineScore, type TimelineStep, playedSteps, sectionSpans } from "./timeline";
 import { initTimelineView } from "./timelineView";
 import { initMixerView } from "./mixerView";
@@ -713,6 +717,9 @@ showScorePage(initScoreTheme);
 (window as unknown as Record<string, unknown>).__api = api; // debug hook
 
 // ── Track setups (Part 12.3): Tracks sidebar › Setups, Overlays › Setups ─────
+// The text above beats, shared by Overlays › Setups and Overlays › Scales.
+const beatTexts = new BeatTexts();
+
 // Its deps read state declared further down: only called once the page runs.
 const setupsView = initSetupsView({
   toast: showToast,
@@ -720,6 +727,7 @@ const setupsView = initSetupsView({
   score: () => api.score as unknown as ScoreLike | null,
   shownTracks: () => api.tracks.map((track) => track.index),
   render: () => api.render(),
+  texts: beatTexts,
   path: () => currentScorePath,
   title: () => api.score?.title || currentFileName || "",
   choices: () => activeScoreTab(tabs)?.setups ?? null,
@@ -797,6 +805,20 @@ const mixerView = initMixerView({
   readPref,
   writePref,
 });
+// ── Scales (Overlays › Scales): each shown track's scale, passage by passage ──
+// Its deps read state declared further down: only called once a score loads.
+const scalesView = initScalesView({
+  score: () => api.score,
+  shownTracks: () => api.tracks.map((track) => track.index),
+  render: () => api.render(),
+  texts: beatTexts,
+  jumpToBar: (bar) => jumpToMeasure(bar),
+  changed: () => {
+    instrumentDrawnKey = null;
+    updateInstrumentNotes(instrumentTick);
+  },
+});
+
 // Before its MIDI is made: the file's levels noted, the tab's put on it.
 api.scoreLoaded.on((score) => mixerView.scoreLoaded(score));
 // A new model (another tab, a reload) gets the names back; the shown tracks
@@ -804,6 +826,7 @@ api.scoreLoaded.on((score) => mixerView.scoreLoaded(score));
 api.scoreLoaded.on(() => setupsView.scoreLoaded());
 api.renderStarted.on(() => {
   setupsView.tracksChanged();
+  scalesView.tracksChanged();
   // Hidden tracks are greyed in the timeline and the mixer.
   timelineView.refresh();
   mixerView.refresh();
@@ -2172,6 +2195,7 @@ function setTranspose(semitones: number): void {
     transposeScore(score, next);
     // Chord names are the sounding chords: named again in the new key.
     if (chordsMode !== "off") applyChords(score);
+    scalesView.notesChanged(false);
     api.render();
     tickCacheStale = true;
     api.loadMidiForScore();
@@ -2367,6 +2391,8 @@ showChordsMode();
 api.scoreLoaded.on((score) => {
   if (chordsMode !== "off") applyChords(score);
 });
+// The scales too (and after the chords played otherwise).
+api.scoreLoaded.on(() => scalesView.notesChanged(false));
 
 // ── Chord alternatives (19.2) ─────────────────────────────────────────────────
 // Click a chord name above the staff (the detected ones of Overlays ›
@@ -2458,6 +2484,7 @@ function setChordPicks(next: ChordPick[]): void {
     putChordPicks(score);
     if (colored) colorFingeringNotes();
     if (chordsMode !== "off") applyChords(score);
+    scalesView.notesChanged(false);
     api.render();
     tickCacheStale = true;
     api.loadMidiForScore();
@@ -2525,6 +2552,16 @@ function neighbourOf(
  * rendered score. alphaTab's bar bounds cover the staff lines only, not
  * the chord band above them. */
 function chordBeatAt(x: number, y: number, text: string): alphaTab.model.Beat | null {
+  return drawnBeatAt(x, y, (beat) => beat.chord?.name.trim() === text);
+}
+
+/** The beat with a scale label reading `text` drawn near (`x`, `y`). */
+function scaleLabelBeatAt(x: number, y: number, text: string): alphaTab.model.Beat | null {
+  return drawnBeatAt(x, y, (beat) => scalesView.isLabel(beat) && (beat.text ?? "").includes(text));
+}
+
+/** The beat `matches` accepts drawn nearest above or on (`x`, `y`). */
+function drawnBeatAt(x: number, y: number, matches: (beat: alphaTab.model.Beat) => boolean): alphaTab.model.Beat | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const lookup = (api as any).renderer?.boundsLookup;
   if (!lookup) return null;
@@ -2542,7 +2579,7 @@ function chordBeatAt(x: number, y: number, text: string): alphaTab.model.Beat | 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         for (const beatBounds of (bar.beats ?? []) as any[]) {
           const beat = beatBounds.beat as alphaTab.model.Beat;
-          if (beat.chord?.name.trim() !== text) continue;
+          if (!matches(beat)) continue;
           spots.push({ item: beat, top: area.y, bottom: area.y + area.h, x: beatBounds.onNotesX ?? beatBounds.realBounds.x });
         }
       }
@@ -2665,7 +2702,12 @@ scoreContainer.addEventListener("click", (event) => {
   if (text === "") return;
   const box = atContainer.getBoundingClientRect();
   const beat = chordBeatAt(event.clientX - box.left, event.clientY - box.top, text);
-  if (beat) void openChordAlternatives(beat, event.clientX, event.clientY);
+  if (beat) {
+    void openChordAlternatives(beat, event.clientX, event.clientY);
+    return;
+  }
+  const labelled = scaleLabelBeatAt(event.clientX - box.left, event.clientY - box.top, text);
+  if (labelled) scalesView.open(labelled, event.clientX, event.clientY);
 });
 
 // Escape or a click elsewhere closes it (before the page's own Escape).
@@ -3569,6 +3611,7 @@ function showBeatPosition(beat: BeatLike): void {
   const position = positionOfBeat(beat);
   setTransportPosition(formatPosition(position));
   setupsView.showBar(position.bar);
+  scalesView.showBar(position.bar);
   // While playing, the timeline follows the playback tick (the right pass of
   // a repeated bar); the beat names only the written bar.
   if (!playerPlaying) timelineView.showPosition(position.bar, (position.beat - 1) / position.beatsPerBar);
@@ -3623,6 +3666,7 @@ const instrumentBody        = document.getElementById("instrument-body")!;
 const instrumentNotice      = document.getElementById("instrument-notice")!;
 const instrumentSvg         = document.getElementById("instrument-svg")!;
 const instrumentBase        = document.getElementById("instrument-base")!;
+const instrumentScale       = document.getElementById("instrument-scale")!;
 const instrumentOverlay     = document.getElementById("instrument-overlay")!;
 const instrumentPrefButtons  = document.querySelectorAll<HTMLButtonElement>(".instrument-btn");
 const instrumentRangeButtons = document.querySelectorAll<HTMLButtonElement>(".instrument-range-btn");
@@ -3650,6 +3694,10 @@ let instrumentPiano: ReturnType<typeof pianoLayout> | null = null;
 let instrumentTick = 0;
 /** Identity of the notes drawn; `null` forces the next redraw. */
 let instrumentDrawnKey: string | null = null;
+/** Identity of the scale marks drawn on the neck. */
+let instrumentScaleKey: string | null = null;
+/** The bar the instrument last showed (0-based): its scale stays over rests. */
+let instrumentBar = 0;
 /** From `scoreLoaded` until `midiLoaded`, `api.tickCache` is the previous
  * score's: don't read it. */
 let tickCacheStale = false;
@@ -3856,6 +3904,8 @@ function drawInstrumentBase(track: InstrumentTrack | null): void {
   instrumentPiano = null;
   instrumentBase.innerHTML = "";
   instrumentOverlay.innerHTML = "";
+  instrumentScale.innerHTML = "";
+  instrumentScaleKey = null;
   if (!track) return;
   const width = instrumentBody.clientWidth;
   if (instrumentResolved.view === "strings") {
@@ -3874,14 +3924,26 @@ function updateInstrumentNotes(tick: number): void {
   instrumentTick = tick;
   if (instrumentPanel.hidden || instrumentTrackIndex === null || instrumentResolved.view === "off") return;
   const cache = tickCacheStale ? null : api.tickCache as TickCacheLike | null;
-  const notes: SoundingNote[] = soundingNotes(beatsAtTick(cache, instrumentTrackIndex, tick), instrumentTrackIndex);
-  const key = notesKey(notes);
+  const beats = beatsAtTick(cache, instrumentTrackIndex, tick);
+  const notes: SoundingNote[] = soundingNotes(beats, instrumentTrackIndex);
+  // Overlays › Scales: the scale of the bar played, behind its notes.
+  const beatBar = (beats[0] as unknown as alphaTab.model.Beat | undefined)?.voice.bar.index;
+  if (beatBar !== undefined) instrumentBar = beatBar;
+  const scale = scalesView.marksAt(instrumentTrackIndex, instrumentBar);
+  const scaleKey = scaleMarksKey(scale);
+  const key = `${notesKey(notes)}|${scaleKey}`;
   if (key === instrumentDrawnKey) return;
   instrumentDrawnKey = key;
+  const track = currentInstrumentTrack();
+  if (instrumentFretboard && track && scaleKey !== instrumentScaleKey) {
+    instrumentScale.innerHTML = fretboardScaleSvg(instrumentFretboard, track, scale);
+    instrumentScaleKey = scaleKey;
+  }
   instrumentOverlay.innerHTML = instrumentFretboard
     ? fretboardNotesSvg(instrumentFretboard, notes)
-    : instrumentPiano ? pianoSvg(instrumentPiano, notes) : "";
-  instrumentNotesText.textContent = notesSummary(notes);
+    : instrumentPiano ? pianoSvg(instrumentPiano, notes, scale) : "";
+  const scaleName = scalesView.nameAt(instrumentTrackIndex, instrumentBar);
+  instrumentNotesText.textContent = [notesSummary(notes), scaleName ?? ""].filter((part) => part !== "").join("  ·  ");
 }
 
 instrumentPrefButtons.forEach((button) =>

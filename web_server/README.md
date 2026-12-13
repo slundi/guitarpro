@@ -19,7 +19,9 @@ Reads `.gp3`, `.gp4`, `.gp5`, `.gpx` (Guitar Pro 6), `.gp` (Guitar Pro 7+) and
 - **Mixer**: volume, pan, mute and solo per track while playing, a master
   volume; kept per tab and usable in the MIDI export
 - **Overlays**: repeats, form sections (A / B / A'), fingering, detected chords
-  (names or diagrams), simile marks, lyrics shown on another track
+  (names or diagrams), detected scales (per track and passage, with the other
+  scales that fit and their notes on the instrument view), simile marks, lyrics
+  shown on another track
 - **Track timeline**: tracks × bars, busy shading, played order, track reorder
   (view only)
 - **Library**: folder browser, full-text search with filters (tuning,
