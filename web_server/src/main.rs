@@ -68,9 +68,28 @@ struct Args {
     #[argh(switch)]
     allow_edit: bool,
 
+    /// index the changes under the root as they happen, after catching up
+    /// at startup (`watch = true` in the config does too)
+    #[argh(switch)]
+    watch: bool,
+
+    /// do not watch the library, whatever the config says
+    #[argh(switch)]
+    no_watch: bool,
+
     /// optional GP file to load and display on launch
     #[argh(positional)]
     file: Option<std::path::PathBuf>,
+}
+
+/// `--watch` / `--no-watch`, or neither (the config decides); `--no-watch`
+/// wins.
+fn watch_flag(watch: bool, no_watch: bool) -> Option<bool> {
+    match (watch, no_watch) {
+        (_, true) => Some(false),
+        (true, false) => Some(true),
+        (false, false) => None,
+    }
 }
 
 /// What to log without `RUST_LOG`: this server's own info lines (where it
@@ -115,6 +134,7 @@ async fn main() -> Result<()> {
         musicbrainz: args.musicbrainz,
         no_musicbrainz: args.no_musicbrainz,
         allow_edit: args.allow_edit,
+        watch: watch_flag(args.watch, args.no_watch),
     };
     let state = launch::build_state(overrides, &file_config)?;
     state.spawn_sweep();
@@ -124,6 +144,7 @@ async fn main() -> Result<()> {
         None => None,
     };
 
+    let library = std::sync::Arc::clone(&state.library);
     let router = frontend::router(state, port);
     let listener = TcpListener::bind(addr).await?;
     tracing::info!("Listening on http://{}", addr);
@@ -141,23 +162,34 @@ async fn main() -> Result<()> {
     }
 
     axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(shutdown_signal(library))
         .await?;
 
     Ok(())
 }
 
-async fn shutdown_signal() {
+/// Ctrl+C: the open pages' library event streams end, so the server
+/// doesn't wait for them.
+async fn shutdown_signal(library: std::sync::Arc<web_server::service::LibraryService>) {
     if let Err(e) = tokio::signal::ctrl_c().await {
         tracing::error!("failed to install Ctrl+C handler: {e}");
         return;
     }
     tracing::info!("Shutting down");
+    library.close_events();
 }
 
 #[cfg(test)]
 mod tests {
-    use super::DEFAULT_LOG;
+    use super::{DEFAULT_LOG, watch_flag};
+
+    #[test]
+    fn no_watch_wins_and_neither_leaves_it_to_the_config() {
+        assert_eq!(watch_flag(false, false), None);
+        assert_eq!(watch_flag(true, false), Some(true));
+        assert_eq!(watch_flag(false, true), Some(false));
+        assert_eq!(watch_flag(true, true), Some(false));
+    }
 
     #[test]
     fn without_rust_log_the_server_says_where_it_listens() {

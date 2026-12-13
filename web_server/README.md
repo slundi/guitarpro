@@ -26,7 +26,8 @@ Reads `.gp3`, `.gp4`, `.gp5`, `.gpx` (Guitar Pro 6), `.gp` (Guitar Pro 7+) and
   (view only)
 - **Library**: folder browser, full-text search with filters (tuning,
   instrument, tempo, strings used, note range, notes played `C E G`), grouping
-  by artist / album / year, one row per song with its versions, duplicate scan
+  by artist / album / year, one row per song with its versions, recently added
+  files (kept up to date with `--watch`), duplicate scan
 - **Your data**: favorites (files, tracks, pinned artists), recent files, saved
   licks and riffs, gear, presets and per-track setups
 - **MusicBrainz**: covers, artist, album, year and song length for matched files
@@ -62,6 +63,11 @@ just soundfont "MS Basic.sf3"   # ~51 MB
 
 The search starts empty: index the library from **Settings › Re-index**
 (nothing is indexed automatically, since `--root` defaults to all of `$HOME`).
+With `--watch` (or `watch = true`) the server catches up at startup, then
+indexes the files added, changed or removed under the root as it happens: open
+pages list the new ones in **Library › Recently added** and say so in a toast.
+A file is dated when the index first sees it; on the first run, by its
+modification time, and a moved file keeps its date.
 
 ### Single binary
 
@@ -92,6 +98,8 @@ score_server [OPTIONS] [FILE]
 | `--musicbrainz <PATH>` | `<data>/guitar-io/musicbrainz.db` | MusicBrainz metadata database                                |
 | `--no-musicbrainz`     |                                   | No MusicBrainz (no network requests)                         |
 | `--allow-edit`         |                                   | Let the page write metadata and merged tracks, move files    |
+| `--watch`              |                                   | Index changes under the root as they happen                  |
+| `--no-watch`           |                                   | Don't watch, whatever the config says                        |
 | `FILE`                 |                                   | Score to open on launch                                      |
 
 Logging follows `RUST_LOG` (default: the server's info lines, warnings from
@@ -115,6 +123,7 @@ favorites = "library.db"
 musicbrainz = "musicbrainz.db" # or false to disable
 cover_cache_mb = 1024 # covers folder cap, oldest dropped past it
 allow_edit = false
+watch = false # index changes under the root as they happen (needs the index)
 ```
 
 ## Where data is kept

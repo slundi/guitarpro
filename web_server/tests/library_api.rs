@@ -143,6 +143,75 @@ async fn a_rebuild_streams_progress_then_a_summary() {
 }
 
 #[tokio::test]
+async fn files_added_since_the_first_run_come_first_by_date_added() {
+    let library = library();
+    // The first run dates the files by their modification: long ago.
+    for name in ["demo.gp5", "sub/let-ring.gp"] {
+        std::fs::File::options()
+            .write(true)
+            .open(library.root.join(name))
+            .and_then(|file| {
+                file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1 << 30))
+            })
+            .expect("backdated");
+    }
+    let (_, events) = rebuild(&library.state, false).await;
+    let done = events.last().cloned().unwrap_or_default();
+    assert_eq!(done["added"], 0, "the first run finds the library: {done}");
+
+    std::fs::copy(fixture("Demo v5.gp5"), library.root.join("sub/new.gp5")).expect("copy");
+    let (_, events) = rebuild(&library.state, false).await;
+    let done = events.last().cloned().unwrap_or_default();
+    assert_eq!(
+        (done["added"].as_u64(), done["indexed"].as_u64()),
+        (Some(1), Some(1))
+    );
+
+    let (status, newest) = get_json(&library.state, "/api/search?sort=added&limit=1").await;
+    assert_eq!(status, StatusCode::OK);
+    let first = &newest["results"][0];
+    assert!(
+        first["path"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("new.gp5")),
+        "{newest}"
+    );
+    assert!(first["added_at"].as_i64().is_some_and(|when| when > 0));
+    let (_, json) = get_json(&library.state, "/api/index/status").await;
+    assert_eq!(json["watching"], false, "not asked for");
+}
+
+#[tokio::test]
+async fn the_library_event_stream_lasts_until_the_server_closes_it() {
+    let library = library();
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/library/events")
+        .header("content-type", "application/json")
+        .body(Body::from("{}"))
+        .expect("request");
+    let response = api_routes()
+        .with_state(library.state.clone())
+        .oneshot(request)
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["content-type"],
+        "text/event-stream",
+        "an SSE stream"
+    );
+    let body = tokio::spawn(to_bytes(response.into_body(), usize::MAX));
+    library.state.library.close_events();
+    let bytes = tokio::time::timeout(std::time::Duration::from_secs(5), body)
+        .await
+        .expect("ended")
+        .expect("joined")
+        .expect("body");
+    assert!(events(&String::from_utf8_lossy(&bytes)).is_empty());
+}
+
+#[tokio::test]
 async fn status_reports_the_last_run() {
     let library = library();
     let (_, before) = get_json(&library.state, "/api/index/status").await;

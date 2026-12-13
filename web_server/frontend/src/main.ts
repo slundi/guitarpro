@@ -367,6 +367,8 @@ import {
 } from "./duplicates";
 import { type FileEntry, type Listing, breadcrumbs as breadcrumbTrail, entryIcon, filesUrl } from "./browser";
 import { postEventStream } from "./eventStream";
+import { type LibraryEvent, followLibraryEvents } from "./libraryEvents";
+import { RECENTLY_ADDED_LIMIT, groupByDay, mergedNewCount, recentlyAddedQuery } from "./recentlyAdded";
 import {
   type InstrumentPref,
   type InstrumentRange,
@@ -458,12 +460,14 @@ import { midiFileName, midiRequest, singingTracks } from "./midiExport";
 const searchSelection = new Selection();
 const favoritesSelection = new Selection();
 const recentsSelection = new Selection();
+const addedSelection = new Selection();
 const browseSelection = new Selection();
-const fileSelections = [searchSelection, favoritesSelection, recentsSelection, browseSelection];
+const fileSelections = [searchSelection, favoritesSelection, recentsSelection, addedSelection, browseSelection];
 /** The server lets files be edited (`--allow-edit`): ✎, Select, Edit info. */
 let allowEdit = false;
-/** What the Recent and Browse lists show: their "Select all". */
+/** What the Recent, Recently added and Browse lists show: their "Select all". */
 let recentPathsShown: string[] = [];
+let addedPathsShown: string[] = [];
 let browseFilesShown: string[] = [];
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
@@ -523,7 +527,25 @@ const globalLoadingMsg = document.getElementById("global-loading-msg")!;
 
 type ToastKind = "success" | "error" | "info";
 
-function showToast(kind: ToastKind, title: string, detail?: string, timeoutMs?: number): void {
+/** A toast's button doing something (and closing it). */
+interface ToastAction {
+  label: string;
+  run(): void;
+}
+
+/** A toast shown: close it early, or ask whether it still shows. */
+interface ToastHandle {
+  dismiss(): void;
+  shown(): boolean;
+}
+
+function showToast(
+  kind: ToastKind,
+  title: string,
+  detail?: string,
+  timeoutMs?: number,
+  action?: ToastAction,
+): ToastHandle {
   const toast = document.createElement("div");
   toast.className = `toast ${kind}`;
 
@@ -551,18 +573,34 @@ function showToast(kind: ToastKind, title: string, detail?: string, timeoutMs?: 
   close.setAttribute("aria-label", "Close notification");
   close.textContent = "✕";
 
-  toast.append(icon, body, close);
-  toastContainer.appendChild(toast);
-  requestAnimationFrame(() => toast.classList.add("visible"));
-
+  let shown = true;
   const dismiss = (): void => {
+    if (!shown) return;
+    shown = false;
     toast.classList.remove("visible");
     setTimeout(() => toast.remove(), 200);
   };
 
+  toast.append(icon, body);
+  if (action) {
+    const button = document.createElement("button");
+    button.className = "toast-action";
+    button.type = "button";
+    button.textContent = action.label;
+    button.addEventListener("click", () => {
+      dismiss();
+      action.run();
+    });
+    toast.append(button);
+  }
+  toast.append(close);
+  toastContainer.appendChild(toast);
+  requestAnimationFrame(() => toast.classList.add("visible"));
+
   close.addEventListener("click", dismiss);
   const timeout = timeoutMs ?? (kind === "error" ? 6000 : 3500);
   if (timeout > 0) setTimeout(dismiss, timeout);
+  return { dismiss, shown: () => shown };
 }
 
 /**
@@ -4626,6 +4664,7 @@ function refreshLibrary(): void {
   void browseDir(currentDir);
   void refreshLibrarySearch();
   void refreshSavedLists();
+  if (!addedPanel.hidden) void loadAdded();
 }
 
 async function browseDir(path: string): Promise<void> {
@@ -5506,12 +5545,13 @@ function buildFormatTag(hit: SearchHit): HTMLSpanElement {
   return span;
 }
 
-/** A result row: the hit (opens it) and its star. */
-function buildSearchHit(hit: SearchHit): HTMLElement {
+/** A result row: the hit (opens it) and its star; its checkbox in
+ * `selection` (the list's). */
+function buildSearchHit(hit: SearchHit, selection: Selection = searchSelection): HTMLElement {
   favoritePaths = withFavorite(favoritePaths, hit.path, hit.favorite);
   const wrapper = document.createElement("div");
   wrapper.className = "search-row";
-  wrapper.append(rowCheckbox(searchSelection, hit.path), rowCover(hit.cover), buildSearchHitButton(hit));
+  wrapper.append(rowCheckbox(selection, hit.path), rowCover(hit.cover), buildSearchHitButton(hit));
   if (userdataAvailable && hit.artist_ref) wrapper.append(buildPinButton(hit.artist_ref));
   wrapper.append(editButton(t("meta.editOne"), () => editFiles([hit.path])));
   if (userdataAvailable) wrapper.append(buildStarButton(hit.path));
@@ -6047,6 +6087,108 @@ async function loadRecents(): Promise<void> {
   }
 }
 
+// ── Library › Recently added ──────────────────────────────────────────────────
+// The last files the index found, newest first, under their day; with the
+// server's watcher (`--watch`) new files show up as they arrive, and a
+// toast says so on every page.
+const addedPanel = document.querySelector<HTMLElement>('#library-page .page-panel[data-panel="added"]')!;
+const addedList = document.getElementById("added-list")!;
+const addedCount = document.getElementById("added-count")!;
+const addedNote = document.getElementById("added-note")!;
+const foldedAddedGroups = new Set<string>();
+const addedRequests = latestRequest();
+
+async function loadAdded(): Promise<void> {
+  const signal = addedRequests.next();
+  if (!indexStatus) indexStatus = await fetchIndexStatus();
+  if (indexStatus && !indexStatus.enabled) {
+    addedList.replaceChildren();
+    addedCount.textContent = "";
+    addedNote.hidden = false;
+    addedNote.textContent = t("added.unavailable");
+    addedPathsShown = [];
+    return;
+  }
+  let data: SearchResults;
+  try {
+    const res = await fetch(`/api/search?${recentlyAddedQuery()}`, { signal });
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", `${t("added.failed")}: ${err.error}`, err.detail);
+      return;
+    }
+    data = await res.json() as SearchResults;
+  } catch (e) {
+    if (signal.aborted) return;
+    showToast("error", t("added.failed"), e instanceof Error ? e.message : String(e));
+    return;
+  }
+  if (signal.aborted) return;
+  renderAdded(data.results);
+}
+
+function renderAdded(hits: SearchHit[]): void {
+  addedCount.textContent = sectionCount(hits.length);
+  addedNote.hidden = false;
+  addedNote.textContent = t(indexStatus?.watching ? "added.noteWatching" : "added.note", { count: RECENTLY_ADDED_LIMIT });
+  addedList.replaceChildren();
+  addedPathsShown = hits.map((hit) => hit.path);
+  if (hits.length === 0) {
+    renderSavedEmpty(addedList, t("added.empty"));
+    return;
+  }
+  const dayFormat = new Intl.DateTimeFormat(lang(), { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const groups = groupByDay(hits, new Date(), {
+    today: t("added.today"),
+    yesterday: t("added.yesterday"),
+    undated: t("added.undated"),
+    day: (date) => dayFormat.format(date),
+  });
+  for (const group of groups) {
+    const section = buildGroupSection(group.key || "undated", group.label, group.items.length, foldedAddedGroups);
+    for (const hit of group.items) section.body.append(buildSearchHit(hit, addedSelection));
+    addedList.append(section.element);
+  }
+}
+
+/** Library › Recently added, listed again. */
+function showRecentlyAdded(): void {
+  void switchTo(LIBRARY);
+  showPanel(libraryPage, "added");
+  placeSearch();
+  void loadAdded();
+}
+
+/** The new-scores toast still shown, and how many it tells of. */
+let newScoresToast: { count: number; handle: ToastHandle } | null = null;
+
+function onLibraryEvent(event: LibraryEvent): void {
+  if (!addedPanel.hidden) void loadAdded();
+  if (settingsModal.classList.contains("visible")) void refreshIndexStatus();
+  if (event.added === 0) return;
+  // Batches close together make one toast.
+  const previous = newScoresToast?.handle.shown() ? newScoresToast.count : null;
+  newScoresToast?.handle.dismiss();
+  const count = mergedNewCount(previous, event.added);
+  const handle = showToast("info", t("added.toast", { count }), undefined, 8000, {
+    label: t("added.toast.show"),
+    run: showRecentlyAdded,
+  });
+  newScoresToast = { count, handle };
+}
+
+// Follow the watcher's news when the server watches the library.
+void fetchIndexStatus().then((status) => {
+  if (!status?.watching) return;
+  followLibraryEvents({
+    onEvent: onLibraryEvent,
+    // Events may have been missed while the stream was down.
+    onReconnect: () => {
+      if (!addedPanel.hidden) void loadAdded();
+    },
+  });
+});
+
 /** Refresh the favorites, recent files and licks (when Library or Favorites is shown). */
 async function refreshSavedLists(): Promise<void> {
   await loadFavorites();
@@ -6322,6 +6464,13 @@ async function showMergedTrack(result: MergeSaved, first: number, second: number
   });
   recentsClear.before(recentBatch.toggle);
   recentsList.before(recentBatch.bar);
+
+  const addedBatch = attachSelection(addedSelection, addedList, {
+    selectAll: () => addedPathsShown,
+    edit: editFiles,
+  });
+  document.getElementById("added-header")!.append(addedBatch.toggle);
+  addedList.before(addedBatch.bar);
 
   const browseBatch = attachSelection(browseSelection, fileList, {
     selectAll: () => browseFilesShown,
@@ -7789,7 +7938,10 @@ function showIndexStatus(status: IndexStatus | null): void {
     setIndexButtonsEnabled(false);
     return;
   }
-  indexStatusText.textContent = formatIndexStatus(status);
+  const watching = status.enabled && !status.running && status.watching === true;
+  indexStatusText.textContent = watching
+    ? `${formatIndexStatus(status)} · ${t("index.watching")}`
+    : formatIndexStatus(status);
   setIndexButtonsEnabled(status.enabled && !status.running && !indexStreaming);
 }
 
@@ -7814,6 +7966,7 @@ function handleIndexEvent(event: IndexEvent): void {
     indexStatusText.textContent = `Indexing ${formatCount(event.current)}/${formatCount(event.total)}: ${name}`;
   } else if (event.type === "done") {
     showToast("success", "Library indexed", runSummary(event));
+    if (!addedPanel.hidden) void loadAdded();
   } else if (event.type === "error") {
     showToast("error", "Indexing failed", event.message);
   }
@@ -8348,6 +8501,7 @@ initPanelNav(libraryPage, (panel) => {
   if (panel === "search") searchInput.focus();
   if (panel === "review") void loadReview(false);
   if (panel === "duplicates") void loadDuplicates(0);
+  if (panel === "added") void loadAdded();
 });
 initPanelNav(favoritesPage, (panel) => {
   // Artists has its own search; the favorites' field is for the others.

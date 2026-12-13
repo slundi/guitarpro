@@ -179,6 +179,16 @@ describe("isSearchActive / searchQueryString", () => {
       .toBe("sort=easiest&limit=200&song=k");
   });
 
+  it("asks for the newest added first with or without Songs", () => {
+    expect(parseSearchSort("added")).toBe("added");
+    expect(isVersionSort("added")).toBe(false);
+    expect(searchQueryString({ ...EMPTY_SEARCH, q: "one", sort: "added" })).toBe("q=one&sort=added&limit=50");
+    expect(searchQueryString({ ...EMPTY_SEARCH, q: "one", songs: true, sort: "added" }))
+      .toBe("q=one&songs=true&sort=added&limit=50");
+    // The sort alone isn't a search (Library › Recently added lists them).
+    expect(isSearchActive({ ...EMPTY_SEARCH, sort: "added" })).toBe(false);
+  });
+
   it("filters typed artist / album text anywhere, a picked one exactly", () => {
     expect(isSearchActive({ ...EMPTY_SEARCH, artist: "meta" })).toBe(true);
     expect(isSearchActive({ ...EMPTY_SEARCH, album: "  " })).toBe(false);
@@ -453,6 +463,9 @@ describe("formatIndexStatus", () => {
     expect(runSummary({ type: "done", files: 10, failed: 0, indexed: 2, removed: 0 })).toBe("10 files indexed");
     expect(runSummary({ type: "done", files: 1, failed: 2, indexed: 3, removed: 4 })).toBe(
       "1 file indexed · 2 failed · 4 removed",
+    );
+    expect(runSummary({ type: "done", files: 5, failed: 0, indexed: 3, removed: 1, added: 2 })).toBe(
+      "5 files indexed · 2 new · 1 removed",
     );
   });
 });

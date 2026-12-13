@@ -39,6 +39,9 @@ pub struct Overrides {
     pub no_musicbrainz: bool,
     /// Let clients edit score files (`allow_edit` in the config does too).
     pub allow_edit: bool,
+    /// Watch the library for changes (`Some(false)`: not even if the config
+    /// says so).
+    pub watch: Option<bool>,
 }
 
 /// The config file at `path`, else the first `score_server.toml` found in
@@ -101,6 +104,7 @@ pub fn build_state(overrides: Overrides, config: &ServerConfig) -> Result<AppSta
         .with_userdata(userdata)
         .with_musicbrainz(musicbrainz)
         .with_allow_edit(overrides.allow_edit || config.allow_edit.unwrap_or(false))
+        .with_watch(overrides.watch.or(config.watch).unwrap_or(false))
         .with_covers(CoverConfig {
             cap_bytes: config
                 .cover_cache_mb
@@ -367,6 +371,27 @@ mod tests {
             ..ServerConfig::default()
         };
         assert!(build_state(overrides_in(dir.path()), &config)?.allow_edit);
+        Ok(())
+    }
+
+    #[test]
+    fn watching_is_off_by_default_and_the_cli_wins_over_the_config() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let watch = |cli: Option<bool>, config: Option<bool>| -> Result<bool> {
+            let overrides = Overrides {
+                watch: cli,
+                ..overrides_in(dir.path())
+            };
+            let config = ServerConfig {
+                watch: config,
+                ..ServerConfig::default()
+            };
+            Ok(build_state(overrides, &config)?.watch)
+        };
+        assert!(!watch(None, None)?);
+        assert!(watch(None, Some(true))?);
+        assert!(watch(Some(true), None)?);
+        assert!(!watch(Some(false), Some(true))?, "--no-watch");
         Ok(())
     }
 

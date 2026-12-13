@@ -290,9 +290,10 @@ lyrics come back with "none"; remembered per file name.
 
 SQLite + FTS5 index (`store/index/`, `service/index/`) in the user cache folder
 (`--index`, `--no-index`), schema version in `user_version` (rebuilt on
-mismatch). **Never filled automatically**: Settings › Re-index / Rebuild from
-scratch (`POST /api/index/rebuild`, SSE, 409 while running) and the duplicate
-scan fill it; incremental by `(path, size, mtime)`, parsed with rayon.
+mismatch). **Never filled automatically** (unless `--watch`, below):
+Settings › Re-index / Rebuild from scratch (`POST /api/index/rebuild`, SSE,
+409 while running) and the duplicate scan fill it; incremental by
+`(path, size, mtime)`, parsed with rayon.
 
 `GET /api/search` combines: FTS text (`q`, prefix terms, bm25), artist / album
 exact or `*_contains` (accent and case folded), tunings (several), instrument
@@ -315,7 +316,25 @@ user data folder, migrated, available with `--no-index`; `store/userdata/`):
 favorites by path + fingerprint (Find / Remove when missing), the last 50 recent
 files. `/api/favorites*`, `/api/recents*`.
 
-- [ ] Live updates with the `notify` crate instead of rescanning on demand
+**Recently added and the watcher**: `files.added_at` (added to schema 5 in
+place, existing rows dated by their mtime) is set once, when a path first enters
+the index, and kept on Re-index and Rebuild. The first run under a root dates
+the files by their modification time; a file gone and the same content (hash)
+found elsewhere keeps its date (a move), so only the rest count as `added` in a
+run's summary. `sort=added` (Search's "Sort: newest added"); Library › Recently
+added lists the last 100 under a header per day.
+
+- [x] Live updates with the `notify` crate (`service/index/watch.rs`), opt-in:
+      `--watch` / `--no-watch`, `watch = true` (CLI wins, off by default). At
+      startup an incremental run catches up, then the changed paths are
+      indexed (`run::index_changes`: files and folders, there or gone) once
+      nothing changed for 2 s (at most 30 s), each batch waiting for the run
+      slot. Reads are ignored; a lost track of events (overflow) runs the whole
+      root. Open pages follow `POST /api/library/events` (SSE, keep-alive,
+      ended on Ctrl+C so the server doesn't wait for them; through the desktop
+      app's stream channel): the Recently added list and Settings' status
+      refresh, and a toast says "N new scores" (batches close together merge)
+      with Show. Settings' status says "watching for changes".
 
 ### 10.4 Search by notes ✅
 

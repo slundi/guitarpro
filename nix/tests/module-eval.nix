@@ -96,7 +96,13 @@ let
         favorites = "/var/lib/guitar-io/library.db";
         musicbrainz = "/var/lib/guitar-io/musicbrainz.db";
         allow_edit = false;
+        watch = false;
       };
+    };
+
+    testWatchIsWritten = {
+      expr = (writtenSettings (withService { settings.watch = true; })).watch;
+      expected = true;
     };
 
     testUnsetSoundfontIsLeftOut = {

@@ -62,6 +62,8 @@ export interface SearchHit {
   artist_ref?: ArtistRef | null;
   format: string;
   measure_count: number | null;
+  /** When the index first saw the file (seconds since the Unix epoch). */
+  added_at?: number | null;
   tracks: IndexedTrack[];
   /** Matched text, matches between MATCH_START and MATCH_END; null without text. */
   snippet: string | null;
@@ -176,6 +178,8 @@ export interface IndexStatus {
   last_run: number | null;
   running: boolean;
   progress: { current: number; total: number } | null;
+  /** The server's watcher keeps the index up to date (`--watch`). */
+  watching?: boolean;
 }
 
 /** The search box and filters; "" means unset. */
@@ -231,10 +235,10 @@ export interface SearchState {
 /** "": relevance with free text, else artist, album, title. The version
  * sorts count the versions the search finds, with `songs` only. Easiest:
  * by the easiest track the instrument filters accept (songs by their
- * easiest version). */
-export type SearchSort = "" | "title" | "most_versions" | "fewest_versions" | "easiest";
+ * easiest version). Added: the files the index saw last first. */
+export type SearchSort = "" | "title" | "most_versions" | "fewest_versions" | "easiest" | "added";
 
-const SORTS: readonly SearchSort[] = ["title", "most_versions", "fewest_versions", "easiest"];
+const SORTS: readonly SearchSort[] = ["title", "most_versions", "fewest_versions", "easiest", "added"];
 
 export function parseSearchSort(value: string | null): SearchSort {
   return SORTS.find((sort) => sort === value) ?? "";
@@ -500,7 +504,10 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   if (state.group !== "none") params.set("group", state.group);
   if (state.songs) params.set("songs", "true");
   // The version sorts need a row per song.
-  if (state.sort === "title" || state.sort === "easiest" || (state.songs && isVersionSort(state.sort))) {
+  if (
+    state.sort === "title" || state.sort === "easiest" || state.sort === "added" ||
+    (state.songs && isVersionSort(state.sort))
+  ) {
     params.set("sort", state.sort);
   }
   params.set("limit", String(limit));
@@ -799,13 +806,14 @@ export function facetLabel(facet: FacetCount): string {
 /** What an index run's SSE stream reports. */
 export type IndexEvent =
   | { type: "progress"; file: string; current: number; total: number }
-  | { type: "done"; files: number; failed: number; indexed: number; removed: number }
+  | { type: "done"; files: number; failed: number; indexed: number; removed: number; added?: number }
   | { type: "error"; message: string };
 
 /** The summary toast of a finished run. */
 export function runSummary(event: Extract<IndexEvent, { type: "done" }>): string {
   const parts = [`${plural(event.files, "file")} indexed`];
   if (event.failed > 0) parts.push(`${formatCount(event.failed)} failed`);
+  if ((event.added ?? 0) > 0) parts.push(`${formatCount(event.added ?? 0)} new`);
   if (event.removed > 0) parts.push(`${formatCount(event.removed)} removed`);
   return parts.join(" · ");
 }

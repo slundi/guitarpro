@@ -159,6 +159,19 @@ in
               dynamic user; its first version is kept as `<name>.bak`.
             '';
           };
+
+          watch = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = ''
+              Keep the library index up to date by itself: catch up at
+              startup, then index the files added, changed or removed under
+              {option}`services.guitar-io.settings.root` as it happens (open
+              pages list and announce the new ones). Needs the index; a
+              large library may need a higher
+              `fs.inotify.max_user_watches`.
+            '';
+          };
         };
       };
     };

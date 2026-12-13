@@ -73,6 +73,20 @@
 }
 .toast-close:hover { color: var(--text); background: transparent; }
 
+/* A toast's own action ("Show"). */
+.toast-action {
+  flex-shrink: 0;
+  align-self: center;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-bar);
+  color: var(--accent);
+  font-size: 0.78rem;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.toast-action:hover { border-color: var(--accent); }
+
 /* ── Loading spinners ───────────────────────────────────── */
 @keyframes spin { to { transform: rotate(360deg); } }
 

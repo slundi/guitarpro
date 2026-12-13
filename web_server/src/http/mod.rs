@@ -140,6 +140,7 @@ pub fn api_routes() -> Router<AppState> {
         )
         .route("/api/index/rebuild", post(library::rebuild))
         .route("/api/index/status", get(library::status))
+        .route("/api/library/events", post(library::events))
         .route("/api/duplicates/library", get(library::library_duplicates))
         .route("/api/search", get(library::search))
         .route("/api/search/facets", get(library::facets))

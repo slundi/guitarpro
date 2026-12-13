@@ -47,18 +47,48 @@ pub fn hash_from_sql(stored: i64) -> u64 {
     u64::from_ne_bytes(stored.to_ne_bytes())
 }
 
+/// What [`known_under`] and [`known_of`] read, `WHERE` `condition`
+/// (`?1` the notation version).
+const KNOWN: &str =
+    "SELECT f.path, f.size, f.mtime, f.error IS NULL AND coalesce(n.version, -1) != ?1
+     FROM files f LEFT JOIN notation n ON n.file_id = f.id WHERE";
+
 /// The indexed files under `root`, by path.
 pub fn known_under(
     conn: &Connection,
     root: &Path,
 ) -> Result<HashMap<String, IndexedFile>, IndexError> {
     let (lower, upper) = root_range(root);
-    let mut statement = conn.prepare(
-        "SELECT f.path, f.size, f.mtime, f.error IS NULL AND coalesce(n.version, -1) != ?3
-         FROM files f LEFT JOIN notation n ON n.file_id = f.id
-         WHERE f.path >= ?1 AND f.path < ?2",
-    )?;
-    let rows = statement.query_map(params![&lower, &upper, NOTATION_HASH_VERSION], |row| {
+    known_where(
+        conn,
+        "f.path >= ?2 AND f.path < ?3",
+        params![NOTATION_HASH_VERSION, &lower, &upper],
+    )
+}
+
+/// The indexed files among `paths`, by path.
+pub fn known_of(
+    conn: &Connection,
+    paths: &[&str],
+) -> Result<HashMap<String, IndexedFile>, IndexError> {
+    if paths.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let list = serde_json::to_string(paths).unwrap_or_else(|_| "[]".to_owned());
+    known_where(
+        conn,
+        "f.path IN (SELECT value FROM json_each(?2))",
+        params![NOTATION_HASH_VERSION, list],
+    )
+}
+
+fn known_where(
+    conn: &Connection,
+    condition: &str,
+    values: impl rusqlite::Params,
+) -> Result<HashMap<String, IndexedFile>, IndexError> {
+    let mut statement = conn.prepare(&format!("{KNOWN} {condition}"))?;
+    let rows = statement.query_map(values, |row| {
         let size: i64 = row.get(1)?;
         Ok((
             row.get::<_, String>(0)?,
@@ -74,9 +104,21 @@ pub fn known_under(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Add or replace a file's rows (in the caller's transaction). A file that
-/// couldn't be read keeps only its `files` row, with the error.
+/// Add or replace a file's rows (in the caller's transaction), a new file
+/// added `now`. A file that couldn't be read keeps only its `files` row,
+/// with the error.
 pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<(), IndexError> {
+    write_entry_added(conn, entry, now, now)
+}
+
+/// [`write_entry`], a new file dated `added` (seconds since the Unix
+/// epoch); a file already indexed keeps its date.
+pub fn write_entry_added(
+    conn: &Connection,
+    entry: &IndexEntry,
+    now: i64,
+    added: i64,
+) -> Result<(), IndexError> {
     let Some(path) = entry.candidate.path_text() else {
         return Ok(());
     };
@@ -85,8 +127,8 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
     let file_id: i64 = conn.query_row(
         "INSERT INTO files (path, size, mtime, title, artist, album, author, tempo,
                             measure_count, format, indexed_at, error, year,
-                            artist_key, album_key, song_key)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                            artist_key, album_key, song_key, added_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT(path) DO UPDATE SET
             size = excluded.size, mtime = excluded.mtime, title = excluded.title,
             artist = excluded.artist, album = excluded.album, author = excluded.author,
@@ -116,6 +158,7 @@ pub fn write_entry(conn: &Connection, entry: &IndexEntry, now: i64) -> Result<()
                 .and_then(|record| record.album.as_deref())
                 .and_then(album_group_key),
             record.and_then(|record| song_group_key(&record.title)),
+            added,
         ],
         |row| row.get(0),
     )?;
@@ -337,6 +380,35 @@ pub fn remove_paths(conn: &Connection, paths: &[String]) -> Result<(), IndexErro
         }
     }
     Ok(())
+}
+
+/// When the readable files among `paths` were added, by content hash (the
+/// earliest of the same content): a file moved keeps its date.
+pub fn added_dates(conn: &Connection, paths: &[String]) -> Result<HashMap<u64, i64>, IndexError> {
+    if paths.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let list = serde_json::to_string(paths).unwrap_or_else(|_| "[]".to_owned());
+    let mut statement = conn.prepare(
+        "SELECT p.content_hash, min(f.added_at)
+         FROM files f JOIN fingerprints p ON p.file_id = f.id
+         WHERE f.path IN (SELECT value FROM json_each(?1)) AND f.added_at IS NOT NULL
+         GROUP BY p.content_hash",
+    )?;
+    let rows = statement.query_map([list], |row| {
+        Ok((hash_from_sql(row.get(0)?), row.get::<_, i64>(1)?))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Whether any file under `root` is indexed (none: the first run).
+pub fn has_files_under(conn: &Connection, root: &Path) -> Result<bool, IndexError> {
+    let (lower, upper) = root_range(root);
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM files WHERE path >= ?1 AND path < ?2)",
+        [&lower, &upper],
+        |row| row.get(0),
+    )?)
 }
 
 /// The stored fingerprint of `path`, if the index has it at this size and
@@ -773,6 +845,60 @@ pub(crate) mod tests {
         assert_eq!(count(&conn, "files_text"), 1);
         let title: String = conn.query_row("SELECT title FROM files", [], |row| row.get(0))?;
         assert_eq!(title, "Song 2");
+        Ok(())
+    }
+
+    fn added_at(conn: &Connection, path: &str) -> rusqlite::Result<Option<i64>> {
+        conn.query_row(
+            "SELECT added_at FROM files WHERE path = ?1",
+            [path],
+            |row| row.get(0),
+        )
+    }
+
+    #[test]
+    fn a_file_keeps_its_added_date_when_written_again() -> Result<(), IndexError> {
+        let conn = memory_db();
+        write_entry(&conn, &entry("/m/a.gp5", "Song", "Band", vec![]), 10)?;
+        write_entry_added(&conn, &entry("/m/b.gp5", "B", "Band", vec![]), 10, 3)?;
+        assert_eq!(added_at(&conn, "/m/a.gp5")?, Some(10), "new: now");
+        assert_eq!(added_at(&conn, "/m/b.gp5")?, Some(3), "new: the date given");
+        write_entry(&conn, &entry("/m/a.gp5", "Song 2", "Band", vec![]), 20)?;
+        write_entry(&conn, &failed("/m/b.gp5"), 20)?;
+        assert_eq!(added_at(&conn, "/m/a.gp5")?, Some(10));
+        assert_eq!(added_at(&conn, "/m/b.gp5")?, Some(3), "even unreadable now");
+        Ok(())
+    }
+
+    #[test]
+    fn added_dates_go_by_content_the_earliest_first() -> Result<(), IndexError> {
+        let conn = memory_db();
+        // `entry` hashes every file alike: the same content.
+        write_entry(&conn, &entry("/m/a.gp5", "A", "X", vec![]), 30)?;
+        write_entry(&conn, &entry("/m/b.gp5", "B", "X", vec![]), 20)?;
+        write_entry(&conn, &failed("/m/c.gp5"), 10)?;
+        let paths = ["/m/a.gp5", "/m/b.gp5", "/m/c.gp5", "/m/none.gp5"].map(str::to_owned);
+        let dates = added_dates(&conn, &paths)?;
+        assert_eq!(
+            dates,
+            HashMap::from([(u64::MAX - 1, 20)]),
+            "not the unreadable"
+        );
+        assert!(added_dates(&conn, &[])?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn known_of_reads_the_paths_given() -> Result<(), IndexError> {
+        let conn = memory_db();
+        write_entry(&conn, &entry("/m/a.gp5", "A", "X", vec![]), 1)?;
+        write_entry(&conn, &entry("/m/b.gp5", "B", "X", vec![]), 1)?;
+        let known = known_of(&conn, &["/m/a.gp5", "/m/none.gp5"])?;
+        assert_eq!(known.keys().collect::<Vec<_>>(), ["/m/a.gp5"]);
+        assert_eq!(known["/m/a.gp5"].known.size, 100);
+        assert!(known_of(&conn, &[])?.is_empty());
+        assert!(has_files_under(&conn, Path::new("/m"))?);
+        assert!(!has_files_under(&conn, Path::new("/other"))?);
         Ok(())
     }
 

@@ -45,6 +45,9 @@ CREATE TABLE files (
     -- Lowercase extension: gp3, gp4, gp5, gp, gpx, mscz.
     format        TEXT    NOT NULL,
     indexed_at    INTEGER NOT NULL,
+    -- When the index first saw the file (seconds since the Unix epoch):
+    -- kept when it is read again or moved (see `run.rs`).
+    added_at      INTEGER,
     -- Why the file couldn't be read; NULL when it was.
     error         TEXT
 );
@@ -157,6 +160,7 @@ CREATE INDEX IF NOT EXISTS files_year ON files(year);
 CREATE INDEX IF NOT EXISTS files_artist_key ON files(artist_key);
 CREATE INDEX IF NOT EXISTS files_album_key ON files(album_key);
 CREATE INDEX IF NOT EXISTS files_song_key ON files(song_key);
+CREATE INDEX IF NOT EXISTS files_added ON files(added_at);
 ";
 
 /// Give every row its artist, album and song keys, from the names already
@@ -239,6 +243,16 @@ pub fn prepare(conn: &Connection) -> Result<(), IndexError> {
         if !has_column(conn, "tracks", column)? {
             conn.execute_batch(&format!("ALTER TABLE tracks ADD COLUMN {column} INTEGER"))?;
         }
+    }
+    // Added to version 5 in place: a file already indexed was added when it
+    // was last modified (not all on the day of the upgrade).
+    if !has_column(conn, "files", "added_at")? {
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE files ADD COLUMN added_at INTEGER;
+             UPDATE files SET added_at = mtime / 1000000000;
+             COMMIT;",
+        )?;
     }
     conn.execute_batch(NOTATION)?;
     conn.execute_batch(INDEXES)?;
@@ -329,6 +343,27 @@ mod tests {
         assert!(has_column(&conn, "files", "year")?);
         let year: Option<i64> = conn.query_row("SELECT year FROM files", [], |row| row.get(0))?;
         assert_eq!(year, None, "kept, filled by the next full rebuild");
+        Ok(())
+    }
+
+    #[test]
+    fn a_database_without_added_dates_gets_them_from_the_modification_times()
+    -> Result<(), IndexError> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(&format!(
+            "{} PRAGMA user_version = {SCHEMA_VERSION};",
+            CREATE.replace("    added_at      INTEGER,\n", "")
+        ))?;
+        assert!(!has_column(&conn, "files", "added_at")?);
+        conn.execute(
+            "INSERT INTO files (path, size, mtime, format, indexed_at)
+             VALUES ('/a.gp5', 1, 1700000000123456789, 'gp5', 3)",
+            [],
+        )?;
+        prepare(&conn)?;
+        let added: Option<i64> =
+            conn.query_row("SELECT added_at FROM files", [], |row| row.get(0))?;
+        assert_eq!(added, Some(1_700_000_000), "kept, dated by its mtime");
         Ok(())
     }
 

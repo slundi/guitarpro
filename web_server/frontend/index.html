@@ -38,6 +38,7 @@
         <button class="page-nav-btn active" data-panel="browse" aria-pressed="true">📁 <span data-i18n="library.browse">Browse</span></button>
         <button class="page-nav-btn" data-panel="search" aria-pressed="false">🔍 <span data-i18n="library.search">Search</span></button>
         <button class="page-nav-btn" data-panel="recent" aria-pressed="false">🕘 <span data-i18n="library.recent">Recent</span></button>
+        <button class="page-nav-btn" data-panel="added" aria-pressed="false" title="The last scores the library index found" data-i18n-title="added.title">🆕 <span data-i18n="library.added">Recently added</span></button>
         <button class="page-nav-btn" data-panel="duplicates" aria-pressed="false">⧉ <span data-i18n="library.duplicates">Duplicates</span></button>
         <button class="page-nav-btn edit-only" id="organize-nav" type="button" title="Sort the whole library's scores into artist folders" data-i18n-title="organize.library.title">🗂 <span data-i18n="organize.library">Organize library</span></button>
         <button class="page-nav-btn" data-panel="review" aria-pressed="false" id="review-nav" hidden title="MusicBrainz matches to check" data-i18n-title="library.review.title">✓ <span data-i18n="library.review">Review</span> <span id="review-count" class="saved-count"></span></button>
@@ -97,6 +98,7 @@
                   <option value="most_versions" data-i18n="search.sort.most">Sort: most versions</option>
                   <option value="fewest_versions" data-i18n="search.sort.fewest">Sort: fewest versions</option>
                   <option value="easiest" data-i18n="search.sort.easiest">Sort: easiest first</option>
+                  <option value="added" data-i18n="search.sort.added">Sort: newest added</option>
                 </select>
                 <!-- A row per song: the versions of one found in several files behind its line -->
                 <button type="button" id="search-songs" class="search-songs" aria-pressed="false" title="One line per song (same artist and title): a song found in several files opens to list them" data-i18n-title="search.songs.title">≡ <span data-i18n="search.songs">Songs</span></button>
@@ -148,6 +150,13 @@
             <button id="recents-clear" class="saved-clear" title="Forget the recent files" data-i18n="common.clear" data-i18n-title="recent.clear.title">Clear</button>
           </div>
           <div id="recents-list" class="saved-list"></div>
+        </div>
+        <div class="page-panel" data-panel="added" hidden>
+          <div id="added-header" class="panel-header">
+            <span class="panel-title">🆕 <span data-i18n="added.heading">Recently added</span> <span id="added-count" class="saved-count"></span></span>
+          </div>
+          <p id="added-note" class="panel-note" hidden></p>
+          <div id="added-list" class="saved-list"></div>
         </div>
         <div class="page-panel dup-pane" data-panel="duplicates" hidden>
             <div class="dup-pane-label" data-i18n="dup.heading">Duplicates</div>

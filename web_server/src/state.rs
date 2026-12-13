@@ -53,6 +53,8 @@ pub struct AppState {
     pub musicbrainz: Arc<MusicBrainzService>,
     /// Whether score files may be edited (`--allow-edit`).
     pub allow_edit: bool,
+    /// Whether the library watcher runs (`--watch`).
+    pub watch: bool,
     pub metadata: Arc<MetadataService>,
     pub organize: Arc<OrganizeService>,
 }
@@ -127,6 +129,7 @@ impl AppState {
             musicbrainz,
             allow_edit: false,
             metadata,
+            watch: false,
             organize,
             root,
             sessions,
@@ -153,11 +156,10 @@ impl AppState {
             self.userdata.clone(),
         ));
         self.files = Arc::new(FileService::new(root.clone(), self.index.clone()));
-        self.library = Arc::new(LibraryService::new(
-            self.index.clone(),
-            self.userdata.clone(),
-            root.clone(),
-        ));
+        self.library = Arc::new(
+            LibraryService::new(self.index.clone(), self.userdata.clone(), root.clone())
+                .with_watch(self.watch),
+        );
         self.favorites = Arc::new(FavoritesService::new(
             self.userdata.clone(),
             self.index.clone(),
@@ -196,6 +198,14 @@ impl AppState {
     #[must_use]
     pub fn with_userdata(mut self, userdata: Option<UserLibrary>) -> Self {
         self.userdata = userdata.map(Arc::new);
+        self.rewire()
+    }
+
+    /// Watch the library for changes (`--watch`): started by
+    /// [`Self::spawn_sweep`].
+    #[must_use]
+    pub fn with_watch(mut self, watch: bool) -> Self {
+        self.watch = watch;
         self.rewire()
     }
 
@@ -241,12 +251,14 @@ impl AppState {
         self
     }
 
-    /// Sweep idle sessions, run the MusicBrainz crawler, and bring the
-    /// search index's MusicBrainz names up to date, in the background.
+    /// Sweep idle sessions, run the MusicBrainz crawler, bring the search
+    /// index's MusicBrainz names up to date and watch the library (with
+    /// `--watch`), in the background.
     pub fn spawn_sweep(&self) {
         self.sessions.spawn_sweep();
         self.musicbrainz.spawn_crawler();
         self.library.spawn_names_check();
+        self.library.spawn_watcher();
     }
 }
 

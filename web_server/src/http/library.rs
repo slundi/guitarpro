@@ -4,6 +4,7 @@
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::IntoResponse;
+use axum::response::sse::KeepAlive;
 use serde::{Deserialize, Serialize};
 
 use super::sse;
@@ -36,6 +37,12 @@ pub async fn rebuild(
     Json(req): Json<RebuildRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(sse::stream(state.library.rebuild(req.full)?))
+}
+
+/// `POST /api/library/events`: what the library watcher changes, as SSE,
+/// until the page leaves (a comment every 15 s keeps the stream open).
+pub async fn events(State(state): State<AppState>) -> impl IntoResponse {
+    sse::stream(state.library.events()).keep_alive(KeepAlive::default())
 }
 
 /// `GET /api/index/status`.
@@ -89,7 +96,8 @@ pub struct SearchQuery {
     /// the group of files without a name, so kept as sent).
     group_key: Option<String>,
     /// `title`, `most_versions` or `fewest_versions` (with `songs`), or
-    /// `easiest` (the easiest track first); empty for relevance (with
+    /// `easiest` (the easiest track first), or `added` (the files the index
+    /// saw last first); empty for relevance (with
     /// `q`), else artist, album, title.
     sort: Option<String>,
     /// Of the file's sure MusicBrainz match: a genre (the song's, else the
@@ -226,9 +234,12 @@ fn parse_sort(value: Option<String>) -> Result<SortBy, ApiError> {
         Some("most_versions") => Ok(SortBy::MostVersions),
         Some("fewest_versions") => Ok(SortBy::FewestVersions),
         Some("easiest") => Ok(SortBy::Easiest),
+        Some("added") => Ok(SortBy::Added),
         Some(other) => Err(ApiError::bad_request(
             "Invalid sort",
-            format!("expected title, most_versions, fewest_versions or easiest, got '{other}'"),
+            format!(
+                "expected title, most_versions, fewest_versions, easiest or added, got '{other}'"
+            ),
         )),
     }
 }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 
 pub mod artists;
 pub mod family;
@@ -15,10 +15,12 @@ pub mod melody;
 pub mod record;
 pub mod run;
 pub mod walk;
+pub mod watch;
 
 use super::blocking;
 use crate::service::error::ServiceError;
 use crate::service::index::run::{RunSummary, run_index};
+pub use crate::service::index::watch::LibraryEvent;
 use crate::service::library_duplicates::{
     DuplicateCache, DuplicateQuery, LibraryDuplicates, library_duplicates,
 };
@@ -38,6 +40,9 @@ const DISABLED: &str = "The library index is disabled on this server (--no-index
 
 /// Events a run can queue before it waits for the client to read them.
 const RUN_EVENT_BUFFER: usize = 64;
+
+/// Library events kept for a page slow to read them.
+const EVENT_BUFFER: usize = 16;
 
 /// What an index run reports, in order: progress per parsed file, then the
 /// summary or the error.
@@ -71,6 +76,8 @@ pub struct IndexStatus {
     pub running: bool,
     /// Where the running run is at.
     pub progress: Option<RunProgress>,
+    /// Whether the watcher keeps the index up to date (`--watch`).
+    pub watching: bool,
 }
 
 pub struct LibraryService {
@@ -79,6 +86,14 @@ pub struct LibraryService {
     root: PathBuf,
     /// The last library-wide duplicates computed.
     duplicates: Arc<DuplicateCache>,
+    /// Watch the root for changes ([`Self::spawn_watcher`]).
+    watch: bool,
+    /// Whether the watcher runs.
+    watching: Arc<AtomicBool>,
+    /// What open pages are told ([`Self::events`]).
+    events: broadcast::Sender<LibraryEvent>,
+    /// Raised when the server shuts down: the event streams end.
+    closing: tokio::sync::watch::Sender<bool>,
 }
 
 /// An index connection for searching (MusicBrainz attached, see
@@ -150,7 +165,72 @@ impl LibraryService {
             userdata,
             root,
             duplicates: Arc::default(),
+            watch: false,
+            watching: Arc::default(),
+            events: broadcast::channel(EVENT_BUFFER).0,
+            closing: tokio::sync::watch::Sender::new(false),
         }
+    }
+
+    /// Watch the root for changes once [`Self::spawn_watcher`] is called.
+    #[must_use]
+    pub fn with_watch(mut self, watch: bool) -> Self {
+        self.watch = watch;
+        self
+    }
+
+    /// Start the watcher if asked for (`--watch`) and there is an index:
+    /// inside the Tokio runtime that serves.
+    pub fn spawn_watcher(&self) {
+        if !self.watch {
+            return;
+        }
+        match &self.index {
+            Some(index) => watch::spawn(
+                Arc::clone(index),
+                self.root.clone(),
+                self.events.clone(),
+                Arc::clone(&self.watching),
+            ),
+            None => tracing::warn!("--watch needs the library index: not watching"),
+        }
+    }
+
+    /// What the watcher changes from now on, until the receiver is dropped
+    /// or the server shuts down ([`Self::close_events`]). A reader too slow
+    /// misses the events it fell behind on.
+    pub fn events(&self) -> mpsc::Receiver<LibraryEvent> {
+        let mut heard = self.events.subscribe();
+        let mut closing = self.closing.subscribe();
+        let (sender, receiver) = mpsc::channel(EVENT_BUFFER);
+        if *closing.borrow_and_update() {
+            return receiver;
+        }
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    () = sender.closed() => break,
+                    // It only ever turns true.
+                    _ = closing.changed() => break,
+                    event = heard.recv() => match event {
+                        Ok(event) => {
+                            if sender.send(event).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    },
+                }
+            }
+        });
+        receiver
+    }
+
+    /// End the event streams (the server shuts down: it waits for every
+    /// response to end).
+    pub fn close_events(&self) {
+        self.closing.send_replace(true);
     }
 
     fn index(&self) -> Result<Arc<LibraryIndex>, ServiceError> {
@@ -233,6 +313,7 @@ impl LibraryService {
                 last_run: None,
                 running: false,
                 progress: None,
+                watching: false,
             });
         };
         let root = self.root.clone();
@@ -249,6 +330,7 @@ impl LibraryService {
             last_run,
             running: index.is_running(),
             progress: index.progress(),
+            watching: self.watching.load(Ordering::Acquire),
         })
     }
 
@@ -345,11 +427,12 @@ mod tests {
                 failed: 1,
                 indexed: 2,
                 removed: 0,
+                added: 1,
             },
         };
         assert_eq!(
             serde_json::to_value(&done)?,
-            serde_json::json!({ "type": "done", "files": 3, "failed": 1, "indexed": 2, "removed": 0 })
+            serde_json::json!({ "type": "done", "files": 3, "failed": 1, "indexed": 2, "removed": 0, "added": 1 })
         );
         let progress = RunEvent::Progress {
             file: "/m/a.gp5".into(),
@@ -358,6 +441,36 @@ mod tests {
         };
         assert_eq!(serde_json::to_value(&progress)?["type"], "progress");
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn event_streams_hear_the_watcher_until_the_server_closes() {
+        let library = LibraryService::new(None, None, "/".into());
+        let mut first = library.events();
+        let mut second = library.events();
+        let summary = RunSummary {
+            files: 2,
+            failed: 0,
+            indexed: 1,
+            removed: 0,
+            added: 1,
+        };
+        // The streams subscribe before `events` returns.
+        let _ = library.events.send(LibraryEvent::Indexed { summary });
+        assert_eq!(first.recv().await, Some(LibraryEvent::Indexed { summary }));
+        assert_eq!(second.recv().await, Some(LibraryEvent::Indexed { summary }));
+        library.close_events();
+        assert_eq!(first.recv().await, None);
+        assert_eq!(second.recv().await, None);
+        assert_eq!(library.events().recv().await, None, "closed already");
+    }
+
+    #[tokio::test]
+    async fn without_an_index_nothing_is_watched() {
+        let library = LibraryService::new(None, None, "/".into()).with_watch(true);
+        library.spawn_watcher();
+        let status = library.status().await.ok();
+        assert_eq!(status.map(|status| status.watching), Some(false));
     }
 
     #[tokio::test]

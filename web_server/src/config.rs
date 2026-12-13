@@ -69,6 +69,9 @@ pub struct ServerConfig {
     /// Let clients edit the metadata of score files (off by default; the
     /// desktop app turns it on unless this is `false`).
     pub allow_edit: Option<bool>,
+    /// Index the changes under the root as they happen, after catching up
+    /// at startup (off by default; needs the index).
+    pub watch: Option<bool>,
 }
 
 impl ServerConfig {
@@ -103,6 +106,7 @@ impl ServerConfig {
             musicbrainz: get_db_setting(root_table, "musicbrainz")?,
             cover_cache_mb: get_typed_integer::<u64>(root_table, "cover_cache_mb")?,
             allow_edit: get_bool(root_table, "allow_edit")?,
+            watch: get_bool(root_table, "watch")?,
         })
     }
 
@@ -435,6 +439,15 @@ mod tests {
         );
         assert!(ServerConfig::parse("cover_cache_mb = -1").is_err());
         assert!(ServerConfig::parse(r#"cover_cache_mb = "1G""#).is_err());
+    }
+
+    #[test]
+    fn watch_is_a_boolean() -> Result<(), ConfigError> {
+        assert_eq!(ServerConfig::parse("watch = true")?.watch, Some(true));
+        assert_eq!(ServerConfig::parse("watch = false")?.watch, Some(false));
+        assert_eq!(ServerConfig::parse("port = 1")?.watch, None);
+        assert!(ServerConfig::parse("watch = 1").is_err());
+        Ok(())
     }
 
     #[test]

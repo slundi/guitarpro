@@ -109,6 +109,8 @@ pub enum SortBy {
     MostVersions,
     /// With [`SearchParams::songs`]: the fewest first.
     FewestVersions,
+    /// The files the index saw last first (songs by their newest version).
+    Added,
     /// The files by their easiest track the instrument filters accept
     /// (those without one last), songs by their easiest version.
     Easiest,
@@ -174,6 +176,8 @@ pub struct SearchHit {
     pub artist_ref: Option<ArtistRef>,
     pub format: String,
     pub measure_count: Option<u16>,
+    /// When the index first saw the file (seconds since the Unix epoch).
+    pub added_at: Option<i64>,
     pub tracks: Vec<TrackRecord>,
     /// The matched text, words between [`MATCH_START`] and [`MATCH_END`];
     /// `None` without free text.
@@ -1162,6 +1166,7 @@ fn search_filtered(
 
     let inner = match params.sort {
         SortBy::Title => TITLE_ORDER.to_owned(),
+        SortBy::Added => format!("f.added_at IS NULL, f.added_at DESC, {relevance}"),
         SortBy::Easiest => format!("easiest.position IS NULL, easiest.position, {relevance}"),
         _ => relevance,
     };
@@ -1175,7 +1180,7 @@ fn search_filtered(
     let songs_order = match params.sort {
         SortBy::MostVersions => "min(rank) OVER (PARTITION BY grp), versions DESC, rank",
         SortBy::FewestVersions => "min(rank) OVER (PARTITION BY grp), versions, rank",
-        SortBy::Default | SortBy::Title | SortBy::Easiest => "rank",
+        SortBy::Default | SortBy::Title | SortBy::Easiest | SortBy::Added => "rank",
     };
     let limit = params.limit.clamp(1, MAX_LIMIT);
     let mut page_values = from_values;
@@ -1222,7 +1227,7 @@ fn search_filtered(
         let hits = timed("page", || -> Result<Vec<PageHit>, IndexError> {
             let mut statement = conn.prepare(&format!(
                 "SELECT f.id, f.path, f.title, f.artist, f.album, f.format, f.measure_count,
-                        {snippets}, {group_key}
+                        {snippets}, {group_key}, f.added_at
                  FROM {page_from} WHERE {condition} ORDER BY {order} LIMIT ? OFFSET ?"
             ))?;
             let rows = statement.query_map(params_from_iter(page_values.iter()), hit_from_row)?;
@@ -1264,7 +1269,7 @@ struct HitsPage<'a> {
 type PageHit = (i64, Option<String>, SearchHit);
 
 /// A hit from a row `id, path, title, artist, album, format,
-/// measure_count, snippet, group key`, with its id and group key.
+/// measure_count, snippet, group key, added_at`, with its id and group key.
 fn hit_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PageHit> {
     Ok((
         row.get::<_, i64>(0)?,
@@ -1281,6 +1286,7 @@ fn hit_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PageHit> {
             artist_ref: None,
             format: row.get(5)?,
             measure_count: row.get(6)?,
+            added_at: row.get(9)?,
             tracks: Vec::new(),
             snippet: best_snippet(row.get(7)?),
             favorite: false,
@@ -1416,7 +1422,7 @@ fn song_rows(
     let hits = timed("song files", || -> Result<Vec<PageHit>, IndexError> {
         let mut statement = conn.prepare(&format!(
             "SELECT f.id, f.path, f.title, f.artist, f.album, f.format, f.measure_count, NULL,
-                    {group_key}
+                    {group_key}, f.added_at
              FROM files f{} WHERE f.id IN (SELECT value FROM json_each(?))",
             mb_joins()
         ))?;
@@ -2265,6 +2271,36 @@ mod tests {
                 ),
             })
             .collect()
+    }
+
+    #[test]
+    fn results_sort_by_the_date_added_newest_first() -> Result<(), IndexError> {
+        let conn = library();
+        conn.execute_batch(
+            "UPDATE files SET added_at = 7 WHERE title = 'One';
+             UPDATE files SET added_at = 9 WHERE title = 'Master of Puppets';
+             UPDATE files SET added_at = NULL WHERE title = 'Halo';",
+        )?;
+        let params = SearchParams {
+            sort: SortBy::Added,
+            limit: DEFAULT_LIMIT,
+            ..SearchParams::default()
+        };
+        let hits = search(&conn, Path::new("/music"), &params, &HashSet::new())?.results;
+        let found: Vec<(&str, Option<i64>)> = hits
+            .iter()
+            .map(|hit| (hit.title.as_str(), hit.added_at))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Master of Puppets", Some(9)),
+                ("One", Some(7)),
+                ("Halo", None)
+            ],
+            "undated last"
+        );
+        Ok(())
     }
 
     #[test]
