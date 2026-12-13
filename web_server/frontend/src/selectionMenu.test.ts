@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type SelectionState,
   barInSelection,
+  exportImageBlock,
   placeAbove,
   placeAtPointer,
   saveLickBlock,
@@ -44,9 +45,24 @@ describe("saving the selection as a lick", () => {
 });
 
 describe("the selection menu's items", () => {
-  it("offers saving as a lick, with its reason when blocked", () => {
-    expect(selectionActions(ready)).toEqual([{ id: "saveLick", label: "selection.saveLick", blocked: null }]);
-    expect(selectionActions({ ...ready, path: null })[0].blocked).toBe("selection.blocked.upload");
+  it("offers saving as a lick and exporting an image", () => {
+    expect(selectionActions(ready)).toEqual([
+      { id: "saveLick", label: "selection.saveLick", blocked: null },
+      { id: "exportImage", label: "selection.exportImage", blocked: null },
+    ]);
+  });
+
+  it("gives each item its own reason", () => {
+    const uploaded = selectionActions({ ...ready, path: null, userdata: false, track: null });
+    expect(uploaded.map((action) => action.blocked)).toEqual(["selection.blocked.userdata", null]);
+  });
+});
+
+describe("exporting the selection as an image", () => {
+  it("needs only the rendered bars", () => {
+    expect(exportImageBlock({ ...ready, path: null, userdata: false, track: null })).toBeNull();
+    expect(exportImageBlock({ ...ready, scoreReady: false })).toBe("selection.blocked.rendering");
+    expect(exportImageBlock({ ...ready, bars: null })).toBe("selection.blocked.rendering");
   });
 });
 

@@ -946,7 +946,7 @@ changes into the file comes later.
       - checked live in headless Firefox on Demo v5: loop bars 2–3, ⋯ and
         right-click placement, right-click outside not cancelled, Escape, an
         outside click, Save → the lick dialog for "Rhythm Guitar · bars 2–3"
-- [ ] 20.1 **Export the selection as SVG / PNG**, plus **Copy as PNG** to the
+- [x] 20.1 **Export the selection as SVG / PNG**, plus **Copy as PNG** to the
       clipboard
       - render only those bars of the shown tracks in a hidden alphaTab
       instance on the **loaded model** (`display.startBar` / `barCount`), so
@@ -956,6 +956,45 @@ changes into the file comes later.
       - options: scale 1× / 2× / 3×, the score theme or a transparent background
       - the clipboard needs a secure context: fine on localhost and in the
       Tauri app, check over plain HTTP on a LAN
+
+      User's choices: **one dialog** (selection menu › 🖼 Export image…),
+      layout **follows the view** (page layout wraps at the score view's width,
+      horizontal stays one line), the **shown tracks**, a **title line** as
+      the extra.
+
+      Done as:
+      - dialog: Format PNG / SVG, Scale 1× / 2× / 3× (PNG only), Colors score
+        theme / black on white, Transparent background, Title line ("Song —
+        Artist · bars 5–8"); Download and Copy PNG. Options kept in
+        localStorage `selectionImage` (`parseImageOptions`: each bad field its
+        default). File "Song - bars 5-8.png"
+      - `src/imageRender.ts`: a second `AlphaTabApi` in a hidden fixed `<div>`
+        at the score view's width, settings copied as alphaTab's print does
+        (`model.JsonConverter`), lazy loading and the player off, the title
+        block, tuning and chord diagram list left out, the chosen colors.
+        `renderTracks(api.tracks)` on the same score; its pieces (`.at-surface
+        > div` + their `left` / `top`) become one SVG
+      - crop: each system from its start to its last barline (a system's
+        `realBounds` spans the layout's width even when its bars stop short),
+        padding 10. The "♪ alphaTab.net" attribution must stay (alphaTab's
+        terms): it's drawn as outlines above a system's top staff, ending at
+        one of its barlines, so it's always inside the crop; checked in page
+        (one and two systems) and horizontal layouts
+      - the music font: alphaTab's `@font-face` + `.at-surface.at .at` rule
+        from the page, made standalone (`standaloneFontCss`: Bravura woff2 as
+        a data URL, fetched once, rule for any `.at`): ~450 KB per SVG. PNG =
+        that SVG drawn on a canvas at the scale (refused past 16384 px a side)
+      - Copy PNG: `navigator.clipboard.write` with a `ClipboardItem` holding
+        the PNG's promise, asked within the click (user activation); greyed
+        out with "needs HTTPS or localhost" outside a secure context
+      - pure parts tested (`imageExport.test.ts`); checked live in headless
+        Firefox on Demo v5: PNG 2× theme, SVG black on white opened alone
+        (glyphs drawn from the embedded font), transparent 1×, two systems,
+        horizontal, Copy PNG from a real click, ~1 s each
+
+      Found, not fixed: ⋯ › Download as SVG (8.4) has no music font inside, so
+      opened alone its glyphs are boxes, and in the dark score theme it's light
+      gray on white. `standaloneFontCss` could fix it.
 - [ ] 20.2 **Copy as ASCII tab** (new: no text tab renderer exists yet): from
       alphaTab's model on the client, so view-only changes and transposition
       are kept. Line per string (tuning names), bar lines, fret numbers aligned

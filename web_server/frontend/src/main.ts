@@ -282,12 +282,15 @@ import {
   type SelectionActionId,
   type SelectionState,
   barInSelection,
+  exportImageBlock,
   placeAbove,
   placeAtPointer,
   renderSelectionMenu,
   saveLickBlock,
   selectionActions,
 } from "./selectionMenu";
+import { type ImageOptions, PREF_IMAGE_EXPORT, imageFileName, imageTitle, parseImageOptions } from "./imageExport";
+import { type RenderedImage, canCopyImage, copyPng, renderBarsSvg, svgToPng } from "./imageRender";
 import {
   type LickFilter,
   type LickKind,
@@ -4532,6 +4535,7 @@ function dismissTopOverlay(): boolean {
   if (lickDialog.classList.contains("visible")) { closeLickDialog(); return true; }
   if (extractDialog.classList.contains("visible")) { closeExtractDialog(); return true; }
   if (midiDialog.classList.contains("visible")) { closeMidiDialog(); return true; }
+  if (imageDialog.classList.contains("visible")) { closeImageDialog(); return true; }
   if (mbPicker.classList.contains("visible")) { closePicker(); return true; }
   if (settingsModal.classList.contains("visible")) { closeSettings(); return true; }
   if (closeMenus()) return true;
@@ -6990,6 +6994,9 @@ function pickSelectionAction(id: SelectionActionId): void {
     case "saveLick":
       openLickDialog();
       break;
+    case "exportImage":
+      openImageDialog();
+      break;
   }
 }
 
@@ -7092,6 +7099,154 @@ lickDialog.addEventListener("keydown", (event) => {
   }
 });
 lickDialog.addEventListener("mousedown", (event) => event.stopPropagation());
+
+// ── Export the selected bars as an image (Part 20.1) ─────────────────────────
+// Selection menu › Export image…: a second alphaTab draws only those bars of
+// the shown tracks out of sight (src/imageRender.ts), as SVG with the music
+// font inside, or as PNG; downloaded or copied. Options remembered.
+const imageDialog       = document.getElementById("image-dialog")!;
+const imagePlace        = document.getElementById("image-place")!;
+const imageScaleRow     = document.getElementById("image-scale-row")!;
+const imageTransparent  = document.getElementById("image-transparent") as HTMLInputElement;
+const imageTitleBox     = document.getElementById("image-title") as HTMLInputElement;
+const imageStatus       = document.getElementById("image-status")!;
+const imageDownloadBtn  = document.getElementById("image-download-btn") as HTMLButtonElement;
+const imageCopyBtn      = document.getElementById("image-copy-btn") as HTMLButtonElement;
+const imageCloseBtn     = document.getElementById("image-close-btn") as HTMLButtonElement;
+
+/** The bars the open dialog exports, kept as they were when it opened. */
+let imageBars: BarRange | null = null;
+let imageBusy = false;
+
+function checkedImageValue(name: string): string | null {
+  return imageDialog.querySelector<HTMLInputElement>(`input[name="${name}"]:checked`)?.value ?? null;
+}
+
+function checkImageValue(name: string, value: string): void {
+  for (const input of imageDialog.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`)) input.checked = input.value === value;
+}
+
+function imageOptionsFromDialog(): ImageOptions {
+  return parseImageOptions(JSON.stringify({
+    format: checkedImageValue("image-format"),
+    scale: Number(checkedImageValue("image-scale")),
+    colors: checkedImageValue("image-colors"),
+    transparent: imageTransparent.checked,
+    title: imageTitleBox.checked,
+  }));
+}
+
+function showImageOptions(options: ImageOptions): void {
+  checkImageValue("image-format", options.format);
+  checkImageValue("image-scale", String(options.scale));
+  checkImageValue("image-colors", options.colors);
+  imageTransparent.checked = options.transparent;
+  imageTitleBox.checked = options.title;
+  refreshImageDialog();
+}
+
+function refreshImageDialog(): void {
+  const options = imageOptionsFromDialog();
+  for (const input of imageScaleRow.querySelectorAll("input")) input.disabled = options.format !== "png";
+  const copyable = canCopyImage();
+  imageCopyBtn.disabled = imageBusy || !copyable;
+  imageCopyBtn.title = copyable ? t("image.copy.title") : t("image.copy.unavailable");
+  imageDownloadBtn.disabled = imageBusy;
+}
+
+function openImageDialog(): void {
+  const state = selectionState();
+  if (exportImageBlock(state) !== null || state.bars === null) return;
+  imageBars = state.bars;
+  imagePlace.textContent = formatBarRange(state.bars);
+  imageStatus.textContent = "";
+  showImageOptions(parseImageOptions(readPref(PREF_IMAGE_EXPORT)));
+  imageDialog.classList.add("visible");
+  imageDownloadBtn.focus();
+}
+
+function closeImageDialog(): void {
+  imageDialog.classList.remove("visible");
+  imageBars = null;
+}
+
+/** The bars drawn with `options`: the score's theme or black on white. */
+function renderSelectionImage(options: ImageOptions, bars: BarRange): Promise<RenderedImage> {
+  const score = api.score;
+  if (!score) return Promise.reject(new Error("No score loaded"));
+  const palette = SCORE_THEMES[options.colors === "print" ? "white" : parseScoreTheme(readPref(PREF_SCORE_THEME))];
+  return renderBarsSvg({
+    api,
+    bars,
+    width: atContainer.clientWidth,
+    colors: palette.colors,
+    background: options.transparent ? null : palette.background,
+    title: options.title ? { text: imageTitle(score.title, score.artist, bars), color: palette.colors.scoreInfoColor } : null,
+  });
+}
+
+/** Run `work` with the dialog busy; it answers the success toast's text. */
+async function runImageExport(work: () => Promise<{ title: string; detail?: string }>): Promise<void> {
+  if (imageBusy) return;
+  imageBusy = true;
+  imageStatus.textContent = t("image.rendering");
+  refreshImageDialog();
+  try {
+    const done = await work();
+    closeImageDialog();
+    showToast("success", done.title, done.detail);
+  } catch (e) {
+    showToast("error", t("image.failed"), e instanceof Error ? e.message : String(e));
+  } finally {
+    imageBusy = false;
+    imageStatus.textContent = "";
+    refreshImageDialog();
+  }
+}
+
+imageDownloadBtn.addEventListener("click", () => {
+  const bars = imageBars;
+  if (!bars) return;
+  const options = imageOptionsFromDialog();
+  void runImageExport(async () => {
+    const image = await renderSelectionImage(options, bars);
+    const blob = options.format === "svg"
+      ? new Blob([image.svg], { type: "image/svg+xml" })
+      : await svgToPng(image, options.scale);
+    const stem = api.score?.title.trim() || (currentFileName ?? "").replace(/\.[^.]+$/, "");
+    const name = imageFileName(stem, bars, options.format);
+    await saveBlob(blob, name);
+    return { title: t("image.saved"), detail: name };
+  });
+});
+
+imageCopyBtn.addEventListener("click", () => {
+  const bars = imageBars;
+  if (!bars || !canCopyImage()) return;
+  const options = imageOptionsFromDialog();
+  // The clipboard is asked within the click, with the PNG still to come.
+  const png = renderSelectionImage(options, bars).then((image) => svgToPng(image, options.scale));
+  png.catch(() => { /* reported through the clipboard's own failure */ });
+  void runImageExport(async () => {
+    await copyPng(png);
+    return { title: t("image.copied") };
+  });
+});
+
+imageDialog.addEventListener("change", () => {
+  writePref(PREF_IMAGE_EXPORT, JSON.stringify(imageOptionsFromDialog()));
+  refreshImageDialog();
+});
+imageCloseBtn.addEventListener("click", closeImageDialog);
+// The global shortcuts skip inputs (the radios here): Escape handled here.
+imageDialog.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    closeImageDialog();
+  }
+});
+imageDialog.addEventListener("mousedown", (event) => event.stopPropagation());
+api.scoreLoaded.on(closeImageDialog);
 document.addEventListener("mousedown", () => {
   if (lickDialog.classList.contains("visible")) closeLickDialog();
 });

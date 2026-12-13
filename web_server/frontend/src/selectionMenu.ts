@@ -22,7 +22,7 @@ export interface SelectionState {
   track: number | null;
 }
 
-export type SelectionActionId = "saveLick";
+export type SelectionActionId = "saveLick" | "exportImage";
 
 export interface SelectionAction {
   id: SelectionActionId;
@@ -40,9 +40,17 @@ export function saveLickBlock(state: SelectionState): PlainKey | null {
   return null;
 }
 
+/** Why the bars can't be drawn as an image, or `null`. */
+export function exportImageBlock(state: SelectionState): PlainKey | null {
+  return !state.scoreReady || state.bars === null ? "selection.blocked.rendering" : null;
+}
+
 /** The menu's items, in order. */
 export function selectionActions(state: SelectionState): SelectionAction[] {
-  return [{ id: "saveLick", label: "selection.saveLick", blocked: saveLickBlock(state) }];
+  return [
+    { id: "saveLick", label: "selection.saveLick", blocked: saveLickBlock(state) },
+    { id: "exportImage", label: "selection.exportImage", blocked: exportImageBlock(state) },
+  ];
 }
 
 /** Whether written bar `bar` is one of the selected `bars`. */

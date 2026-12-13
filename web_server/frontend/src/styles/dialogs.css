@@ -89,7 +89,7 @@
 .extract-label { color: var(--text-muted); min-width: 5ch; }
 
 /* ── MIDI export (Part 18.1) — laid out like the extract dialog ── */
-#midi-dialog {
+#midi-dialog, #image-dialog {
   display: none;
   position: fixed;
   bottom: 28px;
@@ -108,7 +108,10 @@
   min-width: 260px;
   max-width: min(92vw, 360px);
 }
-#midi-dialog.visible { display: flex; }
+#midi-dialog.visible, #image-dialog.visible { display: flex; }
+#image-dialog .image-place { font-weight: 600; color: var(--text); }
+#image-dialog .image-check { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 0.8rem; }
+#image-dialog .extract-row:has(input:disabled) { color: var(--text-muted); }
 #midi-dialog .midi-pick { font-size: 0.74rem; color: var(--text-dim); }
 #midi-track-list {
   display: flex;

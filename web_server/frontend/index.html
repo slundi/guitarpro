@@ -638,6 +638,36 @@
       </div>
     </div>
 
+    <!-- Export the selected bars as an image (Part 20.1): selection menu › Export image… -->
+    <div id="image-dialog" role="dialog" aria-label="Export image" data-i18n-aria-label="image.label">
+      <div id="image-place" class="image-place"></div>
+      <div class="extract-row" role="radiogroup" aria-label="Format" data-i18n-aria-label="image.format">
+        <span class="extract-label" data-i18n="image.format">Format</span>
+        <label><input type="radio" name="image-format" value="png"> PNG</label>
+        <label><input type="radio" name="image-format" value="svg"> SVG</label>
+      </div>
+      <div class="extract-row" id="image-scale-row" role="radiogroup" aria-label="Scale" data-i18n-aria-label="image.scale">
+        <span class="extract-label" data-i18n="image.scale">Scale</span>
+        <label><input type="radio" name="image-scale" value="1"> 1×</label>
+        <label><input type="radio" name="image-scale" value="2"> 2×</label>
+        <label><input type="radio" name="image-scale" value="3"> 3×</label>
+      </div>
+      <div class="extract-row" role="radiogroup" aria-label="Colors" data-i18n-aria-label="image.colors">
+        <span class="extract-label" data-i18n="image.colors">Colors</span>
+        <label><input type="radio" name="image-colors" value="theme"> <span data-i18n="image.colors.theme">Score theme</span></label>
+        <label><input type="radio" name="image-colors" value="print"> <span data-i18n="image.colors.print">Black on white</span></label>
+      </div>
+      <label class="image-check"><input type="checkbox" id="image-transparent"> <span data-i18n="image.transparent">Transparent background</span></label>
+      <label class="image-check"><input type="checkbox" id="image-title"> <span data-i18n="image.title">Title line</span></label>
+      <div class="midi-hint" data-i18n="image.hint">The shown tracks as on screen: transposition and changed chords included.</div>
+      <div id="image-status" class="midi-hint" role="status" aria-live="polite"></div>
+      <div class="extract-row">
+        <button id="image-download-btn" style="flex:1" data-i18n="common.download">Download</button>
+        <button id="image-copy-btn" title="Copy the image as PNG to the clipboard" data-i18n="image.copy" data-i18n-title="image.copy.title">Copy PNG</button>
+        <button id="image-close-btn" style="color:var(--text-muted)" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+      </div>
+    </div>
+
     <!-- Jump-to-measure dialog (opened with 'g') -->
     <div id="jump-dialog" role="dialog" aria-label="Jump to measure" data-i18n-aria-label="jump.label">
       <label for="jump-input" data-i18n="jump.input">Go to measure</label>
