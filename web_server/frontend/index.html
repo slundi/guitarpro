@@ -103,6 +103,8 @@
                 </select>
                 <!-- A row per song: the versions of one found in several files behind its line -->
                 <button type="button" id="search-songs" class="search-songs" aria-pressed="false" title="One line per song (same artist and title): a song found in several files opens to list them" data-i18n-title="search.songs.title">≡ <span data-i18n="search.songs">Songs</span></button>
+                <!-- Filled by tagsView.ts; hidden while there is no tag -->
+                <details class="menu search-tuning-menu" id="search-tag-menu" hidden></details>
                 <label class="search-favorites" id="search-favorites-label" hidden>
                   <input type="checkbox" id="search-favorites"> ★ <span data-i18n="search.favoritesOnly">only</span>
                 </label>
@@ -208,6 +210,7 @@
         <button class="page-nav-btn active" data-panel="files" aria-pressed="true">★ <span data-i18n="favorites.files">Files</span> <span id="favorites-count" class="saved-count"></span></button>
         <button class="page-nav-btn" data-panel="licks" aria-pressed="false">🎸 <span data-i18n="favorites.licks">Licks &amp; riffs</span> <span id="licks-count" class="saved-count"></span></button>
         <button class="page-nav-btn" data-panel="artists" aria-pressed="false">🎤 <span data-i18n="favorites.artists">Artists</span> <span id="artists-count" class="saved-count"></span></button>
+        <button class="page-nav-btn" data-panel="tags" aria-pressed="false">🏷 <span data-i18n="favorites.tags">Tags</span> <span id="tags-count" class="saved-count"></span></button>
       </nav>
       <div class="page-panels">
         <p id="userdata-unavailable" class="panel-note" data-i18n="favorites.unavailable" hidden>Favorites are unavailable: their database couldn't be opened on the server.</p>
@@ -219,6 +222,7 @@
             <option value="album" data-i18n="group.album">Group: artist › album</option>
             <option value="year" data-i18n="group.year">Group: year</option>
           </select>
+          <details class="menu search-tuning-menu" id="favorites-tag-menu" hidden></details>
         </div>
         <div class="page-panel" data-panel="files">
           <div id="favorites-list" class="saved-list"></div>
@@ -232,6 +236,17 @@
             </span>
           </div>
           <div id="licks-list" class="saved-list"></div>
+        </div>
+        <!-- The user's tags (Part 14, src/tagsPage.ts) -->
+        <div class="page-panel" data-panel="tags" hidden>
+          <div class="tags-page">
+            <form id="tags-add" hidden>
+              <input type="text" id="tags-add-input" maxlength="121" placeholder="New tag: ambiance:calm, to learn…" autocomplete="off" aria-label="New tag" data-i18n-placeholder="tags.add.placeholder" data-i18n-aria-label="tags.add.label">
+              <button type="submit" data-i18n="tags.add">Add</button>
+            </form>
+            <div id="tags-list"></div>
+            <div id="tags-missing" class="tag-section"></div>
+          </div>
         </div>
         <!-- Pinned artists; opening one moves the library search here, scoped to them -->
         <div class="page-panel" data-panel="artists" hidden>
@@ -302,6 +317,7 @@
       <div id="score-bar">
         <button id="sidebar-toggle" title="Show or hide the track list" data-i18n="score.tracksToggle" data-i18n-title="score.tracksToggle.title">Tracks ›</button>
         <button id="favorite-btn" class="star-btn" hidden aria-pressed="false" title="Add to favorites" data-i18n-title="score.favorite.title">☆</button>
+        <button id="score-tags-btn" class="tag-btn" hidden>🏷</button>
         <details class="menu" id="mb-menu" hidden>
           <summary id="mb-summary" title="MusicBrainz: artist, album and song" data-i18n-title="score.musicbrainz.title"><img id="mb-cover" class="mb-cover" alt="" hidden><span id="mb-cover-none" class="mb-cover mb-cover-none" aria-hidden="true">♪</span></summary>
           <div class="menu-panel mb-panel" id="mb-panel" role="dialog" aria-label="MusicBrainz"></div>

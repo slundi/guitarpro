@@ -6,7 +6,8 @@
 // Pure functions only — no DOM — so they can be unit tested with vitest.
 // `shell.ts` builds the group headers.
 
-export type GroupBy = "none" | "artist" | "album" | "year";
+/** `tag:<id>`: by the files' tags of that namespace (`tags.ts`). */
+export type GroupBy = "none" | "artist" | "album" | "year" | `tag:${number}`;
 
 export const PREF_SEARCH_GROUP = "searchGroup";
 export const PREF_FAVORITES_GROUP = "favoritesGroup";
@@ -16,7 +17,8 @@ export const PREF_SEARCH_SONGS = "searchSongs";
 export const PREF_SEARCH_SORT = "searchSort";
 
 export function parseGroupBy(value: string | null): GroupBy {
-  return value === "artist" || value === "album" || value === "year" ? value : "none";
+  if (value === "artist" || value === "album" || value === "year") return value;
+  return value !== null && /^tag:\d+$/.test(value) ? value as GroupBy : "none";
 }
 
 /** What an item is grouped by: its sure MusicBrainz match's artist and
@@ -97,6 +99,8 @@ function headingOf(artist: string | null | undefined, album: string | null | und
   if (by === "artist") return artistName;
   if (by === "album") return `${artistName} — ${album?.trim() || "Unknown album"}`;
   if (by === "year") return year ? String(year) : "Unknown year";
+  // A tag's name; the files without one are named by the caller.
+  if (by.startsWith("tag:")) return artist?.trim() ?? "";
   return "";
 }
 

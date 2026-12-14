@@ -16,6 +16,8 @@ export interface SuggestOptions {
   /** The field changed: typed (`false`, wait for a pause) or picked /
    * Enter (`true`, search now). */
   onChange: (immediate: boolean) => void;
+  /** What an empty list says ("No match" by default). */
+  emptyText?: (typed: string) => string;
 }
 
 export interface Suggest {
@@ -26,7 +28,7 @@ export interface Suggest {
   set: (value: string, picked: boolean) => void;
 }
 
-export function attachSuggest({ input, list, load, onChange }: SuggestOptions): Suggest {
+export function attachSuggest({ input, list, load, onChange, emptyText }: SuggestOptions): Suggest {
   let picked = "";
   let items: FacetCount[] = [];
   let active = -1;
@@ -70,7 +72,7 @@ export function attachSuggest({ input, list, load, onChange }: SuggestOptions): 
     if (items.length === 0) {
       const empty = document.createElement("li");
       empty.className = "suggest-empty";
-      empty.textContent = typed.trim() ? "No match" : "Nothing indexed";
+      empty.textContent = emptyText?.(typed) ?? (typed.trim() ? "No match" : "Nothing indexed");
       list.append(empty);
     }
     items.forEach((item, index) => {

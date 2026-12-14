@@ -286,6 +286,9 @@ export interface SearchState {
   country: string;
   /** Only favorites ("★ only"). */
   favorite: boolean;
+  /** Tag ids: a file with one of each list, and none of `without_tags`. */
+  tags: number[][];
+  without_tags: number[];
   /** Consecutive notes of a melody ("C E G"). */
   notes: string;
   /** The notes in any key (their interval pattern). */
@@ -352,6 +355,8 @@ export const EMPTY_SEARCH: SearchState = {
   artist_type: "",
   country: "",
   favorite: false,
+  tags: [],
+  without_tags: [],
   notes: "",
   any_key: false,
   run: false,
@@ -433,6 +438,8 @@ export function isSearchActive(state: SearchState): boolean {
     state.notes.trim() !== "" ||
     state.passage !== null ||
     state.favorite ||
+    state.tags.length > 0 ||
+    state.without_tags.length > 0 ||
     TEXT_FILTERS.some((key) => state[key].trim() !== "") ||
     FILTER_KEYS.some((key) => state[key] !== "") ||
     state.tunings.length > 0 ||
@@ -582,6 +589,8 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   }
   if (state.max_effort !== "") params.set("effort", state.max_effort);
   if (state.favorite) params.set("favorite", "true");
+  if (state.tags.length > 0) params.set("tags", state.tags.map((ids) => ids.join(",")).join("\n"));
+  if (state.without_tags.length > 0) params.set("without_tags", state.without_tags.join(","));
   const notes = state.notes.trim();
   if (state.passage) {
     // A passage's runs: the typed notes aside.

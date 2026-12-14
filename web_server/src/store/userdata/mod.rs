@@ -25,6 +25,7 @@ pub mod presets;
 pub mod recents;
 pub mod settings;
 pub mod setups;
+pub mod tags;
 pub mod track_orders;
 
 const DB_FILE: &str = "library.db";
@@ -189,6 +190,50 @@ CREATE TABLE track_orders (
     updated_at INTEGER NOT NULL
 );
 ",
+    "
+-- The user's tags (Part 14), each in a namespace or plain
+-- (`ambiance:calm`, `to learn`).
+CREATE TABLE tag_namespaces (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    name      TEXT    NOT NULL,
+    -- The folded name: one namespace per name, case and accents ignored.
+    name_key  TEXT    NOT NULL UNIQUE,
+    -- A file has one tag of it at most: a new one replaces the other.
+    one_value INTEGER NOT NULL DEFAULT 0,
+    -- A color of the client's palette.
+    color     TEXT    NOT NULL
+);
+CREATE TABLE tags (
+    -- Never reused: clients keep ids (filters, the tags of a list).
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    -- 0 for a plain tag (NULLs would never clash in the UNIQUE below).
+    namespace_id INTEGER NOT NULL DEFAULT 0,
+    name         TEXT    NOT NULL,
+    name_key     TEXT    NOT NULL,
+    -- Milliseconds since the Unix epoch.
+    added_at     INTEGER NOT NULL,
+    UNIQUE (namespace_id, name_key)
+);
+-- The files with tags, with what finds them again when they move.
+CREATE TABLE tagged_files (
+    path          TEXT    PRIMARY KEY,
+    title         TEXT    NOT NULL DEFAULT '',
+    artist        TEXT,
+    content_hash  INTEGER,
+    note_hist     BLOB,
+    measure_count INTEGER,
+    title_norm    TEXT,
+    artist_norm   TEXT
+);
+CREATE TABLE file_tags (
+    path     TEXT    NOT NULL,
+    tag_id   INTEGER NOT NULL,
+    -- Milliseconds since the Unix epoch.
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (path, tag_id)
+) WITHOUT ROWID;
+CREATE INDEX file_tags_tag ON file_tags(tag_id);
+",
 ];
 
 #[derive(Error, Debug)]
@@ -302,6 +347,10 @@ pub(crate) mod tests {
             "setup_files",
             "track_setups",
             "track_orders",
+            "tag_namespaces",
+            "tags",
+            "tagged_files",
+            "file_tags",
         ] {
             let count: i64 =
                 conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
@@ -457,6 +506,25 @@ pub(crate) mod tests {
         let orders: i64 =
             conn.query_row("SELECT count(*) FROM track_orders", [], |row| row.get(0))?;
         assert_eq!((files, orders), (1, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_9_database_gains_tags_and_keeps_its_favorites() -> Result<(), UserDataError> {
+        let mut conn = Connection::open_in_memory()?;
+        for step in &MIGRATIONS[..9] {
+            conn.execute_batch(step)?;
+        }
+        conn.execute_batch("PRAGMA user_version = 9")?;
+        conn.execute(
+            "INSERT INTO favorites (path, title, added_at) VALUES ('/a.gp5', 'A', 1)",
+            [],
+        )?;
+        migrate(&mut conn)?;
+        let starred: i64 =
+            conn.query_row("SELECT count(*) FROM favorites", [], |row| row.get(0))?;
+        let tags: i64 = conn.query_row("SELECT count(*) FROM tags", [], |row| row.get(0))?;
+        assert_eq!((starred, tags), (1, 0));
         Ok(())
     }
 

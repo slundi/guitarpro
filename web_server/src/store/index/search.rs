@@ -70,6 +70,13 @@ pub struct SearchParams {
     pub has_lyrics: Option<bool>,
     /// Only the user's favorites.
     pub only_favorites: bool,
+    /// Only the files with one tag (by id) of each list, and none of
+    /// `without_tags`.
+    pub tags: Vec<Vec<i64>>,
+    pub without_tags: Vec<i64>,
+    /// What the user library knows of those tags and of a grouping by tag,
+    /// filled in by the service: what's read here.
+    pub tagged: Option<Arc<TaggedPaths>>,
     /// A genre of the file's sure MusicBrainz match: its song's, else its
     /// album's, else its artist's (a picked suggestion).
     pub genre: Option<String>,
@@ -102,6 +109,19 @@ pub struct SearchParams {
     pub sort: SortBy,
     pub limit: u32,
     pub offset: u32,
+}
+
+/// The files a search's tags stand for (the user library isn't attached to
+/// the index).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaggedPaths {
+    /// The files [`SearchParams::tags`] keeps; `None` without any.
+    pub only: Option<Vec<String>>,
+    /// The files with a tag of [`SearchParams::without_tags`].
+    pub without: Vec<String>,
+    /// With [`GroupBy::Tag`]: the files with a tag of its namespace, once
+    /// per tag (path, the tag's id, its name).
+    pub groups: Vec<(String, i64, String)>,
 }
 
 /// The order of the results (inside each group when grouped).
@@ -227,7 +247,8 @@ pub struct NoteMatch {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SearchResults {
-    /// Matches in all, beyond this page: files, or with
+    /// Matches in all, beyond this page: files (grouped by tag, a file with
+    /// two counts twice: it's listed under both), or with
     /// [`SearchParams::songs`] rows (songs).
     pub total: u64,
     /// The page's files; empty with [`SearchParams::songs`].
@@ -297,6 +318,9 @@ pub enum GroupBy {
     Album,
     /// The song's first release year (MusicBrainz only), newest first.
     Year,
+    /// The file's tags of this namespace (its id), under each of them
+    /// ([`TaggedPaths::groups`]).
+    Tag(i64),
 }
 
 /// The name a file groups under (with [`mb_joins`]).
@@ -315,6 +339,7 @@ impl GroupBy {
             Self::Artist => GROUP_ARTIST_KEY.to_owned(),
             Self::Album => format!("{GROUP_ARTIST_KEY} || char(31) || {GROUP_ALBUM_KEY}"),
             Self::Year => "coalesce(CAST(ms.year AS TEXT), '')".to_owned(),
+            Self::Tag(_) => "coalesce(st.tag, '')".to_owned(),
         }
     }
 
@@ -327,6 +352,7 @@ impl GroupBy {
             Self::Artist => (artist, None),
             Self::Album => (artist, Some(format!("coalesce({GROUP_ALBUM}, '')"))),
             Self::Year => (self.key_sql(), None),
+            Self::Tag(_) => ("coalesce(st.name, '')".to_owned(), None),
         }
     }
 
@@ -337,14 +363,49 @@ impl GroupBy {
             Self::Artist => by_key(GROUP_ARTIST_KEY),
             Self::Album => format!("{}, {}", by_key(GROUP_ARTIST_KEY), by_key(GROUP_ALBUM_KEY)),
             Self::Year => "ms.year IS NULL, ms.year DESC".to_owned(),
+            Self::Tag(_) => "st.tag IS NULL, st.name_key, st.tag".to_owned(),
         }
     }
+
+    /// What a query grouping joins to `f`, beside [`mb_joins`]: a file
+    /// with two tags of the namespace is there twice.
+    fn joins_sql(group: Option<Self>) -> &'static str {
+        match group {
+            Some(Self::Tag(_)) => " LEFT JOIN temp.search_tags st ON st.path = f.path",
+            _ => "",
+        }
+    }
+}
+
+/// Fill the table a grouping by tag joins (dropped with the connection).
+fn write_tag_groups(conn: &Connection, params: &SearchParams) -> Result<(), IndexError> {
+    if !matches!(params.group, Some(GroupBy::Tag(_))) {
+        return Ok(());
+    }
+    let rows: Vec<(&str, String, &str, String)> = params
+        .tagged
+        .iter()
+        .flat_map(|tagged| &tagged.groups)
+        .map(|(path, tag, name)| (path.as_str(), tag.to_string(), name.as_str(), fold(name)))
+        .collect();
+    conn.execute_batch(
+        "DROP TABLE IF EXISTS temp.search_tags;
+         CREATE TEMP TABLE search_tags (path TEXT NOT NULL, tag TEXT NOT NULL, name TEXT NOT NULL,
+             name_key TEXT NOT NULL, PRIMARY KEY (path, tag)) WITHOUT ROWID;",
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO temp.search_tags (path, tag, name, name_key)
+         SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'),
+                json_extract(value, '$[2]'), json_extract(value, '$[3]') FROM json_each(?1)",
+        [serde_json::to_string(&rows).unwrap_or_else(|_| "[]".to_owned())],
+    )?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GroupCount {
     /// The group's key ([`SearchHit::group`]): its artist key; "artist
-    /// key␟album key"; its year; `""` for none.
+    /// key␟album key"; its year; its tag's id; `""` for none.
     pub key: String,
     pub count: u64,
     /// What the group is called: the name most of its matches write (an
@@ -935,6 +996,7 @@ pub fn search(
 ) -> Result<SearchResults, IndexError> {
     let start = Instant::now();
     let _span = search_span("search", params).entered();
+    write_tag_groups(conn, params)?;
     let filter = filter_of(conn, root, params, favorites)?;
     let results = search_filtered(conn, root, params, favorites, filter);
     log_total("search", start, &results);
@@ -992,6 +1054,7 @@ fn paths_of(
     favorites: &HashSet<String>,
     cap: u32,
 ) -> Result<(Vec<String>, u64), IndexError> {
+    write_tag_groups(conn, params)?;
     let Filter {
         full_text,
         condition,
@@ -1003,10 +1066,11 @@ fn paths_of(
         None => ("files f", Vec::new()),
     };
     values.extend(filter_values);
-    let from = format!("{from}{}", mb_joins());
+    let from = format!("{from}{}{}", mb_joins(), GroupBy::joins_sql(params.group));
+    // Distinct: grouped by tag, a file may be there several times.
     let total: i64 = timed("paths count", || {
         conn.query_row(
-            &format!("SELECT count(*) FROM {from} WHERE {condition}"),
+            &format!("SELECT count(DISTINCT f.id) FROM {from} WHERE {condition}"),
             params_from_iter(values.iter()),
             |row| row.get(0),
         )
@@ -1014,7 +1078,7 @@ fn paths_of(
     values.push(Value::Integer(i64::from(cap)));
     let paths = timed("paths", || -> Result<Vec<String>, IndexError> {
         let mut statement = conn.prepare(&format!(
-            "SELECT f.path FROM {from} WHERE {condition} ORDER BY f.path LIMIT ?"
+            "SELECT DISTINCT f.path FROM {from} WHERE {condition} ORDER BY f.path LIMIT ?"
         ))?;
         let paths = statement
             .query_map(params_from_iter(values.iter()), |row| row.get(0))?
@@ -1131,6 +1195,20 @@ fn filter_of(
             serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_owned()),
         ));
     }
+    if let Some(tagged) = &params.tagged {
+        let mut listed = |clause: &str, paths: &[String]| {
+            clauses.push(format!("f.path {clause} (SELECT value FROM json_each(?))"));
+            values.push(Value::Text(
+                serde_json::to_string(paths).unwrap_or_else(|_| "[]".to_owned()),
+            ));
+        };
+        if let Some(only) = &tagged.only {
+            listed("IN", only);
+        }
+        if !tagged.without.is_empty() {
+            listed("NOT IN", &tagged.without);
+        }
+    }
     if let Some(song) = &params.song {
         clauses.push(format!("{} = ?", song_identity_sql(params.group)));
         values.push(Value::Text(song.clone()));
@@ -1172,8 +1250,12 @@ fn search_filtered(
         || params.song.is_some()
         || (params.group.is_some() && params.group_key.is_some());
     let joins_when = |needed: bool| if needed { mb_joins() } else { String::new() };
-    let count_joins = joins_when(filtered_by_match);
-    let page_joins = joins_when(filtered_by_match || params.group.is_some());
+    let tag_join = GroupBy::joins_sql(params.group);
+    let count_joins = format!("{}{tag_join}", joins_when(filtered_by_match));
+    let page_joins = format!(
+        "{}{tag_join}",
+        joins_when(filtered_by_match || params.group.is_some())
+    );
     // (FROM of the count, before the joins, and of the page, their values;
     // the snippets; the order by relevance.) The text index ranks a file
     // found by its own text before one found by its match's names only.
@@ -1388,13 +1470,13 @@ fn complete_hits(
 ) -> Result<(Vec<SearchHit>, Vec<String>), IndexError> {
     let ids: Vec<i64> = hits.iter().map(|(id, _, _)| *id).collect();
     let paths: Vec<&str> = hits.iter().map(|(_, _, hit)| hit.path.as_str()).collect();
-    let mut details = timed("completion: matches", || match_details(conn, "mb", &paths))?;
-    let mut snippets = match (page.full_text, page.snippets_in_rows) {
+    let details = timed("completion: matches", || match_details(conn, "mb", &paths))?;
+    let snippets = match (page.full_text, page.snippets_in_rows) {
         (Some(text), false) => timed("completion: snippets", || snippets_of(conn, &ids, text))?,
         _ => HashMap::new(),
     };
-    let mut tracks = timed("completion: tracks", || tracks_of(conn, &ids))?;
-    let mut note_matches = match (&params.notes, page.runs) {
+    let tracks = timed("completion: tracks", || tracks_of(conn, &ids))?;
+    let note_matches = match (&params.notes, page.runs) {
         (Some(pattern), _) => timed("completion: notes", || note_matches_of(conn, &ids, pattern))?,
         (None, Some(hits)) => run_matches_of(hits, &ids),
         (None, None) => HashMap::new(),
@@ -1408,7 +1490,8 @@ fn complete_hits(
             keys.push(key.clone());
         }
         hit.group = key;
-        if let Some(found) = details.remove(&hit.path) {
+        // Read, not taken: grouped by tag, a file may be there twice.
+        if let Some(found) = details.get(&hit.path).cloned() {
             hit.year = found.year;
             hit.length_ms = found.length_ms;
             hit.artist_ref = found
@@ -1419,12 +1502,12 @@ fn complete_hits(
             hit.mb_artist = found.artist;
             hit.mb_album = found.album;
         }
-        if let Some(snippet) = snippets.remove(&id) {
-            hit.snippet = Some(snippet);
+        if let Some(snippet) = snippets.get(&id) {
+            hit.snippet = Some(snippet.clone());
         }
-        hit.tracks = tracks.remove(&id).unwrap_or_default();
+        hit.tracks = tracks.get(&id).cloned().unwrap_or_default();
         hit.favorite = page.favorites.contains(&hit.path);
-        hit.note_matches = note_matches.remove(&id).unwrap_or_default();
+        hit.note_matches = note_matches.get(&id).cloned().unwrap_or_default();
         results.push(hit);
     }
     timed("completion: artists", || {
@@ -1504,8 +1587,9 @@ fn song_rows(
         let mut statement = conn.prepare(&format!(
             "SELECT f.id, f.path, f.title, f.artist, f.album, f.format, f.measure_count, NULL,
                     {group_key}, f.added_at
-             FROM files f{} WHERE f.id IN (SELECT value FROM json_each(?))",
-            mb_joins()
+             FROM files f{}{} WHERE f.id IN (SELECT value FROM json_each(?))",
+            mb_joins(),
+            GroupBy::joins_sql(params.group)
         ))?;
         let ids_json = serde_json::to_string(&single_ids).unwrap_or_else(|_| "[]".to_owned());
         let rows = statement.query_map([ids_json], hit_from_row)?;
@@ -1522,7 +1606,12 @@ fn song_rows(
         },
         hits,
     )?;
-    let mut by_id: HashMap<i64, SearchHit> = page_ids.into_iter().zip(hits).collect();
+    // By group too: a song of one file is there once per tag of it.
+    let mut by_id: HashMap<(i64, Option<String>), SearchHit> = page_ids
+        .into_iter()
+        .zip(hits)
+        .map(|(id, hit)| ((id, hit.group.clone()), hit))
+        .collect();
 
     // The songs found in several: their lines, from all their versions.
     let several: Vec<&PageSong> = songs.iter().filter(|song| song.versions > 1).collect();
@@ -1534,7 +1623,7 @@ fn song_rows(
         .filter_map(|song| {
             if song.versions == 1 {
                 by_id
-                    .remove(&song.one_id)
+                    .remove(&(song.one_id, song.group.clone()))
                     .map(|hit| SearchRow::File(Box::new(hit)))
             } else {
                 lines.remove(&song.identity).map(SearchRow::Song)
@@ -1575,11 +1664,12 @@ fn song_lines(
     let mut statement = conn.prepare(&format!(
         "SELECT {}, f.title, coalesce(ma.name, f.artist), f.year, fm.song_mbid, ms.title, ms.year,
                 ms.length_ms, f.path
-         FROM files f{}
+         FROM files f{}{}
          WHERE f.error IS NULL AND f.path >= ?1 AND f.path < ?2
            AND f.song_key IN (SELECT value FROM json_each(?3))",
         song_identity_sql(group),
-        mb_joins()
+        mb_joins(),
+        GroupBy::joins_sql(group)
     ))?;
     let keys_json = serde_json::to_string(&song_keys).unwrap_or_else(|_| "[]".to_owned());
     let rows = statement.query_map(params![lower, upper, keys_json], |row| {
@@ -2502,6 +2592,181 @@ mod tests {
                 "{group:?}"
             );
         }
+    }
+
+    fn tagged(paths: TaggedPaths) -> SearchParams {
+        SearchParams {
+            tagged: Some(Arc::new(paths)),
+            limit: DEFAULT_LIMIT,
+            ..SearchParams::default()
+        }
+    }
+
+    #[test]
+    fn tags_keep_or_leave_out_their_files() -> Result<(), IndexError> {
+        let conn = versions_library();
+        let listed = |paths: &[&str]| paths.iter().map(|&path| path.to_owned()).collect();
+        let total = |paths: TaggedPaths| {
+            search(&conn, Path::new("/music"), &tagged(paths), &HashSet::new())
+                .map(|found| found.total)
+        };
+        let only: Vec<String> = listed(&["/music/im/5.gp5", "/music/im/6.gp5", "/gone.gp5"]);
+        let kept = TaggedPaths {
+            only: Some(only.clone()),
+            ..TaggedPaths::default()
+        };
+        assert_eq!(total(kept)?, 2);
+        let none = TaggedPaths {
+            only: Some(Vec::new()),
+            ..TaggedPaths::default()
+        };
+        assert_eq!(total(none)?, 0, "a tag on no file");
+        let without = TaggedPaths {
+            without: listed(&["/music/im/5.gp5"]),
+            ..TaggedPaths::default()
+        };
+        assert_eq!(total(without)?, 10);
+        let both = TaggedPaths {
+            only: Some(only),
+            without: listed(&["/music/im/5.gp5"]),
+            ..TaggedPaths::default()
+        };
+        assert_eq!(total(both)?, 1);
+        Ok(())
+    }
+
+    /// `versions_library` grouped by a namespace: 5.gp5 is calm and sad,
+    /// 6.gp5 calm, the rest neither.
+    fn by_mood() -> SearchParams {
+        let mood = |path: &str, tag: i64, name: &str| (path.to_owned(), tag, name.to_owned());
+        SearchParams {
+            group: Some(GroupBy::Tag(3)),
+            ..tagged(TaggedPaths {
+                groups: vec![
+                    mood("/music/im/5.gp5", 12, "Sad"),
+                    mood("/music/im/5.gp5", 7, "calm"),
+                    mood("/music/im/6.gp5", 7, "calm"),
+                ],
+                ..TaggedPaths::default()
+            })
+        }
+    }
+
+    #[test]
+    fn a_file_is_grouped_under_each_of_its_tags() -> Result<(), IndexError> {
+        let conn = versions_library();
+        let root = Path::new("/music");
+        let found = search(&conn, root, &by_mood(), &HashSet::new())?;
+        assert_eq!(found.total, 12, "5.gp5 twice, of 11 files");
+        let first: Vec<(&str, Option<&str>)> = found.results[..4]
+            .iter()
+            .map(|hit| (hit.path.as_str(), hit.group.as_deref()))
+            .collect();
+        assert_eq!(
+            first,
+            [
+                ("/music/im/5.gp5", Some("7")),
+                ("/music/im/6.gp5", Some("7")),
+                ("/music/im/5.gp5", Some("12")),
+                (found.results[3].path.as_str(), Some("")),
+            ],
+            "by the tags' names, the files without one last"
+        );
+        let groups: Vec<(&str, u64, &str)> = found
+            .groups
+            .iter()
+            .map(|group| (group.key.as_str(), group.count, group.name.as_str()))
+            .collect();
+        assert_eq!(groups, [("7", 2, "calm"), ("12", 1, "Sad"), ("", 9, "")]);
+        assert_eq!(
+            found.results[0].tracks, found.results[2].tracks,
+            "complete both times"
+        );
+        assert_eq!(
+            found.results[0].artist_ref, found.results[2].artist_ref,
+            "complete both times"
+        );
+
+        // Page by page, the same rows.
+        let mut paged = Vec::new();
+        for offset in 0..12 {
+            let page = SearchParams {
+                limit: 1,
+                offset,
+                ..by_mood()
+            };
+            paged.extend(search(&conn, root, &page, &HashSet::new())?.results);
+        }
+        assert_eq!(paged, found.results);
+
+        // With typed text (its rank and snippets).
+        let words = SearchParams {
+            q: Some("aces".to_owned()),
+            ..by_mood()
+        };
+        let found = search(&conn, root, &words, &HashSet::new())?;
+        assert_eq!(found.total, 4);
+        assert!(found.results.iter().all(|hit| hit.snippet.is_some()));
+        Ok(())
+    }
+
+    #[test]
+    fn songs_group_under_their_files_tags() -> Result<(), IndexError> {
+        let conn = versions_library();
+        let found = by_song(&conn, by_mood(), &HashSet::new());
+        let rows: Vec<(&str, String, Option<&str>)> = found
+            .rows
+            .iter()
+            .take(3)
+            .zip(row_summary(&found))
+            .map(|(row, (kind, title, _))| match row {
+                SearchRow::File(hit) => (kind, title, hit.group.as_deref()),
+                SearchRow::Song(song) => (kind, title, song.group.as_deref()),
+            })
+            .collect();
+        assert_eq!(rows[0], ("song", "Aces High".to_owned(), Some("7")));
+        assert_eq!(rows[1], ("file", "01 - Aces High".to_owned(), Some("12")));
+        assert_eq!(rows[2].2, Some(""));
+        // Opened, the song's versions of that group only.
+        let Some(SearchRow::Song(aces)) = found.rows.first() else {
+            panic!("a song line")
+        };
+        let versions = SearchParams {
+            song: Some(aces.key.clone()),
+            ..by_mood()
+        };
+        let versions = search(&conn, Path::new("/music"), &versions, &HashSet::new())?;
+        assert_eq!(versions.total, 2);
+
+        // A file alone under its two tags is a row under each.
+        let twice = SearchParams {
+            q: Some("01".to_owned()),
+            ..by_mood()
+        };
+        let found = by_song(&conn, twice, &HashSet::new());
+        assert_eq!(found.rows.len(), 2, "{:?}", row_summary(&found));
+        Ok(())
+    }
+
+    #[test]
+    fn a_tag_group_s_paths_are_listed_once() -> Result<(), IndexError> {
+        let conn = versions_library();
+        let paths = |params: SearchParams| {
+            search_paths(&conn, Path::new("/music"), &params, &HashSet::new(), 100)
+        };
+        let (all, total) = paths(by_mood())?;
+        assert_eq!((all.len(), total), (11, 11));
+        let calm = SearchParams {
+            group_key: Some("7".to_owned()),
+            ..by_mood()
+        };
+        assert_eq!(paths(calm)?.0, ["/music/im/5.gp5", "/music/im/6.gp5"]);
+        let untagged = SearchParams {
+            group_key: Some(String::new()),
+            ..by_mood()
+        };
+        assert_eq!(paths(untagged)?.1, 9);
+        Ok(())
     }
 
     #[test]

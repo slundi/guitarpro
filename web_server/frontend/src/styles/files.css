@@ -655,12 +655,13 @@ img.row-cover { background: var(--bg-hover); }
 }
 
 /* ── Editing files' info (Part 15): ✎, batch selection ──── */
-/* Only where the server lets files be edited (`html.can-edit`). */
+/* Only where the server lets files be edited (`html.can-edit`); checking
+   files is for tagging them too (`html.can-tag`). */
 html:not(.can-edit) .edit-only,
 html:not(.can-edit) .edit-btn,
-html:not(.can-edit) .select-toggle,
-html:not(.can-edit) .batch-bar,
-html:not(.can-edit) .row-check { display: none !important; }
+html:not(.can-edit, .can-tag) .select-toggle,
+html:not(.can-edit, .can-tag) .batch-bar,
+html:not(.can-edit, .can-tag) .row-check { display: none !important; }
 .edit-btn {
   flex-shrink: 0;
   background: transparent;
@@ -694,7 +695,7 @@ html:not(.can-edit) .row-check { display: none !important; }
 .batch-bar button { font-size: 0.74rem; padding: 2px 8px; }
 .batch-count { color: var(--text-soft); font-variant-numeric: tabular-nums; }
 .batch-spacer { flex: 1; }
-.batch-edit:not(:disabled) { border-color: var(--border-active); color: var(--text-strong); }
+.batch-edit:not(:disabled), .batch-tags:not(:disabled) { border-color: var(--border-active); color: var(--text-strong); }
 .group-head .edit-btn { margin-right: 4px; }
 .group-extras { display: flex; align-items: center; flex-shrink: 0; }
 .panel-header .select-toggle { margin-left: auto; }

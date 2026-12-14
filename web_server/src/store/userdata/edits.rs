@@ -14,6 +14,7 @@ pub struct Followed {
     pub licks: usize,
     pub setups: usize,
     pub track_orders: usize,
+    pub tags: usize,
 }
 
 /// The rows of the file `from` take its new title, artist and fingerprint
@@ -81,8 +82,25 @@ pub fn follow_file(
             artist_norm
         ],
     )?;
+    tx.execute(
+        "UPDATE OR REPLACE tagged_files SET path = ?2, title = ?3, artist = ?4, content_hash = ?5,
+                note_hist = ?6, measure_count = ?7, title_norm = ?8, artist_norm = ?9
+         WHERE path = ?1",
+        params![
+            from,
+            to,
+            info.title,
+            info.artist,
+            hash,
+            note_hist,
+            measure_count,
+            title_norm,
+            artist_norm
+        ],
+    )?;
     let mut setups = 0;
     let mut track_orders = 0;
+    let mut tags = 0;
     if from != to {
         tx.execute(
             "UPDATE OR REPLACE favorite_tracks SET path = ?2 WHERE path = ?1",
@@ -96,6 +114,18 @@ pub fn follow_file(
             "UPDATE OR REPLACE track_orders SET path = ?2 WHERE path = ?1",
             params![from, to],
         )?;
+        // Tags left at `to` by a file gone from there go, but only for
+        // tags that come: the end of an index run (`service::tags`) may
+        // have moved these ones already.
+        tx.execute(
+            "DELETE FROM file_tags WHERE path = ?2
+                AND EXISTS (SELECT 1 FROM file_tags WHERE path = ?1)",
+            params![from, to],
+        )?;
+        tags = tx.execute(
+            "UPDATE file_tags SET path = ?2 WHERE path = ?1",
+            params![from, to],
+        )?;
     }
     tx.commit()?;
     Ok(Followed {
@@ -104,6 +134,7 @@ pub fn follow_file(
         licks,
         setups,
         track_orders,
+        tags,
     })
 }
 
@@ -135,6 +166,8 @@ mod tests {
              INSERT INTO track_setups (path, track, name, name_key, parts, added_at)
                  VALUES ('/m/a.gp5', 0, 'Crunch', 'crunch', '[]', 4);
              INSERT INTO track_orders (path, tracks, updated_at) VALUES ('/m/a.gp5', '[]', 5);
+             INSERT INTO tagged_files (path, title, artist) VALUES ('/m/a.gp5', 'Old', 'Metalica');
+             INSERT INTO file_tags (path, tag_id, added_at) VALUES ('/m/a.gp5', 7, 5);
              INSERT INTO recents (path, title, artist, opened_at) VALUES ('/m/b.gp5', 'Other', NULL, 6);",
         )
     }
@@ -175,9 +208,10 @@ mod tests {
     fn a_rename_moves_every_row() -> Result<(), UserDataError> {
         let mut conn = memory_db();
         seed(&conn)?;
-        // A stale favorite where the file now goes is replaced.
+        // A stale favorite and tags where the file now goes are replaced.
         conn.execute_batch(
-            "INSERT INTO favorites (path, title, added_at) VALUES ('/m/Metallica - New.gp5', 'Gone', 9)",
+            "INSERT INTO favorites (path, title, added_at) VALUES ('/m/Metallica - New.gp5', 'Gone', 9);
+             INSERT INTO file_tags (path, tag_id, added_at) VALUES ('/m/Metallica - New.gp5', 8, 9);",
         )?;
         let followed = follow_file(
             &mut conn,
@@ -192,7 +226,8 @@ mod tests {
                 recents: 1,
                 licks: 1,
                 setups: 1,
-                track_orders: 1
+                track_orders: 1,
+                tags: 1
             }
         );
         for table in [
@@ -203,6 +238,8 @@ mod tests {
             "setup_files",
             "track_setups",
             "track_orders",
+            "tagged_files",
+            "file_tags",
         ] {
             assert_eq!(
                 count(
@@ -226,6 +263,20 @@ mod tests {
             1,
             "the moved favorite kept its date"
         );
+        assert_eq!(count(&conn, "SELECT tag_id FROM file_tags")?, 7);
+        Ok(())
+    }
+
+    /// The end of an index run moved the tags first: they stay.
+    #[test]
+    fn a_rename_keeps_tags_that_moved_already() -> Result<(), UserDataError> {
+        let mut conn = memory_db();
+        conn.execute_batch(
+            "INSERT INTO tagged_files (path, title) VALUES ('/m/new.gp5', 'A');
+             INSERT INTO file_tags (path, tag_id, added_at) VALUES ('/m/new.gp5', 7, 5);",
+        )?;
+        follow_file(&mut conn, "/m/old.gp5", "/m/new.gp5", &info("A", "X"))?;
+        assert_eq!(count(&conn, "SELECT count(*) FROM file_tags")?, 1);
         Ok(())
     }
 }

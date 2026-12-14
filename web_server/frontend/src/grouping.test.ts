@@ -25,6 +25,14 @@ describe("grouping", () => {
     expect(parseGroupBy("album")).toBe("album");
     expect(parseGroupBy("decade")).toBe("none");
     expect(parseGroupBy(null)).toBe("none");
+    expect(parseGroupBy("tag:12")).toBe("tag:12");
+    expect(parseGroupBy("tag:mood")).toBe("none");
+  });
+
+  it("names a tag's group by the tag, and leaves the others' name open", () => {
+    const hits = [{ ...song("A", null, null), group: "7" }, { ...song("B", null, null), group: "" }];
+    const groups = chunkGroups(hits, "tag:3", new Map([["7", "calm"], ["", ""]]));
+    expect(groups.map((group) => [group.key, group.label])).toEqual([["7", "calm"], ["", ""]]);
   });
 
   it("keys every spelling of a name alike, as the server does", () => {

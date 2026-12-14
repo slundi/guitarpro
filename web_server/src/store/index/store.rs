@@ -483,14 +483,57 @@ pub fn fingerprints_under(
     root: &Path,
 ) -> Result<Vec<IndexedFingerprint>, IndexError> {
     let (lower, upper) = root_range(root);
-    let mut statement = conn.prepare(
+    fingerprints_where(
+        conn,
+        "f.path >= ?1 AND f.path < ?2",
+        params![&lower, &upper],
+    )
+}
+
+/// The readable indexed files among `paths`, with their fingerprints.
+pub fn fingerprints_of(
+    conn: &Connection,
+    paths: &[&str],
+) -> Result<Vec<IndexedFingerprint>, IndexError> {
+    let list = serde_json::to_string(paths).unwrap_or_else(|_| "[]".to_owned());
+    fingerprints_where(
+        conn,
+        "f.path IN (SELECT value FROM json_each(?1))",
+        params![list],
+    )
+}
+
+/// The readable indexed files under `root` with exactly the notes of one of
+/// `hashes` ([`Fingerprint::content_hash`]).
+pub fn fingerprints_with(
+    conn: &Connection,
+    root: &Path,
+    hashes: &[u64],
+) -> Result<Vec<IndexedFingerprint>, IndexError> {
+    let (lower, upper) = root_range(root);
+    let hashes: Vec<i64> = hashes.iter().copied().map(hash_to_sql).collect();
+    let list = serde_json::to_string(&hashes).unwrap_or_else(|_| "[]".to_owned());
+    fingerprints_where(
+        conn,
+        "f.path >= ?1 AND f.path < ?2
+         AND p.content_hash IN (SELECT value FROM json_each(?3))",
+        params![&lower, &upper, list],
+    )
+}
+
+fn fingerprints_where(
+    conn: &Connection,
+    condition: &str,
+    values: impl rusqlite::Params,
+) -> Result<Vec<IndexedFingerprint>, IndexError> {
+    let mut statement = conn.prepare(&format!(
         "SELECT f.path, f.title, f.artist, p.content_hash, p.note_hist, p.measure_count,
                 p.title_norm, p.artist_norm
          FROM files f JOIN fingerprints p ON p.file_id = f.id
-         WHERE f.error IS NULL AND f.path >= ?1 AND f.path < ?2
+         WHERE f.error IS NULL AND {condition}
          ORDER BY f.path",
-    )?;
-    let rows = statement.query_map([&lower, &upper], |row| {
+    ))?;
+    let rows = statement.query_map(values, |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
@@ -1144,6 +1187,13 @@ pub(crate) mod tests {
         assert_eq!(found[0].artist.as_deref(), Some("X"));
         assert_eq!(found[0].fingerprint.path, PathBuf::from("/music/a.gp5"));
         assert_eq!(found[0].fingerprint.content_hash, u64::MAX - 1);
+        assert_eq!(
+            fingerprints_of(&conn, &["/music/a.gp5", "/music/b.gp5", "/music/z.gp5"])?,
+            found
+        );
+        let with = |hash| fingerprints_with(&conn, Path::new("/music"), &[1, hash]);
+        assert_eq!(with(u64::MAX - 1)?, found, "not /other/c.gp5");
+        assert!(with(2)?.is_empty());
         Ok(())
     }
 

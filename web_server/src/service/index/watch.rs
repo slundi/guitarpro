@@ -19,7 +19,9 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
 
 use super::run::{RunSummary, index_changes, run_index};
+use crate::service::tags::follow_moved_files;
 use crate::store::index::{IndexError, LibraryIndex, RunProgress};
+use crate::store::userdata::UserLibrary;
 
 /// How long the files must stay still before a batch is indexed (a copy in
 /// progress isn't read half way).
@@ -73,9 +75,11 @@ async fn next_batch(
 }
 
 /// Index `batch` (the root in it: the whole root) once the run slot is
-/// free; tell open pages when something changed.
+/// free, the tags of moved files following them; tell open pages when
+/// something changed.
 async fn index_batch(
     index: &Arc<LibraryIndex>,
+    userdata: Option<Arc<UserLibrary>>,
     root: &Path,
     batch: BTreeSet<PathBuf>,
     events: &broadcast::Sender<LibraryEvent>,
@@ -90,12 +94,16 @@ async fn index_batch(
     let outcome = tokio::task::spawn_blocking(move || -> Result<RunSummary, IndexError> {
         let mut conn = guard.index().connect()?;
         let report = |_: &Path, current, total| guard.report(RunProgress { current, total });
-        if batch.contains(&root) {
+        let summary = if batch.contains(&root) {
             run_index(&mut conn, &root, false, report)
         } else {
             let changed: Vec<PathBuf> = batch.into_iter().collect();
             index_changes(&mut conn, &root, &changed, report)
+        }?;
+        if summary.indexed > 0 || summary.removed > 0 {
+            follow_moved_files(userdata.as_deref(), guard.index(), &root);
         }
+        Ok(summary)
     })
     .await;
     match outcome {
@@ -140,6 +148,7 @@ fn watcher_of(
 /// (too many folders for the system's limit…) only logs why.
 pub fn spawn(
     index: Arc<LibraryIndex>,
+    userdata: Option<Arc<UserLibrary>>,
     root: PathBuf,
     events: broadcast::Sender<LibraryEvent>,
     watching: Arc<AtomicBool>,
@@ -162,9 +171,10 @@ pub fn spawn(
         };
         watching.store(true, Ordering::Release);
         tracing::info!(root = %root.display(), "watching the library for changes");
-        index_batch(&index, &root, BTreeSet::from([root.clone()]), &events).await;
+        let whole = BTreeSet::from([root.clone()]);
+        index_batch(&index, userdata.clone(), &root, whole, &events).await;
         while let Some(batch) = next_batch(&mut changes, QUIET, MAX_WAIT).await {
-            index_batch(&index, &root, batch, &events).await;
+            index_batch(&index, userdata.clone(), &root, batch, &events).await;
         }
         drop(watcher);
         watching.store(false, Ordering::Release);
@@ -246,6 +256,7 @@ mod tests {
         let watching = Arc::new(AtomicBool::new(false));
         spawn(
             Arc::clone(&index),
+            None,
             root.clone(),
             events,
             Arc::clone(&watching),

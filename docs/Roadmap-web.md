@@ -419,9 +419,6 @@ templates. Text only for now.
 - Band management: bands, members, per-band song status (proposal → testing
   → approved), setlists per gig (venue, length, songs in order, total time
   from MusicBrainz lengths); a member plays a track with one of their setups
-- Part 14 — namespaced tags (per file and per track, a color per namespace,
-  tagging from the score bar, list rows and several selected files; typed
-  `namespace:value` search)
 
 ---
 
@@ -454,6 +451,43 @@ Timeline when both are on): `src/timeline.ts`, `src/timelineView.ts`.
 - Reordering written into the file (export with the new order)
 - Per-bar playing style in the cells (♪ ≣ ⌇: the style analysis per bar),
   and each bar's pitch range as a line inside its cell
+
+---
+
+## Part 14 — Tags ✅
+
+The user's own words on files: plain (`to learn`) or in a namespace
+(`ambiance:calm`, `band:proposal`). Kept in `library.db` (migration 10),
+never written into the files.
+
+- 14.1 **Tagging**: 🏷 in the score bar and on the rows of Browse, Search,
+  Favorites and Recent opens a small editor with suggestions; a new word
+  creates the tag. ☑ Select › 🏷 Tags… does several files at once (a dashed
+  chip is on some of them only: ＋ puts it on all). `src/tags.ts` (pure),
+  `src/tagsView.ts`
+- 14.2 **Filter**: a Tags menu in Search and Favorites (☑ with, ≠ without) and
+  typed words in their boxes: `ambiance:calm`, `-band:proposal`,
+  `ambiance:"very calm"`, `ambiance:` (any of them), `tag:calm` (by its name,
+  in any namespace), `-tag:` (untagged). Tags of one namespace are
+  alternatives, everything else must match. Only namespaces that exist are
+  read this way (`AC:DC` stays text)
+- 14.3 **Group by a namespace** in Search and Favorites: a file with two values
+  is under both (and counts twice in the total), those without one last
+- 14.4 **Favorites › Tags**: the tags with their files, to list, add, rename
+  (onto another: merged) or delete; per namespace its name, its color (8, for
+  dark and light) and "One value per file" (a new tag replaces the other; files
+  that had several keep them until tagged again)
+- 14.5 **Moved files**: tags follow renames and moves made in the app. At the
+  end of an index run, those of a file gone go to the only indexed file with
+  the same notes; with none or several (a `.gp` next to its `.gpx`) it's
+  listed under Favorites › Tags with Find / Forget
+
+API: `/api/tags*` (`src/http/tags.rs`), and `tags=`, `without_tags=`,
+`group=tag:<id>` in `/api/search`.
+
+### Later
+
+- Tags per track
 
 ---
 

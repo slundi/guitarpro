@@ -25,11 +25,13 @@ Reads `.gp3`, `.gp4`, `.gp5`, `.gpx` (Guitar Pro 6), `.gp` (Guitar Pro 7+) and
 - **Track timeline**: tracks × bars, busy shading, played order, track reorder
   (view only)
 - **Library**: folder browser, full-text search with filters (tuning,
-  instrument, tempo, strings used, note range, notes played `C E G`), grouping
-  by artist / album / year, one row per song with its versions, recently added
-  files (kept up to date with `--watch`), duplicate scan
+  instrument, tempo, strings used, note range, notes played `C E G`, tags),
+  grouping by artist / album / year / tag namespace, one row per song with its
+  versions, recently added files (kept up to date with `--watch`), duplicate scan
 - **Your data**: favorites (files, tracks, pinned artists), recent files, saved
   licks and riffs, gear, presets and per-track setups
+- **Tags**: plain (`to learn`) or in a colored namespace (`ambiance:calm`), on one
+  file or several; typed in the search box too (`ambiance:calm -band:proposal`)
 - **MusicBrainz**: covers, artist, album, year and song length for matched files
 - **Editing** (opt-in): write title, artist, album… into the files, rename them,
   organize the library into `<letter>/<artist>/<title>` folders
@@ -95,7 +97,7 @@ score_server [OPTIONS] [FILE]
 | `-c, --config <PATH>`  | see below                         | `score_server.toml` to read                                  |
 | `--index <PATH>`       | `<cache>/guitar-io/index.db`      | Library index database                                       |
 | `--no-index`           |                                   | No index: no search; the duplicate scan parses every file    |
-| `--favorites <PATH>`   | `<data>/guitar-io/library.db`     | User data: favorites, recents, licks, gear, setups, settings |
+| `--favorites <PATH>`   | `<data>/guitar-io/library.db`     | User data: favorites, recents, tags, licks, setups, settings |
 | `--musicbrainz <PATH>` | `<data>/guitar-io/musicbrainz.db` | MusicBrainz metadata database                                |
 | `--no-musicbrainz`     |                                   | No MusicBrainz (no network requests)                         |
 | `--allow-edit`         |                                   | Let the page write metadata and merged tracks, move files    |

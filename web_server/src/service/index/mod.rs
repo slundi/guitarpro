@@ -19,6 +19,7 @@ pub mod walk;
 pub mod watch;
 
 use super::blocking;
+use super::tags::{follow_moved_files, with_tagged};
 use crate::service::error::ServiceError;
 use crate::service::index::run::{RunSummary, run_index};
 pub use crate::service::index::watch::LibraryEvent;
@@ -198,6 +199,7 @@ impl LibraryService {
         match &self.index {
             Some(index) => watch::spawn(
                 Arc::clone(index),
+                self.userdata.clone(),
                 self.root.clone(),
                 self.events.clone(),
                 Arc::clone(&self.watching),
@@ -259,6 +261,7 @@ impl LibraryService {
             ServiceError::Conflict("An index run is already in progress".to_owned())
         })?;
         let root = self.root.clone();
+        let userdata = self.userdata.clone();
         let (tx, rx) = mpsc::channel(RUN_EVENT_BUFFER);
         tokio::task::spawn_blocking(move || {
             let outcome = guard.index().connect().and_then(|mut conn| {
@@ -274,6 +277,7 @@ impl LibraryService {
             let event = match outcome {
                 Ok(summary) => {
                     tracing::info!(?summary, "library index run finished");
+                    follow_moved_files(userdata.as_deref(), guard.index(), &root);
                     RunEvent::Done { summary }
                 }
                 Err(err) => {
@@ -359,6 +363,7 @@ impl LibraryService {
         let runs = Arc::clone(&self.runs);
         cancellable(index, move |conn| {
             let favorites = favorite_paths(userdata.as_deref());
+            let params = with_tagged(userdata.as_deref(), params)?;
             let params = with_run_hits(conn, params, &runs)?;
             let mut results = search::search(conn, &root, &params, &favorites)?;
             if matches!(params.run, Some(PassageSearch::Bars(_))) {
@@ -402,6 +407,7 @@ impl LibraryService {
         let runs = Arc::clone(&self.runs);
         cancellable(index, move |conn| {
             let favorites = favorite_paths(userdata.as_deref());
+            let params = with_tagged(userdata.as_deref(), params)?;
             let params = with_run_hits(conn, params, &runs)?;
             Ok(search::search_paths(conn, &root, &params, &favorites, cap)?)
         })

@@ -87,6 +87,11 @@ pub struct SearchQuery {
     has_lyrics: Option<String>,
     /// `true`: only favorites; empty or `false`: all.
     favorite: Option<String>,
+    /// Tag ids, one clause per line, commas inside one: a file with a tag of
+    /// each line (an unknown id is on no file).
+    tags: Option<String>,
+    /// Tag ids (commas between): a file with none of them.
+    without_tags: Option<String>,
     /// Consecutive notes ("C E G", "F# A C#", "Bb D F").
     notes: Option<String>,
     /// `true`: `notes` (or `passage`) in any key (the interval pattern).
@@ -113,7 +118,8 @@ pub struct SearchQuery {
     bars: Option<String>,
     /// The fewest bars a shared run has (1–16, default 1).
     min_bars: Option<String>,
-    /// `artist`, `album` (artist then album) or `year`; empty for none.
+    /// `artist`, `album` (artist then album), `year` or `tag:<id>` (the
+    /// tags of that namespace); empty for none.
     group: Option<String>,
     /// `true`: a row per song, a song found in several files as one line.
     songs: Option<String>,
@@ -232,11 +238,40 @@ fn parse_group(value: Option<String>) -> Result<Option<GroupBy>, ApiError> {
         Some("artist") => Ok(Some(GroupBy::Artist)),
         Some("album") => Ok(Some(GroupBy::Album)),
         Some("year") => Ok(Some(GroupBy::Year)),
-        Some(other) => Err(ApiError::bad_request(
-            "Invalid group",
-            format!("expected artist, album or year, got '{other}'"),
-        )),
+        Some(other) => match other.strip_prefix("tag:").map(str::parse) {
+            Some(Ok(namespace)) => Ok(Some(GroupBy::Tag(namespace))),
+            _ => Err(ApiError::bad_request(
+                "Invalid group",
+                format!("expected artist, album, year or tag:<namespace id>, got '{other}'"),
+            )),
+        },
     }
+}
+
+/// Tag ids, commas between.
+fn parse_tag_ids(name: &str, text: &str) -> Result<Vec<i64>, ApiError> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| {
+            id.parse().map_err(|_| {
+                ApiError::bad_request(
+                    format!("Invalid {name}"),
+                    format!("expected tag ids, got '{id}'"),
+                )
+            })
+        })
+        .collect()
+}
+
+/// The tags asked for: a list of ids per line.
+fn parse_tags(value: Option<String>) -> Result<Vec<Vec<i64>>, ApiError> {
+    let clauses = value
+        .unwrap_or_default()
+        .lines()
+        .map(|line| parse_tag_ids("tags", line))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(clauses.into_iter().filter(|ids| !ids.is_empty()).collect())
 }
 
 /// The effort level asked for; `None` when empty.
@@ -410,6 +445,12 @@ impl SearchQuery {
             sort: parse_sort(self.sort)?,
             has_lyrics: parse_flag("has_lyrics", self.has_lyrics)?,
             only_favorites: parse_flag("favorite", self.favorite)?.unwrap_or(false),
+            tags: parse_tags(self.tags)?,
+            without_tags: parse_tag_ids(
+                "without_tags",
+                self.without_tags.as_deref().unwrap_or_default(),
+            )?,
+            tagged: None,
             genre: clean(self.genre),
             genre_contains: clean(self.genre_contains),
             artist_type: clean(self.artist_type),
@@ -874,6 +915,35 @@ mod tests {
             Some(None)
         );
         assert!(query("decade").into_params().is_err());
+        assert_eq!(
+            query("tag:12")
+                .into_params()
+                .ok()
+                .and_then(|params| params.group),
+            Some(GroupBy::Tag(12))
+        );
+        assert!(query("tag:mood").into_params().is_err());
+    }
+
+    #[test]
+    fn tags_are_lines_of_ids() {
+        let query = |tags: &str, without: &str| {
+            SearchQuery {
+                tags: Some(tags.into()),
+                without_tags: Some(without.into()),
+                ..SearchQuery::default()
+            }
+            .into_params()
+            .ok()
+            .map(|params| (params.tags, params.without_tags))
+        };
+        assert_eq!(
+            query("1,2\n\n7", "3, 4"),
+            Some((vec![vec![1, 2], vec![7]], vec![3, 4]))
+        );
+        assert_eq!(query("", ""), Some((vec![], vec![])));
+        assert_eq!(query("calm", ""), None);
+        assert_eq!(query("", "1\n2"), None);
     }
 
     #[test]

@@ -114,6 +114,15 @@ describe("isSearchActive / searchQueryString", () => {
     expect(isSearchActive({ ...EMPTY_SEARCH, favorite: true })).toBe(true);
   });
 
+  it("asks for tags as a line per clause", () => {
+    const tagged = { ...EMPTY_SEARCH, tags: [[1, 2], [7]], without_tags: [3, 4] };
+    const params = new URLSearchParams(searchQueryString(tagged));
+    expect([params.get("tags"), params.get("without_tags")]).toEqual(["1,2\n7", "3,4"]);
+    expect(isSearchActive({ ...EMPTY_SEARCH, tags: [[1]] })).toBe(true);
+    expect(isSearchActive({ ...EMPTY_SEARCH, without_tags: [1] })).toBe(true);
+    expect(searchQueryString({ ...EMPTY_SEARCH, group: "tag:3" })).toBe("group=tag%3A3&limit=50");
+  });
+
   it("asks for favorites only when ticked", () => {
     expect(searchQueryString({ ...EMPTY_SEARCH, favorite: true })).toBe("favorite=true&limit=50");
   });

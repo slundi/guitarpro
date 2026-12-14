@@ -505,6 +505,29 @@ import { attachSelection, editButton, rowCheckbox } from "./selectionView";
 import { initGearPage } from "./gearPage";
 import { initPresetPage } from "./presetPage";
 import { initSetupFilesPage } from "./setupFilesPage";
+import {
+  type Tag,
+  type TagQuery,
+  groupByNamespace,
+  groupNamespace,
+  isTagQuerySet,
+  matchesTags,
+  parseTagWords,
+  tagLabel,
+  tagQuery,
+  tagsOf,
+} from "./tags";
+import {
+  TagFilterMenu,
+  TagStore,
+  closeTagEditor,
+  openTagEditor,
+  refreshChips,
+  refreshTagEditor,
+  tagButton,
+  tagChips,
+} from "./tagsView";
+import { initTagsPage } from "./tagsPage";
 import { type ScoreLike, initSetupsView } from "./setupsView";
 import { initScalesView } from "./scalesView";
 import { BeatTexts } from "./beatTexts";
@@ -531,6 +554,11 @@ let allowEdit = false;
 let recentPathsShown: string[] = [];
 let addedPathsShown: string[] = [];
 let browseFilesShown: string[] = [];
+/** The user's tags and the files' (Part 14; wired in "Tags" below). */
+const tagStore = new TagStore({
+  toast: (kind, title, detail) => showToast(kind, title, detail),
+  apiError: (res) => parseApiError(res),
+});
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const atContainer       = document.getElementById("alphatab")!;
@@ -4773,6 +4801,7 @@ void resolveSoundFont().then(applySoundFont);
 /** Truthy iff any dismissable overlay is currently visible. `Escape` should
  * dismiss the topmost overlay before falling through to `api.stop()`. */
 function dismissTopOverlay(): boolean {
+  if (closeTagEditor()) return true;
   if (cancelLoopSelection()) return true;
   if (jumpDialog.classList.contains("visible")) { closeJumpDialog(); return true; }
   if (lickDialog.classList.contains("visible")) { closeLickDialog(); return true; }
@@ -4925,6 +4954,7 @@ function refreshLibrary(): void {
   void browseDir(currentDir);
   void refreshLibrarySearch();
   void refreshSavedLists();
+  void refreshTags();
   if (!addedPanel.hidden) void loadAdded();
 }
 
@@ -4994,6 +5024,7 @@ function renderFileList(entries: FileEntry[]): void {
     name.title = entry.path;
 
     btn.append(icon, name);
+    if (!entry.is_dir) btn.append(tagChips(tagStore, entry.path));
     // Playing styles of an indexed score (one icon per style, the tooltip
     // naming the tracks).
     if (entry.tracks) {
@@ -5013,7 +5044,7 @@ function renderFileList(entries: FileEntry[]): void {
       const row = document.createElement("div");
       row.className = "file-row";
       row.append(rowCheckbox(browseSelection, entry.path), btn);
-      row.append(editButton(t("meta.editOne"), () => editFiles([entry.path])));
+      row.append(editButton(t("meta.editOne"), () => editFiles([entry.path])), tagButton(tagStore, entry.path));
       if (userdataAvailable) row.append(buildStarButton(entry.path));
       fileList.appendChild(row);
     }
@@ -5279,6 +5310,11 @@ const searchPassageFamilyText = document.getElementById("search-passage-family-t
 const searchPassageClear = document.getElementById("search-passage-clear") as HTMLButtonElement;
 /** The passage searched (Part 20.5): sent from a score's selection. */
 let searchPassage: SearchPassage | null = null;
+const searchTags    = new TagFilterMenu(
+  document.getElementById("search-tag-menu") as HTMLDetailsElement,
+  tagStore,
+  () => onSearchChange(true),
+);
 const searchInfo    = document.getElementById("search-info")!;
 const searchEffortPending = document.getElementById("search-effort-pending")!;
 const searchResults = document.getElementById("search-results")!;
@@ -5493,8 +5529,11 @@ const searchRequests = latestRequest();
 
 function readSearchState(): SearchState {
   const lyrics = searchLyrics.value;
+  // "ambiance:calm" typed is a filter, next to the tags picked.
+  const typed = parseTagWords(searchInput.value, tagStore.catalog);
+  const tags = tagQuery(tagStore.catalog, searchTags.filter, typed.words);
   return {
-    q: searchInput.value,
+    q: typed.text,
     artist: searchArtist.value,
     artist_exact: artistSuggest.isPicked(),
     album: searchAlbum.value,
@@ -5510,6 +5549,8 @@ function readSearchState(): SearchState {
     artist_type: searchArtistType.value,
     country: searchCountry.value,
     favorite: searchFavorites.checked,
+    tags: tags.all,
+    without_tags: tags.none,
     notes: searchNotes.value,
     any_key: searchAnyKey.checked,
     run: searchRun.checked,
@@ -5711,11 +5752,12 @@ function renderSearchResults(data: SearchResults, offset: number): void {
         const first = chunk.items.find((row) => row.kind === "file" && row.artist_ref);
         const artist = group === "artist" && userdataAvailable && first?.kind === "file" ? first.artist_ref : null;
         const pin = artist ? buildPinButton(artist) : undefined;
+        const label = chunk.label || untaggedLabel(group);
         // ✎ edits the whole group (a misspelt artist), not only its rows shown.
-        const edit = editButton(t("select.editGroup", { group: chunk.label }), () => void editSearchGroup(chunk.key));
+        const edit = editButton(t("select.editGroup", { group: label }), () => void editSearchGroup(chunk.key));
         const section = buildGroupSection(
           chunk.key,
-          chunk.label,
+          label,
           counts.get(chunk.key) ?? chunk.items.length,
           foldedSearchGroups,
           groupExtras(pin, edit),
@@ -5844,7 +5886,7 @@ function buildSearchHit(hit: SearchHit, selection: Selection = searchSelection):
   wrapper.className = "search-row";
   wrapper.append(rowCheckbox(selection, hit.path), rowCover(hit.cover), buildSearchHitButton(hit));
   if (userdataAvailable && hit.artist_ref) wrapper.append(buildPinButton(hit.artist_ref));
-  wrapper.append(editButton(t("meta.editOne"), () => editFiles([hit.path])));
+  wrapper.append(editButton(t("meta.editOne"), () => editFiles([hit.path])), tagButton(tagStore, hit.path));
   if (userdataAvailable) wrapper.append(buildStarButton(hit.path));
   return wrapper;
 }
@@ -5868,7 +5910,7 @@ function buildSearchHitButton(hit: SearchHit): HTMLButtonElement {
   const sub = document.createElement("div");
   sub.className = "search-hit-sub";
   sub.textContent = hitSubtitle(hit) || (hit.path.split("/").slice(0, -1).join("/") || "/");
-  row.append(sub);
+  row.append(sub, tagChips(tagStore, hit.path));
 
   if (hit.snippet) {
     const snippet = document.createElement("div");
@@ -6081,6 +6123,11 @@ const favoritesCount   = document.getElementById("favorites-count")!;
 const favoritesSearch  = document.getElementById("favorites-search")!;
 const favoritesSearchInput = document.getElementById("favorites-search-input") as HTMLInputElement;
 const favoritesGroup   = document.getElementById("favorites-group") as HTMLSelectElement;
+const favoritesTags    = new TagFilterMenu(
+  document.getElementById("favorites-tag-menu") as HTMLDetailsElement,
+  tagStore,
+  () => renderFavoritesAndLicks(),
+);
 /** The folded groups of each Favorites list (all open when the grouping changes). */
 const foldedFavoriteGroups = new Set<string>();
 const foldedLickGroups = new Set<string>();
@@ -6120,6 +6167,7 @@ function buildStarButton(path: string): HTMLButtonElement {
 }
 
 function updateScoreStar(): void {
+  updateScoreTags();
   // Saving a lick depends on the same two things.
   updateLickSave();
   if (!userdataAvailable || !scoreReady) {
@@ -6281,7 +6329,7 @@ function buildSavedRow(
   const sub = document.createElement("span");
   sub.className = "saved-sub";
   sub.textContent = savedSubtitle(item);
-  open.append(title, sub);
+  open.append(title, sub, tagChips(tagStore, item.path));
   if (item.exists) {
     open.addEventListener("click", () => void openFilePath(item.path));
   } else {
@@ -6408,9 +6456,34 @@ async function loadFavorites(): Promise<void> {
   renderFavorites();
 }
 
+/** The Favorites page's field and tag menu: the words left once the tags
+ * typed are read, and the tags wanted. */
+function favoritesQuery(): { text: string; tags: TagQuery } {
+  const typed = parseTagWords(favoritesSearchInput.value, tagStore.catalog);
+  return { text: typed.text, tags: tagQuery(tagStore.catalog, favoritesTags.filter, typed.words) };
+}
+
+/** `items` (favorites, licks) whose file has the tags wanted. */
+function withWantedTags<Item extends { path: string }>(items: Item[], tags: TagQuery): Item[] {
+  if (!isTagQuerySet(tags)) return items;
+  for (const item of items) tagStore.want(item.path);
+  return items.filter((item) => matchesTags(tagStore.of(item.path), tags));
+}
+
+/** The favorites the search field and the tag menu find. */
+function favoritesFound(): FavoriteView[] {
+  const { text, tags } = favoritesQuery();
+  return withWantedTags(searchSaved(favorites, text), tags);
+}
+
+function renderFavoritesAndLicks(): void {
+  renderFavorites();
+  renderLicks();
+}
+
 /** The favorites matching the search field. */
 function renderFavorites(): void {
-  const shown = searchSaved(favorites, favoritesSearchInput.value);
+  const shown = favoritesFound();
   favoritesCount.textContent = sectionCount(shown.length, favorites.length);
   favoritesList.innerHTML = "";
   if (shown.length === 0) {
@@ -6423,7 +6496,7 @@ function renderFavorites(): void {
 
 /** `items` in `list`: plain, or under group headers (Favorites' grouping).
  * `editablePaths`: a group's files its ✎ edits (none: no ✎). */
-function renderGrouped<Item extends { artist: string | null; album?: string | null; year?: number | null }>(
+function renderGrouped<Item extends { path: string; artist: string | null; album?: string | null; year?: number | null }>(
   list: HTMLElement,
   items: Item[],
   folded: Set<string>,
@@ -6435,7 +6508,12 @@ function renderGrouped<Item extends { artist: string | null; album?: string | nu
     for (const item of items) list.append(buildRow(item));
     return;
   }
-  for (const chunk of groupItems(items, group)) {
+  const namespace = groupNamespace(group);
+  if (namespace !== null) for (const item of items) tagStore.want(item.path);
+  const chunks = namespace === null
+    ? groupItems(items, group)
+    : groupByNamespace(items, tagStore.catalog, namespace, (item) => tagStore.of(item.path), untaggedLabel(group));
+  for (const chunk of chunks) {
     const edit = editablePaths
       ? editButton(t("select.editGroup", { group: chunk.label }), () => editFiles(editablePaths(chunk.items)))
       : undefined;
@@ -6449,7 +6527,11 @@ function buildFavoriteRow(favorite: FavoriteView): HTMLElement {
   const row = buildSavedRow(favorite, true);
   if (favorite.exists) {
     row.prepend(rowCheckbox(favoritesSelection, favorite.path));
-    row.append(editButton(t("meta.editOne"), () => editFiles([favorite.path])), buildStarButton(favorite.path));
+    row.append(
+      editButton(t("meta.editOne"), () => editFiles([favorite.path])),
+      tagButton(tagStore, favorite.path),
+      buildStarButton(favorite.path),
+    );
   } else {
     const findButton = savedAction("Find", "Look for the moved file in the library", () => {
       void findFavorite(favorite, row);
@@ -6488,7 +6570,11 @@ async function loadRecents(): Promise<void> {
     const row = buildSavedRow(recent);
     if (recent.exists) {
       row.prepend(rowCheckbox(recentsSelection, recent.path));
-      row.append(editButton(t("meta.editOne"), () => editFiles([recent.path])), buildStarButton(recent.path));
+      row.append(
+        editButton(t("meta.editOne"), () => editFiles([recent.path])),
+        tagButton(tagStore, recent.path),
+        buildStarButton(recent.path),
+      );
     } else {
       row.append(savedAction("Remove", "Forget this file", () => {
         void removeSaved("/api/recents/remove", recent.path, loadRecents);
@@ -6574,6 +6660,8 @@ function showRecentlyAdded(): void {
 let newScoresToast: { count: number; handle: ToastHandle } | null = null;
 
 function onLibraryEvent(event: LibraryEvent): void {
+  // A moved file took its tags along.
+  void refreshTags();
   if (!addedPanel.hidden) void loadAdded();
   if (settingsModal.classList.contains("visible")) void refreshIndexStatus();
   if (event.added === 0) return;
@@ -6775,6 +6863,7 @@ function afterMetadataSaved(items: SaveItem[]): void {
     currentDir = folderLeft(currentDir, item.removed_folders ?? []);
     const newPath = item.new_path ?? item.path;
     if (newPath !== item.path) {
+      tagStore.rename(item.path, newPath);
       for (const selection of fileSelections) selection.rename(item.path, newPath);
       if (favoritePaths.has(item.path)) {
         favoritePaths = withFavorite(withFavorite(favoritePaths, item.path, false), newPath, true);
@@ -6855,16 +6944,18 @@ async function showMergedTrack(result: MergeSaved, first: number, second: number
   const search = attachSelection(searchSelection, searchResults, {
     selectAll: () => searchPaths(shownSearchQuery()),
     edit: editFiles,
+    tag: tagFiles,
   });
   searchSongs.after(search.toggle);
   // In the search's own box: it moves with it (Library, artist view).
   librarySearch.append(search.bar);
 
   const favoritesBatch = attachSelection(favoritesSelection, favoritesList, {
-    selectAll: () => searchSaved(favorites, favoritesSearchInput.value)
+    selectAll: () => favoritesFound()
       .filter((favorite) => favorite.exists)
       .map((favorite) => favorite.path),
     edit: editFiles,
+    tag: tagFiles,
   });
   favoritesSearch.append(favoritesBatch.toggle);
   favoritesList.before(favoritesBatch.bar);
@@ -6872,6 +6963,7 @@ async function showMergedTrack(result: MergeSaved, first: number, second: number
   const recentBatch = attachSelection(recentsSelection, recentsList, {
     selectAll: () => recentPathsShown,
     edit: editFiles,
+    tag: tagFiles,
   });
   recentsClear.before(recentBatch.toggle);
   recentsList.before(recentBatch.bar);
@@ -6879,6 +6971,7 @@ async function showMergedTrack(result: MergeSaved, first: number, second: number
   const addedBatch = attachSelection(addedSelection, addedList, {
     selectAll: () => addedPathsShown,
     edit: editFiles,
+    tag: tagFiles,
   });
   document.getElementById("added-header")!.append(addedBatch.toggle);
   addedList.before(addedBatch.bar);
@@ -6886,12 +6979,129 @@ async function showMergedTrack(result: MergeSaved, first: number, second: number
   const browseBatch = attachSelection(browseSelection, fileList, {
     selectAll: () => browseFilesShown,
     edit: editFiles,
+    tag: tagFiles,
   });
   breadcrumbs.after(browseBatch.toggle);
   fileList.before(browseBatch.bar);
 }
 
 editInfoBtn.addEventListener("click", editCurrentScore);
+
+// ── Tags (Part 14) ───────────────────────────────────────────────────────────
+// The user's words on files, from the score bar's 🏷, the rows' and a
+// selection's "Tags…"; a filter and groupings of Search and Favorites; the
+// tags themselves in Favorites › Tags.
+const scoreTagsBtn = document.getElementById("score-tags-btn") as HTMLButtonElement;
+const tagsPanel = document.querySelector<HTMLElement>('#favorites-page .page-panel[data-panel="tags"]')!;
+const tagsPage = initTagsPage(tagStore, { list: listTaggedFiles });
+
+/** Tag the checked files (at most what one request takes). */
+function tagFiles(paths: string[], anchor: HTMLElement): void {
+  const { paths: some, capped } = capFiles(paths);
+  if (capped) showToast("info", t("select.capped", { count: some.length }));
+  void openTagEditor(tagStore, anchor, some);
+}
+
+/** The score bar's 🏷, for the open score. */
+function updateScoreTags(): void {
+  scoreTagsBtn.hidden = !tagStore.available || !scoreReady;
+  if (scoreTagsBtn.hidden) return;
+  const path = currentScorePath;
+  scoreTagsBtn.disabled = path === null;
+  if (path !== null) tagStore.want(path);
+  const tags = path === null ? [] : tagsOf(tagStore.catalog, tagStore.of(path));
+  scoreTagsBtn.textContent = tags.length > 0 ? `🏷 ${tags.length}` : "🏷";
+  const names = tags.map((tag) => tagLabel(tagStore.catalog, tag)).join(", ");
+  scoreTagsBtn.title = path === null ? t("tags.score.upload") : names ? t("tags.score", { tags: names }) : t("tags.edit");
+  scoreTagsBtn.setAttribute("aria-label", scoreTagsBtn.title);
+}
+scoreTagsBtn.addEventListener("click", () => {
+  if (currentScorePath !== null) void openTagEditor(tagStore, scoreTagsBtn, [currentScorePath]);
+});
+
+/** What the files without a tag of the namespace grouped by are under. */
+function untaggedLabel(group: GroupBy): string {
+  const space = tagStore.catalog.namespaces.find((other) => other.id === groupNamespace(group));
+  return t("group.tag.none", { name: space?.name ?? "" });
+}
+
+/** List the files with `tag` in Library › Search, the other filters
+ * cleared (but the user's instrument). */
+function listTaggedFiles(tag: Tag): void {
+  if (indexStatus !== null && !indexStatus.enabled) {
+    showToast("info", t("tags.noSearch"));
+    return;
+  }
+  void switchTo(LIBRARY);
+  showPanel(libraryPage, "search");
+  placeSearch(false, false);
+  applyControls({
+    ...emptyControls(parseGroupBy(searchGroup.value)),
+    sort: parseSearchSort(searchSort.value),
+    tags: { include: [tag.id], exclude: [] },
+  });
+  onSearchChange(true);
+}
+
+/** The remembered grouping was put back (it waits for the namespaces). */
+let tagGroupsKnown = false;
+
+/** A "Group: ambiance" per namespace in both grouping menus; a namespace
+ * that's gone leaves no grouping. */
+function fillTagGroups(): void {
+  if (!tagStore.available) return;
+  const menus = [[searchGroup, PREF_SEARCH_GROUP], [favoritesGroup, PREF_FAVORITES_GROUP]] as const;
+  let regrouped = false;
+  for (const [select, pref] of menus) {
+    const remembered = tagGroupsKnown ? "none" : parseGroupBy(readPref(pref));
+    const before = select.value;
+    for (const option of [...select.options]) if (groupNamespace(parseGroupBy(option.value)) !== null) option.remove();
+    for (const space of tagStore.catalog.namespaces) {
+      select.append(new Option(t("group.tag", { name: space.name }), `tag:${space.id}`));
+    }
+    select.value = before;
+    if (groupNamespace(remembered) !== null) {
+      // The artist view open again on reload: the library's, for later.
+      if (select === searchGroup && searchOwner !== "library") {
+        savedControls.library = { ...savedControls.library, group: remembered };
+      } else {
+        select.value = remembered;
+        regrouped = true;
+      }
+    }
+    if (select.selectedIndex < 0) {
+      select.value = "none";
+      regrouped = true;
+    }
+  }
+  tagGroupsKnown = true;
+  if (!regrouped) return;
+  renderFavoritesAndLicks();
+  if (isSearchActive(readSearchState())) void runSearch(0);
+}
+
+/** The Favorites lists depend on the files' tags. */
+function favoritesUseTags(): boolean {
+  return isTagQuerySet(favoritesQuery().tags) || groupNamespace(parseGroupBy(favoritesGroup.value)) !== null;
+}
+
+tagStore.onChange(() => {
+  document.documentElement.classList.toggle("can-tag", tagStore.available);
+  searchTags.refresh();
+  favoritesTags.refresh();
+  fillTagGroups();
+  if (favoritesUseTags()) renderFavoritesAndLicks();
+  refreshChips(tagStore);
+  refreshTagEditor();
+  updateScoreTags();
+  tagsPage.render();
+});
+
+/** The tags, and those of the files shown, again. */
+async function refreshTags(): Promise<void> {
+  await tagStore.refresh();
+  if (!tagsPanel.hidden) await tagsPage.loadMissing();
+}
 
 // ── Organize (16.2): a folder's scores into the folder layout ───────────────
 
@@ -6921,6 +7131,7 @@ function organize(folder: string | null): void {
  * its tab follow it (the server moved its session: nothing reloads). The
  * caller persists and renders. */
 function followMovedPath(oldPath: string, newPath: string): void {
+  tagStore.rename(oldPath, newPath);
   for (const selection of fileSelections) selection.rename(oldPath, newPath);
   if (favoritePaths.has(oldPath)) {
     favoritePaths = withFavorite(withFavorite(favoritePaths, oldPath, false), newPath, true);
@@ -7270,6 +7481,7 @@ function captureControls(): SearchControls {
     artist_type: searchArtistType.value,
     country: searchCountry.value,
     favorite: searchFavorites.checked,
+    tags: searchTags.filter,
     notes: searchNotes.value,
     any_key: searchAnyKey.checked,
     run: searchRun.checked,
@@ -7294,6 +7506,7 @@ function applyControls(controls: SearchControls): void {
   searchArtistType.value = controls.artist_type;
   searchCountry.value = controls.country;
   searchFavorites.checked = controls.favorite;
+  searchTags.filter = controls.tags;
   searchNotes.value = controls.notes;
   searchAnyKey.checked = controls.any_key;
   searchRun.checked = controls.run;
@@ -7301,6 +7514,8 @@ function applyControls(controls: SearchControls): void {
   searchMinBars.value = String(clampMinBars(controls.min_bars));
   showSearchPassage(controls.passage);
   searchGroup.value = controls.group;
+  // Its namespace is gone since.
+  if (searchGroup.selectedIndex < 0) searchGroup.value = "none";
   searchSort.value = controls.sort;
   if (isVersionSort(controls.sort)) showSongsToggle(true);
   if (tempoRange) {
@@ -8250,7 +8465,8 @@ async function loadLicks(): Promise<void> {
 
 function renderLicks(): void {
   const ofKind = filterLicks(licks, lickFilter);
-  const shown = searchLicks(ofKind, favoritesSearchInput.value);
+  const { text, tags } = favoritesQuery();
+  const shown = withWantedTags(searchLicks(ofKind, text), tags);
   licksCountEl.textContent = sectionCount(shown.length, licks.length);
   for (const button of licksFilterButtons) {
     button.setAttribute("aria-pressed", String(button.dataset.filter === lickFilter));
@@ -8372,13 +8588,11 @@ favoritesGroup.addEventListener("change", () => {
   writePref(PREF_FAVORITES_GROUP, favoritesGroup.value);
   foldedFavoriteGroups.clear();
   foldedLickGroups.clear();
-  renderFavorites();
-  renderLicks();
+  renderFavoritesAndLicks();
 });
 
 favoritesSearchInput.addEventListener("input", () => {
-  renderFavorites();
-  renderLicks();
+  renderFavoritesAndLicks();
   favoritesList.scrollTop = 0;
   licksList.scrollTop = 0;
 });
@@ -9248,6 +9462,7 @@ async function startIndexRun(full: boolean): Promise<void> {
     showToast("error", "Indexing failed", e instanceof Error ? e.message : String(e));
   } finally {
     indexStreaming = false;
+    void refreshTags();
     await refreshIndexStatus();
     // New facets and counts for the Files dialog.
     if (!librarySearch.hidden) {
@@ -9587,6 +9802,7 @@ function snapshotOf(tab: ScoreTab | null): Partial<ScoreTab> | null {
 /** Show a tab. `next` may be a state with the tab just added. */
 async function switchTo(active: ActiveTab, next: TabsState = tabs): Promise<void> {
   closeChordPopover();
+  closeTagEditor();
   const leaving = activeScoreTab(tabs);
   const snapshot = snapshotOf(leaving);
   tabs = next;
@@ -9768,6 +9984,8 @@ initPanelNav(libraryPage, (panel) => {
 initPanelNav(favoritesPage, (panel) => {
   // Artists has its own search; the favorites' field is for the others.
   favoritesPage.classList.toggle("artists-shown", panel === "artists");
+  favoritesPage.classList.toggle("tags-shown", panel === "tags");
+  if (panel === "tags") void tagsPage.loadMissing();
   placeSearch();
   if (panel === "artists") void loadPinnedArtists();
 });
@@ -9797,6 +10015,7 @@ async function adoptUrlSession(id: string): Promise<void> {
 
 // ── Start: restored tabs, a session from the URL ─────────────────────────────
 renderTabs();
+void refreshTags();
 const urlId = new URLSearchParams(location.search).get("id");
 if (urlId) void adoptUrlSession(urlId);
 else void switchTo(tabs.active);

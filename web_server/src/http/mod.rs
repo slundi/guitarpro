@@ -32,6 +32,7 @@ mod score;
 mod setups;
 mod soundfont;
 mod sse;
+mod tags;
 mod track_order;
 mod upload;
 mod userdata;
@@ -183,6 +184,16 @@ pub fn api_routes() -> Router<AppState> {
             "/api/favorites/tracks/remove",
             post(userdata::remove_favorite_track),
         )
+        .route("/api/tags", get(tags::catalog))
+        .route("/api/tags/files", post(tags::of_files))
+        .route("/api/tags/apply", post(tags::apply))
+        .route("/api/tags/rename", post(tags::rename))
+        .route("/api/tags/remove", post(tags::remove))
+        .route("/api/tags/namespace", post(tags::update_namespace))
+        .route("/api/tags/missing", get(tags::missing))
+        .route("/api/tags/find", get(tags::find))
+        .route("/api/tags/move", post(tags::relocate))
+        .route("/api/tags/forget", post(tags::forget))
         .route("/api/recents", get(userdata::list_recents))
         .route("/api/recents/remove", post(userdata::remove_recent))
         .route("/api/recents/clear", post(userdata::clear_recents))

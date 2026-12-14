@@ -15,7 +15,7 @@ use crate::service::soundfont::SoundFont;
 use crate::service::{
     AnalysisService, FavoritesService, FileService, GearService, LibraryService, MetadataService,
     MusicBrainzService, OrganizeService, PresetService, ScoreService, SessionStore,
-    SettingsService, SetupService, TrackOrderService, TransferService,
+    SettingsService, SetupService, TagService, TrackOrderService, TransferService,
 };
 use crate::store::index::LibraryIndex;
 use crate::store::musicbrainz::MusicBrainzDb;
@@ -50,6 +50,7 @@ pub struct AppState {
     pub setups: Arc<SetupService>,
     pub transfer: Arc<TransferService>,
     pub track_order: Arc<TrackOrderService>,
+    pub tags: Arc<TagService>,
     pub musicbrainz: Arc<MusicBrainzService>,
     /// Whether score files may be edited (`--allow-edit`).
     pub allow_edit: bool,
@@ -126,6 +127,7 @@ impl AppState {
             setups: Arc::new(SetupService::new(None, None, root.clone())),
             transfer: Arc::new(TransferService::new(None, root.clone())),
             track_order: Arc::new(TrackOrderService::new(None, root.clone())),
+            tags: Arc::new(TagService::new(None, None, root.clone())),
             musicbrainz,
             allow_edit: false,
             metadata,
@@ -175,6 +177,11 @@ impl AppState {
         ));
         self.transfer = Arc::new(TransferService::new(self.userdata.clone(), root.clone()));
         self.track_order = Arc::new(TrackOrderService::new(self.userdata.clone(), root.clone()));
+        self.tags = Arc::new(TagService::new(
+            self.userdata.clone(),
+            self.index.clone(),
+            root.clone(),
+        ));
         self.musicbrainz = Arc::new(MusicBrainzService::new(
             self.musicbrainz_db.clone(),
             self.index.clone(),
