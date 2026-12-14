@@ -17,11 +17,14 @@ pub const SEPARATOR: char = '|';
 /// Fewer notes would match nearly every track.
 pub const MIN_PATTERN_NOTES: usize = 2;
 pub const MAX_PATTERN_NOTES: usize = 32;
+/// Typed notes searched for their longest shared run (not as a whole) can
+/// be many more.
+pub const MAX_RUN_PATTERN_NOTES: usize = 256;
 /// Bytes of one [`BarMark`] in the stored blob.
 const BAR_MARK_BYTES: usize = 6;
 
 /// The letter of a pitch class or an interval (0–11).
-fn letter(semitones: u8) -> char {
+pub(crate) fn letter(semitones: u8) -> char {
     char::from(b'a' + semitones % 12)
 }
 
@@ -119,8 +122,8 @@ pub enum NotesError {
     StrayAccidental,
     #[error("at least {MIN_PATTERN_NOTES} notes are needed")]
     TooFew,
-    #[error("at most {MAX_PATTERN_NOTES} notes")]
-    TooMany,
+    #[error("at most {0} notes")]
+    TooMany(usize),
 }
 
 /// Semitones of a note letter above C.
@@ -142,6 +145,11 @@ fn step_semitones(letter: char) -> Option<i32> {
 /// commas and dashes between them are ignored. A lowercase `b` right after
 /// a note is a flat, so `Bb` is B flat and `AB` is A then B.
 pub fn parse_notes(text: &str) -> Result<Vec<u8>, NotesError> {
+    parse_notes_up_to(text, MAX_PATTERN_NOTES)
+}
+
+/// [`parse_notes`] with at most `max` notes.
+pub fn parse_notes_up_to(text: &str, max: usize) -> Result<Vec<u8>, NotesError> {
     let mut notes: Vec<i32> = Vec::new();
     // Right after a note or its accidental, with nothing in between.
     let mut after_note = false;
@@ -172,8 +180,8 @@ pub fn parse_notes(text: &str) -> Result<Vec<u8>, NotesError> {
     if notes.len() < MIN_PATTERN_NOTES {
         return Err(NotesError::TooFew);
     }
-    if notes.len() > MAX_PATTERN_NOTES {
-        return Err(NotesError::TooMany);
+    if notes.len() > max {
+        return Err(NotesError::TooMany(max));
     }
     Ok(notes
         .into_iter()
@@ -213,17 +221,20 @@ impl NotePattern {
         }
     }
 
-    /// The bar (0-based) of the first match in `text` (this pattern's
-    /// column), `None` without one.
-    pub fn first_bar(&self, text: &str, marks: &[BarMark]) -> Option<u16> {
+    /// The bars (0-based) of the first match in `text` (this pattern's
+    /// column): where its first and last notes are; `None` without one.
+    pub fn first_bars(&self, text: &str, marks: &[BarMark]) -> Option<(u16, u16)> {
         let found = text.find(&self.needle)?;
         // An interval match starts at the note before the first interval.
-        let first_note = if self.any_key {
-            found.checked_sub(1)?
+        let (first_note, notes) = if self.any_key {
+            (found.checked_sub(1)?, self.needle.len() + 1)
         } else {
-            found
+            (found, self.needle.len())
         };
-        bar_at(marks, first_note)
+        Some((
+            bar_at(marks, first_note)?,
+            bar_at(marks, first_note + notes - 1)?,
+        ))
     }
 }
 
@@ -331,7 +342,7 @@ mod tests {
         assert_eq!(parse_notes("C # E"), Err(NotesError::StrayAccidental));
         assert_eq!(parse_notes("C"), Err(NotesError::TooFew));
         assert_eq!(parse_notes("  "), Err(NotesError::TooFew));
-        assert_eq!(parse_notes(&"C".repeat(33)), Err(NotesError::TooMany));
+        assert_eq!(parse_notes(&"C".repeat(33)), Err(NotesError::TooMany(32)));
         assert!(parse_notes(&"C".repeat(32)).is_ok());
         assert!(NotesError::Unknown('X').to_string().contains("'X'"));
     }
@@ -359,7 +370,9 @@ mod tests {
             } else {
                 &melody.pitches
             };
-            Ok(pattern.first_bar(haystack, &melody.bar_marks))
+            Ok(pattern
+                .first_bars(haystack, &melody.bar_marks)
+                .map(|(first, _)| first))
         };
         assert_eq!(bar("CEG", false)?, Some(0));
         assert_eq!(bar("GCG", false)?, Some(0));
@@ -375,5 +388,37 @@ mod tests {
         assert_eq!(bar("D F", true)?, Some(0));
         assert_eq!(bar("C D", true)?, None, "+2 is nowhere");
         Ok(())
+    }
+
+    #[test]
+    fn a_match_gives_the_bars_of_its_first_and_last_notes() -> Result<(), NotesError> {
+        let melody = sample();
+        let pitches = NotePattern::parse("G C G", false)?;
+        assert_eq!(
+            pitches.first_bars(&melody.pitches, &melody.bar_marks),
+            Some((0, 1))
+        );
+        let intervals = NotePattern::parse("E G C", true)?;
+        assert_eq!(
+            intervals.first_bars(&melody.intervals, &melody.bar_marks),
+            Some((0, 1))
+        );
+        let one_bar = NotePattern::parse("C E", false)?;
+        assert_eq!(
+            one_bar.first_bars(&melody.pitches, &melody.bar_marks),
+            Some((0, 0))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_longer_limit_takes_more_notes() {
+        let many = "C ".repeat(100);
+        assert_eq!(parse_notes(&many), Err(NotesError::TooMany(32)));
+        assert_eq!(
+            parse_notes_up_to(&many, MAX_RUN_PATTERN_NOTES).map(|notes| notes.len()),
+            Ok(100)
+        );
+        assert_eq!(NotesError::TooMany(256).to_string(), "at most 256 notes");
     }
 }

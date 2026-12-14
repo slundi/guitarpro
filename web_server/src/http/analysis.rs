@@ -99,6 +99,42 @@ pub async fn passage_positions(
     Ok(Json(state.analysis.passage_positions(request).await?))
 }
 
+#[derive(Deserialize)]
+pub struct PassageMelodyQuery {
+    pub track: usize,
+    /// 1-based bars, the first not after the last.
+    pub first: u16,
+    pub last: u16,
+}
+
+/// `GET /api/score/:id/passage/melody?track=&first=&last=`: the melody of
+/// those bars of a track, as the library index reads melodies, to search
+/// for the passage (Roadmap-web 20.5).
+pub async fn passage_melody(
+    session: Session,
+    Query(query): Query<PassageMelodyQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    if query.first == 0 || query.first > query.last {
+        return Err(ApiError::bad_request(
+            "Invalid bars",
+            "expected 1-based first and last bars, first ≤ last",
+        ));
+    }
+    let melody = crate::service::index::melody::passage_melody(
+        &session,
+        query.track,
+        query.first - 1,
+        query.last - 1,
+    )
+    .ok_or_else(|| {
+        ApiError::bad_request(
+            "Invalid track",
+            format!("the score has no track {}", query.track),
+        )
+    })?;
+    Ok(Json(melody))
+}
+
 #[cfg(test)]
 mod tests {
     use axum::body::{Body, to_bytes};
@@ -142,6 +178,34 @@ mod tests {
         let (status, fingering) = get(&state, &format!("/api/score/{id}/analysis/fingering")).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(fingering["tracks"].as_array().map(Vec::len), Some(5));
+
+        // The melody of bars 1–2 of the rhythm guitar, as the index reads it.
+        let (status, melody) = get(
+            &state,
+            &format!("/api/score/{id}/passage/melody?track=0&first=1&last=2"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(melody["family"], "Guitar");
+        let passage = melody["passage"].as_str().unwrap_or_default();
+        assert!(
+            passage
+                .chars()
+                .all(|symbol| matches!(symbol, 'a'..='l' | '|'))
+        );
+        assert_eq!(
+            melody["notes"].as_u64(),
+            Some(passage.chars().filter(|symbol| *symbol != '|').count() as u64)
+        );
+        assert!(melody["notes"].as_u64().unwrap_or_default() > 0);
+        for bad in [
+            "track=0&first=0&last=2",
+            "track=0&first=3&last=2",
+            "track=99&first=1&last=1",
+        ] {
+            let (status, _) = get(&state, &format!("/api/score/{id}/passage/melody?{bad}")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        }
 
         let unknown = uuid::Uuid::new_v4();
         let (status, _) = get(&state, &format!("/api/score/{unknown}/analysis/form")).await;

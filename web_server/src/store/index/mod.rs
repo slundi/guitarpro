@@ -21,6 +21,7 @@ use crate::app_dirs::{Kind, app_dir};
 pub mod duplicates;
 pub mod effort;
 pub mod melody;
+pub mod passage;
 pub mod record;
 pub mod schema;
 pub mod search;
@@ -38,6 +39,8 @@ pub enum IndexError {
     Sqlite(#[from] rusqlite::Error),
     #[error("index: {0}")]
     Io(#[from] std::io::Error),
+    #[error("passage search: {0}")]
+    Matcher(#[from] aho_corasick::BuildError),
 }
 
 /// `guitar-io/index.db` in the user cache folder (`$XDG_CACHE_HOME` or

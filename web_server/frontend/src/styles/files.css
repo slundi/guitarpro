@@ -456,6 +456,22 @@
 #search-notes.invalid { border-color: var(--error-border); }
 .search-any-key { display: flex; align-items: center; gap: 3px; font-size: 0.74rem; color: var(--text-dim); cursor: pointer; white-space: nowrap; }
 .search-hit-notes { font-size: 0.7rem; color: var(--style-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Passage search (Part 20.5): the chip, the shortest run, the clickable matches. */
+.search-passage {
+  display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 8px; font-size: 0.74rem;
+  border: 1px solid var(--accent); border-radius: 10px; color: var(--text);
+}
+.search-passage[hidden] { display: none; }
+.search-passage-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-passage-clear { padding: 0 4px; font-size: 0.7rem; line-height: 1.4; }
+.search-min-run { display: flex; align-items: center; gap: 3px; font-size: 0.74rem; color: var(--text-dim); white-space: nowrap; }
+.search-min-run[hidden] { display: none; }
+.search-min-run input { width: 5ch; font-size: 0.74rem; }
+.search-hit-match {
+  border: none; background: none; padding: 0 2px; font: inherit; color: var(--accent); cursor: pointer;
+  text-decoration: underline dotted;
+}
+.search-hit-match:hover { text-decoration: underline; }
 .search-hit-snippet mark { background: var(--mark-bg); color: var(--mark-text); border-radius: 2px; padding: 0 1px; }
 .search-more {
   display: block;

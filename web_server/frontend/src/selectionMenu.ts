@@ -32,9 +32,11 @@ export interface SelectionState {
   bassDone: readonly BassMode[];
   /** Playback can start: a sound font, or the file's backing track. */
   playable: boolean;
+  /** The library index is on (a passage is searched in it). */
+  index: boolean;
 }
 
-export type SelectionActionId = "saveLick" | "exportImage" | "copyTab" | "positions" | "practice" | `bass:${BassMode}`;
+export type SelectionActionId = "saveLick" | "exportImage" | "copyTab" | "positions" | "findPassage" | "practice" | `bass:${BassMode}`;
 
 export interface SelectionAction {
   id: SelectionActionId;
@@ -64,6 +66,16 @@ export function copyTabBlock(state: SelectionState): PlainKey | null {
   if (!state.scoreReady || state.bars === null) return "selection.blocked.rendering";
   if (state.track === null) return "selection.blocked.track";
   if (!state.tabTrack) return "selection.blocked.noTab";
+  return null;
+}
+
+/** Why the passage can't be searched for in the library, or `null`: its
+ * track's melody is searched, any file (an upload too). */
+export function findPassageBlock(state: SelectionState): PlainKey | null {
+  if (!state.scoreReady || state.bars === null) return "selection.blocked.rendering";
+  if (state.track === null) return "selection.blocked.track";
+  if (!state.pitchedTrack) return "selection.blocked.noMelody";
+  if (!state.index) return "selection.blocked.noIndex";
   return null;
 }
 
@@ -112,6 +124,7 @@ export function selectionActions(state: SelectionState): SelectionAction[] {
     { id: "copyTab", label: "selection.copyTab", blocked: copyTabBlock(state) },
     // Other positions need the same: one track, with tab.
     { id: "positions", label: "selection.positions", blocked: copyTabBlock(state) },
+    { id: "findPassage", label: "selection.findPassage", blocked: findPassageBlock(state) },
     { id: "practice", label: "selection.practice", blocked: practiceBlock(state) },
     ...(["lowest", "slash", "lowString", "lowStrings", "leftHand"] as const).map((mode): SelectionAction => ({
       id: `bass:${mode}`,

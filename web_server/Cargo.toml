@@ -20,6 +20,7 @@ path = "src/main.rs"
 embed = ["dep:rust-embed", "dep:mime_guess"]
 
 [dependencies]
+aho-corasick = "1"
 anyhow = "1"
 argh = "0.1"
 axum = { version = "0.8", features = ["multipart"] }

@@ -99,6 +99,7 @@
                   <option value="fewest_versions" data-i18n="search.sort.fewest">Sort: fewest versions</option>
                   <option value="easiest" data-i18n="search.sort.easiest">Sort: easiest first</option>
                   <option value="added" data-i18n="search.sort.added">Sort: newest added</option>
+                  <option value="match" id="search-sort-match" data-i18n="search.sort.match" hidden>Sort: longest match</option>
                 </select>
                 <!-- A row per song: the versions of one found in several files behind its line -->
                 <button type="button" id="search-songs" class="search-songs" aria-pressed="false" title="One line per song (same artist and title): a song found in several files opens to list them" data-i18n-title="search.songs.title">≡ <span data-i18n="search.songs">Songs</span></button>
@@ -123,10 +124,24 @@
                   <input type="checkbox" id="search-octave-shift"> <span data-i18n="search.octaveShift">Octave shift</span>
                 </label>
               </div>
+              <!-- A passage sent from a score's selection (Part 20.5): its longest runs are searched -->
+              <div id="search-passage" class="search-passage" hidden>
+                <span id="search-passage-label" class="search-passage-label"></span>
+                <label class="search-any-key" title="Only tracks of the passage's instrument family" data-i18n-title="search.passage.family.title">
+                  <input type="checkbox" id="search-passage-family"> <span id="search-passage-family-text"></span>
+                </label>
+                <button type="button" id="search-passage-clear" class="search-passage-clear" title="Stop searching this passage" aria-label="Stop searching this passage" data-i18n-title="search.passage.clear" data-i18n-aria-label="search.passage.clear">✕</button>
+              </div>
               <div class="search-notes-row">
                 <input type="search" id="search-notes" placeholder="Notes, e.g. C E G or F# A C#" autocomplete="off" spellcheck="false" aria-label="Search by notes" title="Consecutive melody notes (the top note of each beat), in any octave. A lowercase b after a note is a flat: Bb, Eb." data-i18n-placeholder="search.notes.placeholder" data-i18n-aria-label="search.notes.label" data-i18n-title="search.notes.title">
                 <label class="search-any-key" title="Also find the same melody transposed to any key" data-i18n-title="search.anyKey.title">
                   <input type="checkbox" id="search-any-key"> <span data-i18n="search.anyKey">Any key</span>
+                </label>
+                <label class="search-any-key" title="Find the tracks sharing the longest run of these notes, starting anywhere in them, not only those playing them all" data-i18n-title="search.run.title">
+                  <input type="checkbox" id="search-run"> <span data-i18n="search.run">Longest run</span>
+                </label>
+                <label class="search-min-run" id="search-min-run-label" title="The fewest notes in a row a hit shares" data-i18n-title="search.minRun.title" hidden>
+                  ≥ <input type="number" id="search-min-run" min="3" max="32" step="1" value="6"> <span data-i18n="search.minRun">notes</span>
                 </label>
               </div>
               <div id="search-info" class="search-info"></div>

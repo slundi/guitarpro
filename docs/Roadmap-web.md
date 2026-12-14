@@ -1170,6 +1170,66 @@ changes into the file comes later.
       a selection of several bars
       - results show track + bar and **open at that bar** (scroll + loop, like
       licks)
+
+      **Melody way done**; exact bars next (its own commit, see To decide).
+
+      User's choices: **Melody now, bars next**; results in **Library ›
+      Search** (hits open at their bars, looped); the **longest run anywhere**
+      in the selection (not only from its start); **all pitched tracks** with
+      a "same family only" toggle; **both** a passage chip (from a score,
+      every voice) and a "Longest run" toggle for typed notes (more notes
+      allowed); shortest run **6 notes, settable 3–32** (a selection with
+      fewer notes needs all of them); the **selected bars themselves aren't a
+      hit**, the same file at other bars is; a **"Longest match" sort**,
+      picked when the run search starts, each hit "Lead · bar 12 · 14 of 20
+      notes".
+
+      Done as:
+      - `GET /api/score/{id}/passage/melody?track&first&last` (1-based bars):
+        the 10.4 melody of those bars only (`bars_melody`), voice by voice,
+        as `aeh|cf` letters + note count + instrument family
+      - `store/index/passage.rs`: `RunSearch` (lines, any key, shortest run,
+        source bars) → `run_hits`. Seeds are the distinct k-grams of the
+        lines (k = shortest run; intervals in any key, so k − 1), found with
+        one Aho-Corasick pass over every track's `melody_pitches` (or
+        `melody_intervals`); each seed grows left and right while the letters
+        agree, never across a `|`. Best run per track; a run on the source
+        file + track overlapping the selected bars is skipped (the next best
+        one on that track can still count). Bars from `melody_bars`
+      - real index (179k files, 542k tracks with a melody, 169 MB of
+        letters): scan ~0.65 s in the written key, ~0.9 s in any key. The
+        last search's hits are kept (`RunCache`, keyed by the search, the
+        family and the files' count / last indexed / id sum), so pages,
+        other filters and sorts take 40–90 ms
+      - `/api/search`: `passage=aeh|cf` + `passage_path/track/first/last`
+        (the bars to skip), or `notes=` + `run=true` (up to 256 notes);
+        `min_run`, `any_key`, `family` as usual; `sort=match` joins each
+        file's longest run (an inner join: a left join on `json_each`
+        scanned the list again per file, 4.4 s for 3,400 hits).
+        `note_matches` gain `last_bar`, `run`, `of`. 10.4 exact matches gain
+        `last_bar` too (their last note's bar)
+      - Search panel: a passage chip ("Passage: title · track · bars 1–2 (16
+        notes)", family toggle, ✕), the "Longest run" checkbox (checked and
+        greyed out under a chip), the shortest-run number shown during a run
+        search; typing notes clears the chip. The "Longest match" sort shows
+        only then, is picked when it starts and dropped when it ends (unless
+        changed by hand). Each hit's tracks are buttons: open the file in a
+        tab showing that track, bars looped (the 10.5 lick path)
+      - selection menu "Find this passage": greyed out without an index,
+        while rendering, with no track or no melody; fewer than 2 notes in
+        every voice → info toast
+      - fixed on the way (also hit licks opened from another file): the loop
+        was set before the new score was drawn, alphaTab threw
+        (`bounds is undefined`) and looping stayed off. Loop and tab restore
+        now wait for `postRenderFinished` (`renderInProgress`)
+      - tests: passage.rs (seeds, growing, voices, any key, bars), search.rs
+        (longest first, the source bars skipped, other filters and sorts,
+        typed run in another key), library.rs query parsing, analysis.rs
+        route, `search.test.ts`, `selectionMenu.test.ts`
+      - checked live in headless Firefox on test/: Demo v5 rhythm guitar
+        bars 1–2 → 6 files, own file at bars 3–4 (16 of 16), family toggle,
+        shortest run 10, a hit opened in a new tab looped on its bars; typed
+        notes exact (no match) vs Longest run; no console errors
 - [x] 20.6 **Practice this**: loop the selection starting slower and
       speed up every few passes up to a target (default: 70 % → 100 %, +5 %
       every 2 passes); the current speed and pass shown next to the loop
@@ -1216,6 +1276,10 @@ changes into the file comes later.
   skip empty / rest-only and repeated bars, no drums
 - 20.5 exact bars: pitches only (any string) or also string + fret ("same
   tab"); in the written key only or any key as well
+- 20.5 melody: a selection whose top voice is a few long notes (Demo v5
+  melody bars 5–8: 2 notes) needs all of them, so it matches
+  most tracks that have those two notes in a row. Raise the floor for such
+  selections, or leave it?
 - 20.2: the CLI could get the same renderer later (Rust), for batch / terminal
 
 ### Later

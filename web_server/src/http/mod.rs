@@ -129,6 +129,10 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/score/{id}/audio", get(score::audio))
         .route("/api/score/{id}/thumbnail", get(score::thumbnail))
         .route("/api/score/{id}/analysis/repeats", get(analysis::repeats))
+        .route(
+            "/api/score/{id}/passage/melody",
+            get(analysis::passage_melody),
+        )
         .route("/api/score/{id}/analysis/form", get(analysis::form))
         .route(
             "/api/score/{id}/analysis/fingering",

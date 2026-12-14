@@ -4,9 +4,15 @@
 
 use guitarpro::model::optimized::beat::Beat;
 use guitarpro::model::optimized::note::TieType;
-use guitarpro::model::optimized::track::Track;
+use std::ops::RangeInclusive;
 
-use crate::store::index::melody::{Melody, MelodyBuilder};
+use guitarpro::model::optimized::track::Track;
+use serde::Serialize;
+
+use super::family::instrument_family;
+use crate::service::score_file::LoadedFile;
+use crate::service::track_info;
+use crate::store::index::melody::{Melody, MelodyBuilder, SEPARATOR};
 
 /// The MIDI pitch of a beat's top note, when that note starts there: rests,
 /// unpitched (ghost) notes and Guitar Pro's empty filler beats have none,
@@ -31,6 +37,11 @@ fn top_note(beat: &Beat) -> Option<i32> {
 /// `track`'s melody; `None` for drums and a track without notes. Each voice
 /// is its own line; measure repeats (`%`) add nothing.
 pub fn track_melody(track: &Track, is_percussion: bool) -> Option<Melody> {
+    bars_melody(track, is_percussion, 0..=u16::MAX)
+}
+
+/// [`track_melody`] of the bars `bars` (0-based) only.
+fn bars_melody(track: &Track, is_percussion: bool, bars: RangeInclusive<u16>) -> Option<Melody> {
     if is_percussion {
         return None;
     }
@@ -44,7 +55,10 @@ pub fn track_melody(track: &Track, is_percussion: bool) -> Option<Melody> {
 
     let mut builder = MelodyBuilder::default();
     for voice_id in voice_ids {
-        for (index, measure) in &track.measures {
+        for (index, measure) in track.measures.range(
+            guitarpro::model::optimized::global::MeasureIndex(*bars.start())
+                ..=guitarpro::model::optimized::global::MeasureIndex(*bars.end()),
+        ) {
             let Some(voice) = measure.voices.get(&voice_id) else {
                 continue;
             };
@@ -55,6 +69,51 @@ pub fn track_melody(track: &Track, is_percussion: bool) -> Option<Melody> {
         builder.end_voice();
     }
     builder.finish()
+}
+
+/// The melody of some bars of an open score's track, to search for
+/// (Roadmap-web 20.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PassageMelody {
+    /// One line per voice with notes: pitch letters (`a` = C … `l` = B),
+    /// `|` between lines (the search's `passage`).
+    pub passage: String,
+    /// Notes in all the lines.
+    pub notes: usize,
+    /// The track's instrument family, as the index writes it.
+    pub family: String,
+}
+
+/// The melody of bars `first_bar..=last_bar` (0-based) of `file`'s track
+/// `track`, as the index reads melodies; `None` for a track the score
+/// hasn't.
+pub fn passage_melody(
+    file: &LoadedFile,
+    track: usize,
+    first_bar: u16,
+    last_bar: u16,
+) -> Option<PassageMelody> {
+    let score = &file.score.score;
+    let scored = score.tracks.get(track)?;
+    let facts = track_info::instrument_facts(score, scored);
+    let program = score
+        .instruments
+        .get(usize::from(scored.instrument.0))
+        .map_or(0, |instrument| instrument.midi_program);
+    let family = instrument_family(program, facts.is_percussion).to_owned();
+    let melody = bars_melody(scored, facts.is_percussion, first_bar..=last_bar);
+    let passage = melody
+        .map(|melody| melody.pitches.trim_end_matches(SEPARATOR).to_owned())
+        .unwrap_or_default();
+    let notes = passage
+        .chars()
+        .filter(|symbol| *symbol != SEPARATOR)
+        .count();
+    Some(PassageMelody {
+        passage,
+        notes,
+        family,
+    })
 }
 
 #[cfg(test)]
@@ -117,6 +176,29 @@ mod tests {
                 .collect(),
             gp_diagrams: Vec::new(),
         }
+    }
+
+    #[test]
+    fn some_bars_give_their_own_notes_only() {
+        let song = track(vec![
+            measure(0, vec![(0, vec![beat(vec![plain("C")])])]),
+            measure(
+                1,
+                vec![
+                    (0, vec![beat(vec![plain("D")]), beat(vec![plain("E")])]),
+                    (1, vec![beat(vec![plain("G")])]),
+                ],
+            ),
+            measure(2, vec![(0, vec![beat(vec![plain("F")])])]),
+        ]);
+        let middle = bars_melody(&song, false, 1..=1).expect("notes");
+        assert_eq!(middle.pitches, "ce|h|");
+        assert_eq!(
+            bars_melody(&song, false, 1..=2).expect("notes").pitches,
+            "cef|h|"
+        );
+        assert_eq!(bars_melody(&song, false, 5..=9), None);
+        assert_eq!(bars_melody(&song, true, 0..=2), None);
     }
 
     #[test]

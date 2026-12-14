@@ -21,6 +21,10 @@ use crate::service::library_duplicates::{
 use crate::service::musicbrainz::{FileToLookUp, PRIORITY_SEARCH};
 use crate::state::AppState;
 use crate::store::index::effort::EffortLevel;
+use crate::store::index::melody::{MAX_RUN_PATTERN_NOTES, parse_notes_up_to};
+use crate::store::index::passage::{
+    DEFAULT_MIN_RUN, MAX_RUN_NOTES, MIN_RUN_NOTES, RunSearch, SourceBars,
+};
 use crate::store::userdata::artists::ArtistId;
 
 #[derive(Deserialize, Default)]
@@ -84,8 +88,23 @@ pub struct SearchQuery {
     favorite: Option<String>,
     /// Consecutive notes ("C E G", "F# A C#", "Bb D F").
     notes: Option<String>,
-    /// `true`: `notes` in any key (the interval pattern).
+    /// `true`: `notes` (or `passage`) in any key (the interval pattern).
     any_key: Option<String>,
+    /// `true`: the tracks sharing the longest run of `notes` with them, not
+    /// all of them (Roadmap-web 20.5).
+    run: Option<String>,
+    /// A passage's melody lines (pitch letters `a` = C … `l` = B, `|`
+    /// between voices): the tracks sharing the longest run with it, `notes`
+    /// ignored.
+    passage: Option<String>,
+    /// Where the passage is from (its own bars aren't a hit): the file, the
+    /// track index and the 1-based bars.
+    passage_path: Option<String>,
+    passage_track: Option<u8>,
+    passage_first: Option<u16>,
+    passage_last: Option<u16>,
+    /// The fewest notes a shared run has (3–32, default 6).
+    min_run: Option<String>,
     /// `artist`, `album` (artist then album) or `year`; empty for none.
     group: Option<String>,
     /// `true`: a row per song, a song found in several files as one line.
@@ -235,24 +254,110 @@ fn parse_sort(value: Option<String>) -> Result<SortBy, ApiError> {
         Some("fewest_versions") => Ok(SortBy::FewestVersions),
         Some("easiest") => Ok(SortBy::Easiest),
         Some("added") => Ok(SortBy::Added),
+        Some("match") => Ok(SortBy::LongestMatch),
         Some(other) => Err(ApiError::bad_request(
             "Invalid sort",
             format!(
-                "expected title, most_versions, fewest_versions, easiest or added, got '{other}'"
+                "expected title, most_versions, fewest_versions, easiest, added or match, got '{other}'"
             ),
         )),
     }
 }
 
+/// The search by notes asked for, before the key is known.
+struct NotesQuery {
+    notes: Option<String>,
+    /// Typed notes searched for their longest shared run.
+    run: bool,
+    passage: Option<String>,
+    source: Option<SourceBars>,
+    min_run: u8,
+}
+
+/// The bars a passage comes from: all four given, the bars 1-based (the
+/// first not after the last); `None` without a path.
+fn passage_source(
+    path: Option<String>,
+    track: Option<u8>,
+    first: Option<u16>,
+    last: Option<u16>,
+) -> Result<Option<SourceBars>, ApiError> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    match (track, first, last) {
+        (Some(track), Some(first), Some(last)) if first >= 1 && first <= last => {
+            Ok(Some(SourceBars {
+                path,
+                track,
+                first_bar: first - 1,
+                last_bar: last - 1,
+            }))
+        }
+        _ => Err(ApiError::bad_request(
+            "Invalid passage source",
+            "expected passage_track, passage_first and passage_last (1-based bars, first ≤ last)",
+        )),
+    }
+}
+
+/// The exact notes search (10.4), or the longest-run one: of a passage, or
+/// of typed notes with `run`.
+fn notes_search(
+    query: NotesQuery,
+    any_key: bool,
+) -> Result<(Option<NotePattern>, Option<RunSearch>), ApiError> {
+    let invalid = |what: &str, err: &dyn std::fmt::Display| {
+        ApiError::bad_request(format!("Invalid {what}"), err.to_string())
+    };
+    if let Some(passage) = query.passage {
+        let lines = RunSearch::parse_lines(&passage).map_err(|err| invalid("passage", &err))?;
+        let run = RunSearch::new(lines, any_key, query.min_run, query.source)
+            .map_err(|err| invalid("passage", &err))?;
+        return Ok((None, Some(run)));
+    }
+    let Some(notes) = query.notes else {
+        return Ok((None, None));
+    };
+    if query.run {
+        let typed = parse_notes_up_to(&notes, MAX_RUN_PATTERN_NOTES)
+            .map_err(|err| invalid("notes", &err))?;
+        let run = RunSearch::new(vec![typed], any_key, query.min_run, None)
+            .map_err(|err| invalid("notes", &err))?;
+        return Ok((None, Some(run)));
+    }
+    let pattern = NotePattern::parse(&notes, any_key).map_err(|err| invalid("notes", &err))?;
+    Ok((Some(pattern), None))
+}
+
 impl SearchQuery {
     fn into_params(self) -> Result<SearchParams, ApiError> {
         let any_key = parse_flag("any_key", self.any_key)?.unwrap_or(false);
-        let notes = clean(self.notes)
-            .map(|notes| NotePattern::parse(&notes, any_key))
-            .transpose()
-            .map_err(|err| ApiError::bad_request("Invalid notes", err.to_string()))?;
+        let (notes, run) = notes_search(
+            NotesQuery {
+                notes: clean(self.notes),
+                run: parse_flag("run", self.run)?.unwrap_or(false),
+                passage: clean(self.passage),
+                source: passage_source(
+                    clean(self.passage_path),
+                    self.passage_track,
+                    self.passage_first,
+                    self.passage_last,
+                )?,
+                min_run: parse_number(
+                    "min_run",
+                    self.min_run,
+                    MIN_RUN_NOTES..=MAX_RUN_NOTES,
+                    "a note count",
+                )?
+                .unwrap_or(DEFAULT_MIN_RUN),
+            },
+            any_key,
+        )?;
         Ok(SearchParams {
             notes,
+            run,
+            run_hits: None,
             q: clean(self.q),
             artist: clean(self.artist),
             album: clean(self.album),
@@ -473,6 +578,98 @@ mod tests {
         assert_eq!(params.genre_contains.as_deref(), Some("rock"));
         assert_eq!(params.has_lyrics, Some(true));
         assert_eq!((params.limit, params.offset), (10, 0));
+    }
+
+    #[test]
+    fn a_passage_is_a_run_search_from_its_bars() {
+        let query = SearchQuery {
+            passage: Some("aceh|cf".into()),
+            passage_path: Some("/music/song.gp5".into()),
+            passage_track: Some(2),
+            passage_first: Some(5),
+            passage_last: Some(8),
+            notes: Some("C E G".into()),
+            any_key: Some("true".into()),
+            min_run: Some("4".into()),
+            sort: Some("match".into()),
+            ..SearchQuery::default()
+        };
+        let params = query.into_params().unwrap_or_default();
+        assert_eq!(params.notes, None, "the passage wins over typed notes");
+        assert_eq!(params.sort, SortBy::LongestMatch);
+        let run = params.run.unwrap_or_else(|| panic!("a run search"));
+        assert_eq!(run.lines(), [vec![0, 2, 4, 7], vec![2, 5]]);
+        assert!(run.any_key);
+        assert_eq!(run.min_run, 4);
+        assert_eq!(
+            run.source,
+            Some(SourceBars {
+                path: "/music/song.gp5".into(),
+                track: 2,
+                first_bar: 4,
+                last_bar: 7
+            })
+        );
+    }
+
+    #[test]
+    fn typed_notes_with_run_are_a_run_search() {
+        let many = "C D ".repeat(40);
+        let query = SearchQuery {
+            notes: Some(many.clone()),
+            run: Some("true".into()),
+            ..SearchQuery::default()
+        };
+        let params = query.into_params().unwrap_or_default();
+        let run = params.run.unwrap_or_else(|| panic!("a run search"));
+        assert_eq!(
+            run.lines()[0].len(),
+            80,
+            "more than the 32 of an exact search"
+        );
+        assert_eq!(run.min_run, DEFAULT_MIN_RUN);
+        assert_eq!(run.source, None);
+        // Without `run`, the same notes are too many for an exact search.
+        let exact = SearchQuery {
+            notes: Some(many),
+            ..SearchQuery::default()
+        };
+        assert!(exact.into_params().is_err());
+    }
+
+    #[test]
+    fn bad_passages_are_refused() {
+        let bad_queries = [
+            SearchQuery {
+                passage: Some("ace|x".into()),
+                ..SearchQuery::default()
+            },
+            SearchQuery {
+                passage: Some("a|c".into()),
+                ..SearchQuery::default()
+            },
+            SearchQuery {
+                passage: Some("aceh".into()),
+                min_run: Some("2".into()),
+                ..SearchQuery::default()
+            },
+            SearchQuery {
+                passage: Some("aceh".into()),
+                passage_path: Some("/music/song.gp5".into()),
+                passage_first: Some(3),
+                passage_last: Some(2),
+                passage_track: Some(0),
+                ..SearchQuery::default()
+            },
+            SearchQuery {
+                passage: Some("aceh".into()),
+                passage_path: Some("/music/song.gp5".into()),
+                ..SearchQuery::default()
+            },
+        ];
+        for (index, query) in bad_queries.into_iter().enumerate() {
+            assert!(query.into_params().is_err(), "query {index}");
+        }
     }
 
     #[test]

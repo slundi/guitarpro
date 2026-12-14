@@ -7,6 +7,7 @@ import {
   isKeyboardTrack,
   placeAbove,
   placeAtPointer,
+  findPassageBlock,
   practiceBlock,
   removeBassBlock,
   saveLickBlock,
@@ -24,6 +25,7 @@ const ready: SelectionState = {
   pianoTrack: false,
   bassDone: [],
   playable: true,
+  index: true,
 };
 
 describe("saving the selection as a lick", () => {
@@ -60,6 +62,7 @@ describe("the selection menu's items", () => {
       { id: "exportImage", label: "selection.exportImage", blocked: null },
       { id: "copyTab", label: "selection.copyTab", blocked: null },
       { id: "positions", label: "selection.positions", blocked: null },
+      { id: "findPassage", label: "selection.findPassage", blocked: null },
       { id: "practice", label: "selection.practice", blocked: null },
       { id: "bass:lowest", label: "selection.bass.lowest", blocked: null, group: "selection.removeBass" },
       { id: "bass:slash", label: "selection.bass.slash", blocked: null, group: "selection.removeBass" },
@@ -76,6 +79,7 @@ describe("the selection menu's items", () => {
       null,
       "selection.blocked.track",
       "selection.blocked.track",
+      "selection.blocked.track",
       null,
       ...Array(5).fill("selection.blocked.track"),
     ]);
@@ -87,6 +91,16 @@ describe("exporting the selection as an image", () => {
     expect(exportImageBlock({ ...ready, path: null, userdata: false, track: null })).toBeNull();
     expect(exportImageBlock({ ...ready, scoreReady: false })).toBe("selection.blocked.rendering");
     expect(exportImageBlock({ ...ready, bars: null })).toBe("selection.blocked.rendering");
+  });
+});
+
+describe("finding the passage", () => {
+  it("needs a pitched track and the index, an upload too", () => {
+    expect(findPassageBlock({ ...ready, path: null, userdata: false, tabTrack: false, pianoTrack: true })).toBeNull();
+    expect(findPassageBlock({ ...ready, bars: null })).toBe("selection.blocked.rendering");
+    expect(findPassageBlock({ ...ready, track: null })).toBe("selection.blocked.track");
+    expect(findPassageBlock({ ...ready, pitchedTrack: false, tabTrack: false })).toBe("selection.blocked.noMelody");
+    expect(findPassageBlock({ ...ready, index: false })).toBe("selection.blocked.noIndex");
   });
 });
 

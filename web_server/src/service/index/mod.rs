@@ -25,6 +25,7 @@ use crate::service::library_duplicates::{
     DuplicateCache, DuplicateQuery, LibraryDuplicates, library_duplicates,
 };
 pub use crate::store::index::melody::NotePattern;
+use crate::store::index::passage::RunCache;
 use crate::store::index::search;
 pub use crate::store::index::search::{
     DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, GroupBy, NoteRange, SearchParams,
@@ -86,6 +87,8 @@ pub struct LibraryService {
     root: PathBuf,
     /// The last library-wide duplicates computed.
     duplicates: Arc<DuplicateCache>,
+    /// The last passage search's hits (Roadmap-web 20.5).
+    runs: Arc<RunCache>,
     /// Watch the root for changes ([`Self::spawn_watcher`]).
     watch: bool,
     /// Whether the watcher runs.
@@ -165,6 +168,7 @@ impl LibraryService {
             userdata,
             root,
             duplicates: Arc::default(),
+            runs: Arc::default(),
             watch: false,
             watching: Arc::default(),
             events: broadcast::channel(EVENT_BUFFER).0,
@@ -340,8 +344,10 @@ impl LibraryService {
         let index = self.index()?;
         let root = self.root.clone();
         let userdata = self.userdata.clone();
+        let runs = Arc::clone(&self.runs);
         cancellable(index, move |conn| {
             let favorites = favorite_paths(userdata.as_deref());
+            let params = with_run_hits(conn, params, &runs)?;
             Ok(search::search(conn, &root, &params, &favorites)?)
         })
         .await
@@ -374,8 +380,10 @@ impl LibraryService {
         let index = self.index()?;
         let root = self.root.clone();
         let userdata = self.userdata.clone();
+        let runs = Arc::clone(&self.runs);
         cancellable(index, move |conn| {
             let favorites = favorite_paths(userdata.as_deref());
+            let params = with_run_hits(conn, params, &runs)?;
             Ok(search::search_paths(conn, &root, &params, &favorites, cap)?)
         })
         .await
@@ -413,6 +421,22 @@ fn favorite_paths(userdata: Option<&UserLibrary>) -> HashSet<String> {
             tracing::warn!("reading favorites for search failed: {err}");
             HashSet::new()
         })
+}
+
+/// `params` with its passage search's hits, the last ones again when they
+/// still hold ([`RunCache`]).
+fn with_run_hits(
+    conn: &rusqlite::Connection,
+    mut params: SearchParams,
+    runs: &RunCache,
+) -> Result<SearchParams, IndexError> {
+    if let Some(search) = &params.run {
+        let hits = timed("passage", || {
+            runs.hits(conn, search, params.family.as_deref())
+        })?;
+        params.run_hits = Some(hits);
+    }
+    Ok(params)
 }
 
 #[cfg(test)]

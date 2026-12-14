@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 use rusqlite::functions::FunctionFlags;
@@ -15,6 +16,7 @@ use unicode_normalization::char::is_combining_mark;
 
 use super::effort::{self, EffortLevel};
 use super::melody::{NotePattern, bar_marks_from_blob};
+use super::passage::{RunHit, RunSearch, run_hits};
 use super::record::{TrackNotation, TrackRecord};
 use super::store::{EFFORT_COLUMNS, effort_from_row, style_from_row};
 use super::text;
@@ -78,6 +80,12 @@ pub struct SearchParams {
     pub country: Option<String>,
     /// Consecutive notes of a track's melody line.
     pub notes: Option<NotePattern>,
+    /// The longest run of notes a track shares with a passage (or typed
+    /// notes), at least its shortest; the matched track of `family` only.
+    pub run: Option<RunSearch>,
+    /// `run`'s hits when already found (the service keeps the last ones);
+    /// else they're found here.
+    pub run_hits: Option<Arc<Vec<RunHit>>>,
     /// Sorted by group first (relevance inside), with the groups' counts.
     pub group: Option<GroupBy>,
     /// A row per song (the same artist and title, within its group): a
@@ -114,6 +122,9 @@ pub enum SortBy {
     /// The files by their easiest track the instrument filters accept
     /// (those without one last), songs by their easiest version.
     Easiest,
+    /// With [`SearchParams::run`]: the longest shared run first (else as
+    /// `Default`).
+    LongestMatch,
 }
 
 /// Files by title (with [`SortBy::Title`]).
@@ -196,13 +207,21 @@ pub struct SearchHit {
     pub group: Option<String>,
 }
 
-/// Where a track first plays the searched notes.
+/// Where a track first plays the searched notes, or its longest run
+/// shared with a passage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct NoteMatch {
     /// Track index.
     pub track: u8,
-    /// 1-based bar number.
+    /// 1-based bar numbers of the first and last notes.
     pub bar: u16,
+    pub last_bar: u16,
+    /// A passage search: the notes of the run, and of the passage's line
+    /// it's from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub of: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -930,6 +949,8 @@ struct Filter {
     full_text: Option<String>,
     condition: String,
     values: Vec<Value>,
+    /// A passage search's hits (the condition keeps their files).
+    runs: Option<Arc<Vec<RunHit>>>,
 }
 
 /// The files a text index query finds, joined to `files f` (one value: the
@@ -965,6 +986,7 @@ fn paths_of(
         full_text,
         condition,
         values: filter_values,
+        ..
     } = filter_of(conn, root, params, favorites)?;
     let (from, mut values) = match full_text {
         Some(text) => (TEXT_JOIN, vec![Value::Text(text)]),
@@ -1073,6 +1095,24 @@ fn filter_of(
         ));
         values.push(Value::Text(pattern.needle.clone()));
     }
+    // A passage: the files of its hits (found once for all the filters).
+    let runs = match &params.run {
+        Some(search) => Some(match &params.run_hits {
+            Some(hits) => Arc::clone(hits),
+            None => Arc::new(timed("passage", || {
+                run_hits(conn, search, params.family.as_deref())
+            })?),
+        }),
+        None => None,
+    };
+    if let Some(hits) = &runs {
+        let mut ids: Vec<i64> = hits.iter().map(|hit| hit.file_id).collect();
+        ids.dedup();
+        clauses.push("f.id IN (SELECT value FROM json_each(?))".to_owned());
+        values.push(Value::Text(
+            serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_owned()),
+        ));
+    }
     if params.only_favorites {
         // One parameter whatever the number of favorites: a JSON array.
         let list: Vec<&String> = favorites.iter().collect();
@@ -1093,6 +1133,7 @@ fn filter_of(
         full_text,
         condition: clauses.join(" AND "),
         values,
+        runs,
     })
 }
 
@@ -1108,6 +1149,7 @@ fn search_filtered(
         full_text,
         condition,
         values,
+        runs,
     } = filter;
 
     // The matches are joined only when a filter, the grouping or the songs
@@ -1146,7 +1188,22 @@ fn search_filtered(
     } else {
         (String::new(), Vec::new())
     };
-    let page_from = format!("{count_base}{page_joins}{easiest}");
+    // Longest match first reads each file's longest run: the page only.
+    let longest = match (params.sort, &runs) {
+        (SortBy::LongestMatch, Some(hits)) => Some(longest_runs_json(hits)),
+        _ => None,
+    };
+    // An inner join (each hit file is there once, the filter keeps only
+    // them): SQLite then walks the list and finds each file by id. A left
+    // join scanned the whole list again for each file: 5 s for 3,400 hits.
+    let best_run = if longest.is_some() {
+        " JOIN (SELECT json_extract(value, '$[0]') AS file_id,
+                            json_extract(value, '$[1]') AS notes FROM json_each(?)) best_run
+          ON best_run.file_id = f.id"
+    } else {
+        ""
+    };
+    let page_from = format!("{count_base}{page_joins}{easiest}{best_run}");
     let count_from = format!("{count_base}{count_joins}");
     let mut count_values = from_values.clone();
     count_values.extend(values.iter().cloned());
@@ -1168,6 +1225,9 @@ fn search_filtered(
         SortBy::Title => TITLE_ORDER.to_owned(),
         SortBy::Added => format!("f.added_at IS NULL, f.added_at DESC, {relevance}"),
         SortBy::Easiest => format!("easiest.position IS NULL, easiest.position, {relevance}"),
+        SortBy::LongestMatch if longest.is_some() => {
+            format!("best_run.notes DESC, {relevance}")
+        }
         _ => relevance,
     };
     let (order, group_key) = match params.group {
@@ -1180,11 +1240,16 @@ fn search_filtered(
     let songs_order = match params.sort {
         SortBy::MostVersions => "min(rank) OVER (PARTITION BY grp), versions DESC, rank",
         SortBy::FewestVersions => "min(rank) OVER (PARTITION BY grp), versions, rank",
-        SortBy::Default | SortBy::Title | SortBy::Easiest | SortBy::Added => "rank",
+        SortBy::Default
+        | SortBy::Title
+        | SortBy::Easiest
+        | SortBy::Added
+        | SortBy::LongestMatch => "rank",
     };
     let limit = params.limit.clamp(1, MAX_LIMIT);
     let mut page_values = from_values;
     page_values.extend(easiest_values);
+    page_values.extend(longest.map(Value::Text));
     page_values.extend(values);
     page_values.push(Value::Integer(i64::from(limit)));
     page_values.push(Value::Integer(i64::from(params.offset)));
@@ -1193,6 +1258,7 @@ fn search_filtered(
         // The page rows carry their snippets.
         snippets_in_rows: true,
         favorites,
+        runs: runs.as_deref().map(Vec::as_slice),
     };
     let (total, results, rows, keys) = if params.songs {
         let identity = song_identity_sql(params.group);
@@ -1263,6 +1329,8 @@ struct HitsPage<'a> {
     full_text: Option<&'a str>,
     snippets_in_rows: bool,
     favorites: &'a HashSet<String>,
+    /// A passage search's hits: the tracks' runs.
+    runs: Option<&'a [RunHit]>,
 }
 
 /// A hit of a page with its file id and group key.
@@ -1314,9 +1382,10 @@ fn complete_hits(
         _ => HashMap::new(),
     };
     let mut tracks = timed("completion: tracks", || tracks_of(conn, &ids))?;
-    let mut note_matches = match &params.notes {
-        Some(pattern) => timed("completion: notes", || note_matches_of(conn, &ids, pattern))?,
-        None => HashMap::new(),
+    let mut note_matches = match (&params.notes, page.runs) {
+        (Some(pattern), _) => timed("completion: notes", || note_matches_of(conn, &ids, pattern))?,
+        (None, Some(hits)) => run_matches_of(hits, &ids),
+        (None, None) => HashMap::new(),
     };
     let mut keys: Vec<String> = Vec::new();
     let mut results = Vec::with_capacity(hits.len());
@@ -1777,7 +1846,36 @@ fn tracks_of(
     Ok(by_file)
 }
 
-/// The tracks of the files `file_ids` playing `pattern`, with the bar of
+/// `[[file id, its longest run], …]` of a passage search's hits.
+fn longest_runs_json(hits: &[RunHit]) -> String {
+    let mut longest: Vec<(i64, u16)> = Vec::new();
+    for hit in hits {
+        match longest.last_mut() {
+            Some((file_id, notes)) if *file_id == hit.file_id => *notes = (*notes).max(hit.run),
+            _ => longest.push((hit.file_id, hit.run)),
+        }
+    }
+    serde_json::to_string(&longest).unwrap_or_else(|_| "[]".to_owned())
+}
+
+/// The runs of the files `file_ids` among a passage search's `hits` (in
+/// file and track order), by file id.
+fn run_matches_of(hits: &[RunHit], file_ids: &[i64]) -> HashMap<i64, Vec<NoteMatch>> {
+    let wanted: HashSet<i64> = file_ids.iter().copied().collect();
+    let mut by_file: HashMap<i64, Vec<NoteMatch>> = HashMap::new();
+    for hit in hits.iter().filter(|hit| wanted.contains(&hit.file_id)) {
+        by_file.entry(hit.file_id).or_default().push(NoteMatch {
+            track: hit.track,
+            bar: hit.first_bar.saturating_add(1),
+            last_bar: hit.last_bar.saturating_add(1),
+            run: Some(hit.run),
+            of: Some(hit.of),
+        });
+    }
+    by_file
+}
+
+/// The tracks of the files `file_ids` playing `pattern`, with the bars of
 /// their first match, by file id, in track order.
 fn note_matches_of(
     conn: &Connection,
@@ -1806,10 +1904,13 @@ fn note_matches_of(
     for row in rows {
         let (file_id, track, text, bars) = row?;
         let marks = bar_marks_from_blob(bars.as_deref().unwrap_or_default());
-        if let Some(bar) = pattern.first_bar(&text, &marks) {
+        if let Some((first, last)) = pattern.first_bars(&text, &marks) {
             by_file.entry(file_id).or_default().push(NoteMatch {
                 track,
-                bar: bar.saturating_add(1),
+                bar: first.saturating_add(1),
+                last_bar: last.saturating_add(1),
+                run: None,
+                of: None,
             });
         }
     }
@@ -2045,6 +2146,7 @@ fn facet_lists(conn: &Connection, root: &Path) -> Result<Facets, IndexError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::index::passage::SourceBars;
     use crate::store::index::store::tests::{entry, failed, memory_db, track};
     use crate::store::index::store::write_entry;
     use crate::store::index::text::{NamesOf, refresh_names};
@@ -3746,6 +3848,17 @@ mod tests {
         conn
     }
 
+    /// A 10.4 match: no run.
+    fn exact(track: u8, bar: u16, last_bar: u16) -> NoteMatch {
+        NoteMatch {
+            track,
+            bar,
+            last_bar,
+            run: None,
+            of: None,
+        }
+    }
+
     fn by_notes(conn: &Connection, notes: &str, any_key: bool) -> Vec<(String, Vec<NoteMatch>)> {
         let params = SearchParams {
             notes: Some(NotePattern::parse(notes, any_key).expect("valid notes")),
@@ -3760,17 +3873,188 @@ mod tests {
             .collect()
     }
 
+    /// Three files around the passage C D E F G A (one note per bar):
+    /// all of it, its middle four, and the source (it, then C D E F again).
+    fn passages() -> Connection {
+        use crate::store::index::store::tests::melodic;
+        let conn = searchable_db();
+        let rows = [
+            entry(
+                "/music/full.gp5",
+                "Full",
+                "Band",
+                vec![melodic(0, "Lead", &[60, 62, 64, 65, 67, 69])],
+            ),
+            entry(
+                "/music/part.gp5",
+                "Part",
+                "Band",
+                vec![melodic(0, "Lead", &[50, 62, 64, 65, 67, 40])],
+            ),
+            entry(
+                "/music/source.gp5",
+                "Source",
+                "Band",
+                vec![
+                    melodic(0, "Lead", &[60, 62, 64, 65, 67, 69, 60, 62, 64, 65]),
+                    melodic(1, "Double", &[60, 62, 64]),
+                ],
+            ),
+            entry(
+                "/music/other.gp5",
+                "Other",
+                "Band",
+                vec![melodic(0, "Lead", &[60, 61, 60, 61])],
+            ),
+        ];
+        for row in &rows {
+            write_entry(&conn, row, 1).expect("write");
+        }
+        conn
+    }
+
+    fn passage_search(min_run: u8) -> SearchParams {
+        let source = SourceBars {
+            path: "/music/source.gp5".to_owned(),
+            track: 0,
+            first_bar: 0,
+            last_bar: 5,
+        };
+        SearchParams {
+            run: RunSearch::new(vec![vec![0, 2, 4, 5, 7, 9]], false, min_run, Some(source)).ok(),
+            sort: SortBy::LongestMatch,
+            limit: DEFAULT_LIMIT,
+            ..SearchParams::default()
+        }
+    }
+
+    fn run_match(track: u8, bar: u16, last_bar: u16, run: u16) -> NoteMatch {
+        NoteMatch {
+            track,
+            bar,
+            last_bar,
+            run: Some(run),
+            of: Some(6),
+        }
+    }
+
+    fn by_passage(conn: &Connection, params: &SearchParams) -> Vec<(String, Vec<NoteMatch>)> {
+        search(conn, Path::new("/music"), params, &HashSet::new())
+            .expect("search")
+            .results
+            .into_iter()
+            .map(|hit| (hit.title, hit.note_matches))
+            .collect()
+    }
+
+    #[test]
+    fn a_passage_finds_the_longest_runs_first() {
+        let conn = passages();
+        assert_eq!(
+            by_passage(&conn, &passage_search(3)),
+            [
+                ("Full".to_owned(), vec![run_match(0, 1, 6, 6)]),
+                ("Part".to_owned(), vec![run_match(0, 2, 5, 4)]),
+                // Its own bars aren't a hit: the C D E F after them is, and
+                // the other track at the same bars.
+                (
+                    "Source".to_owned(),
+                    vec![run_match(0, 7, 10, 4), run_match(1, 1, 3, 3)]
+                ),
+            ]
+        );
+        // Four notes at least: the doubling's three no longer count.
+        assert_eq!(
+            by_passage(&conn, &passage_search(4))[2],
+            ("Source".to_owned(), vec![run_match(0, 7, 10, 4)])
+        );
+        // Five: the four-note runs are gone.
+        assert_eq!(
+            by_passage(&conn, &passage_search(5))
+                .into_iter()
+                .map(|(title, _)| title)
+                .collect::<Vec<_>>(),
+            ["Full"]
+        );
+    }
+
+    #[test]
+    fn the_passage_hits_follow_the_other_filters_and_sorts() -> Result<(), IndexError> {
+        let conn = passages();
+        // By title (not the run): Full, Part, Source.
+        let by_title = SearchParams {
+            sort: SortBy::Title,
+            ..passage_search(3)
+        };
+        let titles: Vec<String> = by_passage(&conn, &by_title)
+            .into_iter()
+            .map(|(title, _)| title)
+            .collect();
+        assert_eq!(titles, ["Full", "Part", "Source"]);
+        // The matched track's family: every track here is a guitar.
+        let bass = SearchParams {
+            family: Some("Bass".to_owned()),
+            ..passage_search(3)
+        };
+        assert!(by_passage(&conn, &bass).is_empty());
+        // Hits found before (the service's cache) are used as they are.
+        let given = SearchParams {
+            run_hits: Some(Arc::new(vec![RunHit {
+                file_id: 2,
+                track: 0,
+                first_bar: 1,
+                last_bar: 2,
+                run: 3,
+                of: 6,
+            }])),
+            ..passage_search(3)
+        };
+        let found = search(&conn, Path::new("/music"), &given, &HashSet::new())?;
+        assert_eq!(found.total, 1);
+        assert_eq!(found.results[0].title, "Part");
+        assert_eq!(found.results[0].note_matches, [run_match(0, 2, 3, 3)]);
+        // The batch edit's paths too.
+        let (paths, total) = search_paths(
+            &conn,
+            Path::new("/music"),
+            &passage_search(3),
+            &HashSet::new(),
+            10,
+        )?;
+        assert_eq!(total, 3);
+        assert_eq!(paths.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn typed_notes_in_any_key_find_a_transposed_run() {
+        let conn = passages();
+        // D E F# G A B: C D E F G A a tone up, in any key.
+        let params = SearchParams {
+            run: RunSearch::new(vec![vec![2, 4, 6, 7, 9, 11]], true, 6, None).ok(),
+            sort: SortBy::LongestMatch,
+            limit: DEFAULT_LIMIT,
+            ..SearchParams::default()
+        };
+        let found = by_passage(&conn, &params);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0], ("Full".to_owned(), vec![run_match(0, 1, 6, 6)]));
+        // Not excluded without a source: the source's own bars count.
+        assert_eq!(found[1].0, "Source");
+        assert_eq!(found[1].1[0].bar, 1);
+    }
+
     #[test]
     fn notes_find_the_track_and_bar() {
         let conn = melodies();
         assert_eq!(
             by_notes(&conn, "CEG", false),
-            [("Arpeggio".to_owned(), vec![NoteMatch { track: 0, bar: 2 }])]
+            [("Arpeggio".to_owned(), vec![exact(0, 2, 4)])]
         );
         // Any octave: the bass's D F# A is a tone up, found in its own key.
         assert_eq!(
             by_notes(&conn, "D F# A", false),
-            [("Arpeggio".to_owned(), vec![NoteMatch { track: 2, bar: 2 }])]
+            [("Arpeggio".to_owned(), vec![exact(2, 2, 4)])]
         );
         assert!(by_notes(&conn, "C D E", false).is_empty());
     }
@@ -3781,19 +4065,13 @@ mod tests {
         // +4 +3: the lead (from C, bar 2) and the bass (from D, bar 2).
         assert_eq!(
             by_notes(&conn, "CEG", true),
-            [(
-                "Arpeggio".to_owned(),
-                vec![
-                    NoteMatch { track: 0, bar: 2 },
-                    NoteMatch { track: 2, bar: 2 }
-                ]
-            )]
+            [("Arpeggio".to_owned(), vec![exact(0, 2, 4), exact(2, 2, 4)])]
         );
         // +3 +4: the minor riff (F Ab C) only.
         let minor = by_notes(&conn, "A C E", true);
         assert_eq!(minor.len(), 1);
         assert_eq!(minor[0].0, "Riff");
-        assert_eq!(minor[0].1, [NoteMatch { track: 0, bar: 1 }]);
+        assert_eq!(minor[0].1, [exact(0, 1, 3)]);
     }
 
     #[test]

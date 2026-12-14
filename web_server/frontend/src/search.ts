@@ -94,12 +94,48 @@ export interface PinnedArtist extends ArtistRef {
   files: number | null;
 }
 
-/** Where a track first plays the searched notes. */
+/** Where a track first plays the searched notes, or its longest run
+ * shared with a passage. */
 export interface NoteMatch {
   /** Track index. */
   track: number;
-  /** 1-based bar number. */
+  /** 1-based bar numbers of the first and last notes. */
   bar: number;
+  last_bar: number;
+  /** A run search: the notes of the run, and of the passage's line it's
+   * from. */
+  run?: number;
+  of?: number;
+}
+
+/** A passage sent from a score's selection (Roadmap-web 20.5): its melody
+ * and where it's from. */
+export interface SearchPassage {
+  /** One line per voice, pitch letters (`a` = C … `l` = B), `|` between. */
+  passage: string;
+  notes: number;
+  /** The file (`null`: an uploaded one), the track, the 1-based bars. */
+  path: string | null;
+  track: number;
+  first: number;
+  last: number;
+  /** "Song · Lead · bars 5–8". */
+  label: string;
+  /** The track's instrument family. */
+  family: string;
+}
+
+/** Bounds of the shortest shared run (as the server's). */
+export const MIN_RUN_NOTES = 3;
+export const MAX_RUN_NOTES = 32;
+export const DEFAULT_MIN_RUN = 6;
+/** Typed notes searched for their longest run can be many more. */
+export const MAX_RUN_PATTERN_NOTES = 256;
+
+/** The shortest run asked for, in its bounds (a bad value: the default). */
+export function clampMinRun(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_MIN_RUN;
+  return Math.min(MAX_RUN_NOTES, Math.max(MIN_RUN_NOTES, Math.round(value)));
 }
 
 export interface SearchResults {
@@ -223,6 +259,12 @@ export interface SearchState {
   notes: string;
   /** The notes in any key (their interval pattern). */
   any_key: boolean;
+  /** The tracks sharing the longest run with the notes (at least
+   * `min_run` of them), not only those playing them all. */
+  run: boolean;
+  min_run: number;
+  /** A passage from a score: its runs are searched, `notes` aside. */
+  passage: SearchPassage | null;
   /** Results sorted and headed by group; not a filter. */
   group: GroupBy;
   /** A row per song, the versions of one found in several files behind
@@ -236,9 +278,15 @@ export interface SearchState {
  * sorts count the versions the search finds, with `songs` only. Easiest:
  * by the easiest track the instrument filters accept (songs by their
  * easiest version). Added: the files the index saw last first. */
-export type SearchSort = "" | "title" | "most_versions" | "fewest_versions" | "easiest" | "added";
+export type SearchSort = "" | "title" | "most_versions" | "fewest_versions" | "easiest" | "added" | "match";
 
-const SORTS: readonly SearchSort[] = ["title", "most_versions", "fewest_versions", "easiest", "added"];
+const SORTS: readonly SearchSort[] = ["title", "most_versions", "fewest_versions", "easiest", "added", "match"];
+
+/** A search by the longest shared run: a passage, or typed notes with
+ * "Longest run". */
+export function isRunSearch(state: Pick<SearchState, "passage" | "run" | "notes">): boolean {
+  return state.passage !== null || (state.run && state.notes.trim() !== "");
+}
 
 export function parseSearchSort(value: string | null): SearchSort {
   return SORTS.find((sort) => sort === value) ?? "";
@@ -273,6 +321,9 @@ export const EMPTY_SEARCH: SearchState = {
   favorite: false,
   notes: "",
   any_key: false,
+  run: false,
+  min_run: DEFAULT_MIN_RUN,
+  passage: null,
   group: "none",
   songs: false,
   sort: "",
@@ -288,7 +339,7 @@ const STEP_SEMITONES: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A
  * read — the server's rules: letters A–G in either case, each followed by
  * any `#`/`♯` or `b`/`♭`; spaces, commas and dashes ignored; a lowercase
  * `b` right after a note is a flat (`Bb`), so `AB` is A then B. */
-export function parseNotes(text: string): { notes: number[] } | { error: string } {
+export function parseNotes(text: string, max = MAX_PATTERN_NOTES): { notes: number[] } | { error: string } {
   const notes: number[] = [];
   let afterNote = false;
   for (const symbol of text) {
@@ -310,15 +361,15 @@ export function parseNotes(text: string): { notes: number[] } | { error: string 
     afterNote = true;
   }
   if (notes.length < MIN_PATTERN_NOTES) return { error: `At least ${MIN_PATTERN_NOTES} notes` };
-  if (notes.length > MAX_PATTERN_NOTES) return { error: `At most ${MAX_PATTERN_NOTES} notes` };
+  if (notes.length > max) return { error: `At most ${max} notes` };
   return { notes: notes.map((note) => ((note % 12) + 12) % 12) };
 }
 
 /** Why the typed notes can't be searched; `null` when they can or none
  * are typed. */
-export function notesProblem(text: string): string | null {
+export function notesProblem(text: string, run = false): string | null {
   if (text.trim() === "") return null;
-  const parsed = parseNotes(text);
+  const parsed = parseNotes(text, run ? MAX_RUN_PATTERN_NOTES : MAX_PATTERN_NOTES);
   return "error" in parsed ? parsed.error : null;
 }
 
@@ -346,6 +397,7 @@ export function isSearchActive(state: SearchState): boolean {
     state.q.trim() !== "" ||
     state.artist_ref !== "" ||
     state.notes.trim() !== "" ||
+    state.passage !== null ||
     state.favorite ||
     TEXT_FILTERS.some((key) => state[key].trim() !== "") ||
     FILTER_KEYS.some((key) => state[key] !== "") ||
@@ -497,15 +549,31 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   if (state.max_effort !== "") params.set("effort", state.max_effort);
   if (state.favorite) params.set("favorite", "true");
   const notes = state.notes.trim();
-  if (notes) {
+  if (state.passage) {
+    // A passage's runs: the typed notes aside.
+    const passage = state.passage;
+    params.set("passage", passage.passage);
+    if (passage.path !== null) {
+      params.set("passage_path", passage.path);
+      params.set("passage_track", String(passage.track));
+      params.set("passage_first", String(passage.first));
+      params.set("passage_last", String(passage.last));
+    }
+  } else if (notes) {
     params.set("notes", notes);
+    if (state.run) params.set("run", "true");
+  }
+  if (state.passage || notes) {
     if (state.any_key) params.set("any_key", "true");
+    const minRun = clampMinRun(state.min_run);
+    if (isRunSearch(state) && minRun !== DEFAULT_MIN_RUN) params.set("min_run", String(minRun));
   }
   if (state.group !== "none") params.set("group", state.group);
   if (state.songs) params.set("songs", "true");
   // The version sorts need a row per song.
   if (
     state.sort === "title" || state.sort === "easiest" || state.sort === "added" ||
+    (state.sort === "match" && isRunSearch(state)) ||
     (state.songs && isVersionSort(state.sort))
   ) {
     params.set("sort", state.sort);
@@ -714,15 +782,24 @@ export function hitTooltip(hit: SearchHit): string {
   return [hit.path, ...lines].join("\n");
 }
 
+/** A hit's note match with its track's name (`Track 2` without one). */
+export interface NamedNoteMatch extends NoteMatch {
+  name: string;
+}
+
+/** The hit's note matches, each with its track's name. */
+export function namedNoteMatches(hit: SearchHit): NamedNoteMatch[] {
+  return (hit.note_matches ?? []).map((found) => {
+    const track = hit.tracks.find((candidate) => candidate.index === found.track);
+    return { ...found, name: track?.name.trim() || `Track ${found.track + 1}` };
+  });
+}
+
 /** "Notes: Lead (bar 12), Bass (bar 3)"; `null` without a note match. */
 export function hitNoteLine(hit: SearchHit): string | null {
-  if (!hit.note_matches || hit.note_matches.length === 0) return null;
-  const parts = hit.note_matches.map((found) => {
-    const track = hit.tracks.find((candidate) => candidate.index === found.track);
-    const name = track?.name.trim() || `Track ${found.track + 1}`;
-    return `${name} (bar ${found.bar})`;
-  });
-  return `Notes: ${parts.join(", ")}`;
+  const matches = namedNoteMatches(hit);
+  if (matches.length === 0) return null;
+  return `Notes: ${matches.map((found) => `${found.name} (bar ${found.bar})`).join(", ")}`;
 }
 
 export interface SnippetSegment {

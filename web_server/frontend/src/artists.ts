@@ -6,7 +6,7 @@
 
 import { matchesText } from "./favorites";
 import type { GroupBy } from "./grouping";
-import { type PinnedArtist, type SearchSort, formatCount } from "./search";
+import { DEFAULT_MIN_RUN, type PinnedArtist, type SearchPassage, type SearchSort, formatCount } from "./search";
 
 /** Where the open artist is remembered (local storage): reopened on reload. */
 export const PREF_OPEN_ARTIST = "favoritesArtist";
@@ -61,6 +61,10 @@ export interface SearchControls {
   favorite: boolean;
   notes: string;
   any_key: boolean;
+  /** Longest run search, its shortest run, a passage from a score. */
+  run: boolean;
+  min_run: number;
+  passage: SearchPassage | null;
   /** The tempo sliders' values; null: at their ends (no bound). */
   tempo_min: number | null;
   tempo_max: number | null;
@@ -86,6 +90,9 @@ export function emptyControls(group: GroupBy): SearchControls {
     favorite: false,
     notes: "",
     any_key: false,
+    run: false,
+    min_run: DEFAULT_MIN_RUN,
+    passage: null,
     tempo_min: null,
     tempo_max: null,
     group,

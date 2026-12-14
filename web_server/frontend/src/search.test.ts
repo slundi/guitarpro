@@ -31,6 +31,10 @@ import {
   formatTimestamp,
   hitIcons,
   hitNoteLine,
+  namedNoteMatches,
+  isRunSearch,
+  clampMinRun,
+  type SearchPassage,
   hitSubtitle,
   hitTitle,
   hitTooltip,
@@ -253,18 +257,72 @@ describe("parseNotes / notesProblem", () => {
   });
 });
 
+describe("passage and longest-run search", () => {
+  const passage: SearchPassage = {
+    passage: "aceh|cf",
+    notes: 6,
+    path: "/music/song.gp5",
+    track: 2,
+    first: 5,
+    last: 8,
+    label: "Song · Lead · bars 5–8",
+    family: "Guitar",
+  };
+
+  it("sends a passage with its source, the typed notes aside", () => {
+    const state = { ...EMPTY_SEARCH, passage, notes: "C E G", any_key: true, min_run: 4, sort: "match" as const };
+    expect(isSearchActive({ ...EMPTY_SEARCH, passage })).toBe(true);
+    expect(isRunSearch(state)).toBe(true);
+    expect(new URLSearchParams(searchQueryString(state)).toString()).toBe(
+      "passage=aceh%7Ccf&passage_path=%2Fmusic%2Fsong.gp5&passage_track=2&passage_first=5&passage_last=8" +
+        "&any_key=true&min_run=4&sort=match&limit=50",
+    );
+  });
+
+  it("sends an uploaded file's passage without a source", () => {
+    const state = { ...EMPTY_SEARCH, passage: { ...passage, path: null } };
+    expect(searchQueryString(state)).toBe("passage=aceh%7Ccf&limit=50");
+  });
+
+  it("sends typed notes as a run search with Longest run", () => {
+    expect(searchQueryString({ ...EMPTY_SEARCH, notes: "C E G", run: true, sort: "match" }))
+      .toBe("notes=C+E+G&run=true&sort=match&limit=50");
+    // Without notes, the toggle alone searches nothing.
+    expect(isRunSearch({ ...EMPTY_SEARCH, run: true })).toBe(false);
+    expect(isSearchActive({ ...EMPTY_SEARCH, run: true })).toBe(false);
+  });
+
+  it("keeps the longest-match sort for run searches only", () => {
+    expect(searchQueryString({ ...EMPTY_SEARCH, notes: "C E G", sort: "match" })).toBe("notes=C+E+G&limit=50");
+    expect(parseSearchSort("match")).toBe("match");
+  });
+
+  it("keeps the shortest run in its bounds", () => {
+    expect([1, 3, 6.4, 32, 99, Number.NaN].map(clampMinRun)).toEqual([3, 3, 6, 32, 32, 6]);
+  });
+
+  it("allows many typed notes for a run search", () => {
+    const many = "C D ".repeat(40);
+    expect(notesProblem(many)).toBe("At most 32 notes");
+    expect(notesProblem(many, true)).toBeNull();
+    expect(notesProblem("C ".repeat(300), true)).toBe("At most 256 notes");
+  });
+});
+
 describe("hitNoteLine", () => {
   it("names the matching tracks and their bars", () => {
     const tracks = [track(), track({ index: 1, name: "" }), track({ index: 2, name: "Bass" })];
     const found = hit({
       tracks,
       note_matches: [
-        { track: 0, bar: 12 },
-        { track: 1, bar: 1 },
-        { track: 2, bar: 3 },
+        { track: 0, bar: 12, last_bar: 12 },
+        { track: 1, bar: 1, last_bar: 2 },
+        { track: 2, bar: 3, last_bar: 3, run: 7, of: 9 },
       ],
     });
     expect(hitNoteLine(found)).toBe("Notes: Lead (bar 12), Track 2 (bar 1), Bass (bar 3)");
+    expect(namedNoteMatches(found).map((match) => match.name)).toEqual(["Lead", "Track 2", "Bass"]);
+    expect(namedNoteMatches(found)[2]).toMatchObject({ bar: 3, last_bar: 3, run: 7, of: 9 });
   });
 
   it("is null without a note match", () => {

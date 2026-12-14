@@ -136,7 +136,11 @@ import {
   formatIndexStatus,
   formatResultCount,
   hitIcons,
-  hitNoteLine,
+  namedNoteMatches,
+  type NamedNoteMatch,
+  type SearchPassage,
+  clampMinRun,
+  isRunSearch,
   hitSubtitle,
   PREF_SEARCH_TUNINGS,
   parseSavedTunings,
@@ -291,6 +295,7 @@ import {
   isKeyboardTrack,
   placeAbove,
   placeAtPointer,
+  findPassageBlock,
   practiceBlock,
   removeBassBlock,
   renderSelectionMenu,
@@ -917,6 +922,18 @@ api.scoreLoaded.on((score) => mixerView.scoreLoaded(score));
 // A new model (another tab, a reload) gets the names back; the shown tracks
 // decide which tracks the sidebar lists.
 api.scoreLoaded.on(() => setupsView.scoreLoaded());
+/** A render is going on: its beats have no bounds yet, so a playback range
+ * set now (which alphaTab draws at once) throws — wait for the render. */
+let renderInProgress = false;
+api.renderStarted.on(() => { renderInProgress = true; });
+// A loaded score is rendered next (its MIDI can be ready first).
+api.scoreLoaded.on(() => { renderInProgress = true; });
+api.postRenderFinished.on(() => { renderInProgress = false; });
+/** Render these tracks (alphaTab starts later: the flag goes up now). */
+function renderShownTracks(tracks: alphaTab.model.Track[]): void {
+  renderInProgress = true;
+  api.renderTracks(tracks);
+}
 api.renderStarted.on(() => {
   setupsView.tracksChanged();
   scalesView.tracksChanged();
@@ -3022,7 +3039,7 @@ function applyTrackOrder(order: TrackOrder, save: boolean): void {
   if (score) {
     const shown = api.tracks;
     const sorted = inOrder(shown, trackOrder);
-    if (sorted.some((track, position) => track !== shown[position])) api.renderTracks(sorted);
+    if (sorted.some((track, position) => track !== shown[position])) renderShownTracks(sorted);
   }
   timelineView.refresh();
   mixerView.refresh();
@@ -3291,7 +3308,7 @@ function applyTrackSelection(changed: HTMLInputElement): void {
   ).map((cb) => parseInt(cb.dataset.index ?? "0"));
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  api.renderTracks(inOrder((score as any).tracks.filter((_: unknown, i: number) => selected.includes(i)), trackOrder));
+  renderShownTracks(inOrder((score as any).tracks.filter((_: unknown, i: number) => selected.includes(i)), trackOrder));
 }
 
 // Track-mode radio: "all" | "current"
@@ -3303,7 +3320,7 @@ document.querySelectorAll<HTMLInputElement>('input[name="track-mode"]').forEach(
       trackList
         .querySelectorAll<HTMLInputElement>("input[type=checkbox]")
         .forEach((cb) => { cb.checked = true; });
-      if (score) api.renderTracks(inOrder(score.tracks, trackOrder));
+      if (score) renderShownTracks(inOrder(score.tracks, trackOrder));
     }
   });
 });
@@ -5242,6 +5259,17 @@ const searchFavorites = document.getElementById("search-favorites") as HTMLInput
 const searchFavoritesLabel = document.getElementById("search-favorites-label")!;
 const searchNotes   = document.getElementById("search-notes") as HTMLInputElement;
 const searchAnyKey  = document.getElementById("search-any-key") as HTMLInputElement;
+const searchRun     = document.getElementById("search-run") as HTMLInputElement;
+const searchMinRun  = document.getElementById("search-min-run") as HTMLInputElement;
+const searchMinRunLabel = document.getElementById("search-min-run-label")!;
+const searchSortMatch = document.getElementById("search-sort-match") as HTMLOptionElement;
+const searchPassageBox = document.getElementById("search-passage")!;
+const searchPassageLabel = document.getElementById("search-passage-label")!;
+const searchPassageFamily = document.getElementById("search-passage-family") as HTMLInputElement;
+const searchPassageFamilyText = document.getElementById("search-passage-family-text")!;
+const searchPassageClear = document.getElementById("search-passage-clear") as HTMLButtonElement;
+/** The passage searched (Part 20.5): sent from a score's selection. */
+let searchPassage: SearchPassage | null = null;
 const searchInfo    = document.getElementById("search-info")!;
 const searchResults = document.getElementById("search-results")!;
 
@@ -5474,6 +5502,9 @@ function readSearchState(): SearchState {
     favorite: searchFavorites.checked,
     notes: searchNotes.value,
     any_key: searchAnyKey.checked,
+    run: searchRun.checked,
+    min_run: clampMinRun(searchMinRun.valueAsNumber),
+    passage: searchPassage,
     group: parseGroupBy(searchGroup.value),
     songs: searchSongs.getAttribute("aria-pressed") === "true",
     sort: parseSearchSort(searchSort.value),
@@ -5594,7 +5625,7 @@ async function runSearch(offset: number): Promise<void> {
   searchSeq += 1;
   const signal = searchRequests.next();
   // Half-typed notes ("C") wait for more instead of asking the server.
-  const problem = notesProblem(state.notes);
+  const problem = state.passage ? null : notesProblem(state.notes, state.run);
   if (problem) {
     searchInfo.textContent = `Notes: ${problem}`;
     return;
@@ -5832,11 +5863,25 @@ function buildSearchHitButton(hit: SearchHit): HTMLButtonElement {
     row.append(snippet);
   }
 
-  const noteLine = hitNoteLine(hit);
-  if (noteLine) {
+  const matches = namedNoteMatches(hit);
+  if (matches.length > 0) {
+    // Each match opens the file at its bars, looped (like a lick).
     const notes = document.createElement("div");
     notes.className = "search-hit-notes";
-    notes.textContent = noteLine;
+    notes.append(document.createTextNode(t("search.hit.notes")));
+    matches.forEach((found, index) => {
+      if (index > 0) notes.append(document.createTextNode(", "));
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "search-hit-match";
+      button.textContent = noteMatchText(found);
+      button.title = t("search.hit.open");
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void openLick({ path: hit.path, track: found.track, first_bar: found.bar - 1, last_bar: found.last_bar - 1 });
+      });
+      notes.append(button);
+    });
     row.append(notes);
   }
 
@@ -5898,8 +5943,96 @@ searchNotes.addEventListener("keydown", (event) => {
 });
 // "Any key" changes nothing until notes are typed.
 searchAnyKey.addEventListener("change", () => {
+  if (searchNotes.value.trim() !== "" || searchPassage) onSearchChange(true);
+});
+
+// ── Passage and longest-run search (Part 20.5) ───────────────────────────────
+// A passage from a score's selection (selection menu › Find this passage…)
+// shows as a chip; typed notes can be searched the same way ("Longest
+// run"). Both find the tracks sharing the longest run of notes, at least
+// "≥ N notes", sorted by it ("Sort: longest match", picked when it starts).
+
+/** "Lead · bar 12" or "Lead · bars 12–14 · 14 of 20 notes". */
+function noteMatchText(found: NamedNoteMatch): string {
+  const bars = found.last_bar > found.bar
+    ? t("search.hit.bars", { first: found.bar, last: found.last_bar })
+    : t("search.hit.bar", { bar: found.bar });
+  const run = found.run !== undefined && found.of !== undefined
+    ? ` · ${t("search.hit.run", { run: found.run, of: found.of })}`
+    : "";
+  return `${found.name} · ${bars}${run}`;
+}
+
+/** The chip, the shortest run and the sort for the current search: the
+ * longest-match sort is offered (and picked when the search starts) with
+ * a run search only. */
+function refreshRunControls(): void {
+  const state = readSearchState();
+  const running = isRunSearch(state);
+  searchMinRunLabel.hidden = !running;
+  searchRun.disabled = searchPassage !== null;
+  searchRun.checked = searchRun.checked || searchPassage !== null;
+  searchSortMatch.hidden = !running;
+  const sort = parseSearchSort(searchSort.value);
+  if (running && sort === "" && !runSortPicked) setSearchSort("match");
+  if (!running && sort === "match") setSearchSort("");
+  runSortPicked = running;
+  if (searchPassage) {
+    searchPassageFamily.checked = searchFamily.value === searchPassage.family;
+  }
+}
+/** The sort was set for the run search going on (not again until it ends). */
+let runSortPicked = false;
+
+function showSearchPassage(passage: SearchPassage | null): void {
+  searchPassage = passage;
+  searchPassageBox.hidden = passage === null;
+  if (passage) {
+    searchPassageLabel.textContent = t("search.passage", { label: passage.label, notes: passage.notes });
+    searchPassageLabel.title = searchPassageLabel.textContent;
+    searchPassageFamilyText.textContent = t("search.passage.family", { family: passage.family });
+  }
+  refreshRunControls();
+}
+
+searchRun.addEventListener("change", () => {
+  refreshRunControls();
   if (searchNotes.value.trim() !== "") onSearchChange(true);
 });
+searchMinRun.addEventListener("change", () => {
+  searchMinRun.value = String(clampMinRun(searchMinRun.valueAsNumber));
+  if (isRunSearch(readSearchState())) onSearchChange(true);
+});
+searchNotes.addEventListener("input", () => {
+  // Typed notes take over from a passage.
+  if (searchPassage && searchNotes.value.trim() !== "") showSearchPassage(null);
+  refreshRunControls();
+});
+searchPassageClear.addEventListener("click", () => {
+  showSearchPassage(null);
+  searchRun.checked = false;
+  refreshRunControls();
+  onSearchChange(true);
+});
+searchPassageFamily.addEventListener("change", () => {
+  if (!searchPassage) return;
+  searchFamily.value = searchPassageFamily.checked ? searchPassage.family : "";
+  onSearchChange(true);
+});
+searchFamily.addEventListener("change", refreshRunControls);
+
+/** Search Library › Search for `passage`: the chip set, typed notes
+ * cleared, sorted by longest match. */
+function searchForPassage(passage: SearchPassage): void {
+  void switchTo(LIBRARY);
+  showPanel(libraryPage, "search");
+  placeSearch(false, false);
+  searchNotes.value = "";
+  runSortPicked = false;
+  showSearchPassage(passage);
+  onSearchChange(true);
+  librarySearch.scrollIntoView({ block: "nearest" });
+}
 
 // ── Favorites and recent files ────────────────────────────────────────────────
 const userdataUnavailable = document.getElementById("userdata-unavailable")!;
@@ -7099,6 +7232,9 @@ function captureControls(): SearchControls {
     favorite: searchFavorites.checked,
     notes: searchNotes.value,
     any_key: searchAnyKey.checked,
+    run: searchRun.checked,
+    min_run: clampMinRun(searchMinRun.valueAsNumber),
+    passage: searchPassage,
     tempo_min: tempo.tempo_min,
     tempo_max: tempo.tempo_max,
     group: parseGroupBy(searchGroup.value),
@@ -7119,6 +7255,9 @@ function applyControls(controls: SearchControls): void {
   searchFavorites.checked = controls.favorite;
   searchNotes.value = controls.notes;
   searchAnyKey.checked = controls.any_key;
+  searchRun.checked = controls.run;
+  searchMinRun.value = String(controls.min_run);
+  showSearchPassage(controls.passage);
   searchGroup.value = controls.group;
   searchSort.value = controls.sort;
   if (isVersionSort(controls.sort)) showSongsToggle(true);
@@ -7151,9 +7290,11 @@ const licksFilterButtons = Array.from(
 let lickFilter: LickFilter = "all";
 let licks: LickView[] = [];
 /** Saved from Files while its score loads: shown once it's in. */
-let pendingLick: LickView | null = null;
+/** Bars of a file to show looped: a lick, or a search match (20.5). */
+type BarsToShow = Pick<LickView, "path" | "track" | "first_bar" | "last_bar">;
+let pendingLick: BarsToShow | null = null;
 /** Its track is being rendered alone; the loop follows once rendered. */
-let lickToLoop: LickView | null = null;
+let lickToLoop: BarsToShow | null = null;
 
 interface LickSelection {
   path: string;
@@ -7181,6 +7322,7 @@ function selectionState(): SelectionState {
       && isKeyboardTrack(pitched.length, pitched.some((staff) => staff.showTablature), scoreTrack.playbackInfo.program),
     bassDone: track !== null && loopBars ? modesDone(bassRemovals, track, loopBars.firstBar, loopBars.lastBar) : [],
     playable: scoreReady && (soundFontReady || scoreHasBackingTrack),
+    index: indexStatus?.enabled === true,
   };
 }
 
@@ -7232,6 +7374,9 @@ function pickSelectionAction(id: SelectionActionId): void {
       break;
     case "positions":
       void openPositionsDialog();
+      break;
+    case "findPassage":
+      void findPassage();
       break;
     case "practice":
       openPracticeDialog();
@@ -7808,6 +7953,53 @@ document.addEventListener("keydown", (event) => {
 }, true);
 api.scoreLoaded.on(closePositionsDialog);
 
+// ── Find this passage (Part 20.5) ────────────────────────────────────────────
+// Selection menu › Find this passage…: the selected bars' melody (the
+// server reads it as the index does: the top note of each beat, voice by
+// voice, as written) is searched in Library › Search, longest runs first.
+
+// Whether there's an index to search, known before the Library is shown
+// (a score opened straight away).
+void fetchIndexStatus().then((status) => {
+  if (indexStatus === null) indexStatus = status;
+});
+
+async function findPassage(): Promise<void> {
+  const state = selectionState();
+  const { bars, track } = state;
+  if (findPassageBlock(state) !== null || bars === null || track === null || !currentScoreId) return;
+  const first = bars.firstBar + 1;
+  const last = bars.lastBar + 1;
+  try {
+    const res = await fetch(`/api/score/${currentScoreId}/passage/melody?track=${track}&first=${first}&last=${last}`);
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", t("passage.failed"), err.detail || err.error);
+      return;
+    }
+    const melody = await res.json() as { passage: string; notes: number; family: string };
+    // A voice of 2 notes at least: one note alone matches everything.
+    if (!melody.passage.split("|").some((line) => line.length >= 2)) {
+      showToast("info", t("passage.none"));
+      return;
+    }
+    const heading = selectionHeading(state);
+    const title = api.score?.title.trim() || (currentFileName ?? "").replace(/\.[^.]+$/, "");
+    searchForPassage({
+      passage: melody.passage,
+      notes: melody.notes,
+      path: currentScorePath,
+      track,
+      first,
+      last,
+      label: title ? `${title} · ${heading}` : heading,
+      family: melody.family,
+    });
+  } catch (e) {
+    showToast("error", t("passage.failed"), e instanceof Error ? e.message : String(e));
+  }
+}
+
 // ── Practice this: the dialog (Part 20.6) ────────────────────────────────────
 // Selection menu › Practice this…: start, target, step and passes, the last
 // ones used remembered; Start runs the ramp (see "Practice this" above).
@@ -7888,14 +8080,14 @@ function showOnlyTrack(track: number): boolean {
     checkbox.checked = parseInt(checkbox.dataset.index ?? "-1", 10) === track;
   });
   if (!showsOnlyTrack(api.tracks.map((rendered) => rendered.index), track)) {
-    api.renderTracks([scoreTrack]);
+    renderShownTracks([scoreTrack]);
   }
   return true;
 }
 
 /** Show a lick of the loaded score: its track alone, then (once rendered
  * and timed) its bars looped and scrolled to. */
-function showLick(lick: LickView): void {
+function showLick(lick: BarsToShow): void {
   if (!showOnlyTrack(lick.track)) {
     showToast("error", "Lick not found", `The score has no track ${lick.track + 1} any more`);
     return;
@@ -7910,7 +8102,7 @@ function showLick(lick: LickView): void {
 
 function tryLoopLick(): void {
   const lick = lickToLoop;
-  if (!lick || tickCacheStale || !api.tickCache) return;
+  if (!lick || tickCacheStale || !api.tickCache || renderInProgress) return;
   if (!showsOnlyTrack(api.tracks.map((rendered) => rendered.index), lick.track)) return;
   lickToLoop = null;
   const barCount = api.score?.masterBars.length ?? 0;
@@ -7931,7 +8123,7 @@ api.scoreLoaded.on(() => {
 api.postRenderFinished.on(tryLoopLick);
 api.midiLoaded.on(tryLoopLick);
 
-async function openLick(lick: LickView): Promise<void> {
+async function openLick(lick: BarsToShow): Promise<void> {
   const tab = findByPath(tabs, lick.path);
   if (tab && scoreReady && tab.sessionId === currentScoreId) {
     // Already loaded: show its tab, then the lick.
@@ -9312,7 +9504,7 @@ function showTracks(indices: number[]): void {
   trackList.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((checkbox) => {
     checkbox.checked = wanted.includes(parseInt(checkbox.dataset.index ?? "-1", 10));
   });
-  api.renderTracks(inOrder(wanted.map((index) => score.tracks[index]), trackOrder));
+  renderShownTracks(inOrder(wanted.map((index) => score.tracks[index]), trackOrder));
 }
 
 function sameTracks(left: number[], right: number[]): boolean {
@@ -9321,7 +9513,7 @@ function sameTracks(left: number[], right: number[]): boolean {
 
 function tryRestoreTab(): void {
   const tab = restoreToLoop;
-  if (!tab || tickCacheStale || !api.tickCache || !api.score) return;
+  if (!tab || tickCacheStale || !api.tickCache || !api.score || renderInProgress) return;
   const total = api.score.tracks.length;
   const wanted = (tab.tracks ?? []).filter((index) => index < total);
   if (wanted.length > 0 && wanted.length < total && !sameTracks(api.tracks.map((track) => track.index), wanted)) {
