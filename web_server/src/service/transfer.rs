@@ -31,6 +31,7 @@ use super::setups::{
 use crate::service::error::ServiceError;
 use crate::store::index::search::fold;
 use crate::store::userdata::gear::{self as gear_store, GearFields};
+use crate::store::userdata::known_files::SETUPS;
 use crate::store::userdata::presets::{self as preset_store, PresetFields};
 use crate::store::userdata::setups::{self as setup_store, NewSetupRow};
 use crate::store::userdata::{UserDataError, UserLibrary, unix_millis};
@@ -472,7 +473,7 @@ pub(crate) fn import(
                 None,
             )?)
         })?;
-        setup_store::upsert_file(&tx, &text, &info)?;
+        SETUPS.upsert(&tx, &text, &info)?;
         let parts_json = to_json(&parts)?;
         let name_key = fold(&name);
         let row = NewSetupRow {

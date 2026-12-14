@@ -520,7 +520,6 @@ import {
 import {
   TagFilterMenu,
   TagStore,
-  closeTagEditor,
   openTagEditor,
   refreshChips,
   refreshTagEditor,
@@ -528,6 +527,11 @@ import {
   tagChips,
 } from "./tagsView";
 import { initTagsPage } from "./tagsPage";
+import { closePopover } from "./popover";
+import { bandStatuses } from "./bands";
+import { openBandStatus, statusLabel } from "./bandStatus";
+import { initBandsPage } from "./bandsPage";
+import { BandStore, initPlayersView } from "./bandsView";
 import { type ScoreLike, initSetupsView } from "./setupsView";
 import { initScalesView } from "./scalesView";
 import { BeatTexts } from "./beatTexts";
@@ -870,8 +874,69 @@ const setupsView = initSetupsView({
   },
   jumpToBar: (bar) => jumpToMeasure(bar),
   loopStart: () => loopBars?.firstBar ?? null,
-  changed: () => timelineView.refresh(),
+  changed: () => {
+    timelineView.refresh();
+    playersView.render();
+  },
 });
+
+// ── Bands (Part 21): Tracks sidebar › Players, Favorites › Bands ─────────────
+const bandStore = new BandStore({ toast: showToast, apiError: parseApiError });
+const playersView = initPlayersView(bandStore, {
+  path: () => currentScorePath,
+  trackNames: () => api.score?.tracks.map((track) => track.name) ?? null,
+  shownTracks: () => api.tracks.map((track) => track.index),
+  setupsOf: (track) => setupsView.ofTrack(track),
+  openBands: () => {
+    void switchTo(FAVORITES);
+    showPanel(favoritesPage, "bands");
+  },
+  songsChanged: () => updateScoreBand(),
+});
+const bandsPanel = document.querySelector<HTMLElement>('#favorites-page .page-panel[data-panel="bands"]')!;
+const bandsPage = initBandsPage(bandStore, {
+  open: (path) => void openFilePath(path),
+  songsChanged: () => void playersView.load(),
+});
+const scoreBandBtn = document.getElementById("score-band-btn") as HTMLButtonElement;
+bandStore.onChange(() => {
+  document.documentElement.classList.toggle("has-bands", bandStore.available && bandStore.catalog.bands.length > 0);
+  bandsPage.render();
+  updateScoreBand();
+});
+
+/** The score bar's 👥, for the open score: its status in the band that
+ * plays it, or how many do. */
+function updateScoreBand(): void {
+  scoreBandBtn.hidden = !bandStore.available || bandStore.catalog.bands.length === 0 || !scoreReady;
+  if (scoreBandBtn.hidden) return;
+  scoreBandBtn.disabled = currentScorePath === null;
+  const playing = bandStatuses(bandStore.catalog, playersView.songs());
+  const only = playing.length === 1 ? playing[0] : null;
+  scoreBandBtn.textContent = only ? `👥 ${statusLabel(only.status)}` : playing.length > 0 ? `👥 ${playing.length}` : "👥";
+  if (only) scoreBandBtn.dataset.color = only.band.color;
+  else delete scoreBandBtn.dataset.color;
+  const names = playing.map(({ band, status }) => `${band.name}: ${statusLabel(status)}`).join(", ");
+  scoreBandBtn.title = currentScorePath === null ? t("players.diskOnly") : names ? t("bands.status.score", { bands: names }) : t("bands.status.edit");
+  scoreBandBtn.setAttribute("aria-label", scoreBandBtn.title);
+}
+scoreBandBtn.addEventListener("click", () => {
+  if (currentScorePath !== null) void openBandStatus(bandStore, scoreBandBtn, [currentScorePath], refreshBands);
+});
+
+/** Set where the checked files stand in the bands (at most what one request
+ * takes). */
+function setBandStatus(paths: string[], anchor: HTMLElement): void {
+  const { paths: some, capped } = capFiles(paths);
+  if (capped) showToast("info", t("select.capped", { count: some.length }));
+  void openBandStatus(bandStore, anchor, some, refreshBands);
+}
+
+/** The people and bands, and the songs shown, again. */
+async function refreshBands(): Promise<void> {
+  await bandStore.refresh();
+  await Promise.all([playersView.load(), bandsPanel.hidden ? null : bandsPage.loadSongs()]);
+}
 
 // ── Track timeline (Part 13.1): bottom panel, beside the instrument view ─────
 const timelineView = initTimelineView({
@@ -969,6 +1034,7 @@ function renderShownTracks(tracks: alphaTab.model.Track[]): void {
 }
 api.renderStarted.on(() => {
   setupsView.tracksChanged();
+  playersView.render();
   scalesView.tracksChanged();
   // Hidden tracks are greyed in the timeline and the mixer.
   timelineView.refresh();
@@ -1663,6 +1729,7 @@ function loadScore(id: string): void {
   refreshEditAffordance();
   trackOrder = null;
   setupsView.reset();
+  playersView.reset();
   currentFavoriteTracks = [];
   updateSaveasLinks();
   // Reset repeats state
@@ -3583,6 +3650,7 @@ async function fetchScoreInfo(id: string): Promise<void> {
     if (currentScorePath) onScorePathKnown(id, currentScorePath);
     refreshEditAffordance();
     void setupsView.load();
+    void playersView.load();
     void loadTrackOrder();
     updateScoreStar();
     trackInfos = info.tracks ?? [];
@@ -4801,7 +4869,7 @@ void resolveSoundFont().then(applySoundFont);
 /** Truthy iff any dismissable overlay is currently visible. `Escape` should
  * dismiss the topmost overlay before falling through to `api.stop()`. */
 function dismissTopOverlay(): boolean {
-  if (closeTagEditor()) return true;
+  if (closePopover()) return true;
   if (cancelLoopSelection()) return true;
   if (jumpDialog.classList.contains("visible")) { closeJumpDialog(); return true; }
   if (lickDialog.classList.contains("visible")) { closeLickDialog(); return true; }
@@ -4955,6 +5023,7 @@ function refreshLibrary(): void {
   void refreshLibrarySearch();
   void refreshSavedLists();
   void refreshTags();
+  void refreshBands();
   if (!addedPanel.hidden) void loadAdded();
 }
 
@@ -6168,6 +6237,7 @@ function buildStarButton(path: string): HTMLButtonElement {
 
 function updateScoreStar(): void {
   updateScoreTags();
+  updateScoreBand();
   // Saving a lick depends on the same two things.
   updateLickSave();
   if (!userdataAvailable || !scoreReady) {
@@ -6660,8 +6730,9 @@ function showRecentlyAdded(): void {
 let newScoresToast: { count: number; handle: ToastHandle } | null = null;
 
 function onLibraryEvent(event: LibraryEvent): void {
-  // A moved file took its tags along.
+  // A moved file took its tags and its players along.
   void refreshTags();
+  void refreshBands();
   if (!addedPanel.hidden) void loadAdded();
   if (settingsModal.classList.contains("visible")) void refreshIndexStatus();
   if (event.added === 0) return;
@@ -6945,6 +7016,7 @@ async function showMergedTrack(result: MergeSaved, first: number, second: number
     selectAll: () => searchPaths(shownSearchQuery()),
     edit: editFiles,
     tag: tagFiles,
+    band: setBandStatus,
   });
   searchSongs.after(search.toggle);
   // In the search's own box: it moves with it (Library, artist view).
@@ -6956,6 +7028,7 @@ async function showMergedTrack(result: MergeSaved, first: number, second: number
       .map((favorite) => favorite.path),
     edit: editFiles,
     tag: tagFiles,
+    band: setBandStatus,
   });
   favoritesSearch.append(favoritesBatch.toggle);
   favoritesList.before(favoritesBatch.bar);
@@ -6964,6 +7037,7 @@ async function showMergedTrack(result: MergeSaved, first: number, second: number
     selectAll: () => recentPathsShown,
     edit: editFiles,
     tag: tagFiles,
+    band: setBandStatus,
   });
   recentsClear.before(recentBatch.toggle);
   recentsList.before(recentBatch.bar);
@@ -6972,6 +7046,7 @@ async function showMergedTrack(result: MergeSaved, first: number, second: number
     selectAll: () => addedPathsShown,
     edit: editFiles,
     tag: tagFiles,
+    band: setBandStatus,
   });
   document.getElementById("added-header")!.append(addedBatch.toggle);
   addedList.before(addedBatch.bar);
@@ -6980,6 +7055,7 @@ async function showMergedTrack(result: MergeSaved, first: number, second: number
     selectAll: () => browseFilesShown,
     edit: editFiles,
     tag: tagFiles,
+    band: setBandStatus,
   });
   breadcrumbs.after(browseBatch.toggle);
   fileList.before(browseBatch.bar);
@@ -9463,6 +9539,7 @@ async function startIndexRun(full: boolean): Promise<void> {
   } finally {
     indexStreaming = false;
     void refreshTags();
+    void refreshBands();
     await refreshIndexStatus();
     // New facets and counts for the Files dialog.
     if (!librarySearch.hidden) {
@@ -9802,7 +9879,7 @@ function snapshotOf(tab: ScoreTab | null): Partial<ScoreTab> | null {
 /** Show a tab. `next` may be a state with the tab just added. */
 async function switchTo(active: ActiveTab, next: TabsState = tabs): Promise<void> {
   closeChordPopover();
-  closeTagEditor();
+  closePopover();
   const leaving = activeScoreTab(tabs);
   const snapshot = snapshotOf(leaving);
   tabs = next;
@@ -9985,6 +10062,8 @@ initPanelNav(favoritesPage, (panel) => {
   // Artists has its own search; the favorites' field is for the others.
   favoritesPage.classList.toggle("artists-shown", panel === "artists");
   favoritesPage.classList.toggle("tags-shown", panel === "tags");
+  favoritesPage.classList.toggle("bands-shown", panel === "bands");
+  if (panel === "bands") void refreshBands();
   if (panel === "tags") void tagsPage.loadMissing();
   placeSearch();
   if (panel === "artists") void loadPinnedArtists();
@@ -10016,6 +10095,7 @@ async function adoptUrlSession(id: string): Promise<void> {
 // ── Start: restored tabs, a session from the URL ─────────────────────────────
 renderTabs();
 void refreshTags();
+void refreshBands();
 const urlId = new URLSearchParams(location.search).get("id");
 if (urlId) void adoptUrlSession(urlId);
 else void switchTo(tabs.active);

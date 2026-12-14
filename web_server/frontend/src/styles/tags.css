@@ -69,8 +69,8 @@
 /* Only where the server keeps tags (`html.can-tag`). */
 html:not(.can-tag) .tag-only, html:not(.can-tag) .tag-btn { display: none !important; }
 
-/* ── The editor ─────────────────────────────────────────── */
-.tag-editor {
+/* ── The editor (its panel, popover.ts, is the bands' too) ─────────────────────────────────────────── */
+.popover {
   position: fixed;
   z-index: 400;
   width: min(330px, calc(100vw - 16px));
@@ -84,12 +84,12 @@ html:not(.can-tag) .tag-only, html:not(.can-tag) .tag-btn { display: none !impor
   box-shadow: 0 6px 20px var(--shadow);
   font-size: 0.8rem;
 }
-.tag-editor-head { display: flex; align-items: center; gap: 6px; }
-.tag-editor-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-soft); }
-.tag-editor-close { border: none; background: none; padding: 0 4px; color: var(--text-muted); cursor: pointer; }
+.popover-head { display: flex; align-items: center; gap: 6px; }
+.popover-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-soft); }
+.popover-close { border: none; background: none; padding: 0 4px; color: var(--text-muted); cursor: pointer; }
 .tag-editor-chips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 30vh; overflow-y: auto; }
 .tag-editor-chips .tag-chip { font-size: 0.74rem; line-height: 1.7; }
-.tag-editor-none, .tag-editor-hint { font-size: 0.72rem; color: var(--text-muted); }
+.tag-editor-none, .popover-hint { font-size: 0.72rem; color: var(--text-muted); }
 .tag-chip.partial { border-style: dashed; }
 .tag-chip-count { margin-left: 5px; font-variant-numeric: tabular-nums; opacity: 0.8; }
 .tag-chip-action { margin-left: 3px; padding: 0 3px; border: none; background: none; color: inherit; font-size: 0.7rem; line-height: 1; cursor: pointer; }
@@ -111,7 +111,7 @@ html:not(.can-tag) .tag-only, html:not(.can-tag) .tag-btn { display: none !impor
 .tag-filter-not[aria-pressed="true"] { border-color: var(--error-border); color: var(--error-text); }
 
 /* ── Favorites › Tags ───────────────────────────────────── */
-#favorites-page.tags-shown #favorites-search { display: none; }
+#favorites-page.tags-shown #favorites-search, #favorites-page.bands-shown #favorites-search { display: none; }
 .tags-page { padding: 8px 12px 16px; overflow-y: auto; }
 #tags-add { display: flex; gap: 6px; max-width: 460px; }
 #tags-add[hidden] { display: none; }

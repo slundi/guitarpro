@@ -13,9 +13,9 @@ use crate::service::musicbrainz::dump::import::DumpConfig;
 use crate::service::organize::OrganizeResources;
 use crate::service::soundfont::SoundFont;
 use crate::service::{
-    AnalysisService, FavoritesService, FileService, GearService, LibraryService, MetadataService,
-    MusicBrainzService, OrganizeService, PresetService, ScoreService, SessionStore,
-    SettingsService, SetupService, TagService, TrackOrderService, TransferService,
+    AnalysisService, BandService, FavoritesService, FileService, GearService, LibraryService,
+    MetadataService, MusicBrainzService, OrganizeService, PresetService, ScoreService,
+    SessionStore, SettingsService, SetupService, TagService, TrackOrderService, TransferService,
 };
 use crate::store::index::LibraryIndex;
 use crate::store::musicbrainz::MusicBrainzDb;
@@ -51,6 +51,7 @@ pub struct AppState {
     pub transfer: Arc<TransferService>,
     pub track_order: Arc<TrackOrderService>,
     pub tags: Arc<TagService>,
+    pub bands: Arc<BandService>,
     pub musicbrainz: Arc<MusicBrainzService>,
     /// Whether score files may be edited (`--allow-edit`).
     pub allow_edit: bool,
@@ -128,6 +129,7 @@ impl AppState {
             transfer: Arc::new(TransferService::new(None, root.clone())),
             track_order: Arc::new(TrackOrderService::new(None, root.clone())),
             tags: Arc::new(TagService::new(None, None, root.clone())),
+            bands: Arc::new(BandService::new(None, None, root.clone())),
             musicbrainz,
             allow_edit: false,
             metadata,
@@ -178,6 +180,11 @@ impl AppState {
         self.transfer = Arc::new(TransferService::new(self.userdata.clone(), root.clone()));
         self.track_order = Arc::new(TrackOrderService::new(self.userdata.clone(), root.clone()));
         self.tags = Arc::new(TagService::new(
+            self.userdata.clone(),
+            self.index.clone(),
+            root.clone(),
+        ));
+        self.bands = Arc::new(BandService::new(
             self.userdata.clone(),
             self.index.clone(),
             root.clone(),

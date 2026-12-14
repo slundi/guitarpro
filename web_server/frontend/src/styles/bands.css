@@ -1,0 +1,65 @@
+/* Bands (Part 21): a score's players in the Tracks sidebar, and Favorites ›
+ * Bands (laid out as the Tags page, styles/tags.css). */
+
+/* ── The sidebar ────────────────────────────────────────── */
+#players-info { display: flex; flex-direction: column; gap: 8px; padding: 0 10px; }
+#players-info:empty { display: none; }
+.players-band, .player-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.players-band .setup-select { flex: 1; min-width: 0; }
+.player-name { flex: 1; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.78rem; color: var(--text); }
+.player-row .setup-select { flex: 0 1 55%; min-width: 0; }
+.players-band .gear-tool, .player-row .gear-tool { flex-shrink: 0; padding: 0 5px; font-size: 0.72rem; }
+.player-add { align-self: flex-start; max-width: 100%; color: var(--text-muted); }
+.track-players { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.7rem; line-height: 1.2; color: var(--tag-color, var(--text-muted)); }
+
+/* ── Favorites › Bands ──────────────────────────────────── */
+.bands-add { display: flex; gap: 6px; max-width: 460px; margin: 8px 0 4px; }
+.bands-add[hidden] { display: none; }
+.bands-add input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 0.8rem;
+}
+.band-person { display: flex; align-items: center; gap: 8px; max-width: 460px; padding: 2px 0; }
+.band-person-name { font-size: 0.82rem; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.band-person-bands { flex: 1; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.band-me { padding: 0 6px; border-radius: 8px; background: var(--bg-active); color: var(--text-soft); font-size: 0.66rem; line-height: 1.6; }
+.band-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 460px; padding: 2px 0; }
+.band-edit .tag-one-value { margin-left: 0; flex-basis: 100%; }
+.band-box { margin-top: 10px; }
+.band-members { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; max-width: 460px; padding: 6px 0 3px; }
+.band-members .setup-select { flex: 0 0 auto; width: auto; color: var(--text-muted); }
+.band-member { font-size: 0.76rem; line-height: 1.7; }
+.band-songs > summary { width: fit-content; padding: 2px 0; font-size: 0.78rem; color: var(--text-dim); cursor: pointer; }
+.band-song { max-width: 460px; }
+.band-song-head { display: flex; align-items: center; gap: 8px; }
+.band-song .saved-open { flex: 1; min-width: 0; }
+.band-song.missing .saved-open { opacity: 0.6; }
+
+/* ── Song status ────────────────────────────────────────── */
+/* Only once there's a band (`html.has-bands`). */
+html:not(.has-bands) .band-only { display: none !important; }
+#score-band-btn {
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  font-size: 0.78rem;
+  line-height: 1;
+  padding: 2px 5px;
+  color: var(--tag-color, var(--text-soft));
+  white-space: nowrap;
+  cursor: pointer;
+}
+#score-band-btn:disabled { opacity: 0.35; cursor: default; }
+.band-status-rows { display: flex; flex-direction: column; gap: 5px; max-height: 45vh; padding: 3px; margin: -3px; overflow-y: auto; }
+.band-status-row { display: grid; grid-template-columns: minmax(0, 1fr) 10.5em; align-items: center; gap: 1px 8px; }
+.band-status-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tag-color); }
+.band-status-mixed { grid-column: 1 / -1; font-size: 0.7rem; color: var(--text-muted); }
+.band-song-head .band-status { flex: 0 0 auto; width: auto; }
+.band-songs-status { margin: 5px 0 1px; font-size: 0.7rem; font-weight: 600; color: var(--text-muted); }
+.band-song.not-played .saved-open { opacity: 0.6; }

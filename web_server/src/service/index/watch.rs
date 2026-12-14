@@ -19,7 +19,7 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
 
 use super::run::{RunSummary, index_changes, run_index};
-use crate::service::tags::follow_moved_files;
+use crate::service::moved_files::follow_moved_files;
 use crate::store::index::{IndexError, LibraryIndex, RunProgress};
 use crate::store::userdata::UserLibrary;
 

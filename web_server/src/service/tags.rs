@@ -9,24 +9,23 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::blocking;
-use super::favorites::{Candidate, favorite_info, find_candidates, path_text};
+use super::favorites::{Candidate, find_candidates, path_text};
+use super::moved_files::infos_of;
+use super::names::clean_name;
 use super::paths::RootedPath;
 use crate::service::error::ServiceError;
 use crate::store::index::LibraryIndex;
 use crate::store::index::search::{GroupBy, SearchParams, TaggedPaths, fold};
-use crate::store::index::store::{
-    IndexedFingerprint, fingerprints_of, fingerprints_under, fingerprints_with,
-};
+use crate::store::index::store::fingerprints_under;
 use crate::store::userdata::favorites::FavoriteInfo;
+use crate::store::userdata::known_files::{KnownFile, TAGGED};
 use crate::store::userdata::tags::{
-    self, COLORS, NamespaceChange, NamespaceUpdate, Renamed, TagName, TaggedFile,
+    self, COLORS, NamespaceChange, NamespaceUpdate, Renamed, TagName,
 };
 use crate::store::userdata::{UserLibrary, unix_millis};
 
 const UNAVAILABLE: &str = "Tags are unavailable (the user database couldn't be opened)";
 
-/// A tag's name and a namespace's hold at most this many characters.
-const MAX_NAME_CHARS: usize = 60;
 /// Files one request can tag or ask the tags of (as a batch edit).
 pub const MAX_FILES: usize = 2000;
 /// Tags one request can put on or take off.
@@ -104,26 +103,8 @@ fn invalid(detail: impl Into<String>) -> ServiceError {
     ServiceError::invalid("Invalid tag", detail)
 }
 
-/// A name with its spaces collapsed, checked.
 fn checked_name(text: &str, what: &str) -> Result<String, ServiceError> {
-    let name = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if name.is_empty() || fold(&name).trim().is_empty() {
-        return Err(invalid(format!("{what} needs a name")));
-    }
-    if name.chars().count() > MAX_NAME_CHARS {
-        return Err(invalid(format!(
-            "{what}'s name holds at most {MAX_NAME_CHARS} characters"
-        )));
-    }
-    if name
-        .chars()
-        .any(|character| character.is_control() || character == '"')
-    {
-        return Err(invalid(format!(
-            "{what}'s name can't have quotes or control characters"
-        )));
-    }
-    Ok(name)
+    clean_name(text, what).map_err(invalid)
 }
 
 /// A namespace's name: one word, that a search can start a word with
@@ -196,129 +177,6 @@ pub fn with_tagged(
         },
     }));
     Ok(params)
-}
-
-fn info_of(indexed: IndexedFingerprint) -> FavoriteInfo {
-    FavoriteInfo {
-        title: indexed.title,
-        artist: indexed.artist,
-        fingerprint: Some(indexed.fingerprint),
-    }
-}
-
-/// What's known of each of `paths`: from the index when it has them, else
-/// by reading the file.
-fn infos_of(index: Option<&LibraryIndex>, paths: Vec<String>) -> Vec<(String, FavoriteInfo)> {
-    let texts: Vec<&str> = paths.iter().map(String::as_str).collect();
-    let mut known: HashMap<String, FavoriteInfo> = index
-        .map(|index| {
-            index
-                .connect()
-                .and_then(|conn| fingerprints_of(&conn, &texts))
-                .unwrap_or_else(|err| {
-                    tracing::warn!("reading the index for tagged files failed: {err}");
-                    Vec::new()
-                })
-        })
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|file| {
-            let path = file.fingerprint.path.to_str()?.to_owned();
-            Some((path, info_of(file)))
-        })
-        .collect();
-    paths
-        .into_iter()
-        .map(|path| {
-            let info = known
-                .remove(&path)
-                .unwrap_or_else(|| favorite_info(Path::new(&path)));
-            (path, info)
-        })
-        .collect()
-}
-
-/// At the end of an index run: refresh what's known of the tagged files
-/// under `root`, and give the tags of each one gone from disk to the one
-/// indexed file with exactly its notes (none or several: they stay, for
-/// the Tags page). How many files' tags moved.
-fn follow_moved(
-    userdata: &UserLibrary,
-    index: &LibraryIndex,
-    root: &Path,
-) -> Result<usize, ServiceError> {
-    let mut conn = userdata.connect()?;
-    let tagged = tags::files_under(&conn, root)?;
-    if tagged.is_empty() {
-        return Ok(0);
-    }
-    let index = index.connect()?;
-    let (present, missing): (Vec<TaggedFile>, Vec<TaggedFile>) = tagged
-        .into_iter()
-        .partition(|file| Path::new(&file.path).is_file());
-
-    let before: HashMap<&str, &TaggedFile> = present
-        .iter()
-        .map(|file| (file.path.as_str(), file))
-        .collect();
-    let paths: Vec<&str> = before.keys().copied().collect();
-    for now in fingerprints_of(&index, &paths)? {
-        let Some(path) = now.fingerprint.path.to_str().map(str::to_owned) else {
-            continue;
-        };
-        let same = before.get(path.as_str()).is_some_and(|file| {
-            file.title == now.title
-                && file.artist == now.artist
-                && file.fingerprint.as_ref() == Some(&now.fingerprint)
-        });
-        if !same {
-            tags::upsert_file(&conn, &path, &info_of(now))?;
-        }
-    }
-
-    // Scores without a note all look the same: nothing to tell them by.
-    let wanted: Vec<(String, u64)> = missing
-        .into_iter()
-        .filter_map(|file| {
-            let fingerprint = file.fingerprint?;
-            let has_notes = fingerprint.note_hist.iter().any(|count| *count > 0);
-            has_notes.then_some((file.path, fingerprint.content_hash))
-        })
-        .collect();
-    if wanted.is_empty() {
-        return Ok(0);
-    }
-    let hashes: Vec<u64> = wanted.iter().map(|(_, hash)| *hash).collect();
-    let same_notes: Vec<IndexedFingerprint> = fingerprints_with(&index, root, &hashes)?
-        .into_iter()
-        .filter(|file| file.fingerprint.path.is_file())
-        .collect();
-    let mut moved = 0;
-    for (from, hash) in wanted {
-        let mut candidates = same_notes
-            .iter()
-            .filter(|file| file.fingerprint.content_hash == hash);
-        let (Some(only), None) = (candidates.next(), candidates.next()) else {
-            continue;
-        };
-        let Some(to) = only.fingerprint.path.to_str() else {
-            continue;
-        };
-        tags::relocate(&mut conn, &from, to, &info_of(only.clone()))?;
-        tracing::info!(from, to, "tags followed a moved file");
-        moved += 1;
-    }
-    Ok(moved)
-}
-
-/// [`follow_moved`], a failure only logged (the run itself went well).
-pub fn follow_moved_files(userdata: Option<&UserLibrary>, index: &LibraryIndex, root: &Path) {
-    let Some(userdata) = userdata else {
-        return;
-    };
-    if let Err(err) = follow_moved(userdata, index, root) {
-        tracing::warn!("following moved tagged files failed: {err}");
-    }
 }
 
 fn catalog_of(conn: &rusqlite::Connection, root: &Path) -> Result<TagCatalog, ServiceError> {
@@ -526,7 +384,8 @@ impl TagService {
         let root = self.root.clone();
         blocking(move || {
             let conn = userdata.connect()?;
-            let gone: Vec<TaggedFile> = tags::files_under(&conn, &root)?
+            let gone: Vec<KnownFile> = TAGGED
+                .under(&conn, &root)?
                 .into_iter()
                 .filter(|file| !Path::new(&file.path).is_file())
                 .collect();
@@ -557,7 +416,9 @@ impl TagService {
         })?;
         let root = self.root.clone();
         blocking(move || {
-            let file = tags::file(&userdata.connect()?, &path)?.ok_or_else(not_tagged)?;
+            let file = TAGGED
+                .get(&userdata.connect()?, &path)?
+                .ok_or_else(not_tagged)?;
             let target = file.fingerprint.ok_or_else(|| {
                 ServiceError::invalid(
                     "Can't find this file",
@@ -578,7 +439,7 @@ impl TagService {
         let index = self.index.clone();
         blocking(move || {
             let mut conn = userdata.connect()?;
-            tags::file(&conn, &from)?.ok_or_else(not_tagged)?;
+            TAGGED.get(&conn, &from)?.ok_or_else(not_tagged)?;
             let mut moved = 0;
             for (path, info) in infos_of(index.as_deref(), vec![path_text(&to)?.to_owned()]) {
                 moved = tags::relocate(&mut conn, &from, &path, &info)?;
@@ -609,6 +470,8 @@ fn check_count(files: usize) -> Result<(), ServiceError> {
 mod tests {
     use super::*;
     use crate::service::index::run::run_index;
+    use crate::service::moved_files::follow_moved_files;
+    use crate::service::names::MAX_NAME_CHARS;
 
     fn parsed(text: &str) -> Option<(Option<String>, String)> {
         parse_tag(text).ok().map(|tag| (tag.namespace, tag.name))

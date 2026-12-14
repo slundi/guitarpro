@@ -77,6 +77,8 @@ export interface SetupsView {
   tracksChanged(): void;
   /** The cursor or playback is at `bar` (1-based). */
   showBar(bar: number): void;
+  /** The setups of a track, the default first. */
+  ofTrack(track: number): Setup[];
   /** The block for the print window, or `null` (overlay off, no setups). */
   printBlock(doc: Document): HTMLElement | null;
   /** The shown setups' parts (every track's), one flag per bar: the
@@ -841,6 +843,7 @@ export function initSetupsView(deps: SetupsViewDeps): SetupsView {
       bar = zeroBased;
       showCurrentParts();
     },
+    ofTrack: (track) => setupsOfTrack(setups, track, trackNames()),
     printBlock,
     flags() {
       const names = trackNames();

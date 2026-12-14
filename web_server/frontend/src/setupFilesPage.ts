@@ -4,6 +4,7 @@
 
 import { element, postJson } from "./domKit";
 import { t } from "./i18n";
+import { showCandidates } from "./movedFile";
 import type { SetupFile } from "./setups";
 
 export interface SetupFilesDeps {
@@ -15,13 +16,6 @@ export interface SetupFilesDeps {
 
 export interface SetupFilesPage {
   refresh(): Promise<void>;
-}
-
-interface Candidate {
-  path: string;
-  title: string;
-  artist: string | null;
-  similarity: number;
 }
 
 export function initSetupFilesPage(deps: SetupFilesDeps): SetupFilesPage {
@@ -73,7 +67,8 @@ export function initSetupFilesPage(deps: SetupFilesDeps): SetupFilesPage {
       if (file.can_find) {
         const find = element("button", "secondary", t("setupFiles.find"));
         find.type = "button";
-        find.addEventListener("click", () => void findFor(file, candidates));
+        find.addEventListener("click", () =>
+          void showCandidates(deps, candidates, "/api/setups/find", file.path, t("setupFiles.move"), (to) => void moveTo(file, to)));
         actions.append(find);
       }
       const forget = element("button", "secondary danger", t("setupFiles.forget"));
@@ -83,37 +78,6 @@ export function initSetupFilesPage(deps: SetupFilesDeps): SetupFilesPage {
       row.append(actions, candidates);
     }
     return row;
-  }
-
-  async function findFor(file: SetupFile, box: HTMLElement): Promise<void> {
-    box.textContent = t("setupFiles.searching");
-    try {
-      const res = await fetch(`/api/setups/find?${new URLSearchParams({ path: file.path })}`);
-      if (!res.ok) {
-        box.textContent = "";
-        await failed(res, t("setupFiles.findFailed"));
-        return;
-      }
-      const { candidates } = await res.json() as { candidates: Candidate[] };
-      box.innerHTML = "";
-      if (candidates.length === 0) {
-        box.append(element("p", "settings-hint", t("setupFiles.noCandidate")));
-        return;
-      }
-      for (const candidate of candidates) {
-        const line = element("div", "setup-file-candidate");
-        const percent = Math.round(candidate.similarity * 100);
-        line.append(element("span", undefined, `${candidate.title || candidate.path} (${percent} %)`), element("span", "saved-sub", candidate.path));
-        const move = element("button", "link-button", t("setupFiles.move"));
-        move.type = "button";
-        move.addEventListener("click", () => void moveTo(file, candidate.path));
-        line.append(move);
-        box.append(line);
-      }
-    } catch (error) {
-      box.textContent = "";
-      deps.toast("error", t("setupFiles.findFailed"), message(error));
-    }
   }
 
   async function moveTo(file: SetupFile, to: string): Promise<void> {

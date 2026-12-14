@@ -17,6 +17,7 @@ use crate::service::score_file::{MAX_MSCZ_FILE_SIZE, panic_message};
 use crate::state::AppState;
 
 mod analysis;
+mod bands;
 pub mod error;
 mod extract;
 mod files;
@@ -184,6 +185,18 @@ pub fn api_routes() -> Router<AppState> {
             "/api/favorites/tracks/remove",
             post(userdata::remove_favorite_track),
         )
+        .route("/api/bands", get(bands::catalog))
+        .route("/api/bands/person", post(bands::save_person))
+        .route("/api/bands/person/remove", post(bands::remove_person))
+        .route("/api/bands/band", post(bands::save_band))
+        .route("/api/bands/band/remove", post(bands::remove_band))
+        .route("/api/bands/songs", get(bands::songs))
+        .route("/api/bands/songs/remove", post(bands::remove_song))
+        .route("/api/bands/players", post(bands::set_players))
+        .route("/api/bands/status", post(bands::set_status))
+        .route("/api/bands/find", get(bands::find))
+        .route("/api/bands/move", post(bands::relocate))
+        .route("/api/bands/forget", post(bands::forget))
         .route("/api/tags", get(tags::catalog))
         .route("/api/tags/files", post(tags::of_files))
         .route("/api/tags/apply", post(tags::apply))

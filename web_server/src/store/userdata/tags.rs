@@ -8,8 +8,8 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::UserDataError;
-use super::favorites::{FavoriteInfo, fingerprint_columns, fingerprint_from_columns};
-use crate::store::fingerprint::Fingerprint;
+use super::favorites::FavoriteInfo;
+use super::known_files::TAGGED;
 use crate::store::index::root_range;
 use crate::store::index::search::fold;
 
@@ -44,16 +44,6 @@ pub struct Tag {
     /// `None` for a plain tag.
     pub namespace: Option<i64>,
     pub name: String,
-}
-
-/// A file with tags.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TaggedFile {
-    pub path: String,
-    pub title: String,
-    pub artist: Option<String>,
-    /// `None` when the file couldn't be read when tagged.
-    pub fingerprint: Option<Fingerprint>,
 }
 
 /// What [`rename`] did.
@@ -366,7 +356,7 @@ pub fn apply(
             put(&tx, path, *tag, *namespace, now)?;
         }
         if !added.is_empty() {
-            upsert_file(&tx, path, info)?;
+            TAGGED.upsert(&tx, path, info)?;
         }
     }
     drop_untagged_files(&tx)?;
@@ -422,84 +412,11 @@ pub fn of_namespace(
 
 // ── Tagged files ─────────────────────────────────────────────────────────────
 
-const FILE_COLUMNS: &str =
-    "path, title, artist, content_hash, note_hist, measure_count, title_norm,
-     artist_norm";
-
-fn read_file(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaggedFile> {
-    let path: String = row.get(0)?;
-    let note_hist: Option<Vec<u8>> = row.get(4)?;
-    Ok(TaggedFile {
-        fingerprint: fingerprint_from_columns(
-            &path,
-            row.get(3)?,
-            note_hist.as_deref(),
-            row.get(5)?,
-            row.get(6)?,
-            row.get(7)?,
-        ),
-        title: row.get(1)?,
-        artist: row.get(2)?,
-        path,
-    })
-}
-
-/// Record what's known of a tagged file.
-pub fn upsert_file(
-    conn: &Connection,
-    path: &str,
-    info: &FavoriteInfo,
-) -> Result<(), UserDataError> {
-    let (hash, note_hist, measure_count, title_norm, artist_norm) =
-        fingerprint_columns(info.fingerprint.as_ref());
-    conn.execute(
-        "INSERT INTO tagged_files (path, title, artist, content_hash, note_hist, measure_count,
-                                   title_norm, artist_norm)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         ON CONFLICT(path) DO UPDATE SET
-            title = excluded.title, artist = excluded.artist,
-            content_hash = excluded.content_hash, note_hist = excluded.note_hist,
-            measure_count = excluded.measure_count, title_norm = excluded.title_norm,
-            artist_norm = excluded.artist_norm",
-        params![
-            path,
-            info.title,
-            info.artist,
-            hash,
-            note_hist,
-            measure_count,
-            title_norm,
-            artist_norm
-        ],
-    )?;
-    Ok(())
-}
-
-pub fn file(conn: &Connection, path: &str) -> Result<Option<TaggedFile>, UserDataError> {
-    Ok(conn
-        .query_row(
-            &format!("SELECT {FILE_COLUMNS} FROM tagged_files WHERE path = ?1"),
-            [path],
-            read_file,
-        )
-        .optional()?)
-}
-
-/// Every file with tags under `root`, by path.
-pub fn files_under(conn: &Connection, root: &Path) -> Result<Vec<TaggedFile>, UserDataError> {
-    let (lower, upper) = root_range(root);
-    let mut statement = conn.prepare(&format!(
-        "SELECT {FILE_COLUMNS} FROM tagged_files WHERE path >= ?1 AND path < ?2 ORDER BY path"
-    ))?;
-    let rows = statement.query_map([lower, upper], read_file)?;
-    Ok(rows.collect::<Result<_, _>>()?)
-}
-
 /// Take every tag off the file `path` (gone for good); how many it had.
 pub fn forget_file(conn: &mut Connection, path: &str) -> Result<usize, UserDataError> {
     let tx = conn.transaction()?;
     let removed = tx.execute("DELETE FROM file_tags WHERE path = ?1", [path])?;
-    tx.execute("DELETE FROM tagged_files WHERE path = ?1", [path])?;
+    TAGGED.remove(&tx, path)?;
     tx.commit()?;
     Ok(removed)
 }
@@ -531,10 +448,10 @@ pub fn relocate(
         )
         .map(|count| usize::try_from(count).unwrap_or(0))?
     } else {
-        tx.execute("DELETE FROM tagged_files WHERE path = ?1", [from])?;
+        TAGGED.remove(&tx, from)?;
         tx.execute("DELETE FROM file_tags WHERE path = ?1", [from])?
     };
-    upsert_file(&tx, to, info)?;
+    TAGGED.upsert(&tx, to, info)?;
     tx.commit()?;
     Ok(moved)
 }
@@ -658,7 +575,7 @@ mod tests {
             2,
         )?;
         assert!(written(&conn, "/m/a.gp5")?.is_empty());
-        assert_eq!(file(&conn, "/m/a.gp5")?, None, "no tags, not tracked");
+        assert_eq!(TAGGED.get(&conn, "/m/a.gp5")?, None, "no tags, not tracked");
         assert_eq!(all(&conn)?.len(), 1);
         assert_eq!(remove(&mut conn, calm)?, Some(0));
         assert!(namespaces(&conn)?.is_empty(), "the namespace went with it");
@@ -776,7 +693,7 @@ mod tests {
             ["x", "band:approved", "mood:calm", "mood:sad"],
             "its own one value stays"
         );
-        let files = files_under(&conn, Path::new("/m"))?;
+        let files = TAGGED.under(&conn, Path::new("/m"))?;
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].title, "B");
         assert_eq!(
@@ -786,7 +703,7 @@ mod tests {
         );
         assert_eq!(written(&conn, "/m/b.gp5")?.len(), 4);
         assert_eq!(forget_file(&mut conn, "/m/b.gp5")?, 4);
-        assert!(files_under(&conn, Path::new("/m"))?.is_empty());
+        assert!(TAGGED.under(&conn, Path::new("/m"))?.is_empty());
         Ok(())
     }
 

@@ -6,17 +6,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::UserDataError;
-use super::favorites::{FavoriteInfo, fingerprint_columns, fingerprint_from_columns};
-use crate::store::fingerprint::Fingerprint;
-
-/// A score with setups: what's known of it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SetupFile {
-    pub path: String,
-    pub title: String,
-    pub artist: Option<String>,
-    pub fingerprint: Option<Fingerprint>,
-}
+use super::favorites::FavoriteInfo;
+use super::known_files::SETUPS;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupRow {
@@ -43,28 +34,7 @@ pub struct NewSetupRow<'a> {
     pub parts: &'a str,
 }
 
-const FILE_COLUMNS: &str =
-    "path, title, artist, content_hash, note_hist, measure_count, title_norm, artist_norm";
 const SETUP_COLUMNS: &str = "id, path, track, track_name, name, is_default, parts, added_at";
-
-fn read_file(row: &rusqlite::Row<'_>) -> rusqlite::Result<SetupFile> {
-    let path: String = row.get(0)?;
-    let blob: Option<Vec<u8>> = row.get(4)?;
-    let fingerprint = fingerprint_from_columns(
-        &path,
-        row.get(3)?,
-        blob.as_deref(),
-        row.get(5)?,
-        row.get(6)?,
-        row.get(7)?,
-    );
-    Ok(SetupFile {
-        path,
-        title: row.get(1)?,
-        artist: row.get(2)?,
-        fingerprint,
-    })
-}
 
 fn read_setup(row: &rusqlite::Row<'_>) -> rusqlite::Result<SetupRow> {
     Ok(SetupRow {
@@ -77,56 +47,6 @@ fn read_setup(row: &rusqlite::Row<'_>) -> rusqlite::Result<SetupRow> {
         parts: row.get(6)?,
         added_at: row.get(7)?,
     })
-}
-
-/// Record (or refresh) what's known of the file at `path`.
-pub fn upsert_file(
-    conn: &Connection,
-    path: &str,
-    info: &FavoriteInfo,
-) -> Result<(), UserDataError> {
-    let (hash, note_hist, measure_count, title_norm, artist_norm) =
-        fingerprint_columns(info.fingerprint.as_ref());
-    conn.execute(
-        "INSERT INTO setup_files (path, title, artist, content_hash, note_hist, measure_count,
-                                  title_norm, artist_norm)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         ON CONFLICT(path) DO UPDATE SET
-            title = excluded.title, artist = excluded.artist,
-            content_hash = excluded.content_hash, note_hist = excluded.note_hist,
-            measure_count = excluded.measure_count, title_norm = excluded.title_norm,
-            artist_norm = excluded.artist_norm",
-        params![
-            path,
-            info.title,
-            info.artist,
-            hash,
-            note_hist,
-            measure_count,
-            title_norm,
-            artist_norm
-        ],
-    )?;
-    Ok(())
-}
-
-pub fn file(conn: &Connection, path: &str) -> Result<Option<SetupFile>, UserDataError> {
-    Ok(conn
-        .query_row(
-            &format!("SELECT {FILE_COLUMNS} FROM setup_files WHERE path = ?1"),
-            [path],
-            read_file,
-        )
-        .optional()?)
-}
-
-/// Every file with setups, by path.
-pub fn files(conn: &Connection) -> Result<Vec<SetupFile>, UserDataError> {
-    let mut statement = conn.prepare(&format!(
-        "SELECT {FILE_COLUMNS} FROM setup_files ORDER BY path"
-    ))?;
-    let rows = statement.query_map([], read_file)?;
-    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// The setups of the file at `path`, by track then age.
@@ -259,7 +179,7 @@ pub fn remove(conn: &mut Connection, id: i64) -> Result<bool, UserDataError> {
 pub fn forget_file(conn: &mut Connection, path: &str) -> Result<usize, UserDataError> {
     let tx = conn.transaction()?;
     let removed = tx.execute("DELETE FROM track_setups WHERE path = ?1", [path])?;
-    tx.execute("DELETE FROM setup_files WHERE path = ?1", [path])?;
+    SETUPS.remove(&tx, path)?;
     tx.commit()?;
     Ok(removed)
 }
@@ -277,8 +197,8 @@ pub fn relocate(
         "UPDATE track_setups SET path = ?2 WHERE path = ?1",
         params![from, to],
     )?;
-    tx.execute("DELETE FROM setup_files WHERE path = ?1", [from])?;
-    upsert_file(&tx, to, info)?;
+    SETUPS.remove(&tx, from)?;
+    SETUPS.upsert(&tx, to, info)?;
     tx.commit()?;
     Ok(moved)
 }
@@ -317,7 +237,7 @@ mod tests {
     #[test]
     fn the_first_setup_of_a_track_is_its_default() -> Result<(), UserDataError> {
         let mut conn = memory_db();
-        upsert_file(&conn, "/m/a.gp5", &info("A"))?;
+        SETUPS.upsert(&conn, "/m/a.gp5", &info("A"))?;
         let studio = insert(&conn, setup("/m/a.gp5", 0, "studio"), 1)?;
         let live = insert(&conn, setup("/m/a.gp5", 0, "live"), 2)?;
         insert(&conn, setup("/m/a.gp5", 1, "bass"), 3)?;
@@ -360,23 +280,23 @@ mod tests {
     #[test]
     fn the_file_row_lives_with_its_setups_and_moves_with_them() -> Result<(), UserDataError> {
         let mut conn = memory_db();
-        upsert_file(&conn, "/m/a.gp5", &info("A"))?;
+        SETUPS.upsert(&conn, "/m/a.gp5", &info("A"))?;
         let only = insert(&conn, setup("/m/a.gp5", 0, "live"), 1)?;
         insert(&conn, setup("/m/a.gp5", 1, "bass"), 2)?;
-        assert_eq!(files(&conn)?.len(), 1);
+        assert_eq!(SETUPS.all(&conn)?.len(), 1);
 
         assert_eq!(relocate(&mut conn, "/m/a.gp5", "/n/a.gp5", &info("A2"))?, 2);
-        assert_eq!(file(&conn, "/m/a.gp5")?, None);
+        assert_eq!(SETUPS.get(&conn, "/m/a.gp5")?, None);
         assert_eq!(
-            file(&conn, "/n/a.gp5")?.map(|found| found.title),
+            SETUPS.get(&conn, "/n/a.gp5")?.map(|found| found.title),
             Some("A2".to_owned())
         );
         assert_eq!(of_file(&conn, "/n/a.gp5")?.len(), 2);
 
         remove(&mut conn, only)?;
-        assert!(file(&conn, "/n/a.gp5")?.is_some());
+        assert!(SETUPS.get(&conn, "/n/a.gp5")?.is_some());
         assert_eq!(forget_file(&mut conn, "/n/a.gp5")?, 1);
-        assert!(files(&conn)?.is_empty() && all(&conn)?.is_empty());
+        assert!(SETUPS.all(&conn)?.is_empty() && all(&conn)?.is_empty());
         Ok(())
     }
 }

@@ -19,7 +19,8 @@ pub mod walk;
 pub mod watch;
 
 use super::blocking;
-use super::tags::{follow_moved_files, with_tagged};
+use super::moved_files::follow_moved_files;
+use super::tags::with_tagged;
 use crate::service::error::ServiceError;
 use crate::service::index::run::{RunSummary, run_index};
 pub use crate::service::index::watch::LibraryEvent;

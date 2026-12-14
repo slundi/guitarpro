@@ -5,9 +5,9 @@
 
 import { element, postJson, toolButton } from "./domKit";
 import { t } from "./i18n";
+import { showCandidates, shownTitle } from "./movedFile";
 import {
   type MissingTaggedFile,
-  TAG_COLORS,
   type Tag,
   type TagNamespace,
   type TagSection,
@@ -16,22 +16,11 @@ import {
   tagSections,
   tagsOf,
 } from "./tags";
-import { type TagStore, tagChip } from "./tagsView";
+import { type TagStore, colorSwatches, tagChip } from "./tagsView";
 
 export interface TagsPageDeps {
   /** List the tag's files in Search. */
   list(tag: Tag): void;
-}
-
-/** The file's title, else its name. */
-function shownName(title: string, path: string): string {
-  return title || (path.split("/").pop() ?? path);
-}
-
-interface Candidate {
-  path: string;
-  title: string;
-  similarity: number;
 }
 
 export interface TagsPage {
@@ -169,21 +158,10 @@ export function initTagsPage(store: TagStore, deps: TagsPageDeps): TagsPage {
     one.append(box, element("span", "", t("tags.oneValue")));
     head.append(one);
     if (coloring === space.id) {
-      const swatches = element("div", "tag-swatches");
-      for (const color of TAG_COLORS) {
-        const swatch = element("button", "tag-dot");
-        swatch.type = "button";
-        swatch.dataset.color = color;
-        swatch.title = t(`tags.color.${color}`);
-        swatch.setAttribute("aria-label", swatch.title);
-        swatch.setAttribute("aria-pressed", String(color === space.color));
-        swatch.addEventListener("click", () => {
-          coloring = null;
-          void change({ color });
-        });
-        swatches.append(swatch);
-      }
-      head.append(swatches);
+      head.append(colorSwatches(space.color, (color) => {
+        coloring = null;
+        void change({ color });
+      }));
     }
     if (space.several > 0) head.append(element("p", "tag-several", t("tags.several", { count: space.several })));
     return head;
@@ -231,7 +209,7 @@ export function initTagsPage(store: TagStore, deps: TagsPageDeps): TagsPage {
     for (const file of files) {
       const row = element("div", "setup-file missing");
       const head = element("div", "setup-file-head");
-      const title = shownName(file.title, file.path);
+      const title = shownTitle(file.title, file.path);
       head.append(element("span", "gear-row-name", file.artist ? `${title} — ${file.artist}` : title));
       const chips = element("span", "tag-chips");
       chips.append(...tagsOf(store.catalog, file.tags).map((tag) => tagChip(store.catalog, tag)));
@@ -240,7 +218,9 @@ export function initTagsPage(store: TagStore, deps: TagsPageDeps): TagsPage {
       if (file.can_find) {
         const find = element("button", "secondary", t("setupFiles.find"));
         find.type = "button";
-        find.addEventListener("click", () => void findFor(file, candidates));
+        find.addEventListener("click", () =>
+          void showCandidates(store.deps, candidates, "/api/tags/find", file.path, t("tags.moveHere"), (to) =>
+            void moveOrForget("/api/tags/move", { from: file.path, to }, t("tags.failed"))));
         actions.append(find);
       }
       const forget = element("button", "secondary danger", t("setupFiles.forget"));
@@ -252,37 +232,6 @@ export function initTagsPage(store: TagStore, deps: TagsPageDeps): TagsPage {
       actions.append(forget);
       row.append(head, element("span", "saved-sub setup-file-path", file.path), chips, actions, candidates);
       missingBox.append(row);
-    }
-  }
-
-  async function findFor(file: MissingTaggedFile, box: HTMLElement): Promise<void> {
-    box.textContent = t("setupFiles.searching");
-    try {
-      const res = await fetch(`/api/tags/find?${new URLSearchParams({ path: file.path })}`);
-      box.textContent = "";
-      if (!res.ok) {
-        await failed(res, t("setupFiles.findFailed"));
-        return;
-      }
-      const { candidates } = await res.json() as { candidates: Candidate[] };
-      if (candidates.length === 0) box.append(element("p", "settings-hint", t("setupFiles.noCandidate")));
-      for (const candidate of candidates) {
-        const line = element("div", "setup-file-candidate");
-        const percent = Math.round(candidate.similarity * 100);
-        line.append(
-          element("span", undefined, `${shownName(candidate.title, candidate.path)} (${percent} %)`),
-          element("span", "saved-sub", candidate.path),
-        );
-        const move = element("button", "link-button", t("tags.moveHere"));
-        move.type = "button";
-        move.addEventListener("click", () =>
-          void moveOrForget("/api/tags/move", { from: file.path, to: candidate.path }, t("tags.failed")));
-        line.append(move);
-        box.append(line);
-      }
-    } catch (error) {
-      box.textContent = "";
-      thrown(t("setupFiles.findFailed"), error);
     }
   }
 

@@ -23,7 +23,8 @@ use crate::store::index::LibraryIndex;
 use crate::store::index::search::fold;
 use crate::store::index::store::fingerprints_under;
 use crate::store::userdata::favorites::FavoriteInfo;
-use crate::store::userdata::setups::{self, NewSetupRow, SetupFile, SetupRow};
+use crate::store::userdata::known_files::{KnownFile, SETUPS};
+use crate::store::userdata::setups::{self, NewSetupRow, SetupRow};
 use crate::store::userdata::{UserLibrary, unix_millis};
 
 const UNAVAILABLE: &str = "Track setups are unavailable (the user database couldn't be opened)";
@@ -296,7 +297,7 @@ pub(crate) fn stored(conn: &Connection, id: i64) -> Result<SetupView, ServiceErr
         .ok_or_else(|| ServiceError::Internal("setup not stored".to_owned()))
 }
 
-fn file_title(file: Option<&SetupFile>, path: &str) -> String {
+fn file_title(file: Option<&KnownFile>, path: &str) -> String {
     file.map(|found| found.title.clone())
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| {
@@ -312,7 +313,8 @@ pub(crate) fn uses_of_preset(
     conn: &Connection,
     preset_id: i64,
 ) -> Result<Vec<String>, ServiceError> {
-    let files: HashMap<String, SetupFile> = setups::files(conn)?
+    let files: HashMap<String, KnownFile> = SETUPS
+        .all(conn)?
         .into_iter()
         .map(|file| (file.path.clone(), file))
         .collect();
@@ -398,7 +400,8 @@ impl SetupService {
                         presets,
                     });
             }
-            let mut files: Vec<SetupFileView> = setups::files(&conn)?
+            let mut files: Vec<SetupFileView> = SETUPS
+                .all(&conn)?
                 .into_iter()
                 .filter(|file| Path::new(&file.path).starts_with(&root))
                 .map(|file| SetupFileView {
@@ -437,7 +440,7 @@ impl SetupService {
                     "This track already has a setup named \"{name}\""
                 )));
             }
-            setups::upsert_file(&conn, text, &info)?;
+            SETUPS.upsert(&conn, text, &info)?;
             let parts_json = to_json(&parts)?;
             let row = NewSetupRow {
                 path: text,
@@ -509,7 +512,8 @@ impl SetupService {
         })?;
         let root = self.root.clone();
         blocking(move || {
-            let file = setups::file(&userdata.connect()?, &path)?
+            let file = SETUPS
+                .get(&userdata.connect()?, &path)?
                 .ok_or_else(|| ServiceError::NotFound("No setups for this file".to_owned()))?;
             let target = file.fingerprint.ok_or_else(|| {
                 ServiceError::invalid(
@@ -531,10 +535,10 @@ impl SetupService {
         blocking(move || {
             let text = path_text(&to)?.to_owned();
             let mut conn = userdata.connect()?;
-            if setups::file(&conn, &from)?.is_none() {
+            if SETUPS.get(&conn, &from)?.is_none() {
                 return Err(ServiceError::NotFound("No setups for this file".to_owned()));
             }
-            if text != from && setups::file(&conn, &text)?.is_some() {
+            if text != from && SETUPS.get(&conn, &text)?.is_some() {
                 return Err(ServiceError::Conflict(
                     "That file has setups of its own".to_owned(),
                 ));

@@ -416,9 +416,6 @@ templates. Text only for now.
   when playback reaches its bar, or on demand
 - Fit / Full of the instrument view and the search's strings / range filters
   following the user's gear (22 frets, a 61-key keyboard); "fits my gear"
-- Band management: bands, members, per-band song status (proposal → testing
-  → approved), setlists per gig (venue, length, songs in order, total time
-  from MusicBrainz lengths); a member plays a track with one of their setups
 
 ---
 
@@ -487,7 +484,7 @@ API: `/api/tags*` (`src/http/tags.rs`), and `tags=`, `without_tags=`,
 
 ### Later
 
-- Tags per track
+- Tags per track (who plays it is Part 21)
 
 ---
 
@@ -1463,3 +1460,88 @@ changes into the file comes later.
 
 - Write 20.3 positions and 20.4 removed notes into the file (`--allow-edit`)
 - 20.1 / 20.2 for a whole track, or from a list selection (batch)
+
+---
+
+## Part 21 — Band management
+
+Who plays which track, in which band, with which setup; how far each song is;
+and what to play at a gig. Kept in `library.db`, never written into the files.
+
+```
+Person ──< Member >── Band ──< Band song (file, status)
+                                  └──< Player (track, person, setup?)
+                      Band ──< Gig ──< Entry (band song | break)
+Person ──< Gear, Preset (optional owner)
+```
+
+User's choices: **bands and people**, not track tags (a `player:Max` tag can't
+say for which band when two bands play the same song); several people may share
+a track, and a person may be in several bands; **each player picks one of the
+track's setups** (12.3), the track's default without one; gear and presets have
+an **optional owner** (none = the user's).
+
+- [x] 21.1 **People and bands** (★ Favorites › Bands): a person has a name and
+      an optional nickname (shown instead of it; the shown names are unique),
+      one of them is "me"; a band has a name, a color (the tags' palette) and
+      members, and lists its songs with who plays what. Deleting a person asks
+      first when they're in a band, and takes them out of every line-up;
+      deleting a band takes its songs and line-ups, not the people
+- [x] 21.2 **Players of a track**: Tracks sidebar › Players: pick the band (the
+      last one is remembered), then who plays each shown track and with which
+      of its setups. Their names are under each track of the list. Adding a
+      player adds the file to the band's songs (＋ adds it without players).
+      The track is found again by name when reordered (`trackOf`, as for
+      setups)
+
+      Done as:
+      - `library.db` migration 11: `people`, `bands`, `band_members`,
+        `band_files`, `band_songs`, `song_players`; triggers clean up what
+        hangs on a deleted row (a setup deleted: back to the default)
+      - `store/userdata/bands.rs`, `service/bands.rs`, `/api/bands*`;
+        `src/bands.ts` (pure), `src/bandsView.ts`, `src/bandsPage.ts`
+      - moved files: `service/moved_files.rs`, the tags' way (14.5) made
+        common. **Track setups follow too** now. A file that has setups or a
+        line-up of its own isn't overwritten: the moved one waits for Find
+- [x] 21.3 **Song status** per band: proposal → testing → approved, or
+      rejected; dropped (no longer played, as when people change). Set from
+      the score bar (👥) and the band's song list; several files at once with
+      ☑ Select › 👥 Bands…
+
+      Done as:
+      - migration 12: `band_songs.status`; a new song is a proposal. A file
+        given a status becomes the band's song; "Not its song" takes it out
+        (asking first when it has players)
+      - `POST /api/bands/status { band, paths, status }`, at most 2000 files.
+        A song whose file is gone can still get one
+      - 👥 shows the status when one band plays the score, else how many do;
+        hidden until there's a band. The band's songs are listed by status
+      - `src/bandStatus.ts`; its panel and the tag editor's are
+        `src/popover.ts`
+- [ ] 21.4 **My parts**: a band and a person → their songs with track, setup
+      and status. Opening one shows only their tracks, with their setup
+- [ ] 21.5 **Gear owner**: an optional person on gear and presets, a filter by
+      person in 🎛 Gear. Names become unique per kind **and owner** (the `gear`
+      and `presets` tables are rebuilt). Setups exports (12.4) carry the
+      owner's name
+- [ ] 21.6 **Filters**: band, player and status in Search and Favorites, as
+      menus and typed words
+- [ ] 21.7 **Gigs**: band, venue, date, target length; the songs in order
+      (drag), breaks, total time against the target; print the list. A song's
+      length is typed, else MusicBrainz's when the file is matched
+
+### Decided
+
+- **A band's song is one file** (its score), not an artist + title: two
+  versions of a song are two songs of the band
+- It lives in **★ Favorites › Bands**, not in a tab of its own
+- **Typed `band:`** (21.6) means a band, `player:` a person; an existing
+  `band:` tag namespace (14.2) is offered for conversion into song statuses
+- **Statuses** are fixed: proposal, testing, approved, rejected, dropped
+- **Deleting** a person linked to anything, or a band, asks first
+- 21.7: a song's length is typed, else MusicBrainz's, else "?" in the total
+
+### Later
+
+- Export a band (people, line-ups, setups, gigs) to share with its members
+- Length computed from the score; transpose or capo per band

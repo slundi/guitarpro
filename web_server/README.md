@@ -30,6 +30,9 @@ Reads `.gp3`, `.gp4`, `.gp5`, `.gpx` (Guitar Pro 6), `.gp` (Guitar Pro 7+) and
   versions, recently added files (kept up to date with `--watch`), duplicate scan
 - **Your data**: favorites (files, tracks, pinned artists), recent files, saved
   licks and riffs, gear, presets and per-track setups
+- **Bands**: people (with nicknames) and their bands; per band, who plays which
+  track of a score with which of its setups, and where each song stands
+  (proposal, testing, approved, rejected, dropped), on one file or several
 - **Tags**: plain (`to learn`) or in a colored namespace (`ambiance:calm`), on one
   file or several; typed in the search box too (`ambiance:calm -band:proposal`)
 - **MusicBrainz**: covers, artist, album, year and song length for matched files
@@ -97,7 +100,7 @@ score_server [OPTIONS] [FILE]
 | `-c, --config <PATH>`  | see below                         | `score_server.toml` to read                                  |
 | `--index <PATH>`       | `<cache>/guitar-io/index.db`      | Library index database                                       |
 | `--no-index`           |                                   | No index: no search; the duplicate scan parses every file    |
-| `--favorites <PATH>`   | `<data>/guitar-io/library.db`     | User data: favorites, recents, tags, licks, setups, settings |
+| `--favorites <PATH>`   | `<data>/guitar-io/library.db`     | User data: favorites, recents, tags, setups, bands, settings |
 | `--musicbrainz <PATH>` | `<data>/guitar-io/musicbrainz.db` | MusicBrainz metadata database                                |
 | `--no-musicbrainz`     |                                   | No MusicBrainz (no network requests)                         |
 | `--allow-edit`         |                                   | Let the page write metadata and merged tracks, move files    |

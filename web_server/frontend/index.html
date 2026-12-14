@@ -210,6 +210,7 @@
         <button class="page-nav-btn active" data-panel="files" aria-pressed="true">★ <span data-i18n="favorites.files">Files</span> <span id="favorites-count" class="saved-count"></span></button>
         <button class="page-nav-btn" data-panel="licks" aria-pressed="false">🎸 <span data-i18n="favorites.licks">Licks &amp; riffs</span> <span id="licks-count" class="saved-count"></span></button>
         <button class="page-nav-btn" data-panel="artists" aria-pressed="false">🎤 <span data-i18n="favorites.artists">Artists</span> <span id="artists-count" class="saved-count"></span></button>
+        <button class="page-nav-btn" data-panel="bands" aria-pressed="false">👥 <span data-i18n="favorites.bands">Bands</span> <span id="bands-count" class="saved-count"></span></button>
         <button class="page-nav-btn" data-panel="tags" aria-pressed="false">🏷 <span data-i18n="favorites.tags">Tags</span> <span id="tags-count" class="saved-count"></span></button>
       </nav>
       <div class="page-panels">
@@ -236,6 +237,29 @@
             </span>
           </div>
           <div id="licks-list" class="saved-list"></div>
+        </div>
+        <!-- The user's bands and who's in them (Part 21, src/bandsPage.ts) -->
+        <div class="page-panel" data-panel="bands" hidden>
+          <div class="tags-page">
+            <p class="settings-hint" data-i18n="bands.intro">Add people, put them in bands, then pick who plays each track in a score's tab (Tracks sidebar › Players).</p>
+            <section class="tag-section">
+              <h3 class="tag-space-name tag-space-head" data-i18n="bands.bands">Bands</h3>
+              <form id="bands-add-band" class="bands-add" hidden>
+                <input type="text" id="bands-band-name" maxlength="60" placeholder="New band" autocomplete="off" aria-label="New band" data-i18n-placeholder="bands.band.new" data-i18n-aria-label="bands.band.new">
+                <button type="submit" data-i18n="tags.add">Add</button>
+              </form>
+              <div id="bands-list"></div>
+            </section>
+            <section class="tag-section">
+              <h3 class="tag-space-name tag-space-head" data-i18n="bands.people">People</h3>
+              <form id="bands-add-person" class="bands-add" hidden>
+                <input type="text" id="bands-person-name" maxlength="60" placeholder="Name" autocomplete="off" aria-label="Name" data-i18n-placeholder="bands.person.name" data-i18n-aria-label="bands.person.name">
+                <input type="text" id="bands-person-nickname" maxlength="60" placeholder="Nickname (shown instead)" autocomplete="off" aria-label="Nickname" data-i18n-placeholder="bands.person.nickname" data-i18n-aria-label="bands.person.nickname">
+                <button type="submit" data-i18n="tags.add">Add</button>
+              </form>
+              <div id="bands-people"></div>
+            </section>
+          </div>
         </div>
         <!-- The user's tags (Part 14, src/tagsPage.ts) -->
         <div class="page-panel" data-panel="tags" hidden>
@@ -318,6 +342,7 @@
         <button id="sidebar-toggle" title="Show or hide the track list" data-i18n="score.tracksToggle" data-i18n-title="score.tracksToggle.title">Tracks ›</button>
         <button id="favorite-btn" class="star-btn" hidden aria-pressed="false" title="Add to favorites" data-i18n-title="score.favorite.title">☆</button>
         <button id="score-tags-btn" class="tag-btn" hidden>🏷</button>
+        <button id="score-band-btn" type="button" hidden>👥</button>
         <details class="menu" id="mb-menu" hidden>
           <summary id="mb-summary" title="MusicBrainz: artist, album and song" data-i18n-title="score.musicbrainz.title"><img id="mb-cover" class="mb-cover" alt="" hidden><span id="mb-cover-none" class="mb-cover mb-cover-none" aria-hidden="true">♪</span></summary>
           <div class="menu-panel mb-panel" id="mb-panel" role="dialog" aria-label="MusicBrainz"></div>
@@ -439,6 +464,11 @@
             <span data-i18n="sidebar.hideEmpty">Hide empty tracks</span>
           </label>
         </div>
+
+        <!-- Who plays the shown tracks (Part 21): src/bandsView.ts -->
+        <div class="sidebar-divider" id="players-divider" hidden></div>
+        <div class="sidebar-label" id="players-label" data-i18n="players.label" hidden>Players</div>
+        <div id="players-info"></div>
 
         <!-- Track setups (Part 12.3) of the shown tracks: src/setupsView.ts -->
         <div class="sidebar-divider" id="setups-divider" hidden></div>

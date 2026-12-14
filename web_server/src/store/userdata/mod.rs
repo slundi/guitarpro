@@ -16,10 +16,12 @@ use thiserror::Error;
 use crate::app_dirs::{Kind, app_dir};
 
 pub mod artists;
+pub mod bands;
 pub mod edits;
 pub mod favorite_tracks;
 pub mod favorites;
 pub mod gear;
+pub mod known_files;
 pub mod licks;
 pub mod presets;
 pub mod recents;
@@ -233,6 +235,99 @@ CREATE TABLE file_tags (
     PRIMARY KEY (path, tag_id)
 ) WITHOUT ROWID;
 CREATE INDEX file_tags_tag ON file_tags(tag_id);
+",
+    "
+-- The user's bands (Part 21): who's in them, the scores they play, and who
+-- plays which track with which of its setups.
+CREATE TABLE people (
+    -- Never reused, as a band's: clients keep ids.
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    name     TEXT    NOT NULL,
+    -- Shown instead of the name; '' for none.
+    nickname TEXT    NOT NULL DEFAULT '',
+    -- The shown name folded (lower case, no accents).
+    name_key TEXT    NOT NULL UNIQUE,
+    -- The user: one person at most.
+    is_me    INTEGER NOT NULL DEFAULT 0,
+    -- Milliseconds since the Unix epoch.
+    added_at INTEGER NOT NULL
+);
+CREATE TABLE bands (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    name     TEXT    NOT NULL,
+    name_key TEXT    NOT NULL UNIQUE,
+    -- A color of the client's palette.
+    color    TEXT    NOT NULL,
+    -- Milliseconds since the Unix epoch.
+    added_at INTEGER NOT NULL
+);
+CREATE TABLE band_members (
+    band_id   INTEGER NOT NULL,
+    person_id INTEGER NOT NULL,
+    PRIMARY KEY (band_id, person_id)
+) WITHOUT ROWID;
+CREATE INDEX band_members_person ON band_members(person_id);
+-- The files of the bands' songs, with what finds them again when they move.
+CREATE TABLE band_files (
+    path          TEXT    PRIMARY KEY,
+    title         TEXT    NOT NULL DEFAULT '',
+    artist        TEXT,
+    content_hash  INTEGER,
+    note_hist     BLOB,
+    measure_count INTEGER,
+    title_norm    TEXT,
+    artist_norm   TEXT
+);
+-- A score a band plays.
+CREATE TABLE band_songs (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    band_id  INTEGER NOT NULL,
+    path     TEXT    NOT NULL,
+    -- Milliseconds since the Unix epoch.
+    added_at INTEGER NOT NULL,
+    UNIQUE (band_id, path)
+);
+CREATE INDEX band_songs_path ON band_songs(path);
+-- Who plays a track of it; several people may, and one several tracks.
+CREATE TABLE song_players (
+    song_id    INTEGER NOT NULL,
+    -- 0-based track index, and its name when saved (to find it again if
+    -- the tracks were reordered).
+    track      INTEGER NOT NULL,
+    person_id  INTEGER NOT NULL,
+    track_name TEXT    NOT NULL DEFAULT '',
+    -- One of the track's setups (track_setups); NULL for its default.
+    setup_id   INTEGER,
+    PRIMARY KEY (song_id, track, person_id)
+) WITHOUT ROWID;
+CREATE INDEX song_players_person ON song_players(person_id);
+CREATE INDEX song_players_setup ON song_players(setup_id);
+-- What hangs on a deleted row goes with it.
+CREATE TRIGGER person_deleted AFTER DELETE ON people BEGIN
+    DELETE FROM band_members WHERE person_id = OLD.id;
+    DELETE FROM song_players WHERE person_id = OLD.id;
+END;
+CREATE TRIGGER band_deleted AFTER DELETE ON bands BEGIN
+    DELETE FROM band_members WHERE band_id = OLD.id;
+    DELETE FROM band_songs WHERE band_id = OLD.id;
+END;
+CREATE TRIGGER band_member_deleted AFTER DELETE ON band_members BEGIN
+    DELETE FROM song_players WHERE person_id = OLD.person_id
+        AND song_id IN (SELECT id FROM band_songs WHERE band_id = OLD.band_id);
+END;
+CREATE TRIGGER band_song_deleted AFTER DELETE ON band_songs BEGIN
+    DELETE FROM song_players WHERE song_id = OLD.id;
+    DELETE FROM band_files WHERE path = OLD.path
+        AND NOT EXISTS (SELECT 1 FROM band_songs WHERE path = OLD.path);
+END;
+CREATE TRIGGER track_setup_deleted AFTER DELETE ON track_setups BEGIN
+    UPDATE song_players SET setup_id = NULL WHERE setup_id = OLD.id;
+END;
+",
+    "
+-- Where a song stands in its band (21.3): proposal, testing, approved,
+-- rejected or dropped. The songs there were had nobody's word yet.
+ALTER TABLE band_songs ADD COLUMN status TEXT NOT NULL DEFAULT 'proposal';
 ",
 ];
 
@@ -525,6 +620,52 @@ pub(crate) mod tests {
             conn.query_row("SELECT count(*) FROM favorites", [], |row| row.get(0))?;
         let tags: i64 = conn.query_row("SELECT count(*) FROM tags", [], |row| row.get(0))?;
         assert_eq!((starred, tags), (1, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_10_database_gains_bands_and_keeps_its_setups() -> Result<(), UserDataError> {
+        let mut conn = Connection::open_in_memory()?;
+        for step in &MIGRATIONS[..10] {
+            conn.execute_batch(step)?;
+        }
+        conn.execute_batch(
+            "PRAGMA user_version = 10;
+             INSERT INTO track_setups (path, track, name, name_key, parts, added_at)
+                 VALUES ('/a.gp5', 0, 'Live', 'live', '[]', 1);",
+        )?;
+        migrate(&mut conn)?;
+        let setups: i64 =
+            conn.query_row("SELECT count(*) FROM track_setups", [], |row| row.get(0))?;
+        assert_eq!(setups, 1);
+        // The new trigger is on a table that was there before.
+        conn.execute_batch(
+            "INSERT INTO song_players (song_id, track, person_id, setup_id) VALUES (1, 0, 1, 1);
+             DELETE FROM track_setups;",
+        )?;
+        let picked: Option<i64> =
+            conn.query_row("SELECT setup_id FROM song_players", [], |row| row.get(0))?;
+        assert_eq!(picked, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_11_database_gains_song_statuses_and_keeps_its_songs() -> Result<(), UserDataError>
+    {
+        let mut conn = Connection::open_in_memory()?;
+        for step in &MIGRATIONS[..11] {
+            conn.execute_batch(step)?;
+        }
+        conn.execute_batch(
+            "PRAGMA user_version = 11;
+             INSERT INTO band_songs (band_id, path, added_at) VALUES (1, '/a.gp5', 1);",
+        )?;
+        migrate(&mut conn)?;
+        let song: (String, String) =
+            conn.query_row("SELECT path, status FROM band_songs", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+        assert_eq!(song, ("/a.gp5".to_owned(), "proposal".to_owned()));
         Ok(())
     }
 

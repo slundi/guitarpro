@@ -11,6 +11,7 @@ pub mod error;
 pub use error::ServiceError;
 
 pub mod analysis;
+pub mod bands;
 pub mod duplicates;
 pub mod favorites;
 pub mod files;
@@ -21,7 +22,9 @@ pub mod library_duplicates;
 pub mod licks;
 pub mod merge;
 pub mod metadata;
+pub mod moved_files;
 pub mod musicbrainz;
+pub mod names;
 pub mod notation;
 pub mod organize;
 pub mod paths;
@@ -40,6 +43,7 @@ pub mod track_style;
 pub mod transfer;
 
 pub use analysis::AnalysisService;
+pub use bands::BandService;
 pub use favorites::FavoritesService;
 pub use files::FileService;
 pub use gear::GearService;

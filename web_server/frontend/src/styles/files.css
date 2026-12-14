@@ -695,7 +695,7 @@ html:not(.can-edit, .can-tag) .row-check { display: none !important; }
 .batch-bar button { font-size: 0.74rem; padding: 2px 8px; }
 .batch-count { color: var(--text-soft); font-variant-numeric: tabular-nums; }
 .batch-spacer { flex: 1; }
-.batch-edit:not(:disabled), .batch-tags:not(:disabled) { border-color: var(--border-active); color: var(--text-strong); }
+.batch-edit:not(:disabled), .batch-tags:not(:disabled), .batch-bands:not(:disabled) { border-color: var(--border-active); color: var(--text-strong); }
 .group-head .edit-btn { margin-right: 4px; }
 .group-extras { display: flex; align-items: center; flex-shrink: 0; }
 .panel-header .select-toggle { margin-left: auto; }

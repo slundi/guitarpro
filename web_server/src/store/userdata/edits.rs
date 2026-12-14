@@ -4,7 +4,9 @@
 use rusqlite::{Connection, params};
 
 use super::UserDataError;
+use super::bands;
 use super::favorites::{FavoriteInfo, fingerprint_columns};
+use super::known_files::{BANDS, SETUPS, TAGGED};
 
 /// What [`follow_file`] changed.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +17,7 @@ pub struct Followed {
     pub setups: usize,
     pub track_orders: usize,
     pub tags: usize,
+    pub band_songs: usize,
 }
 
 /// The rows of the file `from` take its new title, artist and fingerprint
@@ -66,41 +69,13 @@ pub fn follow_file(
             artist_norm
         ],
     )?;
-    tx.execute(
-        "UPDATE OR REPLACE setup_files SET path = ?2, title = ?3, artist = ?4, content_hash = ?5,
-                note_hist = ?6, measure_count = ?7, title_norm = ?8, artist_norm = ?9
-         WHERE path = ?1",
-        params![
-            from,
-            to,
-            info.title,
-            info.artist,
-            hash,
-            note_hist,
-            measure_count,
-            title_norm,
-            artist_norm
-        ],
-    )?;
-    tx.execute(
-        "UPDATE OR REPLACE tagged_files SET path = ?2, title = ?3, artist = ?4, content_hash = ?5,
-                note_hist = ?6, measure_count = ?7, title_norm = ?8, artist_norm = ?9
-         WHERE path = ?1",
-        params![
-            from,
-            to,
-            info.title,
-            info.artist,
-            hash,
-            note_hist,
-            measure_count,
-            title_norm,
-            artist_norm
-        ],
-    )?;
+    for table in [SETUPS, TAGGED, BANDS] {
+        table.follow(&tx, from, to, info)?;
+    }
     let mut setups = 0;
     let mut track_orders = 0;
     let mut tags = 0;
+    let mut band_songs = 0;
     if from != to {
         tx.execute(
             "UPDATE OR REPLACE favorite_tracks SET path = ?2 WHERE path = ?1",
@@ -126,6 +101,8 @@ pub fn follow_file(
             "UPDATE file_tags SET path = ?2 WHERE path = ?1",
             params![from, to],
         )?;
+        bands::drop_missing_setups(&tx)?;
+        band_songs = bands::follow(&tx, from, to)?;
     }
     tx.commit()?;
     Ok(Followed {
@@ -135,6 +112,7 @@ pub fn follow_file(
         setups,
         track_orders,
         tags,
+        band_songs,
     })
 }
 
@@ -168,6 +146,8 @@ mod tests {
              INSERT INTO track_orders (path, tracks, updated_at) VALUES ('/m/a.gp5', '[]', 5);
              INSERT INTO tagged_files (path, title, artist) VALUES ('/m/a.gp5', 'Old', 'Metalica');
              INSERT INTO file_tags (path, tag_id, added_at) VALUES ('/m/a.gp5', 7, 5);
+             INSERT INTO band_files (path, title, artist) VALUES ('/m/a.gp5', 'Old', 'Metalica');
+             INSERT INTO band_songs (band_id, path, added_at) VALUES (3, '/m/a.gp5', 5);
              INSERT INTO recents (path, title, artist, opened_at) VALUES ('/m/b.gp5', 'Other', NULL, 6);",
         )
     }
@@ -227,7 +207,8 @@ mod tests {
                 licks: 1,
                 setups: 1,
                 track_orders: 1,
-                tags: 1
+                tags: 1,
+                band_songs: 1
             }
         );
         for table in [
@@ -240,6 +221,8 @@ mod tests {
             "track_orders",
             "tagged_files",
             "file_tags",
+            "band_files",
+            "band_songs",
         ] {
             assert_eq!(
                 count(

@@ -1,6 +1,6 @@
 // The DOM of a batch selection: a row's checkbox and ✎, the list's
-// "Select" toggle and its bar ("3 selected · Select all · Tags… · Edit… ·
-// Done"). Shown only where the server lets files be edited or tagged
+// "Select" toggle and its bar ("3 selected · Select all · Bands… · Tags… ·
+// Edit… · Done"). Shown only where the server lets files be edited or tagged
 // (`html.can-edit`, `html.can-tag`, see styles/files.css).
 
 import { element } from "./domKit";
@@ -39,6 +39,8 @@ export interface BatchBarOptions {
   edit(paths: string[]): void;
   /** Tag the files, in a panel by `anchor`. */
   tag(paths: string[], anchor: HTMLElement): void;
+  /** Set where the files stand in the bands, in a panel by `anchor`. */
+  band(paths: string[], anchor: HTMLElement): void;
 }
 
 /** The "Select" toggle, the bar and the list's checkboxes kept in step with
@@ -75,13 +77,16 @@ export function attachSelection(
   const tag = element("button", "batch-tags tag-only", `🏷 ${t("select.tags")}`);
   tag.type = "button";
   tag.addEventListener("click", () => options.tag(selection.paths(), tag));
+  const band = element("button", "batch-bands band-only", `👥 ${t("select.bands")}`);
+  band.type = "button";
+  band.addEventListener("click", () => options.band(selection.paths(), band));
   const edit = element("button", "batch-edit edit-only", t("select.edit"));
   edit.type = "button";
   edit.addEventListener("click", () => options.edit(selection.paths()));
   const done = element("button", "", t("select.done"));
   done.type = "button";
   done.addEventListener("click", () => selection.setActive(false));
-  bar.append(count, all, clear, element("span", "batch-spacer"), tag, edit, done);
+  bar.append(count, all, clear, element("span", "batch-spacer"), band, tag, edit, done);
 
   const sync = (): void => {
     toggle.setAttribute("aria-pressed", String(selection.active));
@@ -90,6 +95,7 @@ export function attachSelection(
     bar.hidden = !selection.active;
     count.textContent = t("select.count", { count: selection.size });
     tag.disabled = selection.size === 0;
+    band.disabled = selection.size === 0;
     edit.disabled = selection.size === 0;
     clear.disabled = selection.size === 0;
     list.querySelectorAll<HTMLInputElement>(".row-check[data-path]").forEach((box) => {

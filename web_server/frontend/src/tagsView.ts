@@ -4,12 +4,15 @@
 
 import { element, postJson } from "./domKit";
 import { t } from "./i18n";
+import { closePopover, openPopover } from "./popover";
 import { attachSuggest } from "./suggest";
 import {
   EMPTY_CATALOG,
   NO_TAG_FILTER,
+  TAG_COLORS,
   type Tag,
   type TagCatalog,
+  type TagColor,
   type TagFilter,
   findTag,
   isTagFilterSet,
@@ -213,52 +216,40 @@ export function tagButton(store: TagStore, path: string): HTMLButtonElement {
   return button;
 }
 
-// ── The editor ───────────────────────────────────────────────────────────────
-
-let closeEditor: (() => void) | null = null;
-
-/** Close the tag editor; whether it was open. */
-export function closeTagEditor(): boolean {
-  if (!closeEditor) return false;
-  closeEditor();
-  return true;
-}
-
-/** Under `anchor` (above it without room), inside the window. */
-function placeUnder(panel: HTMLElement, anchor: DOMRect): void {
-  const margin = 8;
-  const { innerWidth, innerHeight } = window;
-  const left = Math.min(anchor.left, innerWidth - panel.offsetWidth - margin);
-  panel.style.left = `${Math.max(margin, left)}px`;
-  // Its suggestions open under it: what matters is the room they need.
-  if (innerHeight - anchor.bottom < 320 && anchor.top > innerHeight / 2) {
-    panel.style.bottom = `${innerHeight - anchor.top + 4}px`;
-  } else {
-    panel.style.top = `${anchor.bottom + 4}px`;
+/** The palette's dots, `color`'s pressed. */
+export function colorSwatches(color: TagColor, pick: (color: TagColor) => void): HTMLElement {
+  const swatches = element("div", "tag-swatches");
+  for (const other of TAG_COLORS) {
+    const swatch = element("button", "tag-dot");
+    swatch.type = "button";
+    swatch.dataset.color = other;
+    swatch.title = t(`tags.color.${other}`);
+    swatch.setAttribute("aria-label", swatch.title);
+    swatch.setAttribute("aria-pressed", String(other === color));
+    swatch.addEventListener("click", () => pick(other));
+    swatches.append(swatch);
   }
+  return swatches;
 }
+
+// ── The editor ───────────────────────────────────────────────────────────────
 
 /** Edit the tags of `paths` in a small panel by `anchor`: what's added or
  * taken off is saved at once. */
 export async function openTagEditor(store: TagStore, anchor: HTMLElement, paths: string[]): Promise<void> {
-  closeTagEditor();
+  closePopover();
   if (paths.length === 0) return;
   const place = anchor.getBoundingClientRect();
   await store.load(paths);
 
-  const panel = element("div", "tag-editor");
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-label", t("tags.edit"));
-  const head = element("div", "tag-editor-head");
   const name = paths[0].split("/").pop() ?? paths[0];
-  head.append(
-    element("span", "tag-editor-title", paths.length === 1 ? t("tags.editor.one", { name }) : t("tags.editor.several", { count: paths.length })),
+  const panel = openPopover(
+    anchor,
+    place,
+    t("tags.edit"),
+    paths.length === 1 ? t("tags.editor.one", { name }) : t("tags.editor.several", { count: paths.length }),
   );
-  const close = element("button", "tag-editor-close", "✕");
-  close.type = "button";
-  close.title = t("common.close");
-  close.setAttribute("aria-label", t("common.close"));
-  head.append(close);
+  panel.classList.add("tag-editor");
 
   const chips = element("div", "tag-editor-chips");
   const field = element("div", "suggest");
@@ -278,9 +269,8 @@ export async function openTagEditor(store: TagStore, anchor: HTMLElement, paths:
   list.setAttribute("role", "listbox");
   input.setAttribute("aria-controls", list.id);
   field.append(input, list);
-  const hint = element("div", "tag-editor-hint");
-  panel.append(head, chips, field, hint);
-  document.body.append(panel);
+  const hint = element("div", "popover-hint");
+  panel.append(chips, field, hint);
 
   const shared = () => sharedTags(store.catalog, paths.map((path) => store.of(path)));
   const change = async (add: string[], remove: number[]): Promise<boolean> => {
@@ -342,29 +332,8 @@ export async function openTagEditor(store: TagStore, anchor: HTMLElement, paths:
     },
   });
 
-  const outside = (event: MouseEvent): void => {
-    if (!panel.contains(event.target as Node | null)) closeTagEditor();
-  };
-  const onKey = (event: KeyboardEvent): void => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closeTagEditor();
-      if (anchor.isConnected) anchor.focus();
-    }
-    // The page's shortcuts aren't for what's typed here.
-    event.stopPropagation();
-  };
-  panel.addEventListener("keydown", onKey);
-  document.addEventListener("mousedown", outside);
-  close.addEventListener("click", () => closeTagEditor());
-  closeEditor = () => {
-    closeEditor = null;
-    document.removeEventListener("mousedown", outside);
-    panel.remove();
-  };
   openRender = { panel, render };
   render();
-  placeUnder(panel, place);
   input.focus();
 }
 
