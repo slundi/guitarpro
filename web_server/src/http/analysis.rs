@@ -1,10 +1,11 @@
 //! Analysis endpoints (Roadmap-web Part 5): repeats, form and fingering;
-//! chord alternatives (19.2).
+//! chord alternatives (19.2); passage positions (20.3).
 
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::IntoResponse;
 use guitarpro::analysis::alternatives::AlternativesRequest;
+use guitarpro::analysis::positions::PassageRequest;
 use guitarpro::analysis::section_form::SectionFormOptions;
 use serde::Deserialize;
 
@@ -87,6 +88,15 @@ pub async fn chord_alternatives(
     Json(request): Json<AlternativesRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(state.analysis.chord_alternatives(request).await?))
+}
+
+/// `POST /api/passage/positions { tuning, capo, events, links, before,
+/// after }`: other positions for a passage, stateless (Roadmap-web 20.3).
+pub async fn passage_positions(
+    State(state): State<AppState>,
+    Json(request): Json<PassageRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.analysis.passage_positions(request).await?))
 }
 
 #[cfg(test)]

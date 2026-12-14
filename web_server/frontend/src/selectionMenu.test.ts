@@ -47,17 +47,18 @@ describe("saving the selection as a lick", () => {
 });
 
 describe("the selection menu's items", () => {
-  it("offers saving as a lick and exporting an image", () => {
+  it("offers every action in order", () => {
     expect(selectionActions(ready)).toEqual([
       { id: "saveLick", label: "selection.saveLick", blocked: null },
       { id: "exportImage", label: "selection.exportImage", blocked: null },
       { id: "copyTab", label: "selection.copyTab", blocked: null },
+      { id: "positions", label: "selection.positions", blocked: null },
     ]);
   });
 
   it("gives each item its own reason", () => {
     const uploaded = selectionActions({ ...ready, path: null, userdata: false, track: null });
-    expect(uploaded.map((action) => action.blocked)).toEqual(["selection.blocked.userdata", null, "selection.blocked.track"]);
+    expect(uploaded.map((action) => action.blocked)).toEqual(["selection.blocked.userdata", null, "selection.blocked.track", "selection.blocked.track"]);
   });
 });
 
@@ -114,5 +115,10 @@ describe("copying the selection as ASCII tab", () => {
     expect(copyTabBlock({ ...ready, bars: null })).toBe("selection.blocked.rendering");
     expect(copyTabBlock({ ...ready, track: null })).toBe("selection.blocked.track");
     expect(copyTabBlock({ ...ready, tabTrack: false })).toBe("selection.blocked.noTab");
+  });
+
+  it("blocks other positions for the same reasons", () => {
+    const noTab = selectionActions({ ...ready, tabTrack: false });
+    expect(noTab.find((action) => action.id === "positions")?.blocked).toBe("selection.blocked.noTab");
   });
 });

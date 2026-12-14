@@ -431,6 +431,48 @@ export function fretboardNotesSvg(layout: FretboardLayout, notes: SoundingNote[]
   return parts.join("");
 }
 
+/** A note of a previewed passage (selection › Other positions, 20.3). */
+export interface FingeredNote {
+  /** 1 = lowest string. */
+  string: number;
+  /** Neck position from the nut, capo included. */
+  fret: number;
+  pitch: number;
+  /** 1 index … 4 pinky; 0 open (or none). */
+  finger: number;
+}
+
+/** Every spot a passage plays, once, labelled with its finger (fingers
+ * joined when one spot gets several, "0" for an open string). */
+export function fretboardPassageSvg(layout: FretboardLayout, notes: FingeredNote[]): string {
+  const spots = new Map<string, { note: FingeredNote; fingers: number[] }>();
+  for (const note of notes) {
+    if (note.string < 1 || note.string > layout.strings || note.fret > layout.frets) continue;
+    const key = `${note.string}:${note.fret}`;
+    const spot = spots.get(key) ?? { note, fingers: [] };
+    if (note.finger > 0 && !spot.fingers.includes(note.finger)) spot.fingers.push(note.finger);
+    spots.set(key, spot);
+  }
+  const parts: string[] = [];
+  for (const { note, fingers } of spots.values()) {
+    const posX = round(note.fret === 0 ? OPEN_NOTE_X : fretCentreX(layout, note.fret));
+    const posY = stringY(layout, note.string);
+    const open = note.fret === 0 || fingers.length === 0;
+    const label = open ? "0" : fingers.sort((left, right) => left - right).join("/");
+    parts.push(
+      `<g class="note ${open ? "open" : "fretted"} preview"><title>${pitchName(note.pitch)}</title>`
+        + `<circle cx="${posX}" cy="${posY}" r="${label.length > 1 ? 9.5 : 7.5}"/>`
+        + `<text x="${posX}" y="${posY + 3.5}">${label}</text></g>`,
+    );
+  }
+  return parts.join("");
+}
+
+/** The highest neck fret of a passage's notes. */
+export function passageTopFret(notes: readonly FingeredNote[]): number {
+  return notes.reduce((top, note) => Math.max(top, note.fret), 0);
+}
+
 /** A scale shown on the instrument (Overlays › Scales): its notes, dimmed
  * behind the sounding ones, the root marked. */
 export interface ScaleMarks {

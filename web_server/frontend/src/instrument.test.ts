@@ -17,6 +17,7 @@ import {
   fretCount,
   fretboardLayout,
   fretboardNotesSvg,
+  fretboardPassageSvg,
   fretboardScaleSvg,
   fretboardSvg,
   instrumentTrack,
@@ -29,6 +30,7 @@ import {
   pianoLayout,
   pianoRange,
   pianoSvg,
+  passageTopFret,
   pitchName,
   resolveView,
   scaleMarksKey,
@@ -395,5 +397,37 @@ describe("scale marks", () => {
   it("keys the marks for redraws", () => {
     expect(scaleMarksKey(null)).toBe("");
     expect(scaleMarksKey(aMinorPentatonic)).toBe("9:9.0.2.4.7");
+  });
+});
+
+describe("a passage previewed (Other positions)", () => {
+  it("labels each spot with its finger, once", () => {
+    const layout = fretboardLayout(1248, 6, 24);
+    const svg = fretboardPassageSvg(layout, [
+      { string: 1, fret: 0, pitch: 40, finger: 0 },
+      { string: 6, fret: 3, pitch: 67, finger: 2 },
+      { string: 6, fret: 3, pitch: 67, finger: 2 },
+    ]);
+    expect(svg.match(/<g /g)).toHaveLength(2);
+    expect(svg).toContain('<g class="note open preview"><title>E2</title>');
+    expect(svg).toContain('<g class="note fretted preview"><title>G4</title><circle cx="163" cy="12" r="7.5"/><text x="163" y="15.5">2</text>');
+  });
+
+  it("joins the fingers of a spot played with several", () => {
+    const layout = fretboardLayout(1248, 6, 24);
+    const svg = fretboardPassageSvg(layout, [
+      { string: 2, fret: 5, pitch: 50, finger: 3 },
+      { string: 2, fret: 5, pitch: 50, finger: 1 },
+    ]);
+    expect(svg).toContain('r="9.5"');
+    expect(svg).toContain(">1/3</text>");
+  });
+
+  it("skips notes the neck can't show and finds the highest fret", () => {
+    const layout = fretboardLayout(800, 6, 12);
+    const notes = [{ string: 1, fret: 15, pitch: 55, finger: 1 }, { string: 2, fret: 3, pitch: 48, finger: 3 }];
+    expect(fretboardPassageSvg(layout, notes).match(/<g /g)).toHaveLength(1);
+    expect(passageTopFret(notes)).toBe(15);
+    expect(passageTopFret([])).toBe(0);
   });
 });

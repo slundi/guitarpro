@@ -1033,7 +1033,7 @@ changes into the file comes later.
         strings, transposed +2 → "Capo 2", width 60 wraps into 3 systems, h and
         ghost notes in the legend, a real click copies), `Effects.gp5` (every
         sign above)
-- [ ] 20.3 **Other positions for a passage**: the selected notes played
+- [x] 20.3 **Other positions for a passage**: the selected notes played
       elsewhere on the neck with the **same pitches** (the sound doesn't
       change), on the 19.1 effort model
       - options: the best path over the whole passage, and one per hand
@@ -1045,6 +1045,64 @@ changes into the file comes later.
       - stateless endpoint on `sequence_effort` / `shape_fingerings` (like
       `/api/chords/alternatives`); applying reuses `chordRewrite.ts`'s
       in-place rewrite (same notes, other strings / frets)
+
+      User's choices: **a list with a small tab** per option (name, effort,
+      shifts, fingers under the frets), hover = instrument panel, click =
+      play it so (view only); order **up the neck** (best path, as written,
+      open, then positions by fret), the cheapest highlighted; a position
+      fits with **4 frets + 1 of stretch** either side (index on N: frets
+      N−1 to N+4), open strings anywhere, the open position frets 1–4;
+      **linked notes stay on one string** (hammer-on, pull-off, legato and
+      shift slides; a bend is one note and moves freely).
+
+      Done as:
+      - `guitarpro/src/analysis/positions.rs`: `passage_positions` on
+        `PassageRequest { tuning, capo, events, links, before, after }` (at
+        most 256 events). Each event's placements (same pitches, distinct
+        strings, in reach; `alternatives.rs`'s `place_notes`), up to 4
+        fingerings each; a path search per option: shapes + `move_cost`
+        between them + the moves in and out (19.2's `Context`, split into
+        `move_in` / `move_out`). Open strings leave the hand where it was (as
+        `sequence_effort` has it): an open-string event keeps one path per
+        hand that reaches it, else a passage alternating open and fretted
+        notes lost the look-ahead and shifted on every note. The best path
+        keeps the 16 cheapest placements of each event (and the written
+        one)
+      - names: an option is named by where the index finger mostly is.
+        Duplicates (same notes) are dropped, and so is a position the best
+        path or the written row already names, unless cheaper than it
+      - fingers: a fingering with a finger lower on the neck than its number
+        allows (pinky on fret 1: index behind the nut, or the capo) is left
+        out. The effort model clamps such a position to 0, which made the
+        open position look free
+      - links: two linked notes in consecutive events may move to any string
+        they share; across another voice's event in between, both keep their
+        written string. Ties need nothing: a held note follows its note
+        (`chordRewrite.ts`)
+      - `POST /api/passage/positions` (stateless, 400 "Invalid passage")
+      - client `src/passagePositions.ts` (pure parts tested): beats grouped by
+        onset (two voices struck together are one event; a grace note 60
+        ticks before its beat per grace note), seconds bar by bar at each
+        bar's tempo, links from `hammerPullDestination` / `slideTarget`
+        (`ChordRewriter.writtenNotes`, the file's notes even after a pick),
+        `optionRewrites` back onto the beats, `miniTab` (fingers as
+        subscripts: `7₃`), roman numerals
+      - dialog top right (the instrument panel stays in view); hover draws
+        the whole option with finger labels on the panel when it shows that
+        track's strings (Fit widened to the whole neck while needed), the
+        playing notes back on leave; a click picks it through the 19.2 chord
+        picks (`withPick`; "As written" = `withoutBeats`), so "↺ Written
+        chords" undoes it too and the fingering overlay shows its fingers
+      - checked live in headless Firefox on Demo v5: rhythm guitar bars 1–4
+        (5 rows, ~160 ms, preview with fingers 4 3 1 0 1), solo guitar bars
+        18–19 (H, slide and P found as 3 links and kept on one string in every
+        row; picking Position XX rewrote the model to A-string frets 18 20 22,
+        "↺ Written chords (1)", row marked shown; Escape closes; no console
+        errors)
+
+      Seen, not changed: the effort model likes open strings and higher frets
+      (narrower frets), so the best path can look odd to a player: C5 power
+      chords became A-string 3 + open G + B-string 1. Its weights are 19.1's.
 - [ ] 20.4 **Remove bass**: four modes, picked in a submenu
       - **(a) lowest note of each chord**: for a guitarist playing alongside a
       bass player

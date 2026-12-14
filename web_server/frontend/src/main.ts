@@ -230,12 +230,14 @@ import {
   type ChordBeats,
   type ChordPick,
   type ChordSpot,
+  type BeatAddress,
   type Neighbour,
   alternativesRequest,
   chordAtPoint,
   isPicked,
   rewrittenBeats,
   secondsBetween,
+  tuningFromLowest,
   withoutBeats,
   withPick,
 } from "./chordAlternatives";
@@ -303,6 +305,21 @@ import {
   tabTitle,
   tuningLine,
 } from "./asciiTab";
+import {
+  MAX_PASSAGE_EVENTS,
+  type PassageBeat,
+  type PassageGroup,
+  type PassageLink,
+  type PassageOption,
+  type PassagePositions,
+  type PositionsState,
+  groupPassage,
+  noteRefs,
+  optionName,
+  optionRewrites,
+  passageRequest,
+  renderPositionsDialog,
+} from "./passagePositions";
 import { type ImageOptions, PREF_IMAGE_EXPORT, imageFileName, imageTitle, parseImageOptions } from "./imageExport";
 import { type RenderedImage, canCopyImage, copyPng, renderBarsSvg, svgToPng } from "./imageRender";
 import {
@@ -411,6 +428,9 @@ import {
   fretCount,
   fretboardLayout,
   fretboardNotesSvg,
+  fretboardPassageSvg,
+  type FingeredNote,
+  passageTopFret,
   fretboardScaleSvg,
   fretboardSvg,
   instrumentTrack,
@@ -3989,6 +4009,8 @@ function drawInstrumentBase(track: InstrumentTrack | null): void {
 /** Light the notes of the chosen track sounding at `tick`. */
 function updateInstrumentNotes(tick: number): void {
   instrumentTick = tick;
+  // A row of Other positions hovered: it stays until the pointer leaves.
+  if (positionsPreviewing) return;
   if (instrumentPanel.hidden || instrumentTrackIndex === null || instrumentResolved.view === "off") return;
   const cache = tickCacheStale ? null : api.tickCache as TickCacheLike | null;
   const beats = beatsAtTick(cache, instrumentTrackIndex, tick);
@@ -7015,6 +7037,9 @@ function pickSelectionAction(id: SelectionActionId): void {
     case "copyTab":
       copySelectionTab();
       break;
+    case "positions":
+      void openPositionsDialog();
+      break;
   }
 }
 
@@ -7345,6 +7370,245 @@ function copySelectionTab(): void {
     .then(() => showToast("success", t("tab.copied")))
     .catch((e: unknown) => showToast("error", t("tab.copyFailed"), e instanceof Error ? e.message : String(e)));
 }
+
+// ── Other positions for the selected bars (Part 20.3) ────────────────────────
+// Selection menu › Other positions…: the selection's notes (as the file has
+// them) sent to the server, which ranks the ways to play them; a row
+// hovered shows on the instrument panel, a click plays it so (view only,
+// through the chord picks of 19.2: "↺ Written chords" undoes it too).
+
+const positionsDialog = document.createElement("div");
+positionsDialog.id = "positions-dialog";
+positionsDialog.setAttribute("role", "dialog");
+positionsDialog.setAttribute("aria-label", t("positions.title"));
+positionsDialog.hidden = true;
+document.body.appendChild(positionsDialog);
+positionsDialog.addEventListener("mousedown", (event) => event.stopPropagation());
+
+interface OpenPositions {
+  heading: string;
+  track: number;
+  staff: alphaTab.model.Staff;
+  groups: PassageGroup<alphaTab.model.Beat>[];
+  state: PositionsState;
+}
+let openPositions: OpenPositions | null = null;
+/** The instrument panel shows a hovered row (not the notes played). */
+let positionsPreviewing = false;
+/** The preview drew a longer neck than the panel's range. */
+let positionsNeckWidened = false;
+
+/** A grace note's place before its beat (ticks: a 64th). */
+const GRACE_TICKS = 60;
+
+/** Where each beat of `bars` on `staff` starts: a grace note just before
+ * the beat it leads to. */
+function passageBeats(staff: alphaTab.model.Staff, bars: BarRange): PassageBeat<alphaTab.model.Beat>[] {
+  const found: PassageBeat<alphaTab.model.Beat>[] = [];
+  for (const bar of staff.bars.slice(bars.firstBar, bars.lastBar + 1)) {
+    for (const voice of bar.voices) {
+      voice.beats.forEach((beat, index) => {
+        if (beat.isRest) return;
+        let graces = 0;
+        if (beat.graceType !== alphaTab.model.GraceType.None) {
+          for (let next = index; next < voice.beats.length && voice.beats[next].graceType !== alphaTab.model.GraceType.None; next++) graces++;
+        }
+        found.push({ beat, tick: beatTick(beat) - graces * GRACE_TICKS, notes: chordRewriter.written(beat) });
+      });
+    }
+  }
+  return found;
+}
+
+/** Seconds from the start of bar `firstBar` to `tick`, each bar at its
+ * tempo. */
+function secondsFrom(score: alphaTab.model.Score, firstBar: number): (tick: number) => number {
+  const starts: number[] = [];
+  let elapsed = 0;
+  for (let index = firstBar; index < score.masterBars.length; index++) {
+    starts.push(elapsed);
+    const masterBar = score.masterBars[index];
+    const next = score.masterBars[index + 1];
+    const length = next ? next.start - masterBar.start : masterBar.calculateDuration();
+    elapsed += secondsBetween(length, tempoAt(score, index));
+  }
+  return (tick) => {
+    let index = firstBar;
+    while (index + 1 < score.masterBars.length && score.masterBars[index + 1].start <= tick) index++;
+    const masterBar = score.masterBars[index];
+    const offset = tick - masterBar.start;
+    const into = secondsBetween(Math.abs(offset), tempoAt(score, index));
+    return (starts[index - firstBar] ?? 0) + (offset < 0 ? -into : into);
+  };
+}
+
+/** The hammer-ons, pull-offs and legato or shift slides between notes of
+ * the passage. */
+function passageLinks(groups: PassageGroup<alphaTab.model.Beat>[]): PassageLink[] {
+  const refOf = noteRefs(groups);
+  const links: PassageLink[] = [];
+  for (const group of groups) {
+    for (const beat of group.beats) {
+      chordRewriter.writtenNotes(beat).forEach((note, index) => {
+        const slides = note.slideOutType === alphaTab.model.SlideOutType.Legato || note.slideOutType === alphaTab.model.SlideOutType.Shift;
+        const target = note.isHammerPullOrigin ? note.hammerPullDestination : slides ? note.slideTarget : null;
+        if (!target) return;
+        const from = refOf(beat, index);
+        const to = refOf(target.beat, chordRewriter.writtenNotes(target.beat).indexOf(target));
+        if (from && to) links.push({ from, to });
+      });
+    }
+  }
+  return links;
+}
+
+function positionsRewrites(open: OpenPositions, option: PassageOption): BeatRewrite[] {
+  return optionRewrites(open.groups, option).map(({ beat, notes }) => ({ at: beatAddress(beat), notes }));
+}
+
+function positionsAddresses(open: OpenPositions): BeatAddress[] {
+  return open.groups.flatMap((group) => group.beats.map(beatAddress));
+}
+
+/** The panel shows the passage's track as strings: a row can be drawn. */
+function positionsPreviewable(open: OpenPositions): boolean {
+  return !instrumentPanel.hidden && instrumentTrackIndex === open.track && instrumentResolved.view === "strings" && instrumentFretboard !== null;
+}
+
+/** Draw `option` (all its notes, with fingers) on the instrument panel. */
+function previewPositions(open: OpenPositions, option: PassageOption): void {
+  const track = currentInstrumentTrack();
+  if (!positionsPreviewable(open) || !track || !instrumentFretboard) return;
+  const capo = open.staff.capo;
+  const tuning = tuningFromLowest(open.staff.tuning);
+  const notes: FingeredNote[] = option.events.flat().map((note) => ({
+    string: note.string,
+    fret: note.fret + capo,
+    pitch: (tuning[note.string - 1] ?? 0) + capo + note.fret,
+    finger: note.finger,
+  }));
+  const top = passageTopFret(notes);
+  if (top > instrumentFretboard.frets) {
+    // Past the panel's range (Fit): the whole neck while previewing.
+    instrumentFretboard = fretboardLayout(instrumentBody.clientWidth, track.tuning.length, Math.max(top, fretCount("full", track)));
+    sizeInstrumentSvg(instrumentFretboard.width, instrumentFretboard.height);
+    instrumentBase.innerHTML = fretboardSvg(instrumentFretboard, track);
+    instrumentScale.innerHTML = "";
+    instrumentScaleKey = null;
+    positionsNeckWidened = true;
+  }
+  instrumentOverlay.innerHTML = fretboardPassageSvg(instrumentFretboard, notes);
+  instrumentNotesText.textContent = optionName(option);
+  positionsPreviewing = true;
+}
+
+/** The instrument panel back to the notes played. */
+function endPositionsPreview(): void {
+  if (!positionsPreviewing) return;
+  positionsPreviewing = false;
+  if (positionsNeckWidened) {
+    positionsNeckWidened = false;
+    drawInstrumentBase(currentInstrumentTrack());
+  }
+  instrumentDrawnKey = null;
+  updateInstrumentNotes(instrumentTick);
+}
+
+function pickPositions(open: OpenPositions, option: PassageOption): void {
+  setChordPicks(
+    option.written
+      ? withoutBeats(chordPicks, positionsAddresses(open))
+      : withPick(chordPicks, { beats: positionsRewrites(open, option) }),
+  );
+  drawPositionsDialog();
+  // The score's change redrew the panel: the row is still hovered.
+  positionsPreviewing = false;
+  previewPositions(open, option);
+}
+
+function drawPositionsDialog(): void {
+  const open = openPositions;
+  if (!open) return;
+  const addresses = positionsAddresses(open);
+  renderPositionsDialog(positionsDialog, {
+    heading: open.heading,
+    names: lineNames(open.staff.tuning),
+    state: open.state,
+    previewable: positionsPreviewable(open),
+    isShown: (option) =>
+      option.written
+        ? withoutBeats(chordPicks, addresses).length === chordPicks.length
+        : isPicked(chordPicks, positionsRewrites(open, option)),
+    onHover: (option) => {
+      if (option) previewPositions(open, option);
+      else endPositionsPreview();
+    },
+    onPick: (option) => pickPositions(open, option),
+    onClose: closePositionsDialog,
+  });
+  positionsDialog.hidden = false;
+}
+
+function closePositionsDialog(): void {
+  endPositionsPreview();
+  openPositions = null;
+  positionsDialog.hidden = true;
+  positionsDialog.replaceChildren();
+}
+
+async function openPositionsDialog(): Promise<void> {
+  const state = selectionState();
+  const staff = tabStaffOf(state.track);
+  const score = api.score;
+  if (copyTabBlock(state) !== null || !staff || !score || state.bars === null || state.track === null) return;
+  const bars = state.bars;
+  const groups = groupPassage(passageBeats(staff, bars));
+  if (groups.length === 0) {
+    showToast("info", t("positions.noNotes"));
+    return;
+  }
+  if (groups.length > MAX_PASSAGE_EVENTS) {
+    showToast("error", t("positions.tooLong", { count: MAX_PASSAGE_EVENTS }));
+    return;
+  }
+  closeChordPopover();
+  closePositionsDialog();
+  const own = new Set(groups.flatMap((group) => group.beats));
+  const request = passageRequest(
+    staff.tuning,
+    staff.capo,
+    groups,
+    secondsFrom(score, bars.firstBar),
+    passageLinks(groups),
+    neighbourOf(staff, groups[0].tick, -1, own, bars.firstBar),
+    neighbourOf(staff, groups[groups.length - 1].tick, 1, own, bars.lastBar),
+  );
+  const open: OpenPositions = { heading: selectionHeading(state), track: state.track, staff, groups, state: { kind: "loading" } };
+  openPositions = open;
+  drawPositionsDialog();
+  try {
+    const res = await postJson("/api/passage/positions", request);
+    if (openPositions !== open) return;
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      open.state = { kind: "failed", detail: `${err.error}: ${err.detail}` };
+    } else {
+      open.state = { kind: "ready", options: (await res.json() as PassagePositions).options };
+    }
+  } catch (e) {
+    if (openPositions !== open) return;
+    open.state = { kind: "failed", detail: e instanceof Error ? e.message : String(e) };
+  }
+  drawPositionsDialog();
+}
+
+// Escape closes it first (before the page's own Escape).
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || openPositions === null) return;
+  closePositionsDialog();
+  event.stopPropagation();
+}, true);
+api.scoreLoaded.on(closePositionsDialog);
 document.addEventListener("mousedown", () => {
   if (lickDialog.classList.contains("visible")) closeLickDialog();
 });

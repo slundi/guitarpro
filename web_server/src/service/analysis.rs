@@ -1,11 +1,13 @@
 //! Score analyses (Roadmap-web Part 5): repeat structure, form sections and
 //! fingering, each computed off the async workers on the shared session;
-//! and chord alternatives (19.2), from what the client sends.
+//! chord alternatives (19.2) and passage positions (20.3), from what the
+//! client sends.
 
 use std::sync::Arc;
 
 use guitarpro::analysis::alternatives::{Alternatives, AlternativesRequest, chord_alternatives};
 use guitarpro::analysis::fingering::{FingerRole, StringOrder, suggest_fingering};
+use guitarpro::analysis::positions::{PassagePositions, PassageRequest, passage_positions};
 use guitarpro::analysis::repeats::{RepeatsReport, simile_runs};
 use guitarpro::analysis::section_form::{SectionFormOptions, TrackForm, section_form};
 use guitarpro::model::optimized::global::{InstrumentKind, Score};
@@ -115,6 +117,19 @@ impl AnalysisService {
         blocking(move || {
             chord_alternatives(&request)
                 .map_err(|err| ServiceError::invalid("Invalid chord", err.to_string()))
+        })
+        .await
+    }
+
+    /// Other positions for a passage (Roadmap-web 20.3): stateless, from the
+    /// tuning, capo, notes and links the client sends.
+    pub async fn passage_positions(
+        &self,
+        request: PassageRequest,
+    ) -> Result<PassagePositions, ServiceError> {
+        blocking(move || {
+            passage_positions(&request)
+                .map_err(|err| ServiceError::invalid("Invalid passage", err.to_string()))
         })
         .await
     }

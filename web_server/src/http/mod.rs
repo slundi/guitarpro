@@ -138,6 +138,7 @@ pub fn api_routes() -> Router<AppState> {
             "/api/chords/alternatives",
             post(analysis::chord_alternatives),
         )
+        .route("/api/passage/positions", post(analysis::passage_positions))
         .route("/api/index/rebuild", post(library::rebuild))
         .route("/api/index/status", get(library::status))
         .route("/api/library/events", post(library::events))

@@ -145,19 +145,19 @@ pub enum AlternativesError {
 }
 
 /// The instrument the shapes are on.
-struct Fretboard {
-    tuning: Vec<i32>,
-    capo: u8,
-    neck: Neck,
+pub(crate) struct Fretboard {
+    pub(crate) tuning: Vec<i32>,
+    pub(crate) capo: u8,
+    pub(crate) neck: Neck,
 }
 
 impl Fretboard {
-    fn pitch(&self, note: TabNote) -> i32 {
+    pub(crate) fn pitch(&self, note: TabNote) -> i32 {
         self.tuning[usize::from(note.string - 1)] + i32::from(self.capo) + i32::from(note.fret)
     }
 
     /// Where a written note is on the neck (capo added; 0 stays open).
-    fn on_neck(&self, note: TabNote) -> ShapeNote {
+    pub(crate) fn on_neck(&self, note: TabNote) -> ShapeNote {
         ShapeNote {
             string: note.string,
             fret: if note.fret == 0 {
@@ -168,29 +168,29 @@ impl Fretboard {
         }
     }
 
-    fn written(&self, fret: u8) -> u8 {
+    pub(crate) fn written(&self, fret: u8) -> u8 {
         if fret == 0 { 0 } else { fret - self.capo }
     }
 
     /// The highest written fret.
-    fn top(&self) -> u8 {
+    pub(crate) fn top(&self) -> u8 {
         FRET_LIMIT - self.capo
     }
 
     /// Where `pitch` is written on `string`, if within the frets.
-    fn fret_for(&self, string: u8, pitch: i32) -> Option<u8> {
+    pub(crate) fn fret_for(&self, string: u8, pitch: i32) -> Option<u8> {
         let open = self.tuning[usize::from(string - 1)] + i32::from(self.capo);
         u8::try_from(pitch - open)
             .ok()
             .filter(|fret| *fret <= self.top())
     }
 
-    fn strings(&self) -> u8 {
+    pub(crate) fn strings(&self) -> u8 {
         u8::try_from(self.tuning.len()).unwrap_or(u8::MAX)
     }
 
     /// Whether the fretted notes of `notes` are within a hand's reach.
-    fn in_reach(&self, notes: &[TabNote]) -> bool {
+    pub(crate) fn in_reach(&self, notes: &[TabNote]) -> bool {
         let frets = notes
             .iter()
             .filter(|note| note.fret > 0)
@@ -204,13 +204,17 @@ impl Fretboard {
 
 /// The chord's fingerings from a neighbour's fingerings: the cheapest
 /// move, past the neighbour's own cheapest shape.
-struct Context {
+pub(crate) struct Context {
     before: Option<(Vec<ShapeFingering>, f32)>,
     after: Option<(Vec<ShapeFingering>, f32)>,
 }
 
 impl Context {
-    fn new(board: &Fretboard, request: &AlternativesRequest) -> Self {
+    pub(crate) fn new(
+        board: &Fretboard,
+        before: &Option<Neighbour>,
+        after: &Option<Neighbour>,
+    ) -> Self {
         let fingerings = |neighbour: &Option<Neighbour>| {
             let neighbour = neighbour.as_ref()?;
             let notes: Vec<ShapeNote> = neighbour
@@ -226,43 +230,61 @@ impl Context {
                 .then(|| (shape_fingerings(&shape, board.neck), neighbour.seconds))
         };
         Self {
-            before: fingerings(&request.before),
-            after: fingerings(&request.after),
+            before: fingerings(before),
+            after: fingerings(after),
         }
     }
 
     /// The moves into and out of `fingering`.
     fn moves(&self, fingering: &ShapeFingering, neck: Neck) -> f32 {
-        let extra = |side: &Option<(Vec<ShapeFingering>, f32)>, into: bool| {
-            let Some((neighbours, seconds)) = side else {
-                return 0.0;
-            };
-            let alone = neighbours
-                .iter()
-                .map(|other| other.cost.total)
-                .fold(f32::INFINITY, f32::min);
-            let with_move = neighbours
-                .iter()
-                .map(|other| {
-                    let step = if into {
-                        move_cost(other, fingering, *seconds, neck)
-                    } else {
-                        move_cost(fingering, other, *seconds, neck)
-                    };
-                    other.cost.total + step.total
-                })
-                .fold(f32::INFINITY, f32::min);
-            if with_move.is_finite() {
-                (with_move - alone).max(0.0)
-            } else {
-                0.0
-            }
+        self.move_in(fingering, neck) + self.move_out(fingering, neck)
+    }
+
+    /// The move from the chord before into `fingering`.
+    pub(crate) fn move_in(&self, fingering: &ShapeFingering, neck: Neck) -> f32 {
+        Self::extra(&self.before, fingering, true, neck)
+    }
+
+    /// The move from `fingering` to the chord after.
+    pub(crate) fn move_out(&self, fingering: &ShapeFingering, neck: Neck) -> f32 {
+        Self::extra(&self.after, fingering, false, neck)
+    }
+
+    /// The cheapest move between `fingering` and a neighbour, past what
+    /// the neighbour costs alone.
+    fn extra(
+        side: &Option<(Vec<ShapeFingering>, f32)>,
+        fingering: &ShapeFingering,
+        into: bool,
+        neck: Neck,
+    ) -> f32 {
+        let Some((neighbours, seconds)) = side else {
+            return 0.0;
         };
-        extra(&self.before, true) + extra(&self.after, false)
+        let alone = neighbours
+            .iter()
+            .map(|other| other.cost.total)
+            .fold(f32::INFINITY, f32::min);
+        let with_move = neighbours
+            .iter()
+            .map(|other| {
+                let step = if into {
+                    move_cost(other, fingering, *seconds, neck)
+                } else {
+                    move_cost(fingering, other, *seconds, neck)
+                };
+                other.cost.total + step.total
+            })
+            .fold(f32::INFINITY, f32::min);
+        if with_move.is_finite() {
+            (with_move - alone).max(0.0)
+        } else {
+            0.0
+        }
     }
 }
 
-fn valid_note(board: &Fretboard, note: TabNote) -> bool {
+pub(crate) fn valid_note(board: &Fretboard, note: TabNote) -> bool {
     note.string >= 1 && note.string <= board.strings() && note.fret <= board.top()
 }
 
@@ -315,7 +337,7 @@ pub fn chord_alternatives(
         return Err(AlternativesError::NoNotes);
     }
 
-    let context = Context::new(&board, request);
+    let context = Context::new(&board, &request.before, &request.after);
     let mut ranker = Ranker {
         board: &board,
         context: &context,
@@ -378,7 +400,7 @@ pub fn chord_alternatives(
     })
 }
 
-fn sorted(notes: &[TabNote]) -> Vec<TabNote> {
+pub(crate) fn sorted(notes: &[TabNote]) -> Vec<TabNote> {
     let mut notes = notes.to_vec();
     notes.sort_unstable();
     notes
@@ -394,7 +416,7 @@ fn cheapest(left: &Alternative, right: &Alternative) -> std::cmp::Ordering {
 
 /// Puts each of `pitches` (from `index` on) on a string not taken yet,
 /// within reach; each layout once (unisons swapped are the same).
-fn place_notes(
+pub(crate) fn place_notes(
     board: &Fretboard,
     pitches: &[i32],
     index: usize,

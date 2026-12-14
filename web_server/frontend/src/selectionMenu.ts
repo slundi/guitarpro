@@ -24,7 +24,7 @@ export interface SelectionState {
   tabTrack: boolean;
 }
 
-export type SelectionActionId = "saveLick" | "exportImage" | "copyTab";
+export type SelectionActionId = "saveLick" | "exportImage" | "copyTab" | "positions";
 
 export interface SelectionAction {
   id: SelectionActionId;
@@ -61,6 +61,8 @@ export function selectionActions(state: SelectionState): SelectionAction[] {
     { id: "saveLick", label: "selection.saveLick", blocked: saveLickBlock(state) },
     { id: "exportImage", label: "selection.exportImage", blocked: exportImageBlock(state) },
     { id: "copyTab", label: "selection.copyTab", blocked: copyTabBlock(state) },
+    // Other positions need the same: one track, with tab.
+    { id: "positions", label: "selection.positions", blocked: copyTabBlock(state) },
   ];
 }
 

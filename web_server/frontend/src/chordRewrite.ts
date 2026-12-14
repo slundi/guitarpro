@@ -125,6 +125,17 @@ export class ChordRewriter {
     });
   }
 
+  /** The notes `written(beat)` lists, in its order: alphaTab's own, for
+   * what links them (hammer-ons, slides). */
+  writtenNotes(beat: Beat): Note[] {
+    const original = this.saved.get(beat);
+    const notes = original ? original.notes : beat.notes;
+    return notes.filter((note) => {
+      const fields = original?.fields.get(note) ?? fieldsOf(note);
+      return note.isStringed && !note.isDead && !fields.isTieDestination;
+    });
+  }
+
   private save(beat: Beat): void {
     if (this.saved.has(beat)) return;
     this.saved.set(beat, { notes: [...beat.notes], fields: new Map(beat.notes.map((note) => [note, fieldsOf(note)])) });

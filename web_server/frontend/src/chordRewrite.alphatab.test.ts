@@ -89,6 +89,8 @@ describe("chord rewrites on Demo v5.gp5", () => {
     expect(rewriter.changed).toBe(true);
     // As written for the next pick or request.
     expect(rewriter.written(beat)).toEqual(before.notes.filter((_, at) => isStruck(before.objects[at])).map(([string, fret]) => ({ string, fret })));
+    // alphaTab's notes in the same order, for what links them.
+    expect(rewriter.writtenNotes(beat)).toEqual(before.objects.filter((note) => isStruck(note)));
     rewriter.restore(beat);
     expect(snapshot(beat)).toEqual(before);
     expect(rewriter.fingerOf(low)).toBeUndefined();
