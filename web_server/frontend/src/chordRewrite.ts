@@ -58,7 +58,7 @@ function fieldsOf(note: Note): NoteFields {
 }
 
 /** `notes` as the beat's, its lookups and extremes made again. */
-function setNotes(beat: Beat, notes: Note[]): void {
+export function setNotes(beat: Beat, notes: Note[]): void {
   beat.notes.splice(0, beat.notes.length, ...notes);
   beat.noteStringLookup.clear();
   beat.noteValueLookup.clear();

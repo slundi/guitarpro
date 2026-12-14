@@ -4,8 +4,10 @@ import {
   barInSelection,
   copyTabBlock,
   exportImageBlock,
+  isKeyboardTrack,
   placeAbove,
   placeAtPointer,
+  removeBassBlock,
   saveLickBlock,
   selectionActions,
 } from "./selectionMenu";
@@ -17,6 +19,9 @@ const ready: SelectionState = {
   bars: { firstBar: 4, lastBar: 7 },
   track: 0,
   tabTrack: true,
+  pitchedTrack: true,
+  pianoTrack: false,
+  bassDone: [],
 };
 
 describe("saving the selection as a lick", () => {
@@ -53,12 +58,21 @@ describe("the selection menu's items", () => {
       { id: "exportImage", label: "selection.exportImage", blocked: null },
       { id: "copyTab", label: "selection.copyTab", blocked: null },
       { id: "positions", label: "selection.positions", blocked: null },
+      { id: "bass:lowest", label: "selection.bass.lowest", blocked: null, group: "selection.removeBass" },
+      { id: "bass:slash", label: "selection.bass.slash", blocked: null, group: "selection.removeBass" },
+      { id: "bass:lowString", label: "selection.bass.lowString", blocked: null, group: "selection.removeBass" },
+      { id: "bass:lowStrings", label: "selection.bass.lowStrings", blocked: null, group: "selection.removeBass" },
+      { id: "bass:leftHand", label: "selection.bass.leftHand", blocked: "selection.blocked.notPiano", group: "selection.removeBass" },
     ]);
   });
 
   it("gives each item its own reason", () => {
     const uploaded = selectionActions({ ...ready, path: null, userdata: false, track: null });
-    expect(uploaded.map((action) => action.blocked)).toEqual(["selection.blocked.userdata", null, "selection.blocked.track", "selection.blocked.track"]);
+    expect(uploaded.map((action) => action.blocked)).toEqual([
+      "selection.blocked.userdata",
+      null,
+      ...Array(7).fill("selection.blocked.track"),
+    ]);
   });
 });
 
@@ -120,5 +134,40 @@ describe("copying the selection as ASCII tab", () => {
   it("blocks other positions for the same reasons", () => {
     const noTab = selectionActions({ ...ready, tabTrack: false });
     expect(noTab.find((action) => action.id === "positions")?.blocked).toBe("selection.blocked.noTab");
+  });
+});
+
+describe("removing bass", () => {
+  it("needs the bars, a track and pitches", () => {
+    expect(removeBassBlock(ready, "lowest")).toBeNull();
+    expect(removeBassBlock({ ...ready, path: null, userdata: false }, "slash")).toBeNull();
+    expect(removeBassBlock({ ...ready, bars: null }, "lowest")).toBe("selection.blocked.rendering");
+    expect(removeBassBlock({ ...ready, track: null }, "lowest")).toBe("selection.blocked.track");
+    expect(removeBassBlock({ ...ready, pitchedTrack: false, tabTrack: false }, "lowest")).toBe("selection.blocked.drums");
+  });
+
+  it("needs tab for the low strings, and keys for the left hand", () => {
+    const keys = { ...ready, tabTrack: false, pianoTrack: true };
+    expect(removeBassBlock(keys, "lowString")).toBe("selection.blocked.noTab");
+    expect(removeBassBlock(keys, "lowStrings")).toBe("selection.blocked.noTab");
+    // A Guitar Pro piano has strings, not played as such.
+    expect(removeBassBlock({ ...keys, tabTrack: true }, "lowString")).toBe("selection.blocked.noTab");
+    expect(removeBassBlock(keys, "leftHand")).toBeNull();
+    expect(removeBassBlock(keys, "lowest")).toBeNull();
+    expect(removeBassBlock(ready, "leftHand")).toBe("selection.blocked.notPiano");
+  });
+
+  it("isn't done twice on the same bars", () => {
+    expect(removeBassBlock({ ...ready, bassDone: ["slash"] }, "slash")).toBe("selection.blocked.bassDone");
+    expect(removeBassBlock({ ...ready, bassDone: ["slash"] }, "lowest")).toBeNull();
+  });
+
+  it("tells a keyboard track: two staves or a piano or organ, never one showing tab", () => {
+    expect(isKeyboardTrack(2, false, 40)).toBe(true);
+    expect(isKeyboardTrack(1, false, 0)).toBe(true);
+    expect(isKeyboardTrack(1, false, 19)).toBe(true);
+    expect(isKeyboardTrack(1, false, 73)).toBe(false);
+    expect(isKeyboardTrack(1, true, 0)).toBe(false);
+    expect(isKeyboardTrack(2, true, 25)).toBe(false);
   });
 });

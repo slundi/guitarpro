@@ -1103,7 +1103,7 @@ changes into the file comes later.
       Seen, not changed: the effort model likes open strings and higher frets
       (narrower frets), so the best path can look odd to a player: C5 power
       chords became A-string 3 + open G + B-string 1. Its weights are 19.1's.
-- [ ] 20.4 **Remove bass**: four modes, picked in a submenu
+- [x] 20.4 **Remove bass**: four modes, picked in a submenu
       - **(a) lowest note of each chord**: for a guitarist playing alongside a
       bass player
       - **(b) a bass that isn't the root**: Dm/A → Dm, using the chord overlay's
@@ -1114,6 +1114,51 @@ changes into the file comes later.
       - removed notes go from the beat on alphaTab's model; a beat left
       empty becomes a rest. Playback, the instrument panel and the overlays
       follow; "↺ Bass back" restores
+
+      User's choices: (c) **the lowest 1 or 2 strings whatever the
+      instrument** (two items: lowest string, two lowest strings); (d) a
+      piano on **one staff splits at middle C**; (a) a chord is **2+ notes
+      struck at one onset** (all voices), single notes stay; **the
+      selection's track** only.
+
+      Done as:
+      - `src/bassRemoval.ts`: `bassToRemove` (pure, tested) picks the notes
+        of each mode; `BassRemover` takes them off alphaTab's model and puts
+        everything back exactly (`restoreAll`): the beats' notes (through
+        `chordRewrite.ts`'s `setNotes`), the links of kept notes to removed
+        ones (tie, hammer-on / pull-off, slur, slide), and the slap, pop,
+        tap, vibrato, pick stroke and brush of a beat left without notes
+        (a rest has nothing to mark)
+      - (b) uses the chord overlay's naming (`identifyChord`) on the same
+        chords as (a): the notes of the bass's pitch class below the lowest
+        root go, only when what's left is the same chord in root position
+        (G/B: B2 goes, B3 stays). Arpeggiated slash chords are left alone
+      - (a), (b): struck notes only; grace notes aren't part of a chord.
+        (c), (d): every note, held and grace ones too. A removed note takes
+        the notes tied on from it along, past the selection too (one sound)
+      - (d): a keyboard track is a grand staff, or GM program 0–7 / 16–23,
+        never one showing tab. Guitar Pro gives pianos strings too, so a
+        tuning tells nothing; the low-string items are greyed out on keys
+      - the menu: a "Remove bass (view only)" group of 5 items, each greyed
+        out with its reason (a reason shared by items in a row written once);
+        a mode already used on exactly these bars is greyed out ("Already
+        removed"); nothing to remove → info toast, not kept
+      - kept per tab (`ViewState.bass`, saved with the tabs, put back at each
+        load): removals first, on the notes as written, then the chord picks
+        (19.2, 20.3) on top. A pick on a beat whose notes a removal (or
+        "↺ Bass back") changes no longer fits it and is dropped. "↺ Bass back
+        (n)" in the score bar puts every removal back
+      - the Other positions dialog now sits under the menus (z-index 140 <
+        150): it covered the selection menu opened from the bottom bar
+      - tests: `bassRemoval.test.ts` (each mode), `bassRemoval.alphatab.test.ts`
+        on Demo v5, Effects.gp5, Chords.gp5, clefs.gp and an AlphaTex grand
+        staff (right notes, no dangling link, rests, exact restore)
+      - checked live in headless Firefox: Demo v5 rhythm guitar bars 1–2
+        lowest (6 notes, single notes kept, "Already removed" after, kept on
+        reload, Bass back), bass two lowest strings (rests drawn, slap/pop
+        marks gone), clefs.gp piano left hand (low-string items greyed out),
+        an Other-positions pick then lowest on the same bars (pick dropped);
+        no console errors
 - [ ] 20.5 **Find this passage in other scores**, two ways:
       - **Melody** (no re-index): the selected bars' top note per beat, voice
       by voice, sent to the 10.4 note search (`notes=`, `any_key` toggle).
@@ -1140,8 +1185,6 @@ changes into the file comes later.
 - 20.5 exact bars: pitches only (any string) or also string + fret ("same
   tab"); in the written key only or any key as well
 - 20.2: the CLI could get the same renderer later (Rust), for batch / terminal
-- 20.4 (c): what counts as "low strings" on a 7-string or a bass
-- 20.4 (d): a one-staff piano track: split at a note (middle C?) or not offered
 
 ### Later
 

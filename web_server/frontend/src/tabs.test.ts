@@ -128,6 +128,7 @@ describe("saving and restoring", () => {
     instrument: "strings",
     transpose: -2,
     chords: [],
+    bass: [{ track: 1, firstBar: 2, lastBar: 3, mode: "slash" as const }],
     timeline: true,
     mixer: true,
     bottomTab: "timeline" as const,
@@ -159,9 +160,9 @@ describe("saving and restoring", () => {
   });
 
   it("restores a view saved before transposing as written, a bad one clamped", () => {
-    const { transpose: _, ...older } = view;
+    const { transpose: _, bass: _bass, ...older } = view;
     const saved = { version: 1, tabs: [{ path: "/m/a.gp5", title: "A", view: older }], active: 0 };
-    expect(fromSaved(saved).tabs[0].view).toEqual({ ...older, transpose: 0, chords: [] });
+    expect(fromSaved(saved).tabs[0].view).toEqual({ ...older, transpose: 0, chords: [], bass: [] });
     const wild = { ...saved, tabs: [{ path: "/m/a.gp5", title: "A", view: { ...view, transpose: 99 } }] };
     expect(fromSaved(wild).tabs[0].view?.transpose).toBe(12);
   });

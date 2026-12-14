@@ -6,6 +6,7 @@
 // Pure functions only — no DOM, no fetch — so they can be unit tested with
 // vitest. `main.ts` renders them.
 
+import { type BassRemoval, readBassRemovals } from "./bassRemoval";
 import { type ChordPick, readChordPicks } from "./chordAlternatives";
 import { EMPTY_MIX, type MixerState, readMixer } from "./mixer";
 import { clampTranspose } from "./transpose";
@@ -23,6 +24,8 @@ export interface ViewState {
   transpose: number;
   /** Chord alternatives picked (view only; empty: as written). */
   chords: ChordPick[];
+  /** Notes removed from the view (Remove bass; empty: as written). */
+  bass: BassRemoval[];
   /** The track timeline is open (bottom panel). */
   timeline: boolean;
   /** The mixer is open (bottom panel). */
@@ -211,7 +214,7 @@ const isNumber = (value: unknown): value is number => typeof value === "number" 
 
 function readView(raw: unknown): ViewState | null {
   if (!isRecord(raw)) return null;
-  const { mode, layout, zoomPct, instrument, transpose, chords, timeline, mixer, bottomTab } = raw;
+  const { mode, layout, zoomPct, instrument, transpose, chords, bass, timeline, mixer, bottomTab } = raw;
   if (typeof mode !== "string" || typeof layout !== "string" || !isNumber(zoomPct) || typeof instrument !== "string") {
     return null;
   }
@@ -224,6 +227,7 @@ function readView(raw: unknown): ViewState | null {
     instrument,
     transpose: clampTranspose(transpose),
     chords: readChordPicks(chords),
+    bass: readBassRemovals(bass),
     timeline: timeline === true,
     mixer: mixer === true,
     bottomTab: bottomTab === "timeline" || bottomTab === "mixer" ? bottomTab : "instrument",

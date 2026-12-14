@@ -6,6 +6,7 @@
 
 import { element } from "./domKit";
 import { t, type PlainKey } from "./i18n";
+import type { BassMode } from "./bassRemoval";
 import type { BarRange } from "./practice";
 
 /** What the menu's items depend on. */
@@ -22,15 +23,24 @@ export interface SelectionState {
   track: number | null;
   /** The selection's track has tab: stringed, not drums. */
   tabTrack: boolean;
+  /** The selection's track has pitches (not drums only). */
+  pitchedTrack: boolean;
+  /** The selection's track is a keyboard: a grand staff, or a piano or
+   * organ on one staff. */
+  pianoTrack: boolean;
+  /** The Remove bass modes already used on exactly these bars. */
+  bassDone: readonly BassMode[];
 }
 
-export type SelectionActionId = "saveLick" | "exportImage" | "copyTab" | "positions";
+export type SelectionActionId = "saveLick" | "exportImage" | "copyTab" | "positions" | `bass:${BassMode}`;
 
 export interface SelectionAction {
   id: SelectionActionId;
   label: PlainKey;
   /** Why it can't be used now; `null` when it can. */
   blocked: PlainKey | null;
+  /** Items of one group follow a heading (Remove bass). */
+  group?: PlainKey;
 }
 
 /** Why the bars can't be saved as a lick or riff, or `null`. */
@@ -55,6 +65,35 @@ export function copyTabBlock(state: SelectionState): PlainKey | null {
   return null;
 }
 
+const BASS_LABELS: Record<BassMode, PlainKey> = {
+  lowest: "selection.bass.lowest",
+  slash: "selection.bass.slash",
+  lowString: "selection.bass.lowString",
+  lowStrings: "selection.bass.lowStrings",
+  leftHand: "selection.bass.leftHand",
+};
+
+/** Why `mode` can't remove bass from the bars, or `null`. */
+export function removeBassBlock(state: SelectionState, mode: BassMode): PlainKey | null {
+  if (!state.scoreReady || state.bars === null) return "selection.blocked.rendering";
+  if (state.track === null) return "selection.blocked.track";
+  if (!state.pitchedTrack) return "selection.blocked.drums";
+  // A piano's strings in a Guitar Pro file aren't played as strings.
+  if ((mode === "lowString" || mode === "lowStrings") && (!state.tabTrack || state.pianoTrack)) return "selection.blocked.noTab";
+  if (mode === "leftHand" && !state.pianoTrack) return "selection.blocked.notPiano";
+  if (state.bassDone.includes(mode)) return "selection.blocked.bassDone";
+  return null;
+}
+
+/** Whether a track is played with two hands on keys: a grand staff, or a
+ * piano or organ (GM programs 0–7, 16–23) on one staff; never a track
+ * showing tab. (Guitar Pro gives every track strings, pianos too: having a
+ * tuning tells nothing.) */
+export function isKeyboardTrack(staves: number, showsTab: boolean, program: number): boolean {
+  if (showsTab) return false;
+  return staves >= 2 || (program >= 0 && program <= 7) || (program >= 16 && program <= 23);
+}
+
 /** The menu's items, in order. */
 export function selectionActions(state: SelectionState): SelectionAction[] {
   return [
@@ -63,6 +102,12 @@ export function selectionActions(state: SelectionState): SelectionAction[] {
     { id: "copyTab", label: "selection.copyTab", blocked: copyTabBlock(state) },
     // Other positions need the same: one track, with tab.
     { id: "positions", label: "selection.positions", blocked: copyTabBlock(state) },
+    ...(["lowest", "slash", "lowString", "lowStrings", "leftHand"] as const).map((mode): SelectionAction => ({
+      id: `bass:${mode}`,
+      label: BASS_LABELS[mode],
+      blocked: removeBassBlock(state, mode),
+      group: "selection.removeBass",
+    })),
   ];
 }
 
@@ -107,15 +152,24 @@ export function renderSelectionMenu(
   actions: readonly SelectionAction[],
   onPick: (id: SelectionActionId) => void,
 ): void {
+  let groupShown: PlainKey | undefined;
   const children: HTMLElement[] = [element("div", "selection-menu-heading", heading), element("div", "menu-sep")];
-  for (const action of actions) {
+  actions.forEach((action, index) => {
+    if (action.group && action.group !== groupShown) {
+      children.push(element("div", "menu-sep"), element("div", "selection-menu-group", t(action.group)));
+    }
+    groupShown = action.group;
     const button = element("button", "menu-item", t(action.label));
+    if (action.group) button.classList.add("in-group");
     button.setAttribute("role", "menuitem");
     button.dataset.action = action.id;
     button.disabled = action.blocked !== null;
     button.addEventListener("click", () => onPick(action.id));
     children.push(button);
-    if (action.blocked !== null) children.push(element("div", "selection-menu-reason", t(action.blocked)));
-  }
+    // Items of a group blocked for one reason: written once, under the last.
+    const next = actions[index + 1];
+    const sameNext = action.group !== undefined && next?.group === action.group && next.blocked === action.blocked;
+    if (action.blocked !== null && !sameNext) children.push(element("div", "selection-menu-reason", t(action.blocked)));
+  });
   panel.replaceChildren(...children);
 }

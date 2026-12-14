@@ -268,7 +268,8 @@
   position: fixed;
   top: 56px;
   right: 12px;
-  z-index: 300;
+  /* Under the menus (150): one opened over it stays usable. */
+  z-index: 140;
   width: min(560px, calc(100vw - 24px));
   max-height: calc(100vh - 120px);
   overflow: auto;

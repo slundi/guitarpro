@@ -242,6 +242,7 @@ import {
   withPick,
 } from "./chordAlternatives";
 import { ChordRewriter, beatAddress, beatAt } from "./chordRewrite";
+import { type BassMode, type BassRemoval, BassRemover, modesDone } from "./bassRemoval";
 import { type PopoverState, popoverPlace, renderChordPopover } from "./chordPopover";
 import {
   type StaffPitch,
@@ -286,8 +287,10 @@ import {
   barInSelection,
   copyTabBlock,
   exportImageBlock,
+  isKeyboardTrack,
   placeAbove,
   placeAtPointer,
+  removeBassBlock,
   renderSelectionMenu,
   saveLickBlock,
   selectionActions,
@@ -2544,8 +2547,13 @@ function putChordPicks(score: alphaTab.model.Score): void {
 function chordPicksLoaded(score: alphaTab.model.Score): void {
   closeChordPopover();
   chordRewriter = new ChordRewriter();
+  // The tab's bass removals first (on the notes as written), then its
+  // chord picks on top: they were picked on the notes left.
+  bassRemover = new BassRemover();
+  for (const removal of bassRemovals) bassRemover.apply(score, removal);
   putChordPicks(score);
   showChordsWritten();
+  showBassBack();
 }
 
 function showChordsWritten(): void {
@@ -2566,19 +2574,90 @@ function noteFinger(note: alphaTab.model.Note, track: number, measure: number): 
 function setChordPicks(next: ChordPick[]): void {
   chordPicks = next;
   const score = api.score;
-  if (score && scoreReady) {
-    const colored = uncolorFingeringNotes();
-    putChordPicks(score);
-    if (colored) colorFingeringNotes();
-    if (chordsMode !== "off") applyChords(score);
-    scalesView.notesChanged(false);
-    api.render();
-    tickCacheStale = true;
-    api.loadMidiForScore();
-    instrumentScoreChanged(score);
-  }
+  if (score && scoreReady) notesChanged(score, () => putChordPicks(score));
   showChordsWritten();
 }
+
+/** Change the loaded model's notes with `change`, then draw and play it
+ * again, the overlays and the instrument view following. */
+function notesChanged(score: alphaTab.model.Score, change: () => void): void {
+  const colored = uncolorFingeringNotes();
+  change();
+  if (colored) colorFingeringNotes();
+  if (chordsMode !== "off") applyChords(score);
+  scalesView.notesChanged(false);
+  api.render();
+  tickCacheStale = true;
+  api.loadMidiForScore();
+  instrumentScoreChanged(score);
+}
+
+// ── Remove bass from the selected bars (Part 20.4) ───────────────────────────
+// Selection menu › Remove bass: notes taken off the model (bassRemoval.ts),
+// view only, kept per tab like the chord picks; "↺ Bass back" puts them all
+// back.
+
+const bassBackBtn = document.getElementById("bass-back") as HTMLButtonElement;
+/** The tab's removals, in the order made. */
+let bassRemovals: BassRemoval[] = [];
+let bassRemover = new BassRemover();
+
+function showBassBack(): void {
+  bassBackBtn.hidden = bassRemovals.length === 0;
+  bassBackBtn.textContent = t("bass.back", { count: bassRemovals.length });
+}
+
+/** Play the score with `next` removed; how many notes the last of them
+ * took (`null` without a loaded score). A chord pick on a beat whose notes
+ * changed no longer fits it: it goes. */
+function setBassRemovals(next: BassRemoval[]): number | null {
+  bassRemovals = next;
+  const score = api.score;
+  let lastCount: number | null = null;
+  if (score && scoreReady) {
+    notesChanged(score, () => {
+      chordRewriter.restoreAll();
+      const touched = bassRemover.changedBeats;
+      const shown = new Map(touched.map((beat) => [beat, [...beat.notes]]));
+      bassRemover.restoreAll();
+      bassRemover = new BassRemover();
+      for (const removal of bassRemovals) lastCount = bassRemover.apply(score, removal);
+      const changed = [...new Set([...touched, ...bassRemover.changedBeats])].filter((beat) => {
+        const before = shown.get(beat) ?? bassRemover.original(beat) ?? beat.notes;
+        return before.length !== beat.notes.length || before.some((note, index) => note !== beat.notes[index]);
+      });
+      chordPicks = withoutBeats(chordPicks, changed.map(beatAddress));
+      putChordPicks(score);
+    });
+  }
+  showChordsWritten();
+  showBassBack();
+  return lastCount;
+}
+
+function removeBass(mode: BassMode): void {
+  const state = selectionState();
+  if (removeBassBlock(state, mode) !== null || state.bars === null || state.track === null) return;
+  closeChordPopover();
+  closePositionsDialog();
+  const removal: BassRemoval = { track: state.track, firstBar: state.bars.firstBar, lastBar: state.bars.lastBar, mode };
+  const kept = bassRemovals;
+  const count = setBassRemovals([...kept, removal]);
+  if (count === 0) {
+    // Nothing went: not kept (the model is as it was).
+    bassRemovals = kept;
+    showBassBack();
+    showToast("info", t("bass.none"));
+  } else if (count !== null) {
+    showToast("success", t("bass.removed", { count }));
+  }
+}
+
+bassBackBtn.addEventListener("click", () => {
+  closeChordPopover();
+  closePositionsDialog();
+  setBassRemovals([]);
+});
 
 chordsWrittenBtn.addEventListener("click", () => {
   closeChordPopover();
@@ -6981,13 +7060,19 @@ interface LickSelection {
 function selectionState(): SelectionState {
   const rendered = api.tracks.map((track) => track.index);
   const track = rangeTrack ?? (rendered.length === 1 ? rendered[0] : null);
+  const scoreTrack = track === null ? undefined : api.score?.tracks[track];
+  const pitched = scoreTrack?.staves.filter((staff) => !staff.isPercussion) ?? [];
   return {
     userdata: userdataAvailable,
     scoreReady,
     path: currentScorePath,
     bars: loopBars,
-    track: track !== null && api.score?.tracks[track] ? track : null,
+    track: track !== null && scoreTrack ? track : null,
     tabTrack: tabStaffOf(track) !== null,
+    pitchedTrack: pitched.length > 0,
+    pianoTrack: scoreTrack !== undefined && pitched.length > 0
+      && isKeyboardTrack(pitched.length, pitched.some((staff) => staff.showTablature), scoreTrack.playbackInfo.program),
+    bassDone: track !== null && loopBars ? modesDone(bassRemovals, track, loopBars.firstBar, loopBars.lastBar) : [],
   };
 }
 
@@ -7040,6 +7125,8 @@ function pickSelectionAction(id: SelectionActionId): void {
     case "positions":
       void openPositionsDialog();
       break;
+    default:
+      if (id.startsWith("bass:")) removeBass(id.slice("bass:".length) as BassMode);
   }
 }
 
@@ -8884,6 +8971,7 @@ function currentView(): ViewState {
     instrument: instrumentPref,
     transpose: transposeSemitones,
     chords: chordPicks,
+    bass: bassRemovals,
     timeline: timelineOpen,
     mixer: mixerOpen,
     bottomTab,
@@ -8916,6 +9004,7 @@ function applyView(view: ViewState): void {
   // Put on the model once it's loaded (the `scoreLoaded` handler above).
   transposeSemitones = clampTranspose(view.transpose);
   chordPicks = view.chords;
+  bassRemovals = view.bass;
 }
 
 /** What the active score tab shows now, to put back when it's shown again;
@@ -8995,6 +9084,7 @@ async function loadTab(tab: ScoreTab): Promise<void> {
   else {
     transposeSemitones = 0;
     chordPicks = [];
+    bassRemovals = [];
   }
   // A lick being opened decides the tracks and the loop itself.
   pendingRestore = pendingLick ? null : findTab(tabs, tab.key) ?? null;
