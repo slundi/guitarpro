@@ -5198,6 +5198,7 @@ dependencies = [
 name = "web_server"
 version = "0.2.0"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "argh",
  "axum",

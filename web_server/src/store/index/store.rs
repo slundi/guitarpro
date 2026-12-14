@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::bars::{bars_to_blob, write_bar_index};
-use super::effort::{EffortDrivers, TrackEffort};
+use super::effort::{EffortDrivers, TrackEffort, effort_stale_sql};
 use super::melody::bar_marks_to_blob;
 use super::record::{IndexEntry, PlayingStyle};
 use super::search::{album_group_key, artist_group_key, song_group_key};
@@ -14,6 +14,7 @@ use super::text::{OwnText, file_name_text, remove_text, write_text};
 use super::{IndexError, root_range};
 use crate::store::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
 use guitarpro::analysis::bars::BAR_HASH_VERSION;
+use guitarpro::analysis::effort::EFFORT_VERSION;
 use guitarpro::analysis::notation::NOTATION_HASH_VERSION;
 use serde::Serialize;
 
@@ -50,12 +51,14 @@ pub fn hash_from_sql(stored: i64) -> u64 {
 }
 
 /// What [`known_under`] and [`known_of`] read, `WHERE` `condition`
-/// (`?1` the notation version; the bars' is written in).
+/// (`?1` the notation version; the bars' and the efforts' are written in).
 fn known_sql(condition: &str) -> String {
     format!(
         "SELECT f.path, f.size, f.mtime, f.error IS NULL
-           AND (coalesce(n.version, -1) != ?1 OR coalesce(n.bars_version, -1) != {BAR_HASH_VERSION})
-         FROM files f LEFT JOIN notation n ON n.file_id = f.id WHERE {condition}"
+           AND (coalesce(n.version, -1) != ?1 OR coalesce(n.bars_version, -1) != {BAR_HASH_VERSION}
+                OR {})
+         FROM files f LEFT JOIN notation n ON n.file_id = f.id WHERE {condition}",
+        effort_stale_sql()
     )
 }
 
@@ -186,10 +189,10 @@ pub fn write_entry_added(
                              effort_score, effort_bars, effort_hard_bar, effort_hardest,
                              effort_span_mm, effort_span_frets, effort_shifts, effort_barres,
                              effort_nps, effort_impossible, notation_hash, notation_written,
-                             bars)
+                             bars, effort_skips)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                  ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30,
-                 ?31, ?32, ?33, ?34, ?35, ?36)",
+                 ?31, ?32, ?33, ?34, ?35, ?36, ?37)",
     )?;
     for track in &record.tracks {
         let melody = track.melody.as_ref();
@@ -233,6 +236,7 @@ pub fn write_entry_added(
             hash_to_sql(track.notation.hash),
             track.notation.written,
             (!track.bars.is_empty()).then(|| bars_to_blob(&track.bars)),
+            drivers.map(|drivers| f64::from(drivers.skips_per_minute)),
         ])?;
         write_bar_index(conn, file_id, track.index, &track.bars)?;
     }
@@ -254,8 +258,8 @@ pub fn write_entry_added(
     let notation = &record.notation;
     conn.execute(
         "INSERT INTO notation (file_id, version, score_hash, timeline_hash, bytes_hash, mixer_hash,
-                               tab_writer, notes_text, bars_version)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                               tab_writer, notes_text, bars_version, effort_version)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             file_id,
             notation.version,
@@ -266,6 +270,7 @@ pub fn write_entry_added(
             notation.tab_writer,
             notation.notes_text,
             BAR_HASH_VERSION,
+            EFFORT_VERSION,
         ],
     )?;
 
@@ -522,9 +527,9 @@ pub fn fingerprints_under(
 /// The effort columns of `tracks`, in the order [`effort_from_row`] reads.
 pub const EFFORT_COLUMNS: &str = "effort_score, effort_bars, effort_hard_bar, effort_hardest,
      effort_span_mm, effort_span_frets, effort_shifts, effort_barres, effort_nps,
-     effort_impossible";
+     effort_impossible, effort_skips";
 
-/// The effort of a track of `family` in the 10 [`EFFORT_COLUMNS`] from
+/// The effort of a track of `family` in the 11 [`EFFORT_COLUMNS`] from
 /// `first`, its level derived; `None` when they're NULL.
 pub fn effort_from_row(
     row: &rusqlite::Row<'_>,
@@ -544,6 +549,7 @@ pub fn effort_from_row(
         widest_span_mm: real(4)?,
         widest_span_frets: row.get::<_, Option<u8>>(first + 5)?.unwrap_or(0),
         shifts_per_minute: real(6)?,
+        skips_per_minute: real(10)?,
         barre_share: real(7)?,
         peak_notes_per_second: real(8)?,
         impossible_shapes: row.get::<_, Option<u32>>(first + 9)?.unwrap_or(0),
@@ -728,6 +734,7 @@ pub(crate) mod tests {
             widest_span_mm: 80.0,
             widest_span_frets: 4,
             shifts_per_minute: 30.0,
+            skips_per_minute: 12.0,
             barre_share: 0.25,
             peak_notes_per_second: 9.5,
             impossible_shapes: 1,
@@ -1012,13 +1019,52 @@ pub(crate) mod tests {
         write_entry(&conn, &entry("/music/a.gp5", "A", "X", vec![]), 1)?;
         write_entry(&conn, &failed("/music/b.gp5"), 1)?;
         assert!(!known_under(&conn, Path::new("/music"))?["/music/a.gp5"].stale);
-        assert_eq!(crate::store::index::bars::bars_pending(&conn)?, 0);
+        assert_eq!(
+            crate::store::index::bars::bars_pending(&conn, Path::new("/music"))?,
+            0
+        );
         // Indexed before the bars existed: read again, counted as pending
         // (an unreadable file never is).
         conn.execute("UPDATE notation SET bars_version = NULL", [])?;
         assert!(known_under(&conn, Path::new("/music"))?["/music/a.gp5"].stale);
         assert!(!known_under(&conn, Path::new("/music"))?["/music/b.gp5"].stale);
-        assert_eq!(crate::store::index::bars::bars_pending(&conn)?, 1);
+        assert_eq!(
+            crate::store::index::bars::bars_pending(&conn, Path::new("/music"))?,
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_with_efforts_of_another_model_is_stale_and_pending() -> Result<(), IndexError> {
+        use crate::store::index::effort::effort_pending;
+        let conn = memory_db();
+        let rated = vec![effortful(0, "Guitar", 3.0, 20)];
+        write_entry(&conn, &entry("/music/a.gp5", "A", "X", rated), 1)?;
+        write_entry(
+            &conn,
+            &entry("/music/b.gp5", "B", "X", vec![track(0, "Keys", "Keys")]),
+            1,
+        )?;
+        // Opened from elsewhere: no run under the root reads it again.
+        let elsewhere = vec![effortful(0, "Bass", 1.0, 20)];
+        write_entry(&conn, &entry("/elsewhere/c.gp5", "C", "X", elsewhere), 1)?;
+        let known = known_under(&conn, Path::new("/music"))?;
+        assert!(!known["/music/a.gp5"].stale && !known["/music/b.gp5"].stale);
+        assert_eq!(effort_pending(&conn, Path::new("/music"))?, 0);
+        let skips: f64 = conn.query_row(
+            "SELECT effort_skips FROM tracks t JOIN files f ON f.id = t.file_id WHERE f.path = '/music/a.gp5'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(skips, 12.0);
+        // Rated by the model before: only the file with an effort is read
+        // again.
+        conn.execute("UPDATE notation SET effort_version = NULL", [])?;
+        let known = known_under(&conn, Path::new("/music"))?;
+        assert!(known["/music/a.gp5"].stale);
+        assert!(!known["/music/b.gp5"].stale);
+        assert_eq!(effort_pending(&conn, Path::new("/music"))?, 1);
         Ok(())
     }
 

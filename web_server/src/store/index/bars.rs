@@ -13,12 +13,13 @@
 //! in any key the same shape, every bar of a run moved by as much.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 use guitarpro::analysis::bars::{BAR_HASH_VERSION, BarShape};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::IndexError;
 use super::passage::{PassageError, RunHit, SourceBars};
+use super::{IndexError, root_range};
 
 /// Bounds of the shortest run counted (bars).
 pub const MIN_RUN_BARS: u8 = 1;
@@ -72,13 +73,16 @@ pub fn write_bar_index(
     Ok(())
 }
 
-/// The readable files whose bars aren't stored yet (or were made by
-/// another [`BAR_HASH_VERSION`]): the next index run reads them again.
-pub fn bars_pending(conn: &Connection) -> Result<u64, IndexError> {
+/// The readable files under `root` whose bars aren't stored yet (or were
+/// made by another [`BAR_HASH_VERSION`]): the next index run reads them
+/// again. (One opened from elsewhere stays as it is: no run reads it.)
+pub fn bars_pending(conn: &Connection, root: &Path) -> Result<u64, IndexError> {
+    let (lower, upper) = root_range(root);
     let count: i64 = conn.query_row(
         "SELECT count(*) FROM files f LEFT JOIN notation n ON n.file_id = f.id
-         WHERE f.error IS NULL AND coalesce(n.bars_version, -1) != ?1",
-        [BAR_HASH_VERSION],
+         WHERE f.path >= ?2 AND f.path < ?3
+           AND f.error IS NULL AND coalesce(n.bars_version, -1) != ?1",
+        params![BAR_HASH_VERSION, lower, upper],
         |row| row.get(0),
     )?;
     Ok(u64::try_from(count).unwrap_or(0))

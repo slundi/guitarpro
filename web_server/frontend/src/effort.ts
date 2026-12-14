@@ -17,6 +17,9 @@ export interface EffortDrivers {
   widest_span_mm: number;
   widest_span_frets: number;
   shifts_per_minute: number;
+  /** Jumps over strings to the next picked notes, and double stops with
+   * strings between, per minute. */
+  skips_per_minute: number;
   /** Of the fretted shapes, the share with a barre (0–1). */
   barre_share: number;
   peak_notes_per_second: number;
@@ -86,6 +89,7 @@ export function effortDriverLines(drivers: EffortDrivers): string[] {
   }
   lines.push(
     t("effort.driver.shifts", { value: Math.round(drivers.shifts_per_minute) }),
+    t("effort.driver.skips", { value: Math.round(drivers.skips_per_minute) }),
     t("effort.driver.barres", { percent: Math.round(Math.min(1, Math.max(0, drivers.barre_share)) * 100) }),
     t("effort.driver.peak", { value: formatEffortValue(drivers.peak_notes_per_second) }),
   );

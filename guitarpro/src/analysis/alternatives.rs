@@ -19,7 +19,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::effort::{
-    MAX_SPAN_MM, Neck, Shape, ShapeFingering, ShapeNote, move_cost, shape_fingerings,
+    MAX_SPAN_MM, Neck, Shape, ShapeFingering, ShapeNote, move_cost, shape_fingerings, skip_cost,
 };
 
 /// The highest fret on the neck, capo included.
@@ -203,10 +203,14 @@ impl Fretboard {
 }
 
 /// The chord's fingerings from a neighbour's fingerings: the cheapest
-/// move, past the neighbour's own cheapest shape.
+/// move, past the neighbour's own cheapest shape. And the neighbours'
+/// strings, for the picking hand's string skips.
 pub(crate) struct Context {
     before: Option<(Vec<ShapeFingering>, f32)>,
     after: Option<(Vec<ShapeFingering>, f32)>,
+    before_strings: Option<(Vec<u8>, f32)>,
+    after_strings: Option<(Vec<u8>, f32)>,
+    neck: Neck,
 }
 
 impl Context {
@@ -229,10 +233,41 @@ impl Context {
                 .is_fretted()
                 .then(|| (shape_fingerings(&shape, board.neck), neighbour.seconds))
         };
+        let strings = |neighbour: &Option<Neighbour>| {
+            let neighbour = neighbour.as_ref()?;
+            let mut strings: Vec<u8> = neighbour
+                .notes
+                .iter()
+                .filter(|note| valid_note(board, **note))
+                .map(|note| note.string)
+                .collect();
+            strings.sort_unstable();
+            strings.dedup();
+            Some((strings, neighbour.seconds))
+        };
         Self {
             before: fingerings(before),
             after: fingerings(after),
+            before_strings: strings(before),
+            after_strings: strings(after),
+            neck: board.neck,
         }
+    }
+
+    /// The string skip from the notes before into notes on `strings`.
+    pub(crate) fn skip_in(&self, strings: &[u8]) -> f32 {
+        self.before_strings
+            .as_ref()
+            .map_or(0.0, |(before, seconds)| {
+                skip_cost(before, strings, *seconds, self.neck).total
+            })
+    }
+
+    /// The string skip from notes on `strings` to the notes after.
+    pub(crate) fn skip_out(&self, strings: &[u8]) -> f32 {
+        self.after_strings.as_ref().map_or(0.0, |(after, seconds)| {
+            skip_cost(strings, after, *seconds, self.neck).total
+        })
     }
 
     /// The moves into and out of `fingering`.

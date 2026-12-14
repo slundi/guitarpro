@@ -30,7 +30,9 @@ use crate::analysis::alternatives::{
     AlternativeNote, Context, FRET_LIMIT, Fretboard, MAX_STRINGS, Neighbour, TabNote, place_notes,
     sorted, valid_note,
 };
-use crate::analysis::effort::{Neck, Shape, ShapeFingering, move_cost, shape_fingerings};
+use crate::analysis::effort::{
+    Neck, Shape, ShapeFingering, move_cost, shape_fingerings, skip_cost,
+};
 
 /// The most events a passage may have.
 pub const MAX_EVENTS: usize = 256;
@@ -154,6 +156,8 @@ struct Candidate {
     layout: Vec<TabNote>,
     fingering: ShapeFingering,
     fretted: bool,
+    /// The strings it strikes (each once, sorted), for the string skips.
+    strings: Vec<u8>,
 }
 
 /// A passage checked: each event's notes once, links resolved.
@@ -569,10 +573,19 @@ fn candidates(
                 layout: layout.clone(),
                 fingering: fingering.clone(),
                 fretted,
+                strings: strings_of(layout),
             });
         }
     }
     found
+}
+
+/// The strings `layout` strikes, each once, sorted.
+fn strings_of(layout: &[TabNote]) -> Vec<u8> {
+    let mut strings: Vec<u8> = layout.iter().map(|note| note.string).collect();
+    strings.sort_unstable();
+    strings.dedup();
+    strings
 }
 
 /// The finger on `note` in `fingering` (0: open or none).
@@ -610,8 +623,9 @@ struct Cell {
 /// The cells kept per event (the cheapest).
 const MAX_CELLS: usize = 96;
 
-/// The cheapest path (shapes, moves, the moves in and out), linked notes
-/// kept on their string; `None` when the links leave no way through.
+/// The cheapest path (shapes, moves and string skips, those in and out
+/// included), linked notes kept on their string; `None` when the links
+/// leave no way through.
 fn cheapest_path(
     passage: &Passage,
     context: &Context,
@@ -632,6 +646,20 @@ fn cheapest_path(
             (movement.total, movement.shift_frets != 0)
         }
         None => (context.move_in(&candidate.fingering, neck), false),
+    };
+    // The picking hand's jump into a candidate from the one before (the
+    // chord before the passage for the first).
+    let skip = |event: usize, earlier: &Cell, candidate: &Candidate| match event {
+        0 => context.skip_in(&candidate.strings),
+        _ => {
+            skip_cost(
+                &candidates[event - 1][earlier.candidate].strings,
+                &candidate.strings,
+                seconds(event) - seconds(event - 1),
+                neck,
+            )
+            .total
+        }
     };
     let start = Cell {
         candidate: 0,
@@ -659,7 +687,7 @@ fn cheapest_path(
                         let (cost, shifted) = step(cell.hand, event, candidate);
                         Cell {
                             candidate: index,
-                            total: cell.total + cost + own,
+                            total: cell.total + cost + skip(event, cell, candidate) + own,
                             from: earlier,
                             hand: Some((event, index)),
                             shifts: cell.shifts + u16::from(shifted),
@@ -673,7 +701,7 @@ fn cheapest_path(
                 for (earlier, cell) in reachable {
                     let through = Cell {
                         candidate: index,
-                        total: cell.total + own,
+                        total: cell.total + skip(event, cell, candidate) + own,
                         from: earlier,
                         hand: cell.hand,
                         shifts: cell.shifts,
@@ -706,7 +734,8 @@ fn cheapest_path(
             let out = cell.hand.map_or(0.0, |(hand_event, hand_index)| {
                 context.move_out(&candidates[hand_event][hand_index].fingering, neck)
             });
-            (index, cell.total + out, cell.shifts)
+            let skip_out = context.skip_out(&candidates[last_event][cell.candidate].strings);
+            (index, cell.total + out + skip_out, cell.shifts)
         })
         .min_by(|left, right| left.1.total_cmp(&right.1))?;
     let mut picks = vec![0usize; candidates.len()];
@@ -845,10 +874,18 @@ mod tests {
         // A pentatonic run at fret 7, played open instead.
         let request = melody(&[(4, 7), (4, 10), (3, 7), (3, 9), (2, 8), (2, 10)]);
         let options = positions(&request);
-        let Some(open) = options
-            .iter()
-            .find(|option| option.kind == PositionKind::Open)
-        else {
+        // The best path may be the open position itself: then it isn't
+        // listed twice.
+        let in_open = |option: &&PassageOption| {
+            option.kind == PositionKind::Open
+                || (option.kind == PositionKind::Best
+                    && option
+                        .events
+                        .iter()
+                        .flatten()
+                        .all(|played| played.fret <= OPEN_TOP))
+        };
+        let Some(open) = options.iter().find(in_open) else {
             panic!("no open position: {options:?}");
         };
         assert!(
@@ -859,6 +896,34 @@ mod tests {
             "{open:?}"
         );
         assert!(open.events.iter().flatten().any(|played| played.fret == 0));
+    }
+
+    #[test]
+    fn string_skips_count_inside_and_around_the_passage() {
+        let cheapest = |request: &PassageRequest| {
+            positions(request)
+                .into_iter()
+                .find(|option| option.cheapest)
+                .map_or(f32::INFINITY, |option| option.total)
+        };
+        // An A2 (low E fret 5 or the open A) after a note on the low E or
+        // on the high E: the high E is three strings or more away.
+        let neighbour = |string: u8| Neighbour {
+            notes: vec![note(string, 0)],
+            seconds: 0.25,
+        };
+        let mut near = melody(&[(1, 5)]);
+        near.before = Some(neighbour(1));
+        let mut far = near.clone();
+        far.before = Some(neighbour(6));
+        assert!(cheapest(&far) > cheapest(&near));
+        let mut far_after = melody(&[(1, 5)]);
+        far_after.after = Some(neighbour(6));
+        assert!(cheapest(&far_after) > cheapest(&melody(&[(1, 5)])));
+        // Inside: the same open strings, jumping or one by one.
+        let jumping = melody(&[(1, 0), (4, 0), (1, 0), (4, 0)]);
+        let crossing = melody(&[(1, 0), (2, 0), (1, 0), (2, 0)]);
+        assert!(cheapest(&jumping) > cheapest(&crossing));
     }
 
     #[test]

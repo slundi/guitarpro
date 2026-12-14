@@ -899,6 +899,53 @@ the music gives.
       sort, badges, sidebar, timeline). Seen there: Demo v5's Solo Guitar
       bar 41 reads as 242 beats in a 4/4 bar, so its "busiest bar" says
       142 notes per second (an overflowing bar, left to the model)
+- [x] 19.4 **String skips** in the effort: jumping over strings with the
+      picking hand risks hitting the strings between
+
+      User's choices: skips count **between picked notes** (one note or a
+      double stop; three or more are strummed) **and inside a double stop**
+      (strings between its two notes); a jump costs **per string, by the
+      time** it has, like a hand move; **the same for every style** (no
+      fingerstyle exception); **everywhere** the model is used (track
+      score, timeline shading, Other positions, chord alternatives); the
+      index catches up by **backfill on Re-index** with a new driver
+      (string skips per minute), the "not rated yet" note **in Search and in
+      Settings › Library**; thresholds **retuned to keep the level shares**;
+      a skip **weighs half on a bass** (plucked with two fingers)
+
+      Done as:
+      - `skip_cost(from, to, seconds, neck)`: the strings between the
+      nearest two of the notes picked before and after; (0.25 + 0.25 a
+      string) × 0.5 s ÷ the time (at least 0.05 s), × ½ on a bass neck. A
+      double stop's inner strings cost 0.3 each in its shape (open strings
+      too, so an open double stop isn't free any more). A strum ends the
+      chain, held (tied) notes keep it. Dead (x) notes move the pick (x on
+      the A between the low E and the D: no skip), a jump into them is free
+      (muted). Tapped notes are left out as before. `EFFORT_VERSION` = 2
+      - Other positions: the skip between consecutive events and from / to
+      the notes before and after the passage join the path cost, so the
+      same notes on other strings can win by skipping less. Chord
+      alternatives get the double-stop part only (through the shape cost)
+      - index: `tracks.effort_skips`, `notation.effort_version`, added to
+      version 5 in place. Stale when the version differs **and** the file
+      has a track with an effort, so a Re-index reads only files with a
+      guitar or bass track (on the library, 169,728 of 174,995: 438 s). A
+      `CASE` keeps SQLite from looking up every file's tracks first
+      (status 370 → 135 ms)
+      - the pending counts (this one and the exact-bars one of 20.5) count
+      only files **under the root**: a file opened from elsewhere is never
+      read again by a run, so it stayed pending forever (1,139 here)
+      - calibration on 3,000 random files and 373 known songs: guitar median
+      2.75 → 2.87, bass 1.46 → 1.48. Thresholds guitar 2.6 / 4.1 / 6 (were
+      2.5 / 4 / 6), bass 1.25 / 2.05 / 3.1 (were 1.25 / 2 / 3) keep the
+      shares (guitar 41 / 38 / 16 / 5 %). Known: Cliffs of Dover 4.4 → 4.8,
+      Scarified 7.2 → 8.4, Wonderwall 2.5 → 2.8, Paranoid bass 2.2 → 2.8;
+      Smoke on the Water, Eruption, Iron Man, Trooper unchanged. Biggest
+      gains: classical and fingerstyle pieces (Sakura 0.9 → 4.0, Asturias,
+      a Paganini caprice)
+      - checked live in headless Firefox on `test/`: "232 files not rated
+      yet…" under the results with "Effort ≤ medium", the same in Settings
+      › Library, both gone after one Re-index; tooltips list the skips
 
 ### Later
 

@@ -26,6 +26,7 @@ use crate::service::library_duplicates::{
     DuplicateCache, DuplicateQuery, LibraryDuplicates, library_duplicates,
 };
 use crate::store::index::bars::bars_pending;
+use crate::store::index::effort::effort_pending;
 pub use crate::store::index::melody::NotePattern;
 use crate::store::index::passage::{PassageSearch, RunCache};
 use crate::store::index::search;
@@ -81,6 +82,9 @@ pub struct IndexStatus {
     pub progress: Option<RunProgress>,
     /// Whether the watcher keeps the index up to date (`--watch`).
     pub watching: bool,
+    /// Readable files whose efforts are of an older model: the next run
+    /// reads them again.
+    pub effort_pending: u64,
 }
 
 pub struct LibraryService {
@@ -320,13 +324,18 @@ impl LibraryService {
                 running: false,
                 progress: None,
                 watching: false,
+                effort_pending: 0,
             });
         };
         let root = self.root.clone();
         let reader = Arc::clone(&index);
-        let ((files, failed), last_run) = blocking(move || {
+        let ((files, failed), last_run, effort_pending) = blocking(move || {
             let conn = reader.connect()?;
-            Ok((counts_under(&conn, &root)?, last_run(&conn)?))
+            Ok((
+                counts_under(&conn, &root)?,
+                last_run(&conn)?,
+                effort_pending(&conn, &root)?,
+            ))
         })
         .await?;
         Ok(IndexStatus {
@@ -337,6 +346,7 @@ impl LibraryService {
             running: index.is_running(),
             progress: index.progress(),
             watching: self.watching.load(Ordering::Acquire),
+            effort_pending,
         })
     }
 
@@ -352,7 +362,10 @@ impl LibraryService {
             let params = with_run_hits(conn, params, &runs)?;
             let mut results = search::search(conn, &root, &params, &favorites)?;
             if matches!(params.run, Some(PassageSearch::Bars(_))) {
-                results.bars_pending = Some(bars_pending(conn)?);
+                results.bars_pending = Some(bars_pending(conn, &root)?);
+            }
+            if params.max_effort.is_some() || params.sort == SortBy::Easiest {
+                results.effort_pending = Some(effort_pending(conn, &root)?);
             }
             Ok(results)
         })

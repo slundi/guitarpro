@@ -10,8 +10,8 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index--ph1932S.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-BmaEgkDi.css">
+    <script type="module" crossorigin src="/assets/index-BO7RnWKT.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-tOVcO093.css">
   </head>
   <body>
     <!-- Translations: data-i18n sets an element's text (a span holding only
@@ -100,6 +100,7 @@
                   <option value="fewest_versions" data-i18n="search.sort.fewest">Sort: fewest versions</option>
                   <option value="easiest" data-i18n="search.sort.easiest">Sort: easiest first</option>
                   <option value="added" data-i18n="search.sort.added">Sort: newest added</option>
+                  <option value="match" id="search-sort-match" data-i18n="search.sort.match" hidden>Sort: longest match</option>
                 </select>
                 <!-- A row per song: the versions of one found in several files behind its line -->
                 <button type="button" id="search-songs" class="search-songs" aria-pressed="false" title="One line per song (same artist and title): a song found in several files opens to list them" data-i18n-title="search.songs.title">≡ <span data-i18n="search.songs">Songs</span></button>
@@ -124,13 +125,32 @@
                   <input type="checkbox" id="search-octave-shift"> <span data-i18n="search.octaveShift">Octave shift</span>
                 </label>
               </div>
+              <!-- A passage sent from a score's selection (Part 20.5): its longest runs are searched -->
+              <div id="search-passage" class="search-passage" hidden>
+                <span id="search-passage-label" class="search-passage-label"></span>
+                <label class="search-any-key" title="Only tracks of the passage's instrument family" data-i18n-title="search.passage.family.title">
+                  <input type="checkbox" id="search-passage-family"> <span id="search-passage-family-text"></span>
+                </label>
+                <span id="search-passage-pending" class="search-passage-pending" hidden></span>
+                <button type="button" id="search-passage-clear" class="search-passage-clear" title="Stop searching this passage" aria-label="Stop searching this passage" data-i18n-title="search.passage.clear" data-i18n-aria-label="search.passage.clear">✕</button>
+              </div>
               <div class="search-notes-row">
                 <input type="search" id="search-notes" placeholder="Notes, e.g. C E G or F# A C#" autocomplete="off" spellcheck="false" aria-label="Search by notes" title="Consecutive melody notes (the top note of each beat), in any octave. A lowercase b after a note is a flat: Bb, Eb." data-i18n-placeholder="search.notes.placeholder" data-i18n-aria-label="search.notes.label" data-i18n-title="search.notes.title">
                 <label class="search-any-key" title="Also find the same melody transposed to any key" data-i18n-title="search.anyKey.title">
                   <input type="checkbox" id="search-any-key"> <span data-i18n="search.anyKey">Any key</span>
                 </label>
+                <label class="search-any-key" title="Find the tracks sharing the longest run of these notes, starting anywhere in them, not only those playing them all" data-i18n-title="search.run.title">
+                  <input type="checkbox" id="search-run"> <span data-i18n="search.run">Longest run</span>
+                </label>
+                <label class="search-min-run" id="search-min-run-label" title="The fewest notes in a row a hit shares" data-i18n-title="search.minRun.title" hidden>
+                  ≥ <input type="number" id="search-min-run" min="3" max="32" step="1" value="6"> <span data-i18n="search.minRun">notes</span>
+                </label>
+                <label class="search-min-run" id="search-min-bars-label" title="The fewest bars in a row a hit shares" data-i18n-title="search.minBars.title" hidden>
+                  ≥ <input type="number" id="search-min-bars" min="1" max="16" step="1" value="1"> <span data-i18n="search.minBars">bars</span>
+                </label>
               </div>
               <div id="search-info" class="search-info"></div>
+              <div id="search-effort-pending" class="search-effort-pending" hidden></div>
             </div>
           <p id="search-unavailable" class="panel-note" data-i18n="search.unavailable" hidden>Search needs the library index, which is disabled on this server (--no-index).</p>
           <div id="search-results" hidden></div>
@@ -314,6 +334,7 @@
         </div>
         <span id="transpose-hint" class="transpose-hint" hidden></span>
         <button id="chords-written" class="chords-written" hidden title="Chords played otherwise than written (view only). Click: all as written again" data-i18n-title="chordAlt.restoreAll.title"></button>
+        <button id="bass-back" class="bass-back" hidden title="Notes removed from the view (selection menu › Remove bass). Click: put them all back" data-i18n-title="bass.back.title"></button>
 
         <details class="menu" id="overlays-menu">
           <summary title="Analysis overlays on the score" data-i18n-title="overlays.menu.title"><span data-i18n="overlays.menu">Overlays</span> ▾</summary>
@@ -582,6 +603,7 @@
       </div>
       <span id="loop-range" hidden>
         <span id="loop-range-label"></span>
+        <button id="practice-status" class="practice-status" hidden></button>
         <details class="menu" id="selection-menu">
           <summary title="What to do with the selected bars (or right-click them)" aria-label="Selected bars" data-i18n-title="selection.menu.title" data-i18n-aria-label="selection.menu">⋯</summary>
           <div class="menu-panel selection-menu-panel" id="selection-menu-panel" role="menu" aria-label="Selected bars" data-i18n-aria-label="selection.menu"></div>
@@ -668,6 +690,27 @@
         <button id="image-close-btn" style="color:var(--text-muted)" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
       </div>
     </div>
+
+    <!-- Practice the selected bars with a speed ramp (Part 20.6): selection menu › Practice this… -->
+    <form id="practice-dialog" novalidate role="dialog" aria-label="Practice this" data-i18n-aria-label="practice.label">
+      <div id="practice-place" class="image-place"></div>
+      <div class="practice-grid">
+        <label for="practice-start" data-i18n="practice.start">Start at</label>
+        <span><input id="practice-start" type="number" min="20" max="200" step="5"> %</span>
+        <label for="practice-target" data-i18n="practice.target">Target</label>
+        <span><input id="practice-target" type="number" min="20" max="200" step="5"> %</span>
+        <label for="practice-step" data-i18n="practice.step">Raise by</label>
+        <span><input id="practice-step" type="number" min="1" max="50" step="1"> %</span>
+        <label for="practice-every" data-i18n="practice.every">Every</label>
+        <span><input id="practice-every" type="number" min="1" max="20" step="1"> <span id="practice-passes"></span></span>
+      </div>
+      <div id="practice-plan" class="midi-hint" role="status" aria-live="polite"></div>
+      <div class="midi-hint" data-i18n="practice.hint">No listening: a pass is one loop played through. Stop or pause ends the practice and puts the speed back.</div>
+      <div class="extract-row">
+        <button type="submit" id="practice-go" style="flex:1" data-i18n="practice.go">Start</button>
+        <button type="button" id="practice-close-btn" style="color:var(--text-muted)" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+      </div>
+    </form>
 
     <!-- Jump-to-measure dialog (opened with 'g') -->
     <div id="jump-dialog" role="dialog" aria-label="Jump to measure" data-i18n-aria-label="jump.label">

@@ -242,6 +242,11 @@ pub struct SearchResults {
     /// stored yet (the next index run reads them), not searched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bars_pending: Option<u64>,
+    /// With the effort filter or the easiest-first sort: the readable files
+    /// whose efforts are of an older model (the next index run reads them),
+    /// sorted and filtered by their old effort.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort_pending: Option<u64>,
 }
 
 /// A row of a search by song: a song found in one file is that file's
@@ -1326,6 +1331,7 @@ fn search_filtered(
         rows,
         groups,
         bars_pending: None,
+        effort_pending: None,
     })
 }
 
@@ -4344,8 +4350,8 @@ mod tests {
         use super::*;
         use crate::store::index::store::tests::effortful;
 
-        /// Guitar positions: 2.5, 4, 6 start medium, hard, very hard (a
-        /// bass's are halved). "Mixed": a very hard guitar, an easy bass.
+        /// Guitar positions: 2.6, 4.1, 6 start medium, hard, very hard (a
+        /// bass's about halved). "Mixed": a very hard guitar, an easy bass.
         fn efforts() -> Connection {
             let conn = searchable_db();
             let rows = [
@@ -4393,7 +4399,7 @@ mod tests {
                     "/music/d/riff2.gp5",
                     "Riff",
                     "D",
-                    vec![effortful(0, "Guitar", 2.0, 20)],
+                    vec![effortful(0, "Guitar", 2.1, 20)],
                 ),
             ];
             for row in &rows {

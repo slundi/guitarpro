@@ -100,6 +100,8 @@ CREATE TABLE tracks (
     effort_barres     REAL,
     effort_nps        REAL,
     effort_impossible INTEGER,
+    -- String skips per minute (added to version 5 in place).
+    effort_skips      REAL,
     -- Its notation fingerprint (the u64 bit for bit) and whether anything
     -- is written on it (see `notation`).
     notation_hash     INTEGER,
@@ -151,7 +153,9 @@ CREATE TABLE IF NOT EXISTS notation (
     -- Notice, comments and instructions (cut).
     notes_text    TEXT,
     -- `guitarpro::analysis::bars::BAR_HASH_VERSION` of its tracks' bars.
-    bars_version  INTEGER
+    bars_version  INTEGER,
+    -- `guitarpro::analysis::effort::EFFORT_VERSION` of its tracks' efforts.
+    effort_version INTEGER
 );
 CREATE INDEX IF NOT EXISTS notation_score ON notation(score_hash);
 ";
@@ -281,6 +285,14 @@ pub fn prepare(conn: &Connection) -> Result<(), IndexError> {
     }
     if !has_column(conn, "notation", "bars_version")? {
         conn.execute_batch("ALTER TABLE notation ADD COLUMN bars_version INTEGER")?;
+    }
+    // Added to version 5 in place (string skips), filled by the next run
+    // (which reads the files whose efforts are of another model).
+    if !has_column(conn, "tracks", "effort_skips")? {
+        conn.execute_batch("ALTER TABLE tracks ADD COLUMN effort_skips REAL")?;
+    }
+    if !has_column(conn, "notation", "effort_version")? {
+        conn.execute_batch("ALTER TABLE notation ADD COLUMN effort_version INTEGER")?;
     }
     conn.execute_batch(BAR_INDEX)?;
     conn.execute_batch(INDEXES)?;
@@ -477,24 +489,32 @@ mod tests {
     }
 
     #[test]
-    fn a_database_without_bars_gains_them_in_place() -> Result<(), IndexError> {
+    fn a_database_without_bars_or_skips_gains_them_in_place() -> Result<(), IndexError> {
         let conn = Connection::open_in_memory()?;
-        // The tables as they were before the bars, with a file.
+        // The tables as they were before the bars and the string skips,
+        // with a file.
         conn.execute_batch(&format!(
             "{} {} PRAGMA user_version = {SCHEMA_VERSION};",
-            CREATE.replace(
-                "    -- Each bar's shape and base pitch (see `bars.rs`); NULL for drums and\n    -- tracks without notes.\n    bars              BLOB,\n",
-                ""
-            ),
+            CREATE
+                .replace(
+                    "    -- Each bar's shape and base pitch (see `bars.rs`); NULL for drums and\n    -- tracks without notes.\n    bars              BLOB,\n",
+                    ""
+                )
+                .replace(
+                    "    -- String skips per minute (added to version 5 in place).\n    effort_skips      REAL,\n",
+                    ""
+                ),
             NOTATION
                 .replace("    notes_text    TEXT,\n", "    notes_text    TEXT\n")
                 .replace(
-                    "    -- `guitarpro::analysis::bars::BAR_HASH_VERSION` of its tracks' bars.\n    bars_version  INTEGER\n",
+                    "    -- `guitarpro::analysis::bars::BAR_HASH_VERSION` of its tracks' bars.\n    bars_version  INTEGER,\n    -- `guitarpro::analysis::effort::EFFORT_VERSION` of its tracks' efforts.\n    effort_version INTEGER\n",
                     ""
                 )
         ))?;
         assert!(!has_column(&conn, "tracks", "bars")?);
+        assert!(!has_column(&conn, "tracks", "effort_skips")?);
         assert!(!has_column(&conn, "notation", "bars_version")?);
+        assert!(!has_column(&conn, "notation", "effort_version")?);
         conn.execute(
             "INSERT INTO files (path, size, mtime, format, indexed_at) VALUES ('/a.gp5', 1, 2, 'gp5', 3)",
             [],
@@ -502,6 +522,8 @@ mod tests {
         prepare(&conn)?;
         assert!(has_column(&conn, "tracks", "bars")?);
         assert!(has_column(&conn, "notation", "bars_version")?);
+        assert!(has_column(&conn, "tracks", "effort_skips")?);
+        assert!(has_column(&conn, "notation", "effort_version")?);
         assert!(table_names(&conn)?.contains(&"bar_index".to_owned()));
         let files: i64 = conn.query_row("SELECT count(*) FROM files", [], |row| row.get(0))?;
         assert_eq!(files, 1, "kept; read again by the next run");

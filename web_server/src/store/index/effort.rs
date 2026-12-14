@@ -5,14 +5,21 @@
 //! The score is stored, the level derived: the thresholds below can be
 //! retuned without a re-index. They were calibrated on 3,000 library files
 //! and songs known easy and hard (guitar: about 42% easy, 37% medium, 15%
-//! hard, 5% very hard). A bass's scores run about half a guitar's.
+//! hard, 5% very hard), and retuned to keep those shares when string
+//! skips joined the model. A bass's scores run about half a guitar's.
 //!
 //! The levels of different families compare through a *position*: 0–1
 //! easy, 1–2 medium, 2–3 hard, 3 and up very hard, linear inside each
 //! level. The easiest-first sort orders by it, the "effort up to" filter
 //! bounds it; [`position_sql`] is the same in SQL.
 
+use guitarpro::analysis::effort::EFFORT_VERSION;
+use std::path::Path;
+
+use rusqlite::{Connection, params};
 use serde::Serialize;
+
+use super::{IndexError, root_range};
 
 /// How hard a track is for the fretting hand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -61,7 +68,8 @@ impl EffortLevel {
 
 /// The families with an effort, and where medium, hard and very hard
 /// start. Other tabs (keys, strings, vocals in GP files) aren't fretted.
-const THRESHOLDS: [(&str, [f32; 3]); 2] = [("Guitar", [2.5, 4.0, 6.0]), ("Bass", [1.25, 2.0, 3.0])];
+const THRESHOLDS: [(&str, [f32; 3]); 2] =
+    [("Guitar", [2.6, 4.1, 6.0]), ("Bass", [1.25, 2.05, 3.1])];
 
 /// A track played on fewer bars gets no level: its score is one or two
 /// bars, often a few grace notes far apart.
@@ -145,12 +153,45 @@ pub fn at_most_sql(level: EffortLevel) -> String {
     }
 }
 
+/// Of a file `f` and its `notation` row `n`: its efforts are of another
+/// model ([`EFFORT_VERSION`]) while one of its tracks has an effort. A file
+/// without one has none to change, so a new model reads only the files
+/// with a guitar or bass track again. (The `CASE` keeps SQLite from
+/// looking up the tracks of every file first: 0.3 s on 175,000 files.)
+pub fn effort_stale_sql() -> String {
+    format!(
+        "(CASE WHEN coalesce(n.effort_version, -1) != {EFFORT_VERSION}
+           THEN EXISTS (SELECT 1 FROM tracks t WHERE t.file_id = f.id AND t.effort_score IS NOT NULL)
+           ELSE 0 END)"
+    )
+}
+
+/// The readable files under `root` whose efforts are of another model:
+/// the next index run reads them again. (One opened from elsewhere stays
+/// as it is: no run reads it.)
+pub fn effort_pending(conn: &Connection, root: &Path) -> Result<u64, IndexError> {
+    let (lower, upper) = root_range(root);
+    let count: i64 = conn.query_row(
+        &format!(
+            "SELECT count(*) FROM files f LEFT JOIN notation n ON n.file_id = f.id
+             WHERE f.path >= ?1 AND f.path < ?2 AND f.error IS NULL AND {}",
+            effort_stale_sql()
+        ),
+        params![lower, upper],
+        |row| row.get(0),
+    )?;
+    Ok(u64::try_from(count).unwrap_or(0))
+}
+
 /// What makes a track hard (see `guitarpro::analysis::effort::EffortDrivers`).
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
 pub struct EffortDrivers {
     pub widest_span_mm: f32,
     pub widest_span_frets: u8,
     pub shifts_per_minute: f32,
+    /// Jumps over strings to the next picked notes, and double stops with
+    /// strings between, per minute.
+    pub skips_per_minute: f32,
     /// Of the fretted shapes, the share with a barre (0–1).
     pub barre_share: f32,
     pub peak_notes_per_second: f32,
@@ -215,6 +256,7 @@ impl TrackEffort {
                 widest_span_mm: drivers.widest_span_mm,
                 widest_span_frets: drivers.widest_span_frets,
                 shifts_per_minute: drivers.shifts_per_minute,
+                skips_per_minute: drivers.skips_per_minute,
                 barre_share: drivers.barre_share,
                 peak_notes_per_second: drivers.peak_notes_per_second,
                 impossible_shapes: drivers.impossible_shapes,
@@ -232,9 +274,9 @@ mod tests {
     #[test]
     fn levels_follow_each_familys_thresholds() {
         assert_eq!(level("Guitar", 0.0), Some(EffortLevel::Easy));
-        assert_eq!(level("Guitar", 2.49), Some(EffortLevel::Easy));
-        assert_eq!(level("Guitar", 2.5), Some(EffortLevel::Medium));
-        assert_eq!(level("Guitar", 4.0), Some(EffortLevel::Hard));
+        assert_eq!(level("Guitar", 2.59), Some(EffortLevel::Easy));
+        assert_eq!(level("Guitar", 2.6), Some(EffortLevel::Medium));
+        assert_eq!(level("Guitar", 4.1), Some(EffortLevel::Hard));
         assert_eq!(level("Guitar", 5.99), Some(EffortLevel::Hard));
         assert_eq!(level("Guitar", 6.0), Some(EffortLevel::VeryHard));
         assert_eq!(level("Guitar", 500.0), Some(EffortLevel::VeryHard));
@@ -247,9 +289,9 @@ mod tests {
 
     #[test]
     fn positions_compare_families_and_grow_with_the_score() {
-        assert_eq!(position("Guitar", 2.5), Some(1.0));
+        assert_eq!(position("Guitar", 2.6), Some(1.0));
         assert_eq!(position("Bass", 1.25), Some(1.0));
-        assert_eq!(position("Guitar", 5.0), position("Bass", 2.5));
+        assert_eq!(position("Guitar", 6.0), position("Bass", 3.1));
         assert_eq!(position("Guitar", 12.0), Some(4.0));
         let mut last = -1.0;
         for step in 0..200 {

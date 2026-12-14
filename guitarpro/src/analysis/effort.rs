@@ -1,7 +1,8 @@
 //! Fretting-hand effort (Roadmap-web 19.1): how hard a shape is for the hand
 //! that frets the notes, and how hard it is to move between shapes in the
 //! time the music gives. For fretted tracks with tab (guitar, bass,
-//! ukulele…); the picking hand isn't counted.
+//! ukulele…). Of the picking hand, only its jumps over strings count: a
+//! string between two picked notes may be hit on the way.
 //!
 //! ## Model
 //!
@@ -16,16 +17,20 @@
 //!   ([`ShapeCost`]) its fingers, its barres (more strings, more effort; not
 //!   the index, more again), the stretch between neighbouring fingers past
 //!   what they spread to at rest, fingers cramped high on the neck, high
-//!   positions and, in a chord, the strings inside it that must be muted.
-//!   A shape spanning more than [`MAX_SPAN_MM`], or with no fingering at all
+//!   positions, in a chord the strings inside it that must be muted and in
+//!   a double stop the strings between its two notes. A shape spanning more than [`MAX_SPAN_MM`], or with no fingering at all
 //!   (five fingers, an open string under a barre…), is flagged impossible.
 //! - **Move** ([`move_cost`]): the hand's travel and the fingers lifted and
 //!   placed between two fingerings, scaled by the time between their onsets:
 //!   the same move in half the time costs twice as much.
+//! - **String skip** ([`skip_cost`]): from picked notes (one note or a
+//!   double stop; three or more are strummed) to the next, the strings the
+//!   picking hand jumps, scaled by the time like a move. Dead (x) notes
+//!   move the pick; a jump into one is free (it's muted anyway).
 //! - **Track** ([`track_effort`]): the fingering of each shape is the one on
 //!   the cheapest path through the whole track (shape costs plus moves), as
 //!   a player would choose it. A beat's effort is its shape plus the move
-//!   into it; a bar's the mean of its beats; the track's score the
+//!   and the string skip into it; a bar's the mean of its beats; the track's score the
 //!   [`TRACK_PERCENTILE`] of its bars, with the hardest bar apart.
 //!
 //! The weights below are first guesses, kept together so they can be tuned
@@ -79,6 +84,16 @@ const HIGH_FRET: u8 = 12;
 const HIGH_FRET_COST: f32 = 0.04;
 /// Each string inside a chord (3+ notes) that isn't played.
 const MUTED_COST: f32 = 0.3;
+/// Each string between the two notes of a double stop: struck together,
+/// the pick (or the fingers) must reach past them.
+const DOUBLE_STOP_SKIP_COST: f32 = 0.3;
+/// A jump of the picking hand over strings to the next picked notes: to
+/// jump at all, then per string jumped; scaled by the time like a move
+/// ([`MOVE_TIME_S`]).
+const SKIP_FIXED_COST: f32 = 0.25;
+const SKIP_STRING_COST: f32 = 0.25;
+/// The most notes struck together that are picked; more are strummed.
+const MAX_PICKED: usize = 2;
 /// Added to a shape flagged impossible: a tab error, a tapped or a
 /// two-handed part. Counted, not ignored, so the track still has a score.
 pub const IMPOSSIBLE_COST: f32 = 8.0;
@@ -99,6 +114,9 @@ const MAX_CANDIDATES: usize = 6;
 pub const TRACK_PERCENTILE: f32 = 0.9;
 /// Tempo when the score has none (BPM).
 const DEFAULT_BPM: f32 = 120.0;
+/// Changes when the model gives other numbers for the same track, so that
+/// efforts stored before are computed again. 2: string skips.
+pub const EFFORT_VERSION: u32 = 2;
 
 // ---------------------------------------------------------------------------
 // Neck
@@ -138,6 +156,12 @@ impl Neck {
     /// just behind it.
     pub fn fret_mm(self, fret: f32) -> f32 {
         self.scale_mm * (1.0 - 2f32.powf(-fret.max(0.0) / 12.0))
+    }
+
+    /// How much a string skip weighs: half on a bass, plucked with two
+    /// fingers that rarely hit a string between.
+    pub fn skip_weight(self) -> f32 {
+        if self == Neck::BASS { 0.5 } else { 1.0 }
     }
 
     /// How far apart frets `low` and `high` are (mm).
@@ -208,6 +232,8 @@ pub struct ShapeCost {
     pub stretch: f32,
     /// Strings inside a chord that aren't played.
     pub muted: u8,
+    /// Strings between the two notes of a double stop.
+    pub skipped: u8,
     pub impossible: bool,
     pub total: f32,
 }
@@ -259,10 +285,15 @@ pub fn shape_fingerings(shape: &Shape, neck: Neck) -> Vec<ShapeFingering> {
     let notes = shape.notes();
     let mut fretted: Vec<usize> = (0..notes.len()).filter(|&i| notes[i].fret > 0).collect();
     if fretted.is_empty() {
+        let skipped = skipped_inside(notes.iter().map(|note| note.string));
         let fingering = ShapeFingering {
             notes: notes.iter().map(|note| (*note, 0)).collect(),
             barres: Vec::new(),
-            cost: ShapeCost::default(),
+            cost: ShapeCost {
+                skipped,
+                total: DOUBLE_STOP_SKIP_COST * f32::from(skipped) * neck.skip_weight(),
+                ..ShapeCost::default()
+            },
         };
         return vec![fingering];
     }
@@ -433,6 +464,7 @@ fn shape_cost(notes: &[(ShapeNote, u8)], barres: &[Barre], neck: Neck) -> ShapeC
         .map(|fingers| fingers.saturating_sub(2))
         .sum();
     let muted = muted_inside(notes.iter().map(|(note, _)| note.string));
+    let skipped = skipped_inside(notes.iter().map(|(note, _)| note.string));
     let high = f32::from(lowest.saturating_sub(HIGH_FRET)) * HIGH_FRET_COST;
     let impossible = span_mm > MAX_SPAN_MM;
     let fingers = u8::try_from(by_finger.len()).unwrap_or(u8::MAX);
@@ -442,6 +474,7 @@ fn shape_cost(notes: &[(ShapeNote, u8)], barres: &[Barre], neck: Neck) -> ShapeC
         + CRAMP_COST * cramp
         + CROWD_COST * f32::from(crowded)
         + MUTED_COST * f32::from(muted)
+        + DOUBLE_STOP_SKIP_COST * f32::from(skipped) * neck.skip_weight()
         + high
         + weakness;
     if impossible {
@@ -454,8 +487,21 @@ fn shape_cost(notes: &[(ShapeNote, u8)], barres: &[Barre], neck: Neck) -> ShapeC
         span_mm,
         stretch,
         muted,
+        skipped,
         impossible,
         total,
+    }
+}
+
+/// Strings between the two notes of a double stop (two strings struck
+/// together, the same string once); 0 for anything else.
+fn skipped_inside(strings: impl Iterator<Item = u8>) -> u8 {
+    let mut strings: Vec<u8> = strings.collect();
+    strings.sort_unstable();
+    strings.dedup();
+    match strings.as_slice() {
+        [low, high] => high.saturating_sub(*low).saturating_sub(1),
+        _ => 0,
     }
 }
 
@@ -488,6 +534,7 @@ fn no_fingering(shape: &Shape, neck: Neck) -> ShapeFingering {
     let lowest = fretted.iter().copied().min().unwrap_or(0);
     let highest = fretted.iter().copied().max().unwrap_or(0);
     let fingers = u8::try_from(fretted.len()).unwrap_or(u8::MAX);
+    let skipped = skipped_inside(shape.notes().iter().map(|note| note.string));
     ShapeFingering {
         notes,
         barres: Vec::new(),
@@ -498,8 +545,11 @@ fn no_fingering(shape: &Shape, neck: Neck) -> ShapeFingering {
             span_mm: neck.distance_mm(lowest, highest),
             stretch: 0.0,
             muted: muted_inside(shape.notes().iter().map(|note| note.string)),
+            skipped,
             impossible: true,
-            total: IMPOSSIBLE_COST + FINGER_COST * f32::from(fingers),
+            total: IMPOSSIBLE_COST
+                + FINGER_COST * f32::from(fingers)
+                + DOUBLE_STOP_SKIP_COST * f32::from(skipped) * neck.skip_weight(),
         },
     }
 }
@@ -558,6 +608,49 @@ pub fn move_cost(from: &ShapeFingering, to: &ShapeFingering, seconds: f32, neck:
 }
 
 // ---------------------------------------------------------------------------
+// String skips
+// ---------------------------------------------------------------------------
+
+/// What the picking hand's jump over strings to the next picked notes
+/// costs.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SkipCost {
+    /// Strings jumped, between the nearest two of the notes before and
+    /// after.
+    pub strings: u8,
+    pub total: f32,
+}
+
+/// Whether notes struck on `strings` (each once) are picked: one note or a
+/// double stop. More are strummed.
+pub fn is_picked(strings: &[u8]) -> bool {
+    (1..=MAX_PICKED).contains(&strings.len())
+}
+
+/// The jump from notes picked on `from` to notes picked on `to` (strings,
+/// each once), `seconds` later on `neck`: none when either is strummed or
+/// when the nearest two are on one string or neighbours.
+pub fn skip_cost(from: &[u8], to: &[u8], seconds: f32, neck: Neck) -> SkipCost {
+    if !is_picked(from) || !is_picked(to) {
+        return SkipCost::default();
+    }
+    let nearest = from
+        .iter()
+        .flat_map(|before| to.iter().map(move |after| before.abs_diff(*after)))
+        .min()
+        .unwrap_or(0);
+    let strings = nearest.saturating_sub(1);
+    if strings == 0 {
+        return SkipCost::default();
+    }
+    let work = (SKIP_FIXED_COST + SKIP_STRING_COST * f32::from(strings)) * neck.skip_weight();
+    SkipCost {
+        strings,
+        total: work * MOVE_TIME_S / seconds.max(MIN_MOVE_S),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Sequences of shapes
 // ---------------------------------------------------------------------------
 
@@ -569,9 +662,15 @@ pub struct ShapeEvent {
     pub onset: u32,
     /// From the start of the track (written order, repeats not unrolled).
     pub seconds: f32,
+    /// The fretting hand's notes; empty when only dead notes start here
+    /// (the event then only moves the pick).
     pub shape: Shape,
     /// Notes struck (not held over from a tie).
     pub attacks: u8,
+    /// The strings struck (1 = the lowest, each once, sorted), dead notes
+    /// included: what the picking hand plays. Empty when every note is
+    /// held over from a tie.
+    pub struck: Vec<u8>,
 }
 
 /// The effort of one shape in its place.
@@ -583,14 +682,19 @@ pub struct BeatEffort {
     pub fingering: ShapeFingering,
     /// From the fretted shape before (none for the first, or open strings).
     pub movement: MoveCost,
-    /// The shape plus the move into it.
+    /// From the notes picked before (none after a strum or into dead
+    /// notes).
+    pub skip: SkipCost,
+    /// The shape plus the move and the skip into it.
     pub total: f32,
 }
 
 /// The fingering of each event on the cheapest path through them all
 /// (shape costs plus moves), as a player would choose it. Open-string
-/// shapes cost nothing and leave the hand free: the next move has the time
-/// since the last fretted shape.
+/// shapes leave the fretting hand free: the next move has the time since
+/// the last fretted shape. String skips don't depend on the fingering:
+/// each picked event jumps from the one picked before (a strum ends the
+/// chain, held notes keep it).
 pub fn sequence_effort(events: &[ShapeEvent], neck: Neck) -> Vec<BeatEffort> {
     let mut cache: HashMap<&Shape, Vec<ShapeFingering>> = HashMap::new();
     for event in events {
@@ -656,7 +760,20 @@ pub fn sequence_effort(events: &[ShapeEvent], neck: Neck) -> Vec<BeatEffort> {
     let mut beats = Vec::with_capacity(events.len());
     let mut step = 0;
     let mut last_fretted: Option<(usize, &ShapeFingering)> = None;
+    let mut last_picked: Option<(f32, &[u8])> = None;
     for (index, event) in events.iter().enumerate() {
+        // Into dead notes only: muted, a string hit on the way can't ring.
+        let skip = match last_picked {
+            Some((seconds, strings)) if !event.shape.notes().is_empty() => {
+                skip_cost(strings, &event.struck, event.seconds - seconds, neck)
+            }
+            _ => SkipCost::default(),
+        };
+        if is_picked(&event.struck) {
+            last_picked = Some((event.seconds, event.struck.as_slice()));
+        } else if !event.struck.is_empty() {
+            last_picked = None;
+        }
         let here = candidates(event);
         let fingering = if fretted.get(step) == Some(&index) {
             let picked = &here[chosen[step]];
@@ -680,9 +797,10 @@ pub fn sequence_effort(events: &[ShapeEvent], neck: Neck) -> Vec<BeatEffort> {
         beats.push(BeatEffort {
             bar: event.bar,
             onset: event.onset,
-            total: fingering.cost.total + movement.total,
+            total: fingering.cost.total + movement.total + skip.total,
             fingering: fingering.clone(),
             movement,
+            skip,
         });
     }
     beats
@@ -716,6 +834,9 @@ pub struct EffortDrivers {
     pub widest_span_frets: u8,
     /// Hand position changes per minute of the bars played.
     pub shifts_per_minute: f32,
+    /// String skips per minute of the bars played: jumps over strings to
+    /// the next picked notes, and double stops with strings between.
+    pub skips_per_minute: f32,
     /// Of the fretted shapes, the share with a barre (0–1).
     pub barre_share: f32,
     /// Notes struck per second in the busiest bar.
@@ -828,9 +949,19 @@ impl Clock {
     }
 }
 
+/// The notes starting at one onset: the fretting hand's, how many are
+/// struck, and the strings struck.
+#[derive(Default)]
+struct OnsetNotes {
+    notes: Vec<ShapeNote>,
+    attacks: u8,
+    struck: Vec<u8>,
+}
+
 /// The shapes of `track` in order: the notes starting at each onset of a
-/// bar, across voices. Left out: rests, empty and grace beats, dead
-/// (x) notes and tapped ones (the other hand).
+/// bar, across voices. Left out: rests, empty and grace beats and tapped
+/// notes (the other hand). Dead (x) notes are no part of a shape but are
+/// struck: an onset of dead notes only is an event with an empty shape.
 fn track_events(
     track: &Track,
     timeline: &[MeasureDef],
@@ -840,39 +971,55 @@ fn track_events(
 ) -> Vec<ShapeEvent> {
     let mut events = Vec::new();
     for (index, measure) in &track.measures {
-        let mut by_onset: BTreeMap<u32, (Vec<ShapeNote>, u8)> = BTreeMap::new();
+        let mut by_onset: BTreeMap<u32, OnsetNotes> = BTreeMap::new();
         for voice in measure.voices.values() {
             let onsets = voice_onsets(voice, *index, timeline);
             for (beat, onset) in voice.beats.iter().zip(onsets) {
                 if !is_played(beat) {
                     continue;
                 }
-                for note in beat.notes.iter().filter(|note| is_fretted_by_hand(note)) {
-                    let (Some(string), Some(fret)) = (note.string, note.fret) else {
+                for note in beat.notes.iter().filter(|note| is_picked_note(note)) {
+                    let Some(string) = note.string.map(|string| order.from_lowest(string)) else {
                         continue;
                     };
+                    let tied = matches!(note.tie, Some(TieType::End | TieType::Continue));
+                    let fretted = match note.fret {
+                        Some(fret) if !is_dead(note) => Some(fret),
+                        _ => None,
+                    };
+                    if fretted.is_none() && (tied || !is_dead(note)) {
+                        continue;
+                    }
                     let slot = by_onset.entry(onset).or_default();
-                    slot.0.push(ShapeNote {
-                        string: order.from_lowest(string),
-                        fret: if fret == 0 {
-                            0
-                        } else {
-                            fret.saturating_add(capo)
-                        },
-                    });
-                    if !matches!(note.tie, Some(TieType::End | TieType::Continue)) {
-                        slot.1 = slot.1.saturating_add(1);
+                    if let Some(fret) = fretted {
+                        slot.notes.push(ShapeNote {
+                            string,
+                            fret: if fret == 0 {
+                                0
+                            } else {
+                                fret.saturating_add(capo)
+                            },
+                        });
+                    }
+                    if !tied {
+                        slot.struck.push(string);
+                        if fretted.is_some() {
+                            slot.attacks = slot.attacks.saturating_add(1);
+                        }
                     }
                 }
             }
         }
-        for (onset, (notes, attacks)) in by_onset {
+        for (onset, mut found) in by_onset {
+            found.struck.sort_unstable();
+            found.struck.dedup();
             events.push(ShapeEvent {
                 bar: *index,
                 onset,
                 seconds: clock.at(*index, onset),
-                shape: Shape::new(notes),
-                attacks,
+                shape: Shape::new(found.notes),
+                attacks: found.attacks,
+                struck: found.struck,
             });
         }
     }
@@ -883,19 +1030,29 @@ fn is_played(beat: &Beat) -> bool {
     !(beat.gp_empty || beat.gp_rest || beat.is_grace_beat())
 }
 
-/// A note the fretting hand plays: on a string, not a rest, not dead (x),
-/// not tapped by the other hand.
-fn is_fretted_by_hand(note: &Note) -> bool {
+/// A note the picking hand strikes: not a rest, not tapped by it on the
+/// fretboard.
+fn is_picked_note(note: &Note) -> bool {
     !note.gp_is_rest
-        && !matches!(note.notehead, Some(Notehead::X))
         && !note
             .techniques
             .iter()
             .any(|technique| technique.kind == TechniqueKind::Tapping)
 }
 
-/// Bars, drivers and the score from the beats of `events`.
+/// A dead (x) note: struck, not fretted.
+fn is_dead(note: &Note) -> bool {
+    matches!(note.notehead, Some(Notehead::X))
+}
+
+/// Bars, drivers and the score from the beats of `events`. Events of dead
+/// notes only (they move the pick) aren't beats.
 fn summarize(events: &[ShapeEvent], beats: Vec<BeatEffort>, clock: &Clock) -> TrackEffort {
+    let (events, beats): (Vec<&ShapeEvent>, Vec<BeatEffort>) = events
+        .iter()
+        .zip(beats)
+        .filter(|(event, _)| !event.shape.notes().is_empty())
+        .unzip();
     let mut bars: Vec<BarEffort> = Vec::new();
     for (event, beat) in events.iter().zip(&beats) {
         if bars.last().is_none_or(|bar| bar.bar != event.bar) {
@@ -934,15 +1091,23 @@ fn summarize(events: &[ShapeEvent], beats: Vec<BeatEffort>, clock: &Clock) -> Tr
         .iter()
         .filter(|beat| beat.movement.shift_frets != 0)
         .count();
+    let skips = beats
+        .iter()
+        .filter(|beat| beat.skip.strings > 0 || beat.fingering.cost.skipped > 0)
+        .count();
     let played_seconds: f32 = bars.iter().map(|bar| bar.seconds).sum();
+    let per_minute = |count: usize| {
+        if played_seconds > 0.0 {
+            count as f32 * 60.0 / played_seconds
+        } else {
+            0.0
+        }
+    };
     let drivers = EffortDrivers {
         widest_span_mm: widest.map_or(0.0, |cost| cost.span_mm),
         widest_span_frets: widest.map_or(0, |cost| cost.span_frets),
-        shifts_per_minute: if played_seconds > 0.0 {
-            shifts as f32 * 60.0 / played_seconds
-        } else {
-            0.0
-        },
+        shifts_per_minute: per_minute(shifts),
+        skips_per_minute: per_minute(skips),
         barre_share: if fretted.is_empty() {
             0.0
         } else {
@@ -1125,7 +1290,7 @@ mod tests {
 
     #[test]
     fn open_strings_cost_nothing_and_a_single_note_little() {
-        let open = best(&chart("0 x x x x 0"));
+        let open = best(&chart("0 0 x x x x"));
         assert_eq!(open.cost.total, 0.0);
         assert_eq!(open.position(), None);
         let single = best(&chart("x x 5 x x x"));
@@ -1138,6 +1303,21 @@ mod tests {
         let muted = best(&chart("3 x 0 0 0 3"));
         assert_eq!(muted.cost.muted, 1);
         assert_eq!(best(&chart("3 x x x x 3")).cost.muted, 0);
+    }
+
+    #[test]
+    fn a_double_stop_costs_the_strings_between_its_notes() {
+        let neighbours = best(&chart("x x 5 5 x x"));
+        let apart = best(&chart("x x 5 x x 5"));
+        assert_eq!(neighbours.cost.skipped, 0);
+        assert_eq!(apart.cost.skipped, 2);
+        assert!(apart.cost.total > neighbours.cost.total);
+        // Open strings too: the picking hand still jumps.
+        let open = best(&chart("0 x x x x 0"));
+        assert_eq!(open.cost.skipped, 4);
+        assert!((open.cost.total - 4.0 * DOUBLE_STOP_SKIP_COST).abs() < 1e-4);
+        // A chord's inside strings are muted, not skipped.
+        assert_eq!(best(&chart("3 x 0 0 0 3")).cost.skipped, 0);
     }
 
     #[test]
@@ -1222,22 +1402,87 @@ mod tests {
         assert_eq!(movement.lifted, 0);
     }
 
+    // --- String skips -------------------------------------------------------
+
+    #[test]
+    fn neighbouring_strings_are_no_skip() {
+        assert_eq!(
+            skip_cost(&[3], &[3], 0.1, Neck::GUITAR),
+            SkipCost::default()
+        );
+        assert_eq!(
+            skip_cost(&[3], &[4], 0.1, Neck::GUITAR),
+            SkipCost::default()
+        );
+        // The nearest two decide: from the double stop's 3 to 2.
+        assert_eq!(
+            skip_cost(&[3, 6], &[2], 0.1, Neck::GUITAR),
+            SkipCost::default()
+        );
+    }
+
+    #[test]
+    fn a_wider_skip_in_less_time_costs_more() {
+        let one = skip_cost(&[1], &[3], 0.25, Neck::GUITAR);
+        let three = skip_cost(&[1], &[5], 0.25, Neck::GUITAR);
+        assert_eq!((one.strings, three.strings), (1, 3));
+        assert!(three.total > one.total && one.total > 0.0);
+        let faster = skip_cost(&[1], &[3], 0.125, Neck::GUITAR);
+        assert!((faster.total - 2.0 * one.total).abs() < 1e-4);
+        // Downwards the same as upwards.
+        assert_eq!(skip_cost(&[5], &[1], 0.25, Neck::GUITAR), three);
+    }
+
+    #[test]
+    fn a_bass_skip_weighs_half() {
+        let guitar = skip_cost(&[1], &[3], 0.25, Neck::GUITAR);
+        let bass = skip_cost(&[1], &[3], 0.25, Neck::BASS);
+        assert_eq!(bass.strings, guitar.strings);
+        assert!((bass.total - guitar.total / 2.0).abs() < 1e-4);
+        // Open strings: the double stop's skip is all it costs.
+        let apart = Shape::new(vec![
+            ShapeNote { string: 1, fret: 0 },
+            ShapeNote { string: 3, fret: 0 },
+        ]);
+        let on_bass = shape_fingerings(&apart, Neck::BASS).remove(0);
+        assert_eq!(on_bass.cost.skipped, 1);
+        assert!((on_bass.cost.total - DOUBLE_STOP_SKIP_COST / 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn strummed_chords_are_no_skip() {
+        assert!(is_picked(&[2]) && is_picked(&[2, 5]) && !is_picked(&[1, 2, 3]));
+        assert_eq!(
+            skip_cost(&[1], &[4, 5, 6], 0.1, Neck::GUITAR),
+            SkipCost::default()
+        );
+        assert_eq!(
+            skip_cost(&[1, 2, 3], &[6], 0.1, Neck::GUITAR),
+            SkipCost::default()
+        );
+        assert_eq!(skip_cost(&[], &[6], 0.1, Neck::GUITAR), SkipCost::default());
+    }
+
     // --- Sequences ----------------------------------------------------------
+
+    fn event(frets: &str, index: usize, seconds: f32) -> ShapeEvent {
+        let shape = chart(frets);
+        let struck: Vec<u8> = shape.notes().iter().map(|note| note.string).collect();
+        ShapeEvent {
+            bar: MeasureIndex(0),
+            onset: u32::try_from(index).unwrap_or(0) * 240,
+            seconds,
+            attacks: u8::try_from(struck.len()).unwrap_or(0),
+            struck,
+            shape,
+        }
+    }
 
     fn events(shapes: &[&str], seconds_apart: f32) -> Vec<ShapeEvent> {
         shapes
             .iter()
             .enumerate()
-            .map(|(index, frets)| {
-                let shape = chart(frets);
-                ShapeEvent {
-                    bar: MeasureIndex(0),
-                    onset: u32::try_from(index).unwrap_or(0) * 240,
-                    seconds: index as f32 * seconds_apart,
-                    attacks: u8::try_from(shape.notes().len()).unwrap_or(0),
-                    shape,
-                }
-            })
+            .map(|(index, frets)| event(frets, index, index as f32 * seconds_apart))
             .collect()
     }
 
@@ -1277,8 +1522,9 @@ mod tests {
     fn open_strings_between_shapes_give_the_hand_time() {
         let neck = Neck::GUITAR;
         let direct = sequence_effort(&events(&["x x 2 x x x", "x x 9 x x x"], 0.2), neck);
+        // The open string on the same string: no skip either.
         let with_open = sequence_effort(
-            &events(&["x x 2 x x x", "0 x x x x x", "x x 9 x x x"], 0.2),
+            &events(&["x x 2 x x x", "x x 0 x x x", "x x 9 x x x"], 0.2),
             neck,
         );
         assert_eq!(with_open[1].total, 0.0);
@@ -1294,6 +1540,59 @@ mod tests {
         );
         assert_eq!(fingers_of(&beats[1].fingering), vec![0, 2, 3, 1, 0]);
         assert_eq!(beats[1].movement.placed, 1);
+    }
+
+    #[test]
+    fn skipping_strings_is_harder_than_crossing_to_the_next() {
+        let neck = Neck::GUITAR;
+        let crossing = ["x x 5 x x x", "x x x 5 x x", "x x 5 x x x", "x x x 5 x x"];
+        let skipping = ["x x 5 x x x", "x x x x x 5", "x x 5 x x x", "x x x x x 5"];
+        let calm = sequence_effort(&events(&crossing, 0.125), neck);
+        let wild = sequence_effort(&events(&skipping, 0.125), neck);
+        assert!(calm.iter().all(|beat| beat.skip == SkipCost::default()));
+        assert_eq!(
+            wild.iter()
+                .map(|beat| beat.skip.strings)
+                .collect::<Vec<_>>(),
+            vec![0, 2, 2, 2]
+        );
+        assert!(path_cost(&wild) > path_cost(&calm));
+        // Open strings are picked too.
+        let open = sequence_effort(&events(&["0 x x x x x", "x x x x x 0"], 0.25), neck);
+        assert_eq!(open[1].skip.strings, 4);
+        assert!(open[1].total > 0.0);
+    }
+
+    #[test]
+    fn a_strum_ends_the_chain_and_held_notes_keep_it() {
+        let neck = Neck::GUITAR;
+        let strummed = sequence_effort(
+            &events(&["0 x x x x x", "x 3 2 0 1 0", "x x x x x 0"], 0.25),
+            neck,
+        );
+        assert_eq!(strummed[2].skip, SkipCost::default());
+        // A beat of tied notes only strikes nothing: the pick stays on the
+        // low E and the jump to the high E counts from it.
+        let mut held = events(&["0 x x x x x", "x x x 2 x x", "x x x x x 0"], 0.25);
+        held[1].struck.clear();
+        let beats = sequence_effort(&held, neck);
+        assert_eq!(beats[2].skip.strings, 4);
+    }
+
+    #[test]
+    fn dead_notes_move_the_pick_and_a_jump_into_them_is_free() {
+        let neck = Neck::GUITAR;
+        // Low E, x on the A, the D: crossing string by string.
+        let mut riff = events(&["0 x x x x x", "x x x x x x", "x x 2 x x x"], 0.125);
+        riff[1].struck = vec![2];
+        let beats = sequence_effort(&riff, neck);
+        assert_eq!(beats[2].skip, SkipCost::default());
+        // Low E, then x on the B: free, then the G next to it.
+        let mut riff = events(&["0 x x x x x", "x x x x x x", "x x x 2 x x"], 0.125);
+        riff[1].struck = vec![5];
+        let beats = sequence_effort(&riff, neck);
+        assert_eq!(beats[1].skip, SkipCost::default());
+        assert_eq!(beats[2].skip, SkipCost::default());
     }
 
     // --- Summaries ----------------------------------------------------------
@@ -1323,6 +1622,25 @@ mod tests {
         // 12 notes in a 2 s bar (4 quarters at 120 bpm).
         assert!((summary.drivers.peak_notes_per_second - 6.0).abs() < 1e-4);
         assert!(summary.score >= summary.bars[1].mean);
+    }
+
+    #[test]
+    fn skips_are_counted_and_dead_notes_are_no_beats() {
+        // D, x on the A, high E: the jump from the A counts, and a double
+        // stop with strings between counts too.
+        let mut track = events(
+            &["x x 2 x x x", "x x x x x x", "x x x x x 0", "x 3 x x x 3"],
+            0.5,
+        );
+        track[1].struck = vec![2];
+        let clock = Clock::new(&[], 120.0);
+        let beats = sequence_effort(&track, Neck::GUITAR);
+        assert_eq!(beats[2].skip.strings, 3);
+        let summary = summarize(&track, beats, &clock);
+        assert_eq!(summary.bars[0].beats, 3);
+        assert_eq!(summary.beats.len(), 3);
+        // 2 skips in a 2 s bar.
+        assert!((summary.drivers.skips_per_minute - 60.0).abs() < 1e-4);
     }
 
     #[test]

@@ -5277,6 +5277,7 @@ const searchPassageClear = document.getElementById("search-passage-clear") as HT
 /** The passage searched (Part 20.5): sent from a score's selection. */
 let searchPassage: SearchPassage | null = null;
 const searchInfo    = document.getElementById("search-info")!;
+const searchEffortPending = document.getElementById("search-effort-pending")!;
 const searchResults = document.getElementById("search-results")!;
 
 /** Each facet dropdown, the facet list filling it, and its placeholder.
@@ -5598,6 +5599,15 @@ function showDirectoryListing(): void {
   searchResults.hidden = true;
   searchResults.innerHTML = "";
   searchInfo.textContent = searchIdleHint();
+  showEffortPending(undefined);
+}
+
+/** With the effort filter or sort: the files still rated by an older
+ * effort model (until the next run); `undefined` hides the note. */
+function showEffortPending(pending: number | undefined): void {
+  const shown = pending !== undefined && pending > 0;
+  searchEffortPending.hidden = !shown;
+  searchEffortPending.textContent = shown ? t("search.effortPending", { count: formatCount(pending) }) : "";
 }
 
 const debouncedSearch = debounce(() => void runSearch(0), SEARCH_DEBOUNCE_MS);
@@ -5657,6 +5667,7 @@ async function runSearch(offset: number): Promise<void> {
     if (fresh) foldedSearchGroups.clear();
     renderSearchResults(data, offset);
     if (offset === 0) showBarsPending(data.bars_pending);
+    if (offset === 0) showEffortPending(data.effort_pending);
     if (offset === 0) {
       if (fresh) searchResults.scrollTop = 0;
       shownSearch = query;
@@ -9077,9 +9088,13 @@ function showIndexStatus(status: IndexStatus | null): void {
     return;
   }
   const watching = status.enabled && !status.running && status.watching === true;
-  indexStatusText.textContent = watching
-    ? `${formatIndexStatus(status)} · ${t("index.watching")}`
-    : formatIndexStatus(status);
+  const parts = [formatIndexStatus(status)];
+  if (watching) parts.push(t("index.watching"));
+  const pending = status.effort_pending ?? 0;
+  if (status.enabled && !status.running && pending > 0) {
+    parts.push(t("index.effortPending", { count: formatCount(pending) }));
+  }
+  indexStatusText.textContent = parts.join(" · ");
   setIndexButtonsEnabled(status.enabled && !status.running && !indexStreaming);
 }
 

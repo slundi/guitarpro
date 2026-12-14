@@ -468,6 +468,8 @@
 .search-passage { flex-wrap: wrap; }
 .search-passage-pending { order: 1; flex-basis: 100%; font-size: 0.7rem; color: var(--warning-text); }
 .search-passage-pending[hidden] { display: none; }
+.search-effort-pending { font-size: 0.7rem; color: var(--warning-text); }
+.search-effort-pending[hidden] { display: none; }
 .search-min-run { display: flex; align-items: center; gap: 3px; font-size: 0.74rem; color: var(--text-dim); white-space: nowrap; }
 .search-min-run[hidden] { display: none; }
 .search-min-run input { width: 5ch; font-size: 0.74rem; }

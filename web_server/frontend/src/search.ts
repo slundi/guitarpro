@@ -173,6 +173,9 @@ export interface SearchResults {
   /** By exact bars: the files whose bars the index hasn't yet (not
    * searched until the next index run). */
   bars_pending?: number;
+  /** With the effort filter or sort: the files still rated by an older
+   * effort model (until the next index run). */
+  effort_pending?: number;
 }
 
 /** A song found in several files (versions, tab writers). */
@@ -242,6 +245,8 @@ export interface IndexStatus {
   progress: { current: number; total: number } | null;
   /** The server's watcher keeps the index up to date (`--watch`). */
   watching?: boolean;
+  /** Files still rated by an older effort model: the next run reads them. */
+  effort_pending?: number;
 }
 
 /** The search box and filters; "" means unset. */

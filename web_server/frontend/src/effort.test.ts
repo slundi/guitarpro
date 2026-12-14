@@ -22,6 +22,7 @@ const DRIVERS: EffortDrivers = {
   widest_span_mm: 91.6,
   widest_span_frets: 4,
   shifts_per_minute: 53.6,
+  skips_per_minute: 11.4,
   barre_share: 0.204,
   peak_notes_per_second: 12.46,
   impossible_shapes: 0,
@@ -61,6 +62,7 @@ describe("tooltips", () => {
         "Hardest bar: 12 (effort 7.0)",
         "Widest stretch: 4 frets (92 mm)",
         "Hand shifts: 54 per minute",
+        "String skips: 11 per minute",
         "Barres: 20 % of the shapes",
         "Busiest bar: 12.5 notes per second",
       ].join("\n"),
@@ -68,10 +70,10 @@ describe("tooltips", () => {
   });
 
   it("count the shapes out of reach when there are some", () => {
-    expect(effortDriverLines({ ...DRIVERS, impossible_shapes: 1 })[4]).toBe("1 shape out of reach");
-    expect(effortDriverLines({ ...DRIVERS, impossible_shapes: 3 })[4]).toBe("3 shapes out of reach");
+    expect(effortDriverLines({ ...DRIVERS, impossible_shapes: 1 })[5]).toBe("1 shape out of reach");
+    expect(effortDriverLines({ ...DRIVERS, impossible_shapes: 3 })[5]).toBe("3 shapes out of reach");
     // A share out of bounds is clamped.
-    expect(effortDriverLines({ ...DRIVERS, barre_share: 1.7 })[2]).toBe("Barres: 100 % of the shapes");
+    expect(effortDriverLines({ ...DRIVERS, barre_share: 1.7 })[3]).toBe("Barres: 100 % of the shapes");
     // One finger at a time: no stretch to tell.
     expect(effortDriverLines({ ...DRIVERS, widest_span_frets: 0, widest_span_mm: 0 })[0]).toBe("Hand shifts: 54 per minute");
   });
