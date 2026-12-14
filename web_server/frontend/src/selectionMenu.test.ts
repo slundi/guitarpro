@@ -7,6 +7,7 @@ import {
   isKeyboardTrack,
   placeAbove,
   placeAtPointer,
+  practiceBlock,
   removeBassBlock,
   saveLickBlock,
   selectionActions,
@@ -22,6 +23,7 @@ const ready: SelectionState = {
   pitchedTrack: true,
   pianoTrack: false,
   bassDone: [],
+  playable: true,
 };
 
 describe("saving the selection as a lick", () => {
@@ -58,6 +60,7 @@ describe("the selection menu's items", () => {
       { id: "exportImage", label: "selection.exportImage", blocked: null },
       { id: "copyTab", label: "selection.copyTab", blocked: null },
       { id: "positions", label: "selection.positions", blocked: null },
+      { id: "practice", label: "selection.practice", blocked: null },
       { id: "bass:lowest", label: "selection.bass.lowest", blocked: null, group: "selection.removeBass" },
       { id: "bass:slash", label: "selection.bass.slash", blocked: null, group: "selection.removeBass" },
       { id: "bass:lowString", label: "selection.bass.lowString", blocked: null, group: "selection.removeBass" },
@@ -71,7 +74,10 @@ describe("the selection menu's items", () => {
     expect(uploaded.map((action) => action.blocked)).toEqual([
       "selection.blocked.userdata",
       null,
-      ...Array(7).fill("selection.blocked.track"),
+      "selection.blocked.track",
+      "selection.blocked.track",
+      null,
+      ...Array(5).fill("selection.blocked.track"),
     ]);
   });
 });
@@ -81,6 +87,15 @@ describe("exporting the selection as an image", () => {
     expect(exportImageBlock({ ...ready, path: null, userdata: false, track: null })).toBeNull();
     expect(exportImageBlock({ ...ready, scoreReady: false })).toBe("selection.blocked.rendering");
     expect(exportImageBlock({ ...ready, bars: null })).toBe("selection.blocked.rendering");
+  });
+});
+
+describe("practising the selection", () => {
+  it("needs the rendered bars and a player, any track", () => {
+    expect(practiceBlock({ ...ready, path: null, userdata: false, track: null, tabTrack: false, pitchedTrack: false })).toBeNull();
+    expect(practiceBlock({ ...ready, scoreReady: false })).toBe("selection.blocked.rendering");
+    expect(practiceBlock({ ...ready, bars: null, playable: false })).toBe("selection.blocked.rendering");
+    expect(practiceBlock({ ...ready, playable: false })).toBe("selection.blocked.player");
   });
 });
 

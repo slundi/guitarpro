@@ -582,6 +582,7 @@
       </div>
       <span id="loop-range" hidden>
         <span id="loop-range-label"></span>
+        <button id="practice-status" class="practice-status" hidden></button>
         <details class="menu" id="selection-menu">
           <summary title="What to do with the selected bars (or right-click them)" aria-label="Selected bars" data-i18n-title="selection.menu.title" data-i18n-aria-label="selection.menu">⋯</summary>
           <div class="menu-panel selection-menu-panel" id="selection-menu-panel" role="menu" aria-label="Selected bars" data-i18n-aria-label="selection.menu"></div>
@@ -668,6 +669,27 @@
         <button id="image-close-btn" style="color:var(--text-muted)" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
       </div>
     </div>
+
+    <!-- Practice the selected bars with a speed ramp (Part 20.6): selection menu › Practice this… -->
+    <form id="practice-dialog" novalidate role="dialog" aria-label="Practice this" data-i18n-aria-label="practice.label">
+      <div id="practice-place" class="image-place"></div>
+      <div class="practice-grid">
+        <label for="practice-start" data-i18n="practice.start">Start at</label>
+        <span><input id="practice-start" type="number" min="20" max="200" step="5"> %</span>
+        <label for="practice-target" data-i18n="practice.target">Target</label>
+        <span><input id="practice-target" type="number" min="20" max="200" step="5"> %</span>
+        <label for="practice-step" data-i18n="practice.step">Raise by</label>
+        <span><input id="practice-step" type="number" min="1" max="50" step="1"> %</span>
+        <label for="practice-every" data-i18n="practice.every">Every</label>
+        <span><input id="practice-every" type="number" min="1" max="20" step="1"> <span id="practice-passes"></span></span>
+      </div>
+      <div id="practice-plan" class="midi-hint" role="status" aria-live="polite"></div>
+      <div class="midi-hint" data-i18n="practice.hint">No listening: a pass is one loop played through. Stop or pause ends the practice and puts the speed back.</div>
+      <div class="extract-row">
+        <button type="submit" id="practice-go" style="flex:1" data-i18n="practice.go">Start</button>
+        <button type="button" id="practice-close-btn" style="color:var(--text-muted)" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+      </div>
+    </form>
 
     <!-- Jump-to-measure dialog (opened with 'g') -->
     <div id="jump-dialog" role="dialog" aria-label="Jump to measure" data-i18n-aria-label="jump.label">

@@ -1170,11 +1170,43 @@ changes into the file comes later.
       a selection of several bars
       - results show track + bar and **open at that bar** (scroll + loop, like
       licks)
-- [ ] 20.6 **Practice this**: loop the selection starting slower and
+- [x] 20.6 **Practice this**: loop the selection starting slower and
       speed up every few passes up to a target (default: 70 % → 100 %, +5 %
       every 2 passes); the current speed and pass shown next to the loop
       label; stops raising at the target. There's no listening, so "pass"
       means a loop played through, not a clean one
+
+      User's choices: a **small dialog** with the 4 numbers and Start, the
+      last values used **remembered**; at the target it **keeps looping at
+      the target** until stopped ("target reached"); **stop or pause ends
+      it** and puts back the speed from before; the count-in **as set, at
+      the start only** (passes follow each other without a gap).
+
+      Done as:
+      - `src/practiceRamp.ts` (pure, tested): settings kept in range (speeds
+        20–200 %, step 1–50 %, every 1–20 passes, a bad value takes its
+        default), the speed after N passes (never past the target; a start
+        above the target slows down), the pass on which the target comes
+      - a pass is counted on alphaTab's `playerFinished`, which fires at each
+        end of the loop while looping (then playback goes on from the
+        range's start): no timer, follows any speed and repeats inside the
+        loop
+      - Start: the loop on, the start speed set, played from the range's
+        start; already playing → it jumps there (no count-in), else
+        playback starts (count-in by alphaTab when it's on)
+      - next to the loop label, "🏋 75% · pass 3", then "🏋 100% · target
+        reached · pass 9"; a click on it ends the run; its tooltip gives the
+        plan and the speed it goes back to
+      - ends the run and puts the speed back: stop / pause (toast "Practice
+        ended after N passes: speed back to 100%"), the loop turned off, the
+        loop range changed or cleared, another score or tab. The speed slider
+        or the speed keys moved by hand end it too, keeping the speed set
+      - the menu item is greyed out until playback can start (sound font
+        loading, no backing track); any track (all shown tracks play)
+      - checked live in headless Firefox on Demo v5 bar 1 (100 → 150 %, +25
+        every pass): 100, 125, 150 % then "target reached" at each loop end,
+        stop put back 100 % with the toast, values remembered, slider by hand
+        kept 90 %, loop cleared put back 90 %; no console errors
 
 ### To decide
 

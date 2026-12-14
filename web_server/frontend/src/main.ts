@@ -60,6 +60,7 @@ import {
   selectLoopBar,
   speedFactor,
 } from "./practice";
+import { type RampSettings, clampRamp, parseRampSettings, passesToTarget, rampPoint } from "./practiceRamp";
 import {
   DEFAULT_STYLE_THRESHOLD_PCT,
   MAX_STYLE_THRESHOLD_PCT,
@@ -290,6 +291,7 @@ import {
   isKeyboardTrack,
   placeAbove,
   placeAtPointer,
+  practiceBlock,
   removeBassBlock,
   renderSelectionMenu,
   saveLickBlock,
@@ -542,6 +544,7 @@ const loopBtn           = document.getElementById("loop-btn") as HTMLButtonEleme
 const loopSetBtn        = document.getElementById("loop-set-btn") as HTMLButtonElement;
 const loopRange         = document.getElementById("loop-range")!;
 const loopRangeLabel    = document.getElementById("loop-range-label")!;
+const practiceStatusBtn = document.getElementById("practice-status") as HTMLButtonElement;
 const loopClearBtn      = document.getElementById("loop-clear-btn") as HTMLButtonElement;
 const selectionMenu     = document.getElementById("selection-menu") as HTMLDetailsElement;
 const selectionMenuPanel = document.getElementById("selection-menu-panel")!;
@@ -4344,8 +4347,109 @@ function updateTempoBpm(): void {
   tempoBpm.textContent = formatBpm(effectiveBpm(api.score?.tempo ?? 0, speedPct));
 }
 
-tempoSlider.addEventListener("input", () => setSpeedPct(parseInt(tempoSlider.value, 10)));
-tempoSlider.addEventListener("dblclick", () => setSpeedPct(DEFAULT_SPEED_PCT));
+// ── Practice this (Part 20.6) ────────────────────────────────────────────────
+// The loop played from a slower speed, raised every few passes up to a
+// target, then kept there (src/practiceRamp.ts). A pass is one loop played
+// through: alphaTab fires `playerFinished` at each loop's end. Stop, pause,
+// the loop off or changed, the speed moved by hand or another score end the
+// run; all but the hand put the speed back. The dialog is with the
+// selection menu's items below.
+
+interface PracticeRun {
+  settings: RampSettings;
+  passesDone: number;
+  /** The speed before the run, put back when it ends. */
+  speedBefore: number;
+  /** The loop range practised: another one ends the run. */
+  startTick: number;
+  endTick: number;
+}
+
+let practiceRun: PracticeRun | null = null;
+
+function showPracticeStatus(): void {
+  const run = practiceRun;
+  practiceStatusBtn.hidden = run === null;
+  if (!run) return;
+  const point = rampPoint(run.settings, run.passesDone);
+  const speed = formatSpeed(point.speed);
+  practiceStatusBtn.textContent = t(point.reached ? "practice.reached" : "practice.status", { speed, pass: point.pass });
+  practiceStatusBtn.classList.toggle("reached", point.reached);
+  practiceStatusBtn.title = t("practice.status.title", {
+    start: formatSpeed(run.settings.start),
+    target: formatSpeed(run.settings.target),
+    step: `${run.settings.step}%`,
+    every: run.settings.every,
+    passesWord: t("practice.passes", { count: run.settings.every }),
+    before: formatSpeed(run.speedBefore),
+  });
+}
+
+/** End the run; `restore` puts the speed from before it back, `announce`
+ * says so in a toast. */
+function endPractice(restore: boolean, announce = false): void {
+  const run = practiceRun;
+  if (!run) return;
+  practiceRun = null;
+  showPracticeStatus();
+  if (!restore) return;
+  setSpeedPct(run.speedBefore);
+  if (announce) showToast("info", t("practice.ended", { count: run.passesDone, speed: formatSpeed(run.speedBefore) }));
+}
+
+/** Loop the current loop range with `settings`, from its start. Started
+ * while stopped, playback starts (with the count-in when it's on); while
+ * playing, it jumps to the range's start without one. */
+function startPractice(settings: RampSettings): void {
+  const range = api.playbackRange;
+  if (!range) return;
+  // A run replacing another keeps the speed from before the first.
+  const speedBefore = practiceRun?.speedBefore ?? speedPct;
+  practiceRun = null;
+  setLooping(true);
+  setSpeedPct(rampPoint(settings, 0).speed);
+  practiceRun = { settings, passesDone: 0, speedBefore, startTick: range.startTick, endTick: range.endTick };
+  showPracticeStatus();
+  try {
+    api.tickPosition = range.startTick;
+    if (!playerPlaying) api.play();
+  } catch (err) {
+    console.warn("[practice] play failed", err);
+  }
+}
+
+api.playerFinished.on(() => {
+  const run = practiceRun;
+  if (!run || !api.isLooping) return;
+  run.passesDone += 1;
+  const point = rampPoint(run.settings, run.passesDone);
+  if (point.speed !== speedPct) setSpeedPct(point.speed);
+  showPracticeStatus();
+});
+
+// Stop and pause end it (alphaTab's state is "paused" for both).
+api.playerStateChanged.on((e) => {
+  if (e.state !== alphaTab.synth.PlayerState.Playing) endPractice(true, true);
+});
+
+api.playbackRangeChanged.on((e) => {
+  const run = practiceRun;
+  const range = e.playbackRange;
+  if (run && (!range || range.startTick !== run.startTick || range.endTick !== run.endTick)) endPractice(true);
+});
+
+api.scoreLoaded.on(() => endPractice(true));
+
+practiceStatusBtn.addEventListener("click", () => endPractice(true));
+
+/** A speed set from the slider or the keys: it ends a run, kept as set. */
+function setSpeedByHand(pct: number): void {
+  endPractice(false);
+  setSpeedPct(pct);
+}
+
+tempoSlider.addEventListener("input", () => setSpeedByHand(parseInt(tempoSlider.value, 10)));
+tempoSlider.addEventListener("dblclick", () => setSpeedByHand(DEFAULT_SPEED_PCT));
 
 /** `window.localStorage`, or `null` where even accessing it throws. */
 function browserStorage(): Storage | null {
@@ -4363,6 +4467,7 @@ function isToggleOn(button: HTMLButtonElement): boolean {
 }
 
 function setLooping(enabled: boolean): void {
+  if (!enabled) endPractice(true);
   api.isLooping = enabled;
   reflectToggle(loopBtn, enabled);
 }
@@ -4474,6 +4579,7 @@ api.playbackRangeChanged.on((e) => {
 });
 
 loopClearBtn.addEventListener("click", () => {
+  endPractice(true);
   cancelLoopSelection();
   api.playbackRange = null;
   showLoopRange(null);
@@ -4651,6 +4757,7 @@ function dismissTopOverlay(): boolean {
   if (extractDialog.classList.contains("visible")) { closeExtractDialog(); return true; }
   if (midiDialog.classList.contains("visible")) { closeMidiDialog(); return true; }
   if (imageDialog.classList.contains("visible")) { closeImageDialog(); return true; }
+  if (practiceDialog.classList.contains("visible")) { closePracticeDialog(); return true; }
   if (mbPicker.classList.contains("visible")) { closePicker(); return true; }
   if (settingsModal.classList.contains("visible")) { closeSettings(); return true; }
   if (closeMenus()) return true;
@@ -4770,11 +4877,11 @@ document.addEventListener("keydown", (e) => {
       return;
     case "tempoDown":
       e.preventDefault();
-      setSpeedPct(speedPct - SPEED_STEP_PCT);
+      setSpeedByHand(speedPct - SPEED_STEP_PCT);
       return;
     case "tempoUp":
       e.preventDefault();
-      setSpeedPct(speedPct + SPEED_STEP_PCT);
+      setSpeedByHand(speedPct + SPEED_STEP_PCT);
       return;
     case null:
       return;
@@ -7073,6 +7180,7 @@ function selectionState(): SelectionState {
     pianoTrack: scoreTrack !== undefined && pitched.length > 0
       && isKeyboardTrack(pitched.length, pitched.some((staff) => staff.showTablature), scoreTrack.playbackInfo.program),
     bassDone: track !== null && loopBars ? modesDone(bassRemovals, track, loopBars.firstBar, loopBars.lastBar) : [],
+    playable: scoreReady && (soundFontReady || scoreHasBackingTrack),
   };
 }
 
@@ -7124,6 +7232,9 @@ function pickSelectionAction(id: SelectionActionId): void {
       break;
     case "positions":
       void openPositionsDialog();
+      break;
+    case "practice":
+      openPracticeDialog();
       break;
     default:
       if (id.startsWith("bass:")) removeBass(id.slice("bass:".length) as BassMode);
@@ -7696,6 +7807,73 @@ document.addEventListener("keydown", (event) => {
   event.stopPropagation();
 }, true);
 api.scoreLoaded.on(closePositionsDialog);
+
+// ── Practice this: the dialog (Part 20.6) ────────────────────────────────────
+// Selection menu › Practice this…: start, target, step and passes, the last
+// ones used remembered; Start runs the ramp (see "Practice this" above).
+const PREF_PRACTICE_RAMP = "practiceRamp";
+const practiceDialog    = document.getElementById("practice-dialog") as HTMLFormElement;
+const practicePlace     = document.getElementById("practice-place")!;
+const practiceStart     = document.getElementById("practice-start") as HTMLInputElement;
+const practiceTarget    = document.getElementById("practice-target") as HTMLInputElement;
+const practiceStep      = document.getElementById("practice-step") as HTMLInputElement;
+const practiceEvery     = document.getElementById("practice-every") as HTMLInputElement;
+const practicePasses    = document.getElementById("practice-passes")!;
+const practicePlan      = document.getElementById("practice-plan")!;
+const practiceGoBtn     = document.getElementById("practice-go") as HTMLButtonElement;
+const practiceCloseBtn  = document.getElementById("practice-close-btn") as HTMLButtonElement;
+
+/** The dialog's values, kept in range (an empty field takes its default). */
+function practiceFromDialog(): RampSettings {
+  const read = (input: HTMLInputElement): number | undefined => (input.value.trim() === "" ? undefined : input.valueAsNumber);
+  return clampRamp({ start: read(practiceStart), target: read(practiceTarget), step: read(practiceStep), every: read(practiceEvery) });
+}
+
+/** "pass(es)" after Every, and on which pass the target comes. */
+function refreshPracticePlan(): void {
+  const settings = practiceFromDialog();
+  practicePasses.textContent = t("practice.passes", { count: settings.every });
+  const passes = passesToTarget(settings);
+  practicePlan.textContent = passes === 0 ? t("practice.plan.now") : t("practice.plan", { pass: passes + 1 });
+}
+
+function openPracticeDialog(): void {
+  const state = selectionState();
+  if (practiceBlock(state) !== null || state.bars === null) return;
+  const settings = parseRampSettings(readPref(PREF_PRACTICE_RAMP));
+  practiceStart.value = String(settings.start);
+  practiceTarget.value = String(settings.target);
+  practiceStep.value = String(settings.step);
+  practiceEvery.value = String(settings.every);
+  practicePlace.textContent = selectionHeading(state);
+  refreshPracticePlan();
+  practiceDialog.classList.add("visible");
+  practiceGoBtn.focus();
+}
+
+function closePracticeDialog(): void {
+  practiceDialog.classList.remove("visible");
+}
+
+practiceDialog.addEventListener("input", refreshPracticePlan);
+practiceDialog.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const settings = practiceFromDialog();
+  writePref(PREF_PRACTICE_RAMP, JSON.stringify(settings));
+  closePracticeDialog();
+  startPractice(settings);
+});
+practiceCloseBtn.addEventListener("click", closePracticeDialog);
+// The global shortcuts skip inputs (the numbers here): Escape handled here.
+practiceDialog.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    closePracticeDialog();
+  }
+});
+practiceDialog.addEventListener("mousedown", (event) => event.stopPropagation());
+api.scoreLoaded.on(closePracticeDialog);
+
 document.addEventListener("mousedown", () => {
   if (lickDialog.classList.contains("visible")) closeLickDialog();
 });

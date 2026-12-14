@@ -30,9 +30,11 @@ export interface SelectionState {
   pianoTrack: boolean;
   /** The Remove bass modes already used on exactly these bars. */
   bassDone: readonly BassMode[];
+  /** Playback can start: a sound font, or the file's backing track. */
+  playable: boolean;
 }
 
-export type SelectionActionId = "saveLick" | "exportImage" | "copyTab" | "positions" | `bass:${BassMode}`;
+export type SelectionActionId = "saveLick" | "exportImage" | "copyTab" | "positions" | "practice" | `bass:${BassMode}`;
 
 export interface SelectionAction {
   id: SelectionActionId;
@@ -62,6 +64,14 @@ export function copyTabBlock(state: SelectionState): PlainKey | null {
   if (!state.scoreReady || state.bars === null) return "selection.blocked.rendering";
   if (state.track === null) return "selection.blocked.track";
   if (!state.tabTrack) return "selection.blocked.noTab";
+  return null;
+}
+
+/** Why the bars can't be practised with a speed ramp, or `null`. Any
+ * track: the shown ones all play. */
+export function practiceBlock(state: SelectionState): PlainKey | null {
+  if (!state.scoreReady || state.bars === null) return "selection.blocked.rendering";
+  if (!state.playable) return "selection.blocked.player";
   return null;
 }
 
@@ -102,6 +112,7 @@ export function selectionActions(state: SelectionState): SelectionAction[] {
     { id: "copyTab", label: "selection.copyTab", blocked: copyTabBlock(state) },
     // Other positions need the same: one track, with tab.
     { id: "positions", label: "selection.positions", blocked: copyTabBlock(state) },
+    { id: "practice", label: "selection.practice", blocked: practiceBlock(state) },
     ...(["lowest", "slash", "lowString", "lowStrings", "leftHand"] as const).map((mode): SelectionAction => ({
       id: `bass:${mode}`,
       label: BASS_LABELS[mode],

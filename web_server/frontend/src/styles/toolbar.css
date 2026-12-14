@@ -167,3 +167,7 @@ button.active { background: var(--bg-active); border-color: var(--border-active)
 #file-input { display: none; }
 
 .file-btn { display: inline-flex; align-items: center; gap: 4px; }
+/* Practice this (Part 20.6): speed and pass of the running ramp; a click ends it. */
+.practice-status { padding: 0 6px; font-size: 0.7rem; line-height: 1.4; color: var(--accent); border-color: var(--accent); font-variant-numeric: tabular-nums; }
+.practice-status.reached { color: var(--text); }
+.practice-status[hidden] { display: none; }
