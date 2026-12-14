@@ -58,6 +58,21 @@ function clickDownloadLink(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Characters no file name may hold (Windows' set, which covers the rest). */
+const FORBIDDEN = /[\\/:*?"<>|\u0000-\u001f]/g;
+
+function cleanName(text: string): string {
+  return text.replace(FORBIDDEN, " ").replace(/\s+/g, " ").trim().replace(/^\.+|\.+$/g, "").trim();
+}
+
+/** `{title} - {track}.{extension}`, or `{title}.{extension}` without a
+ * track name; "score" when the title is empty. */
+export function trackFileName(title: string, trackName: string, extension: string): string {
+  const stem = cleanName(title) || "score";
+  const track = cleanName(trackName);
+  return track ? `${stem} - ${track}.${extension}` : `${stem}.${extension}`;
+}
+
 /** The file name in a `Content-Disposition` header, else `fallback`. */
 export function fileNameFromDisposition(header: string | null, fallback: string): string {
   const match = header?.match(/filename="([^"]+)"/);

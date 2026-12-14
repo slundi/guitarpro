@@ -394,6 +394,7 @@
             <a id="saveas-gpx" class="menu-item" role="menuitem" href="#" download data-i18n="actions.gpx">Download as GPX</a>
             <button id="saveas-svg" class="menu-item" role="menuitem" disabled title="Render must complete before export" data-i18n="actions.svg" data-i18n-title="actions.svg.title">Download as SVG</button>
             <button id="saveas-midi" class="menu-item" role="menuitem" title="Download the tracks you pick as a MIDI file, as heard" data-i18n="actions.midi" data-i18n-title="actions.midi.title">Export MIDI…</button>
+            <button id="saveas-tab" class="menu-item" role="menuitem" title="Download or copy a track as a text tab" data-i18n="actions.tab" data-i18n-title="actions.tab.title">Export ASCII tab…</button>
             <div class="menu-sep"></div>
             <button id="edit-info-btn" data-shortcut="editInfo" class="menu-item edit-only" role="menuitem" hidden title="Edit the title, artist, album… in the file" data-i18n="actions.editInfo" data-i18n-title="actions.editInfo.title">Edit info…</button>
             <button id="extract-btn" class="menu-item" role="menuitem" title="Extract selected tracks" data-i18n="actions.extract" data-i18n-title="actions.extract.title">Extract tracks…</button>
@@ -649,7 +650,7 @@
         <button id="midi-all" class="midi-pick" data-i18n="midi.all">All</button>
         <button id="midi-none" class="midi-pick" data-i18n="midi.none">None</button>
       </div>
-      <div id="midi-track-list"></div>
+      <div id="midi-track-list" class="track-pick-list"></div>
       <label class="midi-lyrics" title="Lyric events on the tracks that sing them (🎤)" data-i18n-title="midi.lyrics.title"><input type="checkbox" id="midi-lyrics" checked> <span data-i18n="midi.lyrics">Lyrics</span></label>
       <label class="midi-lyrics" id="midi-mixer-wrap" title="Write the volume and pan set in the mixer instead of the file's (with tracks muted or solo, the tracks heard start checked)" data-i18n-title="midi.mixer.title" hidden><input type="checkbox" id="midi-mixer" checked> <span data-i18n="midi.mixer">Mixer's volume and pan</span></label>
       <div class="midi-hint" data-i18n="midi.hint">As heard: repeats played, transposition applied, written tempo, section markers.</div>
@@ -657,6 +658,19 @@
       <div class="extract-row">
         <button id="midi-download-btn" style="flex:1" data-i18n="common.download">Download</button>
         <button id="midi-close-btn" style="color:var(--text-muted)" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+      </div>
+    </div>
+
+    <!-- ASCII tab export dialog (Part 20.7): ⋯ › Export ASCII tab… -->
+    <div id="tab-dialog" role="dialog" aria-label="Export ASCII tab" data-i18n-aria-label="tab.export.label">
+      <div class="extract-row"><span class="extract-label" data-i18n="tab.export.track">Track</span></div>
+      <div id="tab-track-list" class="track-pick-list" role="radiogroup" aria-label="Track" data-i18n-aria-label="tab.export.track"></div>
+      <div id="tab-export-none" class="midi-hint" data-i18n="tab.export.none" hidden>No track here has a tab</div>
+      <div class="midi-hint" data-i18n="tab.export.hint">As on screen: transposition and changed chords included. Each bar is written once, repeats are marked.</div>
+      <div class="extract-row">
+        <button id="tab-download-btn" style="flex:1" data-i18n="common.download">Download</button>
+        <button id="tab-copy-btn" title="Copy the tab to the clipboard" data-i18n="tab.export.copy" data-i18n-title="tab.export.copy.title">Copy</button>
+        <button id="tab-close-btn" style="color:var(--text-muted)" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
       </div>
     </div>
 
@@ -897,7 +911,7 @@
           </label>
 
           <label class="settings-field">
-            <span data-i18n="settings.asciiTab">ASCII tab (selection menu › Copy as ASCII tab)</span>
+            <span data-i18n="settings.asciiTab">ASCII tab (⋯ › Export ASCII tab, selection menu › Copy as ASCII tab)</span>
             <span class="settings-threshold-row">
               <span data-i18n="settings.asciiTab.upTo">Lines up to</span>
               <input type="number" id="settings-ascii-width" min="40" max="200" step="1" inputmode="numeric">

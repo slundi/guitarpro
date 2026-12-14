@@ -5,6 +5,8 @@
 // Pure functions only — no DOM, no alphaTab — so they can be unit tested
 // with vitest. `main.ts` runs the dialog and the download.
 
+import { trackFileName } from "./save";
+
 /** What the dialog sends to `/extract`. */
 export interface MidiRequest {
   /** Score track indexes, in the file's order. */
@@ -47,17 +49,8 @@ export function singingTracks(infos: readonly { index: number; has_lyrics: boole
   return new Set(infos.filter((info) => info.has_lyrics === true).map((info) => info.index));
 }
 
-/** Characters no file name may hold (Windows' set, which covers the rest). */
-const FORBIDDEN = /[\\/:*?"<>|\u0000-\u001f]/g;
-
-function cleanName(text: string): string {
-  return text.replace(FORBIDDEN, " ").replace(/\s+/g, " ").trim().replace(/^\.+|\.+$/g, "").trim();
-}
-
 /** `{title}.mid`, or `{title} - {track}.mid` for one track; "score" when
  * the title is empty. */
 export function midiFileName(title: string, trackNames: readonly string[]): string {
-  const stem = cleanName(title) || "score";
-  const track = trackNames.length === 1 ? cleanName(trackNames[0]) : "";
-  return track ? `${stem} - ${track}.mid` : `${stem}.mid`;
+  return trackFileName(title, trackNames.length === 1 ? trackNames[0] : "", "mid");
 }

@@ -6,13 +6,16 @@ import {
   type TabSign,
   DEFAULT_ASCII_TAB_WIDTH,
   asciiTab,
+  barSigns,
+  capoLine,
   clampAsciiTabWidth,
   lineNames,
+  openingLine,
   tabBars,
   tabNote,
   tabTitle,
-  tuningLine,
 } from "./asciiTab";
+import type { TimelineMasterBar } from "./timeline";
 
 const STANDARD = [64, 59, 55, 50, 45, 40]; // e B G D A E, top first
 
@@ -125,6 +128,29 @@ describe("the bars' columns", () => {
     expect(built.columns[0].notes.map((written) => written.text)).toEqual(["3", "3"]);
   });
 
+  it("tells silent bars from bars where a note is held", () => {
+    const held = note(1, 3, { isTieDestination: true });
+    const built = tabBars([bar(0, [[beat(0, [])], []]), bar(1, [[beat(0, [held])]])], 6);
+    expect(built.map((each) => each.silent)).toEqual([true, false]);
+  });
+
+  it("writes the bar a repeat-bar sign stands for, under its own number", () => {
+    const first = bar(0, [[beat(0, [note(1, 3)])]]);
+    const second: BarLike = { ...bar(1, [[beat(0, [note(1, 5)])]]), previousBar: first };
+    const simple: BarLike = { ...bar(2, [[]]), simileMark: 1, previousBar: second };
+    const again: BarLike = { ...bar(3, [[]]), simileMark: 1, previousBar: simple };
+    const double: BarLike = { ...bar(3, [[]]), simileMark: 3, previousBar: { ...bar(2, [[]]), simileMark: 2, previousBar: second } };
+    const written = (each: BarLike) => {
+      const [built] = tabBars([each], 6);
+      return [built.number, built.silent, built.columns[0]?.notes[0]?.text];
+    };
+    expect(written(simple)).toEqual([3, false, "5"]);
+    expect(written(again)).toEqual([4, false, "5"]);
+    expect(written(double)).toEqual([4, false, "5"]);
+    // The first bar of the file has nothing to repeat.
+    expect(written({ ...bar(0, [[]]), simileMark: 1, previousBar: null })).toEqual([1, true, undefined]);
+  });
+
   it("puts grace notes just before their beat", () => {
     const [built] = tabBars([bar(0, [[beat(0, [note(3, 5)], 2), beat(0, [note(3, 7)])]])], 6);
     expect(built.columns.map((column) => column.grace)).toEqual([true, false]);
@@ -142,22 +168,22 @@ describe("names and header lines", () => {
     expect(lineNames([62, 59, 55, 50, 45, 38])).toEqual(["d", "B", "G", "D", "A", "D"]);
   });
 
-  it("lists the tuning from the lowest string, with the capo", () => {
-    const labels = { tuning: "Tuning", capo: "Capo" };
-    expect(tuningLine(STANDARD, 0, labels)).toBe("Tuning: E A D G B E");
-    expect(tuningLine(STANDARD, 2, labels)).toBe("Tuning: E A D G B E · Capo 2");
+  it("has a line for the capo only when there's one", () => {
+    expect(capoLine(0, "Capo")).toBeNull();
+    expect(capoLine(2, "Capo")).toBe("Capo 2");
   });
 
   it("titles the song, the track and the bars", () => {
     expect(tabTitle("Song", "Artist", "Lead", { firstBar: 4, lastBar: 7 })).toBe("Song — Artist · Lead · bars 5–8");
     expect(tabTitle("", "", "", { firstBar: 0, lastBar: 0 })).toBe("bar 1");
+    expect(tabTitle("Song", "Artist", "Lead", null)).toBe("Song — Artist · Lead");
   });
 });
 
 describe("the tab text", () => {
   const names = lineNames(STANDARD);
   const plain = (bars: ReturnType<typeof tabBars>, width = 80) =>
-    asciiTab({ title: null, tuning: null, names, bars, width, legend: null });
+    asciiTab({ header: [], names, bars, width, legend: null });
 
   it("spaces notes by their durations, a 16th a column", () => {
     // A quarter, two eighths, an eighth rest.
@@ -182,14 +208,14 @@ describe("the tab text", () => {
     expect(plain(bars)).toContain("D|-12b14r12-12-|");
   });
 
-  it("writes the title, tuning, numbers and the signs used", () => {
+  it("writes the header, numbers and the signs used, without the tuning", () => {
     const hammer = { isHammerPullOrigin: true, hammerPullDestination: { fret: 7 } };
     const bars = tabBars([bar(4, [[beat(0, [note(2, 5, hammer)]), beat(480, [note(2, 7, { vibrato: 1 })])]], 960)], 6);
-    const text = asciiTab({ title: "Song · bar 5", tuning: "Tuning: E A D G B E", names, bars, width: 80, legend: LEGEND });
+    const text = asciiTab({ header: ["Song · bar 5", null, "Capo 2"], names, bars, width: 80, legend: LEGEND });
     expect(text).toBe(
       [
         "Song · bar 5",
-        "Tuning: E A D G B E",
+        "Capo 2",
         "",
         "  5",
         "e|-------|",
@@ -226,6 +252,144 @@ describe("the tab text", () => {
 
   it("leaves the legend out when no sign is used", () => {
     const bars = tabBars([bar(0, [[beat(0, [note(1, 0)])]], 960)], 6);
-    expect(asciiTab({ title: null, tuning: null, names, bars, width: 80, legend: LEGEND })).not.toContain("hammer");
+    expect(asciiTab({ header: [], names, bars, width: 80, legend: LEGEND })).not.toContain("hammer");
+  });
+});
+
+function masterBar(extra: Partial<TimelineMasterBar> = {}): TimelineMasterBar {
+  return {
+    timeSignatureNumerator: 4,
+    timeSignatureDenominator: 4,
+    isRepeatStart: false,
+    repeatCount: 0,
+    alternateEndings: 0,
+    section: null,
+    tempoAutomations: [],
+    calculateDuration: () => 3840,
+    ...extra,
+  };
+}
+
+const score = (...masterBars: TimelineMasterBar[]) => ({ tempo: 120, masterBars });
+
+describe("a whole track's signs", () => {
+  it("opens with the tempo and time signature", () => {
+    expect(openingLine(score(masterBar()))).toBe("♩=120 · 4/4");
+    expect(openingLine(score(masterBar({ timeSignatureNumerator: 3, tempoAutomations: [{ value: 95.6 }] })))).toBe("♩=96 · 3/4");
+    expect(openingLine(score())).toBeNull();
+  });
+
+  it("marks changes only, the opening ones left to the header", () => {
+    const signs = barSigns(score(
+      masterBar({ tempoAutomations: [{ value: 120 }] }),
+      masterBar({ tempoAutomations: [{ value: 120 }] }),
+      masterBar({ timeSignatureNumerator: 3, tempoAutomations: [{ value: 96 }] }),
+      masterBar({ timeSignatureNumerator: 3, tempoAutomations: [{ value: 96 }, { value: 80 }] }),
+      masterBar({ timeSignatureNumerator: 3, tempoAutomations: [{ value: 80 }] }),
+    ));
+    expect(signs.map((sign) => sign.above)).toEqual(["", "", "3/4 ♩=96", "♩=96→80", ""]);
+  });
+
+  it("marks an ending where it starts", () => {
+    const signs = barSigns(score(
+      masterBar({ isRepeatStart: true }),
+      masterBar({ alternateEndings: 0b011 }),
+      masterBar({ alternateEndings: 0b011, repeatCount: 3 }),
+      masterBar({ alternateEndings: 0b100 }),
+    ));
+    expect(signs.map((sign) => sign.above)).toEqual(["", "1.2.", "", "3."]);
+    expect(signs.map((sign) => sign.repeatStart)).toEqual([true, false, false, false]);
+    expect(signs.map((sign) => sign.repeatEnd)).toEqual([null, null, 3, null]);
+  });
+});
+
+describe("a whole track's text", () => {
+  const names = lineNames([43, 38, 33, 28]);
+  const whole = (signs: ReturnType<typeof barSigns>, contents: BeatLike[][], width = 80) =>
+    asciiTab({
+      header: [],
+      names,
+      bars: tabBars(contents.map((beats, index) => bar(index, [beats], 960)), 4),
+      width,
+      legend: null,
+      track: { signs, rest: "rest" },
+    });
+  const played = [beat(0, [note(1, 3)])];
+  const silent = [beat(0, [])];
+
+  it("draws repeats, their count, endings and changes over the bars", () => {
+    const signs = barSigns(score(
+      masterBar({ isRepeatStart: true }),
+      masterBar({ alternateEndings: 0b01, repeatCount: 3 }),
+      masterBar({ alternateEndings: 0b10, tempoAutomations: [{ value: 90 }] }),
+    ));
+    expect(whole(signs, [played, played, played])).toBe(
+      [
+        "         1.  x3 2. ♩=90",
+        "  1      2      3",
+        "G|:-----|-----:|-------|",
+        "D|:-----|-----:|-------|",
+        "A|:-----|-----:|-------|",
+        "E|:-3---|-3---:|-3-----|",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("starts a system at each section, under its name", () => {
+    const signs = barSigns(score(
+      masterBar({ section: { marker: "A", text: "Intro" } }),
+      masterBar(),
+      masterBar({ section: { marker: "", text: "Verse\n1" } }),
+    ));
+    const systems = whole(signs, [played, played, played]).trimEnd().split("\n\n");
+    expect(systems.map((system) => system.split("\n").slice(0, 2))).toEqual([
+      ["[Intro]", "  1     2"],
+      ["[Verse 1]", "  3"],
+    ]);
+  });
+
+  it("shortens silent stretches, not one silent bar", () => {
+    const signs = barSigns(score(...Array.from({ length: 6 }, () => masterBar())));
+    expect(whole(signs, [silent, played, silent, silent, silent, played])).toBe(
+      [
+        "  1     2     3–5: rest  6",
+        "G|-----|-----|----------|-----|",
+        "D|-----|-----|----------|-----|",
+        "A|-----|-----|----------|-----|",
+        "E|-----|-3---|----------|-3---|",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("cuts a silent stretch where something is shown", () => {
+    const signs = barSigns(score(
+      masterBar(),
+      masterBar({ repeatCount: 2 }),
+      masterBar(),
+      masterBar({ section: { marker: "", text: "Solo" } }),
+      masterBar(),
+      masterBar({ tempoAutomations: [{ value: 90 }] }),
+      masterBar({ isRepeatStart: true }),
+    ));
+    const text = whole(signs, Array.from({ length: 7 }, () => silent));
+    expect(text).toContain("1–2: rest  3\n");
+    expect(text).toContain("4–5: rest  6     7\n");
+    expect(text).toContain("G|---------:|-----|\n");
+  });
+
+  it("keeps every row of a system the same width, within the limit", () => {
+    const signs = barSigns(score(
+      ...Array.from({ length: 12 }, (_, index) =>
+        masterBar({ isRepeatStart: index % 3 === 0, repeatCount: index % 3 === 2 ? 4 : 0, tempoAutomations: [{ value: 100 + index }] })),
+    ));
+    const systems = whole(signs, Array.from({ length: 12 }, () => played), 40).trimEnd().split("\n\n");
+    expect(systems.length).toBeGreaterThan(1);
+    for (const system of systems) {
+      const rows = system.split("\n").slice(-4);
+      expect(new Set(rows.map((row) => row.length)).size).toBe(1);
+      expect(rows[0].length).toBeLessThanOrEqual(40);
+    }
   });
 });

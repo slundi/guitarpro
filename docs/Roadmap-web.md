@@ -1051,11 +1051,13 @@ changes into the file comes later.
       User's choices: the **selection's track** only; spacing **by duration**;
       **copied straight away** (toast), the width in Settings › Score & tabs;
       extras: **title line, tuning and capo line, bar numbers, legend**.
+      Changed with 20.7: no tuning line any more, as each line starts with
+      its string's name; only "Capo 2" when there's a capo.
 
       Done as:
       - `src/asciiTab.ts` (pure, tested): `tabNote` / `tabBars` read the
         fields of alphaTab's model (structural types: `NoteLike`, `BeatLike`,
-        `BarLike`), `lineNames`, `tuningLine`, `tabTitle`, `asciiTab`
+        `BarLike`), `lineNames`, `capoLine`, `tabTitle`, `asciiTab`
       - spacing: one column a 16th (240 ticks) to the next onset of any voice,
         and always the text + 1; each bar starts with a dash, at least as wide
         as its number. Voices share the lines (a string another voice uses at
@@ -1067,9 +1069,8 @@ changes into the file comes later.
         and `r7` release, `5h` / `7p` (by the destination fret), `~` vibrato.
         Palm mute, let ring and the rest have no usual sign: left out
       - names: ASCII letters, sharps as `#`; the top line in small letters when
-        another line shares its name (e … E). Tuning line from the lowest string;
-        the capo from the staff, so the view's transposition shows as "Capo 2"
-        with the same frets
+        another line shares its name (e … E). The capo is from the
+        staff, so the view's transposition shows as "Capo 2" with the same frets
       - greyed out with a reason for a track without tab (drums, keys, voice:
         no stringed, non-percussion staff) or no track picked
       - copy: `navigator.clipboard.writeText` in a secure context, else a
@@ -1384,6 +1385,37 @@ changes into the file comes later.
         every pass): 100, 125, 150 % then "target reached" at each loop end,
         stop put back 100 % with the toast, values remembered, slider by hand
         kept 90 %, loop cleared put back 90 %; no console errors
+- [x] 20.7 **Export a whole track as ASCII tab**: ⋯ › Export ASCII tab…, on
+      20.2's renderer
+
+      User's choices: a **small dialog** (one track; Download as .txt or
+      Copy); **no tuning line**, the capo only when there is one, here and in
+      20.2; extras **section names, repeats and endings, tempo and time
+      signature, silent bars shortened**, for the export only (the
+      selection's copy stays compact).
+
+      Done as:
+      - dialog: the tracks in the view's order, the first shown one with tab
+        picked; drums, keys (`isKeyboardTrack`: Guitar Pro gives pianos
+        strings too) and voice greyed out. File `{title} - {track}.txt`
+        (`trackFileName` in `src/save.ts`, shared with the MIDI export)
+      - header: title · track, capo, then "♩=165 · 4/4"
+      - `barSigns` (over the timeline's `headerBars`): changes only, in a row
+        above the bar numbers ("1." "2.3." where an ending starts, "3/4",
+        "♩=96", "♩=96→80" when it moves within the bar); `|:` and `:|` on
+        every line, "x3" over the end when played more than twice
+      - each section starts a new system under "[Intro]"
+      - two or more silent bars in a row: one short bar, "3–8: rest"; cut
+        where a section, repeat, ending or change is shown. A held (tied)
+        note isn't silence; a single silent bar keeps its length
+      - bars are written once, in the file's order. Jumps (D.C., D.S., Coda,
+        Fine) aren't written
+      - a bar with a repeat-bar sign (%) is written as the bar it repeats, as
+        alphaTab plays it; 20.2's copy drew it empty before
+      - same width setting as 20.2
+      - checked: every Guitar Pro test file (255 tracks, lines of a system all
+        the same length), and the dialog in headless Firefox on Demo v5
+        (download, copy, Esc, selection copy; no console errors)
 
 ### To decide
 

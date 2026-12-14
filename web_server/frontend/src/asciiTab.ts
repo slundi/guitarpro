@@ -1,9 +1,10 @@
-// Copy the selected bars of a track as ASCII tab (Roadmap-web 20.2): pure
-// functions over the fields of alphaTab's model they read (so the view's
-// transposition and changed chords are kept), no DOM.
+// A track as ASCII tab: the selected bars copied (Roadmap-web 20.2), or the
+// whole track exported (20.7). Pure functions over the fields of alphaTab's
+// model they read (so the view's transposition and changed chords are kept),
+// no DOM.
 //
 //   Demo — Artist · Rhythm Guitar · bars 2–3
-//   Tuning: E A D G B E · Capo 2
+//   Capo 2
 //
 //     2               3
 //   e|----------------|-------7h9-----|
@@ -15,9 +16,25 @@
 // Spacing follows the durations: a 16th gets one column, an 8th two, a
 // quarter four… and always room for what's written. Voices share the
 // lines; a note on a string another voice already uses at that moment is
-// left out. Tied notes aren't written again. Lines wrap between bars.
+// left out. Tied notes aren't written again. A bar with a repeat-bar sign
+// (%) is written as the bar it repeats. Lines wrap between bars.
+//
+// The tuning has no line of its own: each string's name starts its line.
+//
+// A whole track also gets its opening tempo and time signature, its
+// sections (each starts a new system), repeats, endings and changes above
+// the bars, and its silent stretches shortened:
+//
+//   Demo — Artist · Rhythm Guitar
+//   ♩=120 · 4/4
+//
+//   [Intro]
+//            1.  x3 2. ♩=90
+//     1      2      3       4–8: rest
+//   e|:-----|-----:|-------|----------|
 
 import type { BarRange } from "./practice";
+import { type TimelineMasterBar, headerBars } from "./timeline";
 
 export const PREF_ASCII_TAB_WIDTH = "asciiTabWidth";
 export const DEFAULT_ASCII_TAB_WIDTH = 80;
@@ -46,6 +63,8 @@ const SLIDE_OUT_PICK_UP = 6; // SlideOutType.PickSlideUp
 const NO_HARMONIC = 0; // HarmonicType.None
 const NO_VIBRATO = 0; // VibratoType.None
 const NO_GRACE = 0; // GraceType.None
+const REPEATS_ONE_BAR = 1; // SimileMark.Simple
+const REPEATS_TWO_BARS = [2, 3]; // SimileMark.FirstOfDouble, SecondOfDouble
 
 export interface NoteLike {
   /** 1 = the lowest string. */
@@ -75,6 +94,9 @@ export interface BeatLike {
 export interface BarLike {
   voices: readonly { beats: readonly BeatLike[] }[];
   masterBar: { index: number; calculateDuration(): number };
+  /** A repeat-bar sign (%, over one or two bars). */
+  simileMark?: number;
+  previousBar?: BarLike | null;
 }
 
 // ── What is written ──────────────────────────────────────────────────────────
@@ -104,6 +126,8 @@ export interface TabBar {
   /** Ticks. */
   duration: number;
   columns: TabColumn[];
+  /** No note at all, tied ones included. */
+  silent: boolean;
 }
 
 /** How `note` is written on a staff of `lineCount` strings; `null` for a
@@ -176,11 +200,28 @@ export function tabNote(note: NoteLike, lineCount: number): TabNote | null {
   return { line, text, signs };
 }
 
+/** The bar whose notes are played in `bar`: itself, or the one its
+ * repeat-bar sign stands for. */
+function playedBar(bar: BarLike): BarLike {
+  let played = bar;
+  for (;;) {
+    const mark = played.simileMark ?? 0;
+    const back = mark === REPEATS_ONE_BAR
+      ? played.previousBar
+      : REPEATS_TWO_BARS.includes(mark)
+        ? played.previousBar?.previousBar
+        : null;
+    if (!back) return played;
+    played = back;
+  }
+}
+
 /** `bars` as columns of notes, every voice together. */
 export function tabBars(bars: readonly BarLike[], lineCount: number): TabBar[] {
   return bars.map((bar) => {
+    const { voices } = playedBar(bar);
     const columns = new Map<string, TabColumn>();
-    for (const voice of bar.voices) {
+    for (const voice of voices) {
       // Grace notes in a row before one onset keep their order.
       const graceOrder = new Map<number, number>();
       for (const beat of voice.beats) {
@@ -206,7 +247,12 @@ export function tabBars(bars: readonly BarLike[], lineCount: number): TabBar[] {
       .sort(([keyA, a], [keyB, b]) => a.start - b.start || Number(b.grace) - Number(a.grace) || keyA.localeCompare(keyB))
       .map(([, column]) => column);
     for (const column of ordered) column.notes.sort((a, b) => a.line - b.line);
-    return { number: bar.masterBar.index + 1, duration: bar.masterBar.calculateDuration(), columns: ordered };
+    return {
+      number: bar.masterBar.index + 1,
+      duration: bar.masterBar.calculateDuration(),
+      columns: ordered,
+      silent: voices.every((voice) => voice.beats.every((beat) => beat.notes.length === 0)),
+    };
   });
 }
 
@@ -228,17 +274,94 @@ export function lineNames(tuning: readonly number[]): string[] {
   return names.map((name) => name.padEnd(width, " "));
 }
 
-/** "Tuning: E A D G B E · Capo 2": lowest string first. */
-export function tuningLine(tuning: readonly number[], capo: number, labels: { tuning: string; capo: string }): string {
-  const low = [...tuning].reverse().map(pitchClass).join(" ");
-  return capo > 0 ? `${labels.tuning}: ${low} · ${labels.capo} ${capo}` : `${labels.tuning}: ${low}`;
+/** "Capo 2"; `null` without one. (The tuning is in front of the lines.) */
+export function capoLine(capo: number, label: string): string | null {
+  return capo > 0 ? `${label} ${capo}` : null;
 }
 
-/** "Song — Artist · Lead · bars 5–8"; blank parts left out. */
-export function tabTitle(title: string, artist: string, trackName: string, bars: BarRange): string {
+/** "Song — Artist · Lead · bars 5–8"; blank parts left out, and the bars
+ * for a whole track (`null`). */
+export function tabTitle(title: string, artist: string, trackName: string, bars: BarRange | null): string {
   const song = [title.trim(), artist.trim()].filter((part) => part !== "").join(" — ");
-  const where = bars.firstBar === bars.lastBar ? `bar ${bars.firstBar + 1}` : `bars ${bars.firstBar + 1}–${bars.lastBar + 1}`;
+  let where = "";
+  if (bars) where = bars.firstBar === bars.lastBar ? `bar ${bars.firstBar + 1}` : `bars ${bars.firstBar + 1}–${bars.lastBar + 1}`;
   return [song, trackName.trim(), where].filter((part) => part !== "").join(" · ");
+}
+
+// ── The whole track's signs ──────────────────────────────────────────────────
+
+/** What a whole track shows around one bar. */
+export interface BarSigns {
+  /** The section starting here. */
+  section: string | null;
+  /** Above the bar: its ending, a new time signature or tempo. */
+  above: string;
+  repeatStart: boolean;
+  /** Times played, where a repeat sign closes the bar. */
+  repeatEnd: number | null;
+}
+
+export interface SignsScore {
+  tempo: number;
+  masterBars: readonly TimelineMasterBar[];
+}
+
+/** "♩=120 · 4/4": how the score starts; `null` without a bar. */
+export function openingLine(score: SignsScore): string | null {
+  const first = score.masterBars[0];
+  return first ? `♩=${openingTempo(score)} · ${first.timeSignatureNumerator}/${first.timeSignatureDenominator}` : null;
+}
+
+function openingTempo(score: SignsScore): number {
+  return Math.round(score.masterBars[0]?.tempoAutomations[0]?.value ?? score.tempo);
+}
+
+/** Every bar's signs. The opening tempo and time signature are left to
+ * {@link openingLine}; a bar whose tempo moves shows where from and to. */
+export function barSigns(score: SignsScore): BarSigns[] {
+  const header = headerBars({ tempo: score.tempo, tracks: [], masterBars: score.masterBars });
+  let tempo = openingTempo(score);
+  return header.map((bar, index): BarSigns => {
+    const above: string[] = [];
+    const previous = header[index - 1];
+    const endingStarts = !previous || previous.repeatEnd !== null || previous.endings.join() !== bar.endings.join();
+    if (bar.endings.length > 0 && endingStarts) above.push(bar.endings.map((ending) => `${ending}.`).join(""));
+    if (bar.timeSignature !== null && index > 0) above.push(bar.timeSignature);
+    const tempos = score.masterBars[index].tempoAutomations.map((change) => Math.round(change.value));
+    if (tempos.some((value) => value !== tempo)) {
+      const last = tempos[tempos.length - 1];
+      above.push(tempos[0] === last ? `♩=${last}` : `♩=${tempos[0]}→${last}`);
+      tempo = last;
+    }
+    return {
+      section: bar.marker?.replace(/\s+/g, " ") ?? null,
+      above: above.join(" "),
+      repeatStart: bar.repeatStart,
+      repeatEnd: bar.repeatEnd,
+    };
+  });
+}
+
+/** Bars drawn as one: several only for a silent stretch (inclusive). */
+interface BarSpan {
+  first: number;
+  last: number;
+}
+
+/** `bars` one by one, but a stretch of silent ones with nothing shown in
+ * between (section, repeat, change) together. */
+function barSpans(bars: readonly TabBar[], signs: readonly BarSigns[]): BarSpan[] {
+  const spans: BarSpan[] = [];
+  bars.forEach((bar, index) => {
+    const open = spans[spans.length - 1];
+    const here = signs[index];
+    const joins = open !== undefined && bar.silent && bars[index - 1].silent
+      && signs[index - 1]?.repeatEnd == null
+      && here !== undefined && here.section === null && here.above === "" && !here.repeatStart;
+    if (joins) open.last = index;
+    else spans.push({ first: index, last: index });
+  });
+  return spans;
 }
 
 // ── Layout ───────────────────────────────────────────────────────────────────
@@ -269,14 +392,47 @@ function barCells(bar: TabBar, lineCount: number): string[] {
     const empty = Math.max(1, Math.round(bar.duration / TICKS_PER_COLUMN));
     for (let line = 0; line < lineCount; line++) lines[line] += "-".repeat(empty);
   }
-  // Room for the bar's number above it.
-  const room = String(bar.number).length + 1;
-  return lines.map((text) => text.padEnd(Math.max(room, text.length), "-"));
+  return lines;
+}
+
+/** A bar, or a silent stretch, ready to be put on a system. */
+interface DrawnBar {
+  section: string | null;
+  /** Over the bar, as wide as it: its signs, then its number. */
+  above: string;
+  number: string;
+  /** Each line's text, the closing "|" included. */
+  lines: string[];
+}
+
+function drawBar(input: AsciiTabInput, span: BarSpan): DrawnBar {
+  const bar = input.bars[span.first];
+  const lineCount = input.names.length;
+  const signs = input.track?.signs[span.first];
+  const repeatEnd = input.track?.signs[span.last]?.repeatEnd ?? null;
+  const times = repeatEnd !== null && repeatEnd > 2 ? `x${repeatEnd}` : "";
+  const over = signs?.above ?? "";
+
+  const silentRun = span.last > span.first;
+  const number = silentRun ? `${bar.number}–${input.bars[span.last].number}: ${input.track?.rest ?? ""}` : String(bar.number);
+  const cells = silentRun ? Array.from({ length: lineCount }, () => "-") : barCells(bar, lineCount);
+  const opening = signs?.repeatStart ? ":" : "";
+  const closing = repeatEnd !== null ? ":" : "";
+  // Room for what's written above the bar.
+  const room = Math.max(number.length + 1, [over, times].filter((part) => part !== "").join(" ").length);
+  const lines = cells.map((text) => `${(opening + text).padEnd(room - closing.length, "-")}${closing}|`);
+  const width = lines[0]?.length ?? room + 1;
+  return {
+    section: signs?.section ?? null,
+    above: `${over.padEnd(width - 1 - times.length, " ")}${times} `,
+    number: number.padEnd(width, " "),
+    lines,
+  };
 }
 
 export interface AsciiTabInput {
-  title: string | null;
-  tuning: string | null;
+  /** The lines before the tab (title, capo…); blank ones left out. */
+  header: readonly (string | null)[];
   /** The lines' names, top first (see {@link lineNames}). */
   names: readonly string[];
   bars: readonly TabBar[];
@@ -284,39 +440,47 @@ export interface AsciiTabInput {
   width: number;
   /** Each sign's meaning; `null` for no legend. */
   legend: Readonly<Record<TabSign, string>> | null;
+  /** For a whole track: each bar's signs, and the word for a silent
+   * stretch ("rest"), which is then shortened. */
+  track?: { signs: readonly BarSigns[]; rest: string };
 }
 
 /** The whole text, ending with a newline. */
 export function asciiTab(input: AsciiTabInput): string {
-  const lineCount = input.names.length;
   const head = input.names.map((name) => `${name}|`);
   const indent = head.length > 0 ? head[0].length : 1;
-  const out: string[] = [];
-  if (input.title) out.push(input.title);
-  if (input.tuning) out.push(input.tuning);
+  const out = input.header.filter((line): line is string => line !== null && line !== "");
   if (out.length > 0) out.push("");
 
-  let rows = [...head];
-  let numbers = " ".repeat(indent);
+  let system: DrawnBar[] = [];
+  let used = indent;
   const flush = () => {
-    if (numbers.trim() === "") return;
-    out.push(numbers.trimEnd(), ...rows, "");
-    rows = [...head];
-    numbers = " ".repeat(indent);
+    if (system.length === 0) return;
+    const { section } = system[0];
+    if (section !== null) out.push(`[${section}]`);
+    for (const row of [system.map((bar) => bar.above), system.map((bar) => bar.number)]) {
+      const text = row.join("");
+      if (text.trim() !== "") out.push(`${" ".repeat(indent)}${text}`.trimEnd());
+    }
+    out.push(...head.map((name, line) => name + system.map((bar) => bar.lines[line]).join("")), "");
+    system = [];
+    used = indent;
   };
-  for (const bar of input.bars) {
-    const cells = barCells(bar, lineCount);
-    const barWidth = (cells[0]?.length ?? 0) + 1;
-    if (numbers.trim() !== "" && rows[0].length + barWidth > input.width) flush();
-    numbers += String(bar.number).padEnd(barWidth, " ");
-    rows = rows.map((row, line) => `${row}${cells[line]}|`);
+  const spans = input.track
+    ? barSpans(input.bars, input.track.signs)
+    : input.bars.map((_, index): BarSpan => ({ first: index, last: index }));
+  for (const span of spans) {
+    const bar = drawBar(input, span);
+    if (bar.section !== null || used + bar.number.length > input.width) flush();
+    system.push(bar);
+    used += bar.number.length;
   }
   flush();
 
   if (input.legend) {
-    const used = new Set(input.bars.flatMap((bar) => bar.columns.flatMap((column) => column.notes.flatMap((note) => note.signs))));
+    const signs = new Set(input.bars.flatMap((bar) => bar.columns.flatMap((column) => column.notes.flatMap((note) => note.signs))));
     const legend = input.legend;
-    const parts = TAB_SIGNS.filter((sign) => used.has(sign)).map((sign) => legend[sign]);
+    const parts = TAB_SIGNS.filter((sign) => signs.has(sign)).map((sign) => legend[sign]);
     if (parts.length > 0) out.push(parts.join(" · "));
   }
   while (out.length > 0 && out[out.length - 1] === "") out.pop();

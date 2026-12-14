@@ -312,11 +312,13 @@ import {
   PREF_ASCII_TAB_WIDTH,
   type TabSign,
   asciiTab,
+  barSigns,
+  capoLine,
   clampAsciiTabWidth,
   lineNames,
+  openingLine,
   tabBars,
   tabTitle,
-  tuningLine,
 } from "./asciiTab";
 import {
   MAX_PASSAGE_EVENTS,
@@ -486,7 +488,7 @@ import {
   t,
   translateKey,
 } from "./i18n";
-import { fileNameFromDisposition, inDesktopApp, saveBlob, saveFromUrl } from "./save";
+import { fileNameFromDisposition, inDesktopApp, saveBlob, saveFromUrl, trackFileName } from "./save";
 import { readLangMirror, saveLanguage } from "./serverSettings";
 import {
   parseSettingsSection,
@@ -4776,6 +4778,7 @@ function dismissTopOverlay(): boolean {
   if (lickDialog.classList.contains("visible")) { closeLickDialog(); return true; }
   if (extractDialog.classList.contains("visible")) { closeExtractDialog(); return true; }
   if (midiDialog.classList.contains("visible")) { closeMidiDialog(); return true; }
+  if (tabDialog.classList.contains("visible")) { closeTabDialog(); return true; }
   if (imageDialog.classList.contains("visible")) { closeImageDialog(); return true; }
   if (practiceDialog.classList.contains("visible")) { closePracticeDialog(); return true; }
   if (mbPicker.classList.contains("visible")) { closePicker(); return true; }
@@ -7342,6 +7345,13 @@ interface LickSelection {
   bars: BarRange;
 }
 
+/** Whether `track` is played on keys (see `isKeyboardTrack`). */
+function isPianoTrack(track: alphaTab.model.Track): boolean {
+  const pitched = track.staves.filter((staff) => !staff.isPercussion);
+  return pitched.length > 0
+    && isKeyboardTrack(pitched.length, pitched.some((staff) => staff.showTablature), track.playbackInfo.program);
+}
+
 /** What the selection menu's items depend on (Part 20.0). The track: the
  * one right-clicked or pressed last, else the only one shown. */
 function selectionState(): SelectionState {
@@ -7357,8 +7367,7 @@ function selectionState(): SelectionState {
     track: track !== null && scoreTrack ? track : null,
     tabTrack: tabStaffOf(track) !== null,
     pitchedTrack: pitched.length > 0,
-    pianoTrack: scoreTrack !== undefined && pitched.length > 0
-      && isKeyboardTrack(pitched.length, pitched.some((staff) => staff.showTablature), scoreTrack.playbackInfo.program),
+    pianoTrack: scoreTrack !== undefined && isPianoTrack(scoreTrack),
     bassDone: track !== null && loopBars ? modesDone(bassRemovals, track, loopBars.firstBar, loopBars.lastBar) : [],
     playable: scoreReady && (soundFontReady || scoreHasBackingTrack),
     index: indexStatus?.enabled === true,
@@ -7719,8 +7728,7 @@ function selectionAsciiTab(): string | null {
   if (copyTabBlock(state) !== null || !staff || !score || state.bars === null) return null;
   const bars = staff.bars.slice(state.bars.firstBar, state.bars.lastBar + 1);
   return asciiTab({
-    title: tabTitle(score.title, score.artist, staff.track.name, state.bars),
-    tuning: tuningLine(staff.tuning, staff.capo, { tuning: t("tab.tuning"), capo: t("tab.capo") }),
+    header: [tabTitle(score.title, score.artist, staff.track.name, state.bars), capoLine(staff.capo, t("tab.capo"))],
     names: lineNames(staff.tuning),
     bars: tabBars(bars, staff.tuning.length),
     width: asciiTabWidth(),
@@ -7750,10 +7758,19 @@ async function copyText(text: string): Promise<void> {
 
 function copySelectionTab(): void {
   const text = selectionAsciiTab();
-  if (text === null) return;
-  copyText(text)
-    .then(() => showToast("success", t("tab.copied")))
-    .catch((e: unknown) => showToast("error", t("tab.copyFailed"), e instanceof Error ? e.message : String(e)));
+  if (text !== null) void copyTab(text);
+}
+
+/** Whether `text` got copied; a toast tells either way. */
+async function copyTab(text: string): Promise<boolean> {
+  try {
+    await copyText(text);
+    showToast("success", t("tab.copied"));
+    return true;
+  } catch (e) {
+    showToast("error", t("tab.copyFailed"), e instanceof Error ? e.message : String(e));
+    return false;
+  }
 }
 
 // ── Other positions for the selected bars (Part 20.3) ────────────────────────
@@ -8608,6 +8625,93 @@ midiDownload.addEventListener("click", () => void downloadMidi());
 midiClose.addEventListener("click", closeMidiDialog);
 // Its track list belongs to the score it was opened on.
 api.scoreLoaded.on(closeMidiDialog);
+
+// ── ASCII tab export (Part 20.7) ─────────────────────────────────────────────
+// ⋯ › Export ASCII tab…: one whole track as text, from alphaTab's model like
+// the selection's copy (20.2), with its sections, repeats and changes.
+const saveasTabBtn = document.getElementById("saveas-tab") as HTMLButtonElement;
+const tabDialog    = document.getElementById("tab-dialog")!;
+const tabTrackList = document.getElementById("tab-track-list")!;
+const tabNoTrack   = document.getElementById("tab-export-none")!;
+const tabDownload  = document.getElementById("tab-download-btn") as HTMLButtonElement;
+const tabCopy      = document.getElementById("tab-copy-btn") as HTMLButtonElement;
+const tabClose     = document.getElementById("tab-close-btn") as HTMLButtonElement;
+
+/** The staff to write `track` from; `null` for drums, keys and voice.
+ * (Guitar Pro gives pianos strings too.) */
+function exportStaffOf(track: alphaTab.model.Track): alphaTab.model.Staff | null {
+  return isPianoTrack(track) ? null : tabStaffOf(track.index);
+}
+
+/** Every track in the view's order, those without tab greyed out; the first
+ * shown one with tab is picked, else the first with tab. */
+function openTabDialog(): void {
+  const score = api.score;
+  if (!score) return;
+  const tracks = inOrder(score.tracks, trackOrder);
+  const shown = new Set(api.tracks.map((track) => track.index));
+  const withTab = tracks.filter((track) => exportStaffOf(track) !== null);
+  const picked = withTab.find((track) => shown.has(track.index)) ?? withTab[0];
+  tabTrackList.replaceChildren(...tracks.map((track) => {
+    const label = document.createElement("label");
+    const choice = document.createElement("input");
+    choice.type = "radio";
+    choice.name = "tab-track";
+    choice.value = String(track.index);
+    choice.disabled = !withTab.includes(track);
+    choice.checked = track === picked;
+    const name = document.createElement("span");
+    name.textContent = track.name;
+    label.title = choice.disabled ? t("tab.export.noTab") : track.name;
+    label.append(choice, name);
+    return label;
+  }));
+  tabNoTrack.hidden = picked !== undefined;
+  tabDownload.disabled = tabCopy.disabled = picked === undefined;
+  tabDialog.classList.add("visible");
+}
+
+function closeTabDialog(): void {
+  tabDialog.classList.remove("visible");
+}
+
+/** The picked track as text; `null` without one. */
+function pickedTrackTab(): { text: string; fileName: string } | null {
+  const score = api.score;
+  const picked = tabTrackList.querySelector<HTMLInputElement>("input:checked");
+  const track = picked ? score?.tracks[Number(picked.value)] : undefined;
+  const staff = track ? exportStaffOf(track) : null;
+  if (!score || !track || !staff) return null;
+  const title = score.title.trim() || (currentFileName ?? "").replace(/\.[^.]+$/, "");
+  const text = asciiTab({
+    header: [tabTitle(title, score.artist, track.name, null), capoLine(staff.capo, t("tab.capo")), openingLine(score)],
+    names: lineNames(staff.tuning),
+    bars: tabBars(staff.bars, staff.tuning.length),
+    width: asciiTabWidth(),
+    legend: tabLegend(),
+    track: { signs: barSigns(score), rest: t("tab.rest") },
+  });
+  return { text, fileName: trackFileName(title, track.name, "txt") };
+}
+
+saveasTabBtn.addEventListener("click", openTabDialog);
+tabClose.addEventListener("click", closeTabDialog);
+tabCopy.addEventListener("click", () => {
+  const tab = pickedTrackTab();
+  if (tab) void copyTab(tab.text).then((copied) => { if (copied) closeTabDialog(); });
+});
+tabDownload.addEventListener("click", () => {
+  const tab = pickedTrackTab();
+  if (!tab) return;
+  saveBlob(new Blob([tab.text], { type: "text/plain;charset=utf-8" }), tab.fileName)
+    .then(() => {
+      showToast("success", t("tab.saved"), tab.fileName);
+      closeTabDialog();
+    })
+    .catch((e: unknown) => showToast("error", t("download.failed"), e instanceof Error ? e.message : String(e)));
+});
+// Its track list belongs to the score it was opened on.
+api.scoreLoaded.on(closeTabDialog);
 
 // ── Format conversion download (Part 8.2) ────────────────────────────────────
 // Links in the score bar's ⋯ menu, pointed at the open score.

@@ -33,7 +33,8 @@ Reads `.gp3`, `.gp4`, `.gp5`, `.gpx` (Guitar Pro 6), `.gp` (Guitar Pro 7+) and
 - **MusicBrainz**: covers, artist, album, year and song length for matched files
 - **Editing** (opt-in): write title, artist, album… into the files, rename them,
   organize the library into `<letter>/<artist>/<title>` folders
-- Export a track selection or the whole score as GP5 / GPX / MIDI
+- Export a track selection or the whole score as GP5 / GPX / MIDI, or a track as
+  ASCII tab (.txt or copied)
 - UI in English and French, dark and light themes
 
 ## Quick start

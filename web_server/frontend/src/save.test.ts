@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { type Invoker, fileNameFromDisposition, saveFromUrl, saveThroughApp } from "./save";
+import { type Invoker, fileNameFromDisposition, saveFromUrl, saveThroughApp, trackFileName } from "./save";
+
+describe("trackFileName", () => {
+  it("joins the title and the track, without forbidden characters", () => {
+    expect(trackFileName("AC/DC: Live", "Lead?", "txt")).toBe("AC DC Live - Lead.txt");
+    expect(trackFileName("Song", " ", "txt")).toBe("Song.txt");
+    expect(trackFileName("..", "Bass", "txt")).toBe("score - Bass.txt");
+  });
+});
 
 describe("saveThroughApp", () => {
   it("sends the bytes as the body and the name percent-encoded", async () => {
