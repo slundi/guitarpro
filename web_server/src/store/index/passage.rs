@@ -17,6 +17,7 @@ use rusqlite::{Connection, params};
 use thiserror::Error;
 
 use super::IndexError;
+use super::bars::{BarSearch, bar_hits};
 use super::melody::{BarMark, SEPARATOR, bar_at, bar_marks_from_blob, letter};
 
 /// Bounds of the shortest run counted (notes): fewer finds thousands.
@@ -34,6 +35,12 @@ pub enum PassageError {
     TooMany,
     #[error("a voice of at least 2 notes is needed")]
     TooFew,
+    #[error("'{0}' isn't a bar (8 + 2 hex digits)")]
+    BadBar(String),
+    #[error("at most {} bars", super::bars::MAX_PASSAGE_BARS)]
+    TooManyBars,
+    #[error("a bar with a note is needed")]
+    NoNotes,
 }
 
 /// Where a passage comes from: those bars of that track aren't a hit; the
@@ -152,6 +159,24 @@ impl RunSearch {
     }
 }
 
+/// A passage search: by melody, or by exact bars.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PassageSearch {
+    Melody(RunSearch),
+    Bars(BarSearch),
+}
+
+impl PassageSearch {
+    /// The tracks (of `family` only, when given) sharing a run with the
+    /// passage, each with its longest, in file and track order.
+    pub fn hits(&self, conn: &Connection, family: Option<&str>) -> Result<Vec<RunHit>, IndexError> {
+        match self {
+            Self::Melody(search) => run_hits(conn, search, family),
+            Self::Bars(search) => bar_hits(conn, search, family),
+        }
+    }
+}
+
 /// A track sharing a run with the passage: its longest one (the first of
 /// those as long).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,7 +186,8 @@ pub struct RunHit {
     /// The bars (0-based) of the run's first and last notes.
     pub first_bar: u16,
     pub last_bar: u16,
-    /// Notes in the run, and in the passage's line it's from.
+    /// Notes in the run, and in the passage's line it's from (by exact
+    /// bars: bars in the run, and selected).
     pub run: u16,
     pub of: u16,
 }
@@ -344,7 +370,7 @@ fn files_signature(conn: &Connection) -> Result<[i64; 3], IndexError> {
     )?)
 }
 
-type CacheKey = (RunSearch, Option<String>, [i64; 3]);
+type CacheKey = (PassageSearch, Option<String>, [i64; 3]);
 
 /// The last passage search's hits: its pages, other filters and sorts
 /// don't scan every melody again (a second or so on a big library).
@@ -354,11 +380,11 @@ pub struct RunCache {
 }
 
 impl RunCache {
-    /// [`run_hits`], the last ones again when nothing changed.
+    /// [`PassageSearch::hits`], the last ones again when nothing changed.
     pub fn hits(
         &self,
         conn: &Connection,
-        search: &RunSearch,
+        search: &PassageSearch,
         family: Option<&str>,
     ) -> Result<Arc<Vec<RunHit>>, IndexError> {
         let key = (
@@ -374,7 +400,7 @@ impl RunCache {
                 return Ok(Arc::clone(hits));
             }
         }
-        let hits = Arc::new(run_hits(conn, search, family)?);
+        let hits = Arc::new(search.hits(conn, family)?);
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some((key, Arc::clone(&hits)));
         Ok(hits)
     }

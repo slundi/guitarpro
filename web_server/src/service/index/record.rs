@@ -1,6 +1,7 @@
 //! Reading a file into what the index keeps of it (the types are
 //! `store::index::record`): a failure is kept as the entry's error.
 
+use guitarpro::analysis::bars::track_bars;
 use guitarpro::model::optimized::global::Score;
 use guitarpro::model::optimized::track::Track;
 
@@ -130,6 +131,11 @@ pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRec
                 effort: track_effort(score, track, family, facts.has_tab),
                 melody: melody::track_melody(track, facts.is_percussion),
                 notation: track_notations.get(index).copied().unwrap_or_default(),
+                bars: if facts.is_percussion {
+                    Vec::new()
+                } else {
+                    track_bars(track)
+                },
             }
         })
         .collect();
@@ -257,6 +263,31 @@ mod tests {
         );
         assert!(record.tracks[3].effort.is_some());
         assert_eq!(drums.effort, None);
+        // Pitched tracks get their bars (20.5), the drums none.
+        assert!(record.tracks[0].bars.len() > 4);
+        assert!(drums.bars.is_empty());
+    }
+
+    #[test]
+    fn the_same_song_has_the_same_bars_in_every_format() {
+        let bars_of = |name: &str| -> Vec<Vec<guitarpro::analysis::bars::BarShape>> {
+            build_entry(fixture(name))
+                .outcome
+                .unwrap_or_else(|err| panic!("{name}: {err}"))
+                .tracks
+                .into_iter()
+                .map(|track| track.bars)
+                .collect()
+        };
+        for (first, second) in [
+            ("Chords.gp4", "Chords.gp5"),
+            ("arpeggio.gp", "arpeggio.gpx"),
+            ("barre.gp", "barre.gpx"),
+        ] {
+            let bars = bars_of(first);
+            assert!(bars.iter().any(|track| !track.is_empty()), "{first}");
+            assert_eq!(bars, bars_of(second), "{first} / {second}");
+        }
     }
 
     #[test]

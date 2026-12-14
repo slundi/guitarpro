@@ -16,7 +16,7 @@ use unicode_normalization::char::is_combining_mark;
 
 use super::effort::{self, EffortLevel};
 use super::melody::{NotePattern, bar_marks_from_blob};
-use super::passage::{RunHit, RunSearch, run_hits};
+use super::passage::{PassageSearch, RunHit};
 use super::record::{TrackNotation, TrackRecord};
 use super::store::{EFFORT_COLUMNS, effort_from_row, style_from_row};
 use super::text;
@@ -80,9 +80,10 @@ pub struct SearchParams {
     pub country: Option<String>,
     /// Consecutive notes of a track's melody line.
     pub notes: Option<NotePattern>,
-    /// The longest run of notes a track shares with a passage (or typed
-    /// notes), at least its shortest; the matched track of `family` only.
-    pub run: Option<RunSearch>,
+    /// The longest run of notes (or exact bars) a track shares with a
+    /// passage (or typed notes), at least its shortest; the matched track
+    /// of `family` only.
+    pub run: Option<PassageSearch>,
     /// `run`'s hits when already found (the service keeps the last ones);
     /// else they're found here.
     pub run_hits: Option<Arc<Vec<RunHit>>>,
@@ -237,6 +238,10 @@ pub struct SearchResults {
     /// With a grouping: how many matches each group of this page has in
     /// all (beyond the page); empty without one.
     pub groups: Vec<GroupCount>,
+    /// With an exact-bars search: the readable files whose bars aren't
+    /// stored yet (the next index run reads them), not searched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bars_pending: Option<u64>,
 }
 
 /// A row of a search by song: a song found in one file is that file's
@@ -1100,7 +1105,7 @@ fn filter_of(
         Some(search) => Some(match &params.run_hits {
             Some(hits) => Arc::clone(hits),
             None => Arc::new(timed("passage", || {
-                run_hits(conn, search, params.family.as_deref())
+                search.hits(conn, params.family.as_deref())
             })?),
         }),
         None => None,
@@ -1320,6 +1325,7 @@ fn search_filtered(
         results,
         rows,
         groups,
+        bars_pending: None,
     })
 }
 
@@ -1836,6 +1842,7 @@ fn tracks_of(
                 style: style_from_row(row, 13)?,
                 melody: None,
                 notation: TrackNotation::default(),
+                bars: Vec::new(),
             },
         ))
     })?;
@@ -2146,7 +2153,7 @@ fn facet_lists(conn: &Connection, root: &Path) -> Result<Facets, IndexError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::index::passage::SourceBars;
+    use crate::store::index::passage::{RunSearch, SourceBars};
     use crate::store::index::store::tests::{entry, failed, memory_db, track};
     use crate::store::index::store::write_entry;
     use crate::store::index::text::{NamesOf, refresh_names};
@@ -3921,7 +3928,9 @@ mod tests {
             last_bar: 5,
         };
         SearchParams {
-            run: RunSearch::new(vec![vec![0, 2, 4, 5, 7, 9]], false, min_run, Some(source)).ok(),
+            run: RunSearch::new(vec![vec![0, 2, 4, 5, 7, 9]], false, min_run, Some(source))
+                .ok()
+                .map(PassageSearch::Melody),
             sort: SortBy::LongestMatch,
             limit: DEFAULT_LIMIT,
             ..SearchParams::default()
@@ -4026,12 +4035,130 @@ mod tests {
         Ok(())
     }
 
+    /// Files around four bars (shapes 1 2 3 4 on C): all of them, them a
+    /// tone up, the middle two on a bass, and the source (them, a rest
+    /// bar, the first two again).
+    fn bar_files() -> Connection {
+        use crate::store::index::store::tests::barred;
+        let conn = searchable_db();
+        let four = [(1, 60), (2, 60), (3, 60), (4, 60)];
+        let rows = [
+            entry(
+                "/music/full.gp5",
+                "Full",
+                "Band",
+                vec![barred(0, "Lead", "Guitar", &four)],
+            ),
+            entry(
+                "/music/moved.gp5",
+                "Moved",
+                "Band",
+                vec![barred(
+                    0,
+                    "Lead",
+                    "Guitar",
+                    &[(9, 40), (1, 62), (2, 62), (3, 62), (4, 62)],
+                )],
+            ),
+            entry(
+                "/music/part.gp5",
+                "Part",
+                "Band",
+                vec![barred(0, "Bass", "Bass", &[(2, 60), (3, 60)])],
+            ),
+            entry(
+                "/music/source.gp5",
+                "Source",
+                "Band",
+                vec![barred(
+                    0,
+                    "Lead",
+                    "Guitar",
+                    &[(1, 60), (2, 60), (3, 60), (4, 60), (0, 0), (1, 60), (2, 60)],
+                )],
+            ),
+        ];
+        for row in &rows {
+            write_entry(&conn, row, 1).expect("write");
+        }
+        conn
+    }
+
+    fn bar_search(any_key: bool, min_bars: u8) -> SearchParams {
+        use crate::store::index::bars::BarSearch;
+        use guitarpro::analysis::bars::BarShape;
+        let source = SourceBars {
+            path: "/music/source.gp5".to_owned(),
+            track: 0,
+            first_bar: 0,
+            last_bar: 3,
+        };
+        let bars = (1..=4).map(|shape| BarShape { shape, base: 60 }).collect();
+        SearchParams {
+            run: BarSearch::new(bars, any_key, min_bars, Some(source))
+                .ok()
+                .map(PassageSearch::Bars),
+            sort: SortBy::LongestMatch,
+            limit: DEFAULT_LIMIT,
+            ..SearchParams::default()
+        }
+    }
+
+    fn bars_match(bar: u16, last_bar: u16, run: u16) -> NoteMatch {
+        NoteMatch {
+            track: 0,
+            bar,
+            last_bar,
+            run: Some(run),
+            of: Some(4),
+        }
+    }
+
+    #[test]
+    fn exact_bars_find_the_longest_run_of_bars() {
+        let conn = bar_files();
+        assert_eq!(
+            by_passage(&conn, &bar_search(false, 1)),
+            [
+                ("Full".to_owned(), vec![bars_match(1, 4, 4)]),
+                ("Part".to_owned(), vec![bars_match(1, 2, 2)]),
+                // Its own bars aren't a hit, the first two again are.
+                ("Source".to_owned(), vec![bars_match(6, 7, 2)]),
+            ],
+            "a tone up isn't the written key"
+        );
+        assert_eq!(
+            by_passage(&conn, &bar_search(false, 3)),
+            [("Full".to_owned(), vec![bars_match(1, 4, 4)])]
+        );
+        // In any key the bars a tone up count, all moved by as much.
+        let any_key: Vec<(String, Vec<NoteMatch>)> = by_passage(&conn, &bar_search(true, 3));
+        assert_eq!(
+            any_key,
+            [
+                ("Full".to_owned(), vec![bars_match(1, 4, 4)]),
+                ("Moved".to_owned(), vec![bars_match(2, 5, 4)]),
+            ]
+        );
+        // The matched track's family.
+        let bass = SearchParams {
+            family: Some("Bass".to_owned()),
+            ..bar_search(false, 1)
+        };
+        assert_eq!(
+            by_passage(&conn, &bass),
+            [("Part".to_owned(), vec![bars_match(1, 2, 2)])]
+        );
+    }
+
     #[test]
     fn typed_notes_in_any_key_find_a_transposed_run() {
         let conn = passages();
         // D E F# G A B: C D E F G A a tone up, in any key.
         let params = SearchParams {
-            run: RunSearch::new(vec![vec![2, 4, 6, 7, 9, 11]], true, 6, None).ok(),
+            run: RunSearch::new(vec![vec![2, 4, 6, 7, 9, 11]], true, 6, None)
+                .ok()
+                .map(PassageSearch::Melody),
             sort: SortBy::LongestMatch,
             limit: DEFAULT_LIMIT,
             ..SearchParams::default()

@@ -135,6 +135,36 @@ pub async fn passage_melody(
     Ok(Json(melody))
 }
 
+/// `GET /api/score/:id/passage/bars?track=&first=&last=`: those bars of a
+/// track as the library index reads them (shape and base pitch), to search
+/// for the same bars (Roadmap-web 20.5).
+pub async fn passage_bars(
+    session: Session,
+    Query(query): Query<PassageMelodyQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let max = crate::store::index::bars::MAX_PASSAGE_BARS;
+    if query.first == 0 || query.first > query.last || usize::from(query.last - query.first) >= max
+    {
+        return Err(ApiError::bad_request(
+            "Invalid bars",
+            format!("expected 1-based first and last bars, first ≤ last, at most {max} bars"),
+        ));
+    }
+    let bars = crate::service::index::bars::passage_bars(
+        &session,
+        query.track,
+        query.first - 1,
+        query.last - 1,
+    )
+    .ok_or_else(|| {
+        ApiError::bad_request(
+            "Invalid track",
+            format!("the score has no track {}", query.track),
+        )
+    })?;
+    Ok(Json(bars))
+}
+
 #[cfg(test)]
 mod tests {
     use axum::body::{Body, to_bytes};
@@ -205,7 +235,36 @@ mod tests {
         ] {
             let (status, _) = get(&state, &format!("/api/score/{id}/passage/melody?{bad}")).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+            let (status, _) = get(&state, &format!("/api/score/{id}/passage/bars?{bad}")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
         }
+        // The same bars as the index reads them: shape + base per bar.
+        let (status, bars) = get(
+            &state,
+            &format!("/api/score/{id}/passage/bars?track=0&first=1&last=4"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(bars["family"], "Guitar");
+        let text = bars["bars"].as_str().unwrap_or_default();
+        let each: Vec<&str> = text.split('.').collect();
+        assert_eq!(each.len(), 4, "{text}");
+        assert_eq!(bars["with_notes"].as_u64(), Some(4));
+        // Demo v5 plays its rhythm guitar's bars 1–2 again in 3–4.
+        assert_eq!(each[..2], each[2..]);
+        let (status, drums) = get(
+            &state,
+            &format!("/api/score/{id}/passage/bars?track=4&first=1&last=2"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(drums["with_notes"].as_u64(), Some(0), "drums have no bars");
+        let (status, _) = get(
+            &state,
+            &format!("/api/score/{id}/passage/bars?track=0&first=1&last=300"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "too many bars");
 
         let unknown = uuid::Uuid::new_v4();
         let (status, _) = get(&state, &format!("/api/score/{unknown}/analysis/form")).await;

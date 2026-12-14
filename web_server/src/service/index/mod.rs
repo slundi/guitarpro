@@ -10,6 +10,7 @@ use serde::Serialize;
 use tokio::sync::{broadcast, mpsc};
 
 pub mod artists;
+pub mod bars;
 pub mod family;
 pub mod melody;
 pub mod record;
@@ -24,8 +25,9 @@ pub use crate::service::index::watch::LibraryEvent;
 use crate::service::library_duplicates::{
     DuplicateCache, DuplicateQuery, LibraryDuplicates, library_duplicates,
 };
+use crate::store::index::bars::bars_pending;
 pub use crate::store::index::melody::NotePattern;
-use crate::store::index::passage::RunCache;
+use crate::store::index::passage::{PassageSearch, RunCache};
 use crate::store::index::search;
 pub use crate::store::index::search::{
     DEFAULT_LIMIT, DEFAULT_SUGGEST_LIMIT, FacetCount, Facets, GroupBy, NoteRange, SearchParams,
@@ -348,7 +350,11 @@ impl LibraryService {
         cancellable(index, move |conn| {
             let favorites = favorite_paths(userdata.as_deref());
             let params = with_run_hits(conn, params, &runs)?;
-            Ok(search::search(conn, &root, &params, &favorites)?)
+            let mut results = search::search(conn, &root, &params, &favorites)?;
+            if matches!(params.run, Some(PassageSearch::Bars(_))) {
+                results.bars_pending = Some(bars_pending(conn)?);
+            }
+            Ok(results)
         })
         .await
     }

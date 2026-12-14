@@ -464,6 +464,10 @@
 .search-passage[hidden] { display: none; }
 .search-passage-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-passage-clear { padding: 0 4px; font-size: 0.7rem; line-height: 1.4; }
+/* By exact bars: the files the index hasn't the bars of yet, on a line of its own. */
+.search-passage { flex-wrap: wrap; }
+.search-passage-pending { order: 1; flex-basis: 100%; font-size: 0.7rem; color: var(--warning-text); }
+.search-passage-pending[hidden] { display: none; }
 .search-min-run { display: flex; align-items: center; gap: 3px; font-size: 0.74rem; color: var(--text-dim); white-space: nowrap; }
 .search-min-run[hidden] { display: none; }
 .search-min-run input { width: 5ch; font-size: 0.74rem; }

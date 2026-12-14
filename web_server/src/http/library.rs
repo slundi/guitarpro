@@ -20,10 +20,11 @@ use crate::service::library_duplicates::{
 };
 use crate::service::musicbrainz::{FileToLookUp, PRIORITY_SEARCH};
 use crate::state::AppState;
+use crate::store::index::bars::{BarSearch, DEFAULT_MIN_BARS, MAX_RUN_BARS, MIN_RUN_BARS};
 use crate::store::index::effort::EffortLevel;
 use crate::store::index::melody::{MAX_RUN_PATTERN_NOTES, parse_notes_up_to};
 use crate::store::index::passage::{
-    DEFAULT_MIN_RUN, MAX_RUN_NOTES, MIN_RUN_NOTES, RunSearch, SourceBars,
+    DEFAULT_MIN_RUN, MAX_RUN_NOTES, MIN_RUN_NOTES, PassageSearch, RunSearch, SourceBars,
 };
 use crate::store::userdata::artists::ArtistId;
 
@@ -105,6 +106,13 @@ pub struct SearchQuery {
     passage_last: Option<u16>,
     /// The fewest notes a shared run has (3–32, default 6).
     min_run: Option<String>,
+    /// A passage's exact bars (per bar 8 hex digits of its shape and 2 of
+    /// its base pitch, `.` between bars): the tracks sharing the longest
+    /// run of bars with it, `passage` and `notes` ignored. Its source is
+    /// `passage_path` & co.
+    bars: Option<String>,
+    /// The fewest bars a shared run has (1–16, default 1).
+    min_bars: Option<String>,
     /// `artist`, `album` (artist then album) or `year`; empty for none.
     group: Option<String>,
     /// `true`: a row per song, a song found in several files as one line.
@@ -272,6 +280,8 @@ struct NotesQuery {
     passage: Option<String>,
     source: Option<SourceBars>,
     min_run: u8,
+    bars: Option<String>,
+    min_bars: u8,
 }
 
 /// The bars a passage comes from: all four given, the bars 1-based (the
@@ -301,20 +311,26 @@ fn passage_source(
     }
 }
 
-/// The exact notes search (10.4), or the longest-run one: of a passage, or
-/// of typed notes with `run`.
+/// The exact notes search (10.4), or the longest-run one: of a passage's
+/// bars, of its melody, or of typed notes with `run`.
 fn notes_search(
     query: NotesQuery,
     any_key: bool,
-) -> Result<(Option<NotePattern>, Option<RunSearch>), ApiError> {
+) -> Result<(Option<NotePattern>, Option<PassageSearch>), ApiError> {
     let invalid = |what: &str, err: &dyn std::fmt::Display| {
         ApiError::bad_request(format!("Invalid {what}"), err.to_string())
     };
+    if let Some(bars) = query.bars {
+        let shapes = BarSearch::parse_bars(&bars).map_err(|err| invalid("bars", &err))?;
+        let run = BarSearch::new(shapes, any_key, query.min_bars, query.source)
+            .map_err(|err| invalid("bars", &err))?;
+        return Ok((None, Some(PassageSearch::Bars(run))));
+    }
     if let Some(passage) = query.passage {
         let lines = RunSearch::parse_lines(&passage).map_err(|err| invalid("passage", &err))?;
         let run = RunSearch::new(lines, any_key, query.min_run, query.source)
             .map_err(|err| invalid("passage", &err))?;
-        return Ok((None, Some(run)));
+        return Ok((None, Some(PassageSearch::Melody(run))));
     }
     let Some(notes) = query.notes else {
         return Ok((None, None));
@@ -324,7 +340,7 @@ fn notes_search(
             .map_err(|err| invalid("notes", &err))?;
         let run = RunSearch::new(vec![typed], any_key, query.min_run, None)
             .map_err(|err| invalid("notes", &err))?;
-        return Ok((None, Some(run)));
+        return Ok((None, Some(PassageSearch::Melody(run))));
     }
     let pattern = NotePattern::parse(&notes, any_key).map_err(|err| invalid("notes", &err))?;
     Ok((Some(pattern), None))
@@ -351,6 +367,14 @@ impl SearchQuery {
                     "a note count",
                 )?
                 .unwrap_or(DEFAULT_MIN_RUN),
+                bars: clean(self.bars),
+                min_bars: parse_number(
+                    "min_bars",
+                    self.min_bars,
+                    MIN_RUN_BARS..=MAX_RUN_BARS,
+                    "a bar count",
+                )?
+                .unwrap_or(DEFAULT_MIN_BARS),
             },
             any_key,
         )?;
@@ -597,7 +621,9 @@ mod tests {
         let params = query.into_params().unwrap_or_default();
         assert_eq!(params.notes, None, "the passage wins over typed notes");
         assert_eq!(params.sort, SortBy::LongestMatch);
-        let run = params.run.unwrap_or_else(|| panic!("a run search"));
+        let Some(PassageSearch::Melody(run)) = params.run else {
+            panic!("a melody run search")
+        };
         assert_eq!(run.lines(), [vec![0, 2, 4, 7], vec![2, 5]]);
         assert!(run.any_key);
         assert_eq!(run.min_run, 4);
@@ -621,7 +647,9 @@ mod tests {
             ..SearchQuery::default()
         };
         let params = query.into_params().unwrap_or_default();
-        let run = params.run.unwrap_or_else(|| panic!("a run search"));
+        let Some(PassageSearch::Melody(run)) = params.run else {
+            panic!("a melody run search")
+        };
         assert_eq!(
             run.lines()[0].len(),
             80,
@@ -669,6 +697,48 @@ mod tests {
         ];
         for (index, query) in bad_queries.into_iter().enumerate() {
             assert!(query.into_params().is_err(), "query {index}");
+        }
+    }
+
+    #[test]
+    fn bars_are_an_exact_bars_search_winning_over_the_melody() {
+        let query = SearchQuery {
+            bars: Some("0000000000.deadbeef40.0000000a3c".into()),
+            passage: Some("aceh".into()),
+            passage_path: Some("/music/song.gp5".into()),
+            passage_track: Some(1),
+            passage_first: Some(3),
+            passage_last: Some(5),
+            min_bars: Some("2".into()),
+            any_key: Some("true".into()),
+            ..SearchQuery::default()
+        };
+        let params = query.into_params().unwrap_or_default();
+        let Some(PassageSearch::Bars(run)) = params.run else {
+            panic!("an exact-bars search")
+        };
+        assert_eq!(run.bars().len(), 2, "the empty first bar dropped");
+        assert_eq!((run.min_bars, run.any_key), (2, true));
+        assert_eq!(run.source.map(|source| source.first_bar), Some(2));
+        let defaults = SearchQuery {
+            bars: Some("deadbeef40".into()),
+            ..SearchQuery::default()
+        };
+        let Some(PassageSearch::Bars(run)) = defaults.into_params().unwrap_or_default().run else {
+            panic!("an exact-bars search")
+        };
+        assert_eq!(run.min_bars, DEFAULT_MIN_BARS);
+        for bad in [
+            ("0000000000", None),
+            ("deadbeef4", None),
+            ("deadbeef40", Some("17")),
+        ] {
+            let query = SearchQuery {
+                bars: Some(bad.0.into()),
+                min_bars: bad.1.map(str::to_owned),
+                ..SearchQuery::default()
+            };
+            assert!(query.into_params().is_err(), "{bad:?}");
         }
     }
 

@@ -15,6 +15,7 @@ DROP TABLE IF EXISTS files_text;
 DROP TABLE IF EXISTS files_fts;
 DROP TABLE IF EXISTS fingerprints;
 DROP TABLE IF EXISTS notation;
+DROP TABLE IF EXISTS bar_index;
 DROP TABLE IF EXISTS tracks;
 DROP TABLE IF EXISTS files;
 DROP TABLE IF EXISTS meta;
@@ -103,6 +104,9 @@ CREATE TABLE tracks (
     -- is written on it (see `notation`).
     notation_hash     INTEGER,
     notation_written  INTEGER,
+    -- Each bar's shape and base pitch (see `bars.rs`); NULL for drums and
+    -- tracks without notes.
+    bars              BLOB,
     PRIMARY KEY (file_id, idx)
 );
 CREATE INDEX tracks_family ON tracks(family);
@@ -145,9 +149,24 @@ CREATE TABLE IF NOT EXISTS notation (
     mixer_hash    INTEGER NOT NULL,
     tab_writer    TEXT,
     -- Notice, comments and instructions (cut).
-    notes_text    TEXT
+    notes_text    TEXT,
+    -- `guitarpro::analysis::bars::BAR_HASH_VERSION` of its tracks' bars.
+    bars_version  INTEGER
 );
 CREATE INDEX IF NOT EXISTS notation_score ON notation(score_hash);
+";
+
+/// The exact-bars search's lookup (Roadmap-web 20.5, added to version 5 in
+/// place, filled like the notation): each track's distinct bar shapes (a
+/// u32), to find the tracks having a bar.
+const BAR_INDEX: &str = "
+CREATE TABLE IF NOT EXISTS bar_index (
+    shape   INTEGER NOT NULL,
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    idx     INTEGER NOT NULL,
+    PRIMARY KEY (shape, file_id, idx)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS bar_index_file ON bar_index(file_id);
 ";
 
 /// Indexes added after their tables: created where missing, so a database
@@ -255,6 +274,15 @@ pub fn prepare(conn: &Connection) -> Result<(), IndexError> {
         )?;
     }
     conn.execute_batch(NOTATION)?;
+    // Added to version 5 in place, filled by the next run (which reads the
+    // files whose bars aren't stored).
+    if !has_column(conn, "tracks", "bars")? {
+        conn.execute_batch("ALTER TABLE tracks ADD COLUMN bars BLOB")?;
+    }
+    if !has_column(conn, "notation", "bars_version")? {
+        conn.execute_batch("ALTER TABLE notation ADD COLUMN bars_version INTEGER")?;
+    }
+    conn.execute_batch(BAR_INDEX)?;
     conn.execute_batch(INDEXES)?;
     // Added to version 4 in place (Roadmap-web 17.2), from `files_fts` and
     // the attached MusicBrainz database.
@@ -280,6 +308,7 @@ mod tests {
         assert_eq!(
             table_names(&conn)?,
             [
+                "bar_index",
                 "files",
                 "files_text",
                 "fingerprints",
@@ -444,6 +473,38 @@ mod tests {
             (1, 0),
             "kept; read again by the next run"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_database_without_bars_gains_them_in_place() -> Result<(), IndexError> {
+        let conn = Connection::open_in_memory()?;
+        // The tables as they were before the bars, with a file.
+        conn.execute_batch(&format!(
+            "{} {} PRAGMA user_version = {SCHEMA_VERSION};",
+            CREATE.replace(
+                "    -- Each bar's shape and base pitch (see `bars.rs`); NULL for drums and\n    -- tracks without notes.\n    bars              BLOB,\n",
+                ""
+            ),
+            NOTATION
+                .replace("    notes_text    TEXT,\n", "    notes_text    TEXT\n")
+                .replace(
+                    "    -- `guitarpro::analysis::bars::BAR_HASH_VERSION` of its tracks' bars.\n    bars_version  INTEGER\n",
+                    ""
+                )
+        ))?;
+        assert!(!has_column(&conn, "tracks", "bars")?);
+        assert!(!has_column(&conn, "notation", "bars_version")?);
+        conn.execute(
+            "INSERT INTO files (path, size, mtime, format, indexed_at) VALUES ('/a.gp5', 1, 2, 'gp5', 3)",
+            [],
+        )?;
+        prepare(&conn)?;
+        assert!(has_column(&conn, "tracks", "bars")?);
+        assert!(has_column(&conn, "notation", "bars_version")?);
+        assert!(table_names(&conn)?.contains(&"bar_index".to_owned()));
+        let files: i64 = conn.query_row("SELECT count(*) FROM files", [], |row| row.get(0))?;
+        assert_eq!(files, 1, "kept; read again by the next run");
         Ok(())
     }
 

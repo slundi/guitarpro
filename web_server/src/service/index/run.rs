@@ -59,7 +59,7 @@ fn needing_index(
                 known.get(path).is_none_or(|row| {
                     row.known.size != candidate.size
                         || row.known.mtime != candidate.mtime
-                        || row.stale_notation
+                        || row.stale
                 })
             })
         })

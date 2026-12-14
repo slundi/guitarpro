@@ -36,7 +36,15 @@ export interface SelectionState {
   index: boolean;
 }
 
-export type SelectionActionId = "saveLick" | "exportImage" | "copyTab" | "positions" | "findPassage" | "practice" | `bass:${BassMode}`;
+export type SelectionActionId =
+  | "saveLick"
+  | "exportImage"
+  | "copyTab"
+  | "positions"
+  | "findPassage"
+  | "findBars"
+  | "practice"
+  | `bass:${BassMode}`;
 
 export interface SelectionAction {
   id: SelectionActionId;
@@ -75,6 +83,16 @@ export function findPassageBlock(state: SelectionState): PlainKey | null {
   if (!state.scoreReady || state.bars === null) return "selection.blocked.rendering";
   if (state.track === null) return "selection.blocked.track";
   if (!state.pitchedTrack) return "selection.blocked.noMelody";
+  if (!state.index) return "selection.blocked.noIndex";
+  return null;
+}
+
+/** Why the same bars can't be searched for in the library, or `null`:
+ * the track's notes, any file (an upload too). */
+export function findBarsBlock(state: SelectionState): PlainKey | null {
+  if (!state.scoreReady || state.bars === null) return "selection.blocked.rendering";
+  if (state.track === null) return "selection.blocked.track";
+  if (!state.pitchedTrack) return "selection.blocked.noBars";
   if (!state.index) return "selection.blocked.noIndex";
   return null;
 }
@@ -125,6 +143,7 @@ export function selectionActions(state: SelectionState): SelectionAction[] {
     // Other positions need the same: one track, with tab.
     { id: "positions", label: "selection.positions", blocked: copyTabBlock(state) },
     { id: "findPassage", label: "selection.findPassage", blocked: findPassageBlock(state) },
+    { id: "findBars", label: "selection.findBars", blocked: findBarsBlock(state) },
     { id: "practice", label: "selection.practice", blocked: practiceBlock(state) },
     ...(["lowest", "slash", "lowString", "lowStrings", "leftHand"] as const).map((mode): SelectionAction => ({
       id: `bass:${mode}`,

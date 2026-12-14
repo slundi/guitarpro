@@ -139,7 +139,9 @@ import {
   namedNoteMatches,
   type NamedNoteMatch,
   type SearchPassage,
+  clampMinBars,
   clampMinRun,
+  isBarsPassage,
   isRunSearch,
   hitSubtitle,
   PREF_SEARCH_TUNINGS,
@@ -295,6 +297,7 @@ import {
   isKeyboardTrack,
   placeAbove,
   placeAtPointer,
+  findBarsBlock,
   findPassageBlock,
   practiceBlock,
   removeBassBlock,
@@ -5262,6 +5265,9 @@ const searchAnyKey  = document.getElementById("search-any-key") as HTMLInputElem
 const searchRun     = document.getElementById("search-run") as HTMLInputElement;
 const searchMinRun  = document.getElementById("search-min-run") as HTMLInputElement;
 const searchMinRunLabel = document.getElementById("search-min-run-label")!;
+const searchMinBars = document.getElementById("search-min-bars") as HTMLInputElement;
+const searchMinBarsLabel = document.getElementById("search-min-bars-label")!;
+const searchPassagePending = document.getElementById("search-passage-pending")!;
 const searchSortMatch = document.getElementById("search-sort-match") as HTMLOptionElement;
 const searchPassageBox = document.getElementById("search-passage")!;
 const searchPassageLabel = document.getElementById("search-passage-label")!;
@@ -5504,6 +5510,7 @@ function readSearchState(): SearchState {
     any_key: searchAnyKey.checked,
     run: searchRun.checked,
     min_run: clampMinRun(searchMinRun.valueAsNumber),
+    min_bars: clampMinBars(searchMinBars.valueAsNumber),
     passage: searchPassage,
     group: parseGroupBy(searchGroup.value),
     songs: searchSongs.getAttribute("aria-pressed") === "true",
@@ -5649,6 +5656,7 @@ async function runSearch(offset: number): Promise<void> {
     const fresh = offset === 0 && query !== shownSearch;
     if (fresh) foldedSearchGroups.clear();
     renderSearchResults(data, offset);
+    if (offset === 0) showBarsPending(data.bars_pending);
     if (offset === 0) {
       if (fresh) searchResults.scrollTop = 0;
       shownSearch = query;
@@ -5868,7 +5876,7 @@ function buildSearchHitButton(hit: SearchHit): HTMLButtonElement {
     // Each match opens the file at its bars, looped (like a lick).
     const notes = document.createElement("div");
     notes.className = "search-hit-notes";
-    notes.append(document.createTextNode(t("search.hit.notes")));
+    notes.append(document.createTextNode(t(isBarsPassage(searchPassage) ? "search.hit.barsLabel" : "search.hit.notes")));
     matches.forEach((found, index) => {
       if (index > 0) notes.append(document.createTextNode(", "));
       const button = document.createElement("button");
@@ -5952,13 +5960,15 @@ searchAnyKey.addEventListener("change", () => {
 // run"). Both find the tracks sharing the longest run of notes, at least
 // "≥ N notes", sorted by it ("Sort: longest match", picked when it starts).
 
-/** "Lead · bar 12" or "Lead · bars 12–14 · 14 of 20 notes". */
+/** "Lead · bar 12" or "Lead · bars 12–14 · 14 of 20 notes" (by exact
+ * bars: "3 of 4 bars"). */
 function noteMatchText(found: NamedNoteMatch): string {
   const bars = found.last_bar > found.bar
     ? t("search.hit.bars", { first: found.bar, last: found.last_bar })
     : t("search.hit.bar", { bar: found.bar });
+  const runKey = isBarsPassage(searchPassage) ? "search.hit.runBars" : "search.hit.run";
   const run = found.run !== undefined && found.of !== undefined
-    ? ` · ${t("search.hit.run", { run: found.run, of: found.of })}`
+    ? ` · ${t(runKey, { run: found.run, of: found.of })}`
     : "";
   return `${found.name} · ${bars}${run}`;
 }
@@ -5969,7 +5979,9 @@ function noteMatchText(found: NamedNoteMatch): string {
 function refreshRunControls(): void {
   const state = readSearchState();
   const running = isRunSearch(state);
-  searchMinRunLabel.hidden = !running;
+  const byBars = isBarsPassage(searchPassage);
+  searchMinRunLabel.hidden = !running || byBars;
+  searchMinBarsLabel.hidden = !running || !byBars;
   searchRun.disabled = searchPassage !== null;
   searchRun.checked = searchRun.checked || searchPassage !== null;
   searchSortMatch.hidden = !running;
@@ -5987,8 +5999,10 @@ let runSortPicked = false;
 function showSearchPassage(passage: SearchPassage | null): void {
   searchPassage = passage;
   searchPassageBox.hidden = passage === null;
+  showBarsPending(undefined);
   if (passage) {
-    searchPassageLabel.textContent = t("search.passage", { label: passage.label, notes: passage.notes });
+    const key = isBarsPassage(passage) ? "search.passage.bars" : "search.passage";
+    searchPassageLabel.textContent = t(key, { label: passage.label, notes: passage.notes });
     searchPassageLabel.title = searchPassageLabel.textContent;
     searchPassageFamilyText.textContent = t("search.passage.family", { family: passage.family });
   }
@@ -6003,6 +6017,18 @@ searchMinRun.addEventListener("change", () => {
   searchMinRun.value = String(clampMinRun(searchMinRun.valueAsNumber));
   if (isRunSearch(readSearchState())) onSearchChange(true);
 });
+searchMinBars.addEventListener("change", () => {
+  searchMinBars.value = String(clampMinBars(searchMinBars.valueAsNumber));
+  if (isBarsPassage(searchPassage)) onSearchChange(true);
+});
+
+/** By exact bars: the files not searched yet (their bars aren't in the
+ * index until the next run), on the chip; `undefined` hides it. */
+function showBarsPending(pending: number | undefined): void {
+  const shown = pending !== undefined && pending > 0 && isBarsPassage(searchPassage);
+  searchPassagePending.hidden = !shown;
+  searchPassagePending.textContent = shown ? t("search.passage.pending", { count: formatCount(pending) }) : "";
+}
 searchNotes.addEventListener("input", () => {
   // Typed notes take over from a passage.
   if (searchPassage && searchNotes.value.trim() !== "") showSearchPassage(null);
@@ -7234,6 +7260,7 @@ function captureControls(): SearchControls {
     any_key: searchAnyKey.checked,
     run: searchRun.checked,
     min_run: clampMinRun(searchMinRun.valueAsNumber),
+    min_bars: clampMinBars(searchMinBars.valueAsNumber),
     passage: searchPassage,
     tempo_min: tempo.tempo_min,
     tempo_max: tempo.tempo_max,
@@ -7257,6 +7284,7 @@ function applyControls(controls: SearchControls): void {
   searchAnyKey.checked = controls.any_key;
   searchRun.checked = controls.run;
   searchMinRun.value = String(controls.min_run);
+  searchMinBars.value = String(clampMinBars(controls.min_bars));
   showSearchPassage(controls.passage);
   searchGroup.value = controls.group;
   searchSort.value = controls.sort;
@@ -7377,6 +7405,9 @@ function pickSelectionAction(id: SelectionActionId): void {
       break;
     case "findPassage":
       void findPassage();
+      break;
+    case "findBars":
+      void findBars();
       break;
     case "practice":
       openPracticeDialog();
@@ -7954,7 +7985,8 @@ document.addEventListener("keydown", (event) => {
 api.scoreLoaded.on(closePositionsDialog);
 
 // ── Find this passage (Part 20.5) ────────────────────────────────────────────
-// Selection menu › Find this passage…: the selected bars' melody (the
+// Selection menu › Find this melody… / Find these bars…: the selected bars'
+// melody, or the bars themselves, searched in Library › Search. The melody (the
 // server reads it as the index does: the top note of each beat, voice by
 // voice, as written) is searched in Library › Search, longest runs first.
 
@@ -7986,6 +8018,7 @@ async function findPassage(): Promise<void> {
     const heading = selectionHeading(state);
     const title = api.score?.title.trim() || (currentFileName ?? "").replace(/\.[^.]+$/, "");
     searchForPassage({
+      kind: "melody",
       passage: melody.passage,
       notes: melody.notes,
       path: currentScorePath,
@@ -7994,6 +8027,45 @@ async function findPassage(): Promise<void> {
       last,
       label: title ? `${title} · ${heading}` : heading,
       family: melody.family,
+    });
+  } catch (e) {
+    showToast("error", t("passage.failed"), e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** Selection menu › Find these bars…: the selected bars (every note, as
+ * the index reads bars) searched in Library › Search, longest runs of
+ * bars first. */
+async function findBars(): Promise<void> {
+  const state = selectionState();
+  const { bars, track } = state;
+  if (findBarsBlock(state) !== null || bars === null || track === null || !currentScoreId) return;
+  const first = bars.firstBar + 1;
+  const last = bars.lastBar + 1;
+  try {
+    const res = await fetch(`/api/score/${currentScoreId}/passage/bars?track=${track}&first=${first}&last=${last}`);
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", t("passage.failed"), err.detail || err.error);
+      return;
+    }
+    const found = await res.json() as { bars: string; with_notes: number; family: string };
+    if (found.with_notes === 0) {
+      showToast("info", t("passage.noBars"));
+      return;
+    }
+    const heading = selectionHeading(state);
+    const title = api.score?.title.trim() || (currentFileName ?? "").replace(/\.[^.]+$/, "");
+    searchForPassage({
+      kind: "bars",
+      passage: found.bars,
+      notes: found.with_notes,
+      path: currentScorePath,
+      track,
+      first,
+      last,
+      label: title ? `${title} · ${heading}` : heading,
+      family: found.family,
     });
   } catch (e) {
     showToast("error", t("passage.failed"), e instanceof Error ? e.message : String(e));

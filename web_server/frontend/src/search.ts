@@ -103,16 +103,22 @@ export interface NoteMatch {
   bar: number;
   last_bar: number;
   /** A run search: the notes of the run, and of the passage's line it's
-   * from. */
+   * from (by exact bars: the bars of the run, and selected). */
   run?: number;
   of?: number;
 }
 
 /** A passage sent from a score's selection (Roadmap-web 20.5): its melody
- * and where it's from. */
+ * or its exact bars, and where it's from. */
 export interface SearchPassage {
-  /** One line per voice, pitch letters (`a` = C … `l` = B), `|` between. */
+  /** Searched by its melody, or by its bars (missing: a melody, as saved
+   * before the bars). */
+  kind?: "melody" | "bars";
+  /** The melody: one line per voice, pitch letters (`a` = C … `l` = B),
+   * `|` between. The bars: each one's shape and base pitch, as the server
+   * wrote them. */
   passage: string;
+  /** Notes in the melody; bars with notes. */
   notes: number;
   /** The file (`null`: an uploaded one), the track, the 1-based bars. */
   path: string | null;
@@ -129,6 +135,23 @@ export interface SearchPassage {
 export const MIN_RUN_NOTES = 3;
 export const MAX_RUN_NOTES = 32;
 export const DEFAULT_MIN_RUN = 6;
+/** Bounds of the shortest run of exact bars (as the server's). */
+export const MIN_RUN_BARS = 1;
+export const MAX_RUN_BARS = 16;
+export const DEFAULT_MIN_BARS = 1;
+
+/** The shortest run of bars asked for, in its bounds (a bad value: the
+ * default). */
+export function clampMinBars(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_MIN_BARS;
+  return Math.min(MAX_RUN_BARS, Math.max(MIN_RUN_BARS, Math.round(value)));
+}
+
+/** Whether a passage is searched by its exact bars. */
+export function isBarsPassage(passage: SearchPassage | null): boolean {
+  return passage?.kind === "bars";
+}
+
 /** Typed notes searched for their longest run can be many more. */
 export const MAX_RUN_PATTERN_NOTES = 256;
 
@@ -147,6 +170,9 @@ export interface SearchResults {
   rows?: SearchRow[];
   /** With a grouping: each group of the page and its matches in all. */
   groups?: GroupCount[];
+  /** By exact bars: the files whose bars the index hasn't yet (not
+   * searched until the next index run). */
+  bars_pending?: number;
 }
 
 /** A song found in several files (versions, tab writers). */
@@ -263,6 +289,8 @@ export interface SearchState {
    * `min_run` of them), not only those playing them all. */
   run: boolean;
   min_run: number;
+  /** The fewest bars in a row an exact-bars hit shares. */
+  min_bars: number;
   /** A passage from a score: its runs are searched, `notes` aside. */
   passage: SearchPassage | null;
   /** Results sorted and headed by group; not a filter. */
@@ -323,6 +351,7 @@ export const EMPTY_SEARCH: SearchState = {
   any_key: false,
   run: false,
   min_run: DEFAULT_MIN_RUN,
+  min_bars: DEFAULT_MIN_BARS,
   passage: null,
   group: "none",
   songs: false,
@@ -552,7 +581,7 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   if (state.passage) {
     // A passage's runs: the typed notes aside.
     const passage = state.passage;
-    params.set("passage", passage.passage);
+    params.set(isBarsPassage(passage) ? "bars" : "passage", passage.passage);
     if (passage.path !== null) {
       params.set("passage_path", passage.path);
       params.set("passage_track", String(passage.track));
@@ -565,8 +594,13 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   }
   if (state.passage || notes) {
     if (state.any_key) params.set("any_key", "true");
-    const minRun = clampMinRun(state.min_run);
-    if (isRunSearch(state) && minRun !== DEFAULT_MIN_RUN) params.set("min_run", String(minRun));
+    if (isBarsPassage(state.passage)) {
+      const minBars = clampMinBars(state.min_bars);
+      if (minBars !== DEFAULT_MIN_BARS) params.set("min_bars", String(minBars));
+    } else {
+      const minRun = clampMinRun(state.min_run);
+      if (isRunSearch(state) && minRun !== DEFAULT_MIN_RUN) params.set("min_run", String(minRun));
+    }
   }
   if (state.group !== "none") params.set("group", state.group);
   if (state.songs) params.set("songs", "true");

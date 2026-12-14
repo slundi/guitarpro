@@ -10,6 +10,7 @@ use serde::Serialize;
 use super::effort::TrackEffort;
 use super::melody::Melody;
 use crate::store::fingerprint::Fingerprint;
+use guitarpro::analysis::bars::BarShape;
 
 /// A score file found on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +77,10 @@ pub struct TrackRecord {
     /// Its notation (`guitarpro::analysis::notation`), for the duplicates.
     #[serde(skip)]
     pub notation: TrackNotation,
+    /// Each bar's shape (`guitarpro::analysis::bars`), for the search by
+    /// exact bars; empty for drums and tracks without notes.
+    #[serde(skip)]
+    pub bars: Vec<BarShape>,
 }
 
 /// A track's notation fingerprint.

@@ -7,6 +7,7 @@ import {
   isKeyboardTrack,
   placeAbove,
   placeAtPointer,
+  findBarsBlock,
   findPassageBlock,
   practiceBlock,
   removeBassBlock,
@@ -63,6 +64,7 @@ describe("the selection menu's items", () => {
       { id: "copyTab", label: "selection.copyTab", blocked: null },
       { id: "positions", label: "selection.positions", blocked: null },
       { id: "findPassage", label: "selection.findPassage", blocked: null },
+      { id: "findBars", label: "selection.findBars", blocked: null },
       { id: "practice", label: "selection.practice", blocked: null },
       { id: "bass:lowest", label: "selection.bass.lowest", blocked: null, group: "selection.removeBass" },
       { id: "bass:slash", label: "selection.bass.slash", blocked: null, group: "selection.removeBass" },
@@ -77,6 +79,7 @@ describe("the selection menu's items", () => {
     expect(uploaded.map((action) => action.blocked)).toEqual([
       "selection.blocked.userdata",
       null,
+      "selection.blocked.track",
       "selection.blocked.track",
       "selection.blocked.track",
       "selection.blocked.track",
@@ -101,6 +104,16 @@ describe("finding the passage", () => {
     expect(findPassageBlock({ ...ready, track: null })).toBe("selection.blocked.track");
     expect(findPassageBlock({ ...ready, pitchedTrack: false, tabTrack: false })).toBe("selection.blocked.noMelody");
     expect(findPassageBlock({ ...ready, index: false })).toBe("selection.blocked.noIndex");
+  });
+});
+
+describe("finding the same bars", () => {
+  it("needs a pitched track and the index, an upload too", () => {
+    expect(findBarsBlock({ ...ready, path: null, userdata: false, tabTrack: false, pianoTrack: true })).toBeNull();
+    expect(findBarsBlock({ ...ready, scoreReady: false })).toBe("selection.blocked.rendering");
+    expect(findBarsBlock({ ...ready, track: null })).toBe("selection.blocked.track");
+    expect(findBarsBlock({ ...ready, pitchedTrack: false, tabTrack: false })).toBe("selection.blocked.noBars");
+    expect(findBarsBlock({ ...ready, index: false })).toBe("selection.blocked.noIndex");
   });
 });
 

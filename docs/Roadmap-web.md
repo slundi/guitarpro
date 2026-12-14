@@ -1159,7 +1159,7 @@ changes into the file comes later.
         marks gone), clefs.gp piano left hand (low-string items greyed out),
         an Other-positions pick then lowest on the same bars (pick dropped);
         no console errors
-- [ ] 20.5 **Find this passage in other scores**, two ways:
+- [x] 20.5 **Find this passage in other scores**, two ways:
       - **Melody** (no re-index): the selected bars' top note per beat, voice
       by voice, sent to the 10.4 note search (`notes=`, `any_key` toggle).
       At least **one full bar or 6 notes** (2–3 notes match thousands);
@@ -1171,7 +1171,7 @@ changes into the file comes later.
       - results show track + bar and **open at that bar** (scroll + loop, like
       licks)
 
-      **Melody way done**; exact bars next (its own commit, see To decide).
+      **Melody** (first commit):
 
       User's choices: **Melody now, bars next**; results in **Library ›
       Search** (hits open at their bars, looped); the **longest run anywhere**
@@ -1230,6 +1230,76 @@ changes into the file comes later.
         bars 1–2 → 6 files, own file at bars 3–4 (16 of 16), family toggle,
         shortest run 10, a hit opened in a new tab looped on its bars; typed
         notes exact (no match) vs Longest run; no console errors
+
+      **Exact bars** (second commit):
+
+      User's choices: stored as **a blob per track + a table of each track's
+      distinct bar shapes**; a bar is the same with the **same pitches and
+      rhythm, any string or fret**; **techniques ignored**; **written key and
+      any key** (the same toggle); the **longest run of bars**, at least N
+      (default 1, settable); **all voices** of the bar together; **two menu
+      items** ("Find this melody…", "Find these bars…"); **backfill on
+      Re-index**, no schema bump.
+
+      Done as:
+      - `guitarpro/src/analysis/bars.rs`: `track_bars` → a `BarShape` per
+        bar up to the last with a note: `shape` (u32 xxh3) of every note
+        struck or held over (onset and length from the note values, dots
+        and tuplets, at 960 per quarter, never the format's ticks; pitch
+        relative to `base`; tied in or not), `base` = the lowest first
+        note's MIDI pitch; 0 = an empty bar. Grace and filler beats take no
+        time; `%`/`%%`/`%%%%` copy the bar they repeat. `BAR_HASH_VERSION`
+        (bump when the input changes: the next run reads again)
+      - index: `tracks.bars` (5 bytes a bar, NULL for drums and no notes),
+        `bar_index (shape, file_id, idx)` WITHOUT ROWID + an index on
+        `file_id` (the cascade), `notation.bars_version`; all added to
+        schema 5 in place. A readable file whose `bars_version` isn't the
+        current one is stale (`IndexedFile::stale`, was `stale_notation`):
+        the next run reads it again, unchanged or not
+      - `store/index/bars.rs`: `BarSearch` (empty bars at both ends
+        dropped, at most 256 bars, shortest 1–16) → `bar_hits`: the tracks
+        holding every shape of some `shortest` selected bars starting on a
+        bar with notes (one `bar_index` lookup per distinct shape,
+        intersected), then their blobs compared. A run starts on a bar with
+        notes where the bar with notes before doesn't match too, grows while
+        bars match (empty matches empty, every bar moved by the same
+        interval; 0 in the written key) and never ends on an empty bar. Best
+        run per track, the source bars skipped as for the melody
+      - `PassageSearch::{Melody, Bars}` behind `SearchParams.run`: the same
+        cache, filter, "Longest match" sort and `note_matches` (`run` / `of`
+        in bars). `/api/search?bars=<shape8hex base2hex>.…&min_bars=` (+
+        `passage_*` source); `bars` wins over `passage` and `notes`. The
+        answer has `bars_pending` (readable files without current bars)
+      - real index (175k files under the root, 539k tracks with bars, 9.3M
+        distinct (shape, track) rows, 2.9M distinct shapes): the backfill
+        Re-index took 415 s (12 cores); the index grew from 1.10 to 1.64 GB
+        (`tracks` blobs ~190 MB, `bar_index` 149 MB + its `file_id` index
+        153 MB). Smoke on the Water riff bars: ~80 ms, 5 files; the most
+        common shape (in 138k tracks): ~1 s first, 120 ms cached
+      - `GET /api/score/{id}/passage/bars?track&first&last`: `{bars,
+        with_notes, family}`
+      - selection menu: "🔎 Find this melody…" (was "Find this passage…")
+        and "🔎 Find these bars…" (greyed out without the index, while
+        rendering, without a track, on drums); no notes in the bars → info
+        toast
+      - Search: the chip "Bars: title · track · bars 1–2 (2 with notes)", a
+        "≥ N bars" input in place of "≥ N notes", hits "Bars: Rhythm Guitar
+        · bars 3–4 · 2 of 2 bars", and on the chip "N files not hashed yet:
+        Re-index to search them too" while some are
+      - tests: bars.rs (same notes on other strings / in another voice,
+        rhythm, pitch and ties differ, another key = same shape + moved
+        base, grace and filler beats, `%` repeats, trailing empty bars),
+        store/index/bars.rs (blob, text, bounds, runs, keys, empty bars,
+        candidates), store (blob + distinct shapes written, replaced,
+        removed; stale + pending), schema (added in place), search (longest
+        first, source skipped, any key, family), record (Demo v5; the same
+        bars in Chords gp4/gp5, arpeggio and barre gp/gpx), library.rs and
+        analysis.rs routes, `search.test.ts`, `selectionMenu.test.ts`
+      - checked live in headless Firefox on test/ (an index from before):
+        251 files pending, one incremental Re-index → 0; Demo v5 rhythm
+        guitar bars 1–2 → bars 3–4 (2 of 2), ≥ 2 bars, any key, the hit
+        opened looped on bars 3–4; 12 files made stale → "12 files not
+        hashed yet" on the chip; no console errors
 - [x] 20.6 **Practice this**: loop the selection starting slower and
       speed up every few passes up to a target (default: 70 % → 100 %, +5 %
       every 2 passes); the current speed and pass shown next to the loop
@@ -1270,12 +1340,6 @@ changes into the file comes later.
 
 ### To decide
 
-- 20.5 exact bars: **storage size**. 179k files × ~6 tracks × ~100 bars is
-  ~100M rows as a plain table. Measure first on the real index; ideas: one
-  blob of 32-bit hashes per track + a lookup table for distinct hashes only,
-  skip empty / rest-only and repeated bars, no drums
-- 20.5 exact bars: pitches only (any string) or also string + fret ("same
-  tab"); in the written key only or any key as well
 - 20.5 melody: a selection whose top voice is a few long notes (Demo v5
   melody bars 5–8: 2 notes) needs all of them, so it matches
   most tracks that have those two notes in a row. Raise the floor for such

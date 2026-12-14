@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::bars::{bars_to_blob, write_bar_index};
 use super::effort::{EffortDrivers, TrackEffort};
 use super::melody::bar_marks_to_blob;
 use super::record::{IndexEntry, PlayingStyle};
@@ -12,6 +13,7 @@ use super::search::{album_group_key, artist_group_key, song_group_key};
 use super::text::{OwnText, file_name_text, remove_text, write_text};
 use super::{IndexError, root_range};
 use crate::store::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
+use guitarpro::analysis::bars::BAR_HASH_VERSION;
 use guitarpro::analysis::notation::NOTATION_HASH_VERSION;
 use serde::Serialize;
 
@@ -28,9 +30,9 @@ pub struct Known {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IndexedFile {
     pub known: Known,
-    /// A readable file indexed without its notation fingerprint, or with
-    /// one of another version: read again, even unchanged.
-    pub stale_notation: bool,
+    /// A readable file indexed without its notation fingerprint or its
+    /// bars, or with ones of another version: read again, even unchanged.
+    pub stale: bool,
 }
 
 fn size_to_sql(size: u64) -> i64 {
@@ -48,10 +50,14 @@ pub fn hash_from_sql(stored: i64) -> u64 {
 }
 
 /// What [`known_under`] and [`known_of`] read, `WHERE` `condition`
-/// (`?1` the notation version).
-const KNOWN: &str =
-    "SELECT f.path, f.size, f.mtime, f.error IS NULL AND coalesce(n.version, -1) != ?1
-     FROM files f LEFT JOIN notation n ON n.file_id = f.id WHERE";
+/// (`?1` the notation version; the bars' is written in).
+fn known_sql(condition: &str) -> String {
+    format!(
+        "SELECT f.path, f.size, f.mtime, f.error IS NULL
+           AND (coalesce(n.version, -1) != ?1 OR coalesce(n.bars_version, -1) != {BAR_HASH_VERSION})
+         FROM files f LEFT JOIN notation n ON n.file_id = f.id WHERE {condition}"
+    )
+}
 
 /// The indexed files under `root`, by path.
 pub fn known_under(
@@ -87,7 +93,7 @@ fn known_where(
     condition: &str,
     values: impl rusqlite::Params,
 ) -> Result<HashMap<String, IndexedFile>, IndexError> {
-    let mut statement = conn.prepare(&format!("{KNOWN} {condition}"))?;
+    let mut statement = conn.prepare(&known_sql(condition))?;
     let rows = statement.query_map(values, |row| {
         let size: i64 = row.get(1)?;
         Ok((
@@ -97,7 +103,7 @@ fn known_where(
                     size: u64::try_from(size).unwrap_or(0),
                     mtime: row.get(2)?,
                 },
-                stale_notation: row.get(3)?,
+                stale: row.get(3)?,
             },
         ))
     })?;
@@ -165,6 +171,7 @@ pub fn write_entry_added(
     conn.execute("DELETE FROM tracks WHERE file_id = ?1", [file_id])?;
     conn.execute("DELETE FROM fingerprints WHERE file_id = ?1", [file_id])?;
     conn.execute("DELETE FROM notation WHERE file_id = ?1", [file_id])?;
+    conn.execute("DELETE FROM bar_index WHERE file_id = ?1", [file_id])?;
     remove_text(conn, file_id)?;
     let Some(record) = record else {
         return Ok(());
@@ -178,10 +185,11 @@ pub fn write_entry_added(
                              strings_used, pitch_low, pitch_high,
                              effort_score, effort_bars, effort_hard_bar, effort_hardest,
                              effort_span_mm, effort_span_frets, effort_shifts, effort_barres,
-                             effort_nps, effort_impossible, notation_hash, notation_written)
+                             effort_nps, effort_impossible, notation_hash, notation_written,
+                             bars)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                  ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30,
-                 ?31, ?32, ?33, ?34, ?35)",
+                 ?31, ?32, ?33, ?34, ?35, ?36)",
     )?;
     for track in &record.tracks {
         let melody = track.melody.as_ref();
@@ -224,7 +232,9 @@ pub fn write_entry_added(
             drivers.map(|drivers| drivers.impossible_shapes),
             hash_to_sql(track.notation.hash),
             track.notation.written,
+            (!track.bars.is_empty()).then(|| bars_to_blob(&track.bars)),
         ])?;
+        write_bar_index(conn, file_id, track.index, &track.bars)?;
     }
 
     let fingerprint = &record.fingerprint;
@@ -244,8 +254,8 @@ pub fn write_entry_added(
     let notation = &record.notation;
     conn.execute(
         "INSERT INTO notation (file_id, version, score_hash, timeline_hash, bytes_hash, mixer_hash,
-                               tab_writer, notes_text)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                               tab_writer, notes_text, bars_version)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             file_id,
             notation.version,
@@ -255,6 +265,7 @@ pub fn write_entry_added(
             hash_to_sql(notation.mixer_hash),
             notation.tab_writer,
             notation.notes_text,
+            BAR_HASH_VERSION,
         ],
     )?;
 
@@ -706,6 +717,7 @@ pub(crate) mod tests {
             effort: None,
             melody: None,
             notation: TrackNotation::default(),
+            bars: Vec::new(),
         }
     }
 
@@ -742,6 +754,20 @@ pub(crate) mod tests {
         TrackRecord {
             melody: builder.finish(),
             ..track(index, name, "Guitar")
+        }
+    }
+
+    /// `track` with bars of `(shape, base)` (shape 0: an empty bar).
+    pub(crate) fn barred(index: u8, name: &str, family: &str, bars: &[(u32, u8)]) -> TrackRecord {
+        TrackRecord {
+            bars: bars
+                .iter()
+                .map(|(shape, base)| guitarpro::analysis::bars::BarShape {
+                    shape: *shape,
+                    base: *base,
+                })
+                .collect(),
+            ..track(index, name, family)
         }
     }
 
@@ -926,7 +952,7 @@ pub(crate) mod tests {
         write_entry(&conn, &entry("/music/a.gp5", "A", "X", vec![]), 1)?;
         write_entry(&conn, &entry("/music/b.gp5", "B", "X", vec![]), 1)?;
         let stale = |conn: &Connection, path: &str| -> Result<bool, IndexError> {
-            Ok(known_under(conn, Path::new("/music"))?[path].stale_notation)
+            Ok(known_under(conn, Path::new("/music"))?[path].stale)
         };
         assert!(!stale(&conn, "/music/a.gp5")?);
         // Indexed before the notation existed, or by another version.
@@ -949,6 +975,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn bars_are_stored_with_their_distinct_shapes() -> Result<(), IndexError> {
+        let conn = memory_db();
+        let lead = barred(0, "Lead", "Guitar", &[(5, 60), (0, 0), (5, 62), (7, 60)]);
+        let silent = track(1, "Silent", "Guitar");
+        write_entry(
+            &conn,
+            &entry("/music/a.gp5", "A", "X", vec![lead, silent]),
+            1,
+        )?;
+        let blobs: Vec<Option<Vec<u8>>> = {
+            let mut statement = conn.prepare("SELECT bars FROM tracks ORDER BY idx")?;
+            let rows = statement.query_map([], |row| row.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        assert_eq!(blobs[0].as_ref().map(Vec::len), Some(20), "5 bytes a bar");
+        assert_eq!(blobs[1], None, "no bars");
+        let shapes: Vec<(i64, i64)> = {
+            let mut statement = conn.prepare("SELECT shape, idx FROM bar_index ORDER BY shape")?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        assert_eq!(shapes, [(5, 0), (7, 0)], "distinct, no empty bar");
+        // Written again with other bars, then removed: no row left behind.
+        let other = barred(0, "Lead", "Guitar", &[(9, 60)]);
+        write_entry(&conn, &entry("/music/a.gp5", "A", "X", vec![other]), 2)?;
+        assert_eq!(count(&conn, "bar_index"), 1);
+        remove_paths(&conn, &["/music/a.gp5".to_owned()])?;
+        assert_eq!(count(&conn, "bar_index"), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_without_current_bars_is_stale_and_pending() -> Result<(), IndexError> {
+        let conn = memory_db();
+        write_entry(&conn, &entry("/music/a.gp5", "A", "X", vec![]), 1)?;
+        write_entry(&conn, &failed("/music/b.gp5"), 1)?;
+        assert!(!known_under(&conn, Path::new("/music"))?["/music/a.gp5"].stale);
+        assert_eq!(crate::store::index::bars::bars_pending(&conn)?, 0);
+        // Indexed before the bars existed: read again, counted as pending
+        // (an unreadable file never is).
+        conn.execute("UPDATE notation SET bars_version = NULL", [])?;
+        assert!(known_under(&conn, Path::new("/music"))?["/music/a.gp5"].stale);
+        assert!(!known_under(&conn, Path::new("/music"))?["/music/b.gp5"].stale);
+        assert_eq!(crate::store::index::bars::bars_pending(&conn)?, 1);
+        Ok(())
+    }
+
+    #[test]
     fn known_and_counts_stay_under_the_root() -> Result<(), IndexError> {
         let conn = memory_db();
         write_entry(&conn, &entry("/music/a.gp5", "A", "X", vec![]), 1)?;
@@ -965,10 +1039,10 @@ pub(crate) mod tests {
                     size: 100,
                     mtime: 5
                 },
-                stale_notation: false,
+                stale: false,
             }
         );
-        assert!(!known["/music/sub/b.gp5"].stale_notation, "unreadable");
+        assert!(!known["/music/sub/b.gp5"].stale, "unreadable");
         assert_eq!(counts_under(&conn, Path::new("/music"))?, (1, 1));
         assert_eq!(counts_under(&conn, Path::new("/"))?, (2, 1));
         Ok(())

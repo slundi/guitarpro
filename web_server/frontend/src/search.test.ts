@@ -33,7 +33,9 @@ import {
   hitNoteLine,
   namedNoteMatches,
   isRunSearch,
+  clampMinBars,
   clampMinRun,
+  isBarsPassage,
   type SearchPassage,
   hitSubtitle,
   hitTitle,
@@ -299,6 +301,25 @@ describe("passage and longest-run search", () => {
 
   it("keeps the shortest run in its bounds", () => {
     expect([1, 3, 6.4, 32, 99, Number.NaN].map(clampMinRun)).toEqual([3, 3, 6, 32, 32, 6]);
+    expect([0, 1, 2.6, 16, 99, Number.NaN].map(clampMinBars)).toEqual([1, 1, 3, 16, 16, 1]);
+  });
+
+  it("sends exact bars as bars, with their own shortest run", () => {
+    const bars: SearchPassage = { ...passage, kind: "bars", passage: "deadbeef40.0000000000", notes: 1 };
+    expect(isBarsPassage(bars)).toBe(true);
+    expect(isBarsPassage(passage)).toBe(false);
+    expect(isBarsPassage(null)).toBe(false);
+    const state = { ...EMPTY_SEARCH, passage: bars, any_key: true, min_run: 4, min_bars: 2, sort: "match" as const };
+    expect(isRunSearch(state)).toBe(true);
+    expect(new URLSearchParams(searchQueryString(state)).toString()).toBe(
+      "bars=deadbeef40.0000000000&passage_path=%2Fmusic%2Fsong.gp5&passage_track=2&passage_first=5&passage_last=8" +
+        "&any_key=true&min_bars=2&sort=match&limit=50",
+    );
+    // The default shortest run isn't sent; a melody's never.
+    expect(searchQueryString({ ...state, any_key: false, min_bars: 1, passage: { ...bars, path: null } }))
+      .toBe("bars=deadbeef40.0000000000&sort=match&limit=50");
+    expect(searchQueryString({ ...EMPTY_SEARCH, passage: { ...passage, kind: "melody" }, min_bars: 3 }))
+      .not.toContain("min_bars");
   });
 
   it("allows many typed notes for a run search", () => {
