@@ -3,7 +3,9 @@
 //! what they don't.
 
 use super::common::read_file;
-use crate::analysis::notation::{ScoreNotation, notation_trace, score_notation};
+use crate::analysis::notation::{
+    ScoreNotation, TrackDiff, notation_trace, score_notation, track_diff,
+};
 use crate::convert::optimized::legacy::legacy_song_to_loaded_score;
 use crate::model::legacy::song::Song;
 
@@ -230,6 +232,45 @@ fn a_rhythm_or_fret_change_changes_only_that_track() {
     let changed = notation(&fret);
     assert_ne!(changed.tracks[0].hash, original.tracks[0].hash);
     assert_eq!(changed.tracks[1..], original.tracks[1..]);
+}
+
+#[test]
+fn a_track_diff_tells_the_bars_the_setup_and_the_lyrics() {
+    let song = read("Demo v5.gp5");
+    let before = legacy_song_to_loaded_score(&song).score;
+    let diff = |edited: &Song, track: usize| {
+        let after = legacy_song_to_loaded_score(edited).score;
+        track_diff(&before, &before.tracks[track], &after, &after.tracks[track])
+    };
+    assert!(diff(&song, 0).is_empty());
+
+    let (measure, beat) = first_played_beat(&song, 0);
+    let mut fret = song.clone();
+    fret.tracks[0].measures[measure].voices[0].beats[beat].notes[0].value += 1;
+    fret.tracks[0].measures[measure + 2].voices[0].beats[0].notes[0].value += 1;
+    let bars = u32::try_from(measure).unwrap_or_default();
+    assert_eq!(
+        diff(&fret, 0),
+        TrackDiff {
+            bars: vec![bars, bars + 2],
+            ..TrackDiff::default()
+        }
+    );
+    // Its hash changes with it; another track's doesn't.
+    assert_ne!(notation(&fret).tracks[0], notation(&song).tracks[0]);
+    assert!(diff(&fret, 1).is_empty());
+
+    let mut tuning = song.clone();
+    tuning.tracks[0].strings[0].1 -= 2;
+    let changed = diff(&tuning, 0);
+    assert!(changed.setup && !changed.lyrics, "{changed:?}");
+
+    // GP5 lyrics are sung on their track (the melody, track 3).
+    let mut lyrics = song.clone();
+    lyrics.lyrics.lines[0].2.push_str(" more");
+    let changed = diff(&lyrics, 2);
+    assert!(changed.lyrics && !changed.setup, "{changed:?}");
+    assert!(diff(&lyrics, 0).is_empty());
 }
 
 #[test]

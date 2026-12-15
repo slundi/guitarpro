@@ -7,7 +7,8 @@ use serde::Deserialize;
 
 use super::extract::Session;
 use crate::http::error::ApiError;
-use crate::service::merge::{self, MergePreview, MergeSaved, SaveMerge};
+use crate::service::file_edit::EditCheck;
+use crate::service::merge::{self, MergeDone, MergePreview, MergeSaved, SaveMerge};
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -29,11 +30,28 @@ pub async fn preview(
     ))
 }
 
+/// `POST /api/score/:id/merge/check`, the body of a save: what the save
+/// would write, without writing (`file_edit`): the merge's `{ track, name,
+/// dropped_notes, untied_notes, shared_channel }` with `format, lossy,
+/// backup, changed: [{ track, name, setup, bars: [{ first, last }], lyrics
+/// }], timeline_changed`. 403 when editing is off, 409 when the file
+/// changed on disk.
+pub async fn check(
+    State(state): State<AppState>,
+    session: Session,
+    Json(req): Json<SaveMerge>,
+) -> Result<Json<EditCheck<MergeDone>>, ApiError> {
+    let checked = merge::check(&state.metadata, &state.root, session.into_inner(), req).await?;
+    Ok(Json(checked))
+}
+
 /// `POST /api/score/:id/merge { first, second, takes: [{ bar, take:
-/// first|second|both }], name }`: the merged track appended to the file
-/// itself: `{ track, name, dropped_notes, untied_notes, shared_channel,
-/// backup, warnings? }`. 403 when editing is off, 400 for an upload or a
-/// refused merge, 409 when the file changed on disk since it was opened.
+/// first|second|both }], name, accept: { tracks, timeline } }`: the merged
+/// track appended to the file itself: `{ track, name, dropped_notes,
+/// untied_notes, shared_channel, backup, warnings? }`. 403 when editing is
+/// off, 400 for an upload, a refused merge, or other tracks that change
+/// and `accept` (from a check) doesn't hold, 409 when the file changed on
+/// disk since it was opened.
 pub async fn save(
     State(state): State<AppState>,
     session: Session,
@@ -98,6 +116,14 @@ mod tests {
             &state,
             format!("/api/score/{id}/merge"),
             r#"{"first":0,"second":1,"takes":[{"bar":3,"take":"both"}]}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+
+        let (status, error) = post(
+            &state,
+            format!("/api/score/{id}/merge/check"),
+            r#"{"first":0,"second":1,"accept":{"tracks":[2]}}"#,
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{error}");

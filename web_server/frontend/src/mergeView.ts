@@ -7,9 +7,12 @@
 // into the file (`POST /api/score/:id/merge`); main.ts then shows it after
 // A and mutes the two originals. Rules in merge.ts.
 
+import { type EditCheck, acceptedOf } from "./fileEdit";
+import { confirmFileEdit } from "./fileEditDialog";
 import { t } from "./i18n";
 import {
   type Choices,
+  type MergeDone,
   type MergePreview,
   type MergeSaved,
   type Take,
@@ -205,22 +208,34 @@ export function initMergeView(deps: MergeDeps): MergeView {
       deps.toast("error", t("merge.failed"), blocked);
       return;
     }
-    const name = nameInput.value.trim() || preview.name;
-    const warning = preview.lossy ? `\n\n${t("merge.confirm.lossy", { format: preview.format.toUpperCase() })}` : "";
-    if (!confirm(`${t("merge.confirm", { name })}${warning}`)) return;
     const { first, second } = pair;
+    const request = { first, second, takes: requestTakes(preview, choices), name: nameInput.value.trim() };
+    const post = (path: string, body: object): Promise<Response> =>
+      fetch(`/api/score/${id}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const failed = async (res: Response): Promise<void> => {
+      const err = await deps.parseError(res);
+      const detail = res.status === 409 ? t("merge.conflict") : err.detail || err.error;
+      deps.toast("error", t("merge.failed"), detail);
+    };
     saving = true;
     showSummary();
     try {
-      const res = await fetch(`/api/score/${id}/merge`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ first, second, takes: requestTakes(preview, choices), name: nameInput.value.trim() }),
-      });
+      // A trial run first: what the save writes, other tracks that change.
+      const checked = await post("/merge/check", request);
+      if (!checked.ok) {
+        await failed(checked);
+        return;
+      }
+      const check = await checked.json() as EditCheck<MergeDone>;
+      const details = check.dropped_notes > 0 ? [t("merge.done.dropped", { count: check.dropped_notes })] : [];
+      if (!await confirmFileEdit({ title: t("merge.confirm.title", { name: check.name }), details, check })) return;
+      const res = await post("/merge", { ...request, accept: acceptedOf(check) });
       if (!res.ok) {
-        const err = await deps.parseError(res);
-        const detail = res.status === 409 ? t("merge.conflict") : err.detail || err.error;
-        deps.toast("error", t("merge.failed"), detail);
+        await failed(res);
         return;
       }
       const result = await res.json() as MergeSaved;

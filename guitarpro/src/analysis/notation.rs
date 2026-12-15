@@ -206,7 +206,8 @@ fn hundredths(value: f32) -> i64 {
 
 // ── Timeline ─────────────────────────────────────────────────────────────────
 
-fn timeline_hash(score: &Score) -> u64 {
+/// The hash of the timeline shared by every track (see [`ScoreNotation`]).
+pub fn timeline_hash(score: &Score) -> u64 {
     let mut feed = Feed::new();
     write_timeline(&mut feed, score);
     feed.finish()
@@ -333,39 +334,124 @@ fn track_notation(score: &Score, track: &Track) -> TrackNotation {
 
 /// Feed a track's notation; whether anything is written on it.
 fn write_track(feed: &mut Feed, score: &Score, track: &Track) -> bool {
-    let instrument = score.instruments.get(usize::from(track.instrument.0));
-    let order = instrument.map_or_else(StringOrder::default, |instrument| {
-        instrument.kind.string_order()
-    });
-    instrument_setup(feed, instrument);
+    let order = string_order(score, track);
+    instrument_setup(feed, track_instrument(score, track));
     let mut written = false;
     for bar in 0..score.timeline.len() {
-        feed.tag(tag::BAR);
-        let measure = u16::try_from(bar)
-            .ok()
-            .and_then(|bar| track.measures.get(&MeasureIndex(bar)));
-        let Some(measure) = measure else { continue };
-        if let Some(repeat) = &measure.repeat {
-            feed.tag(tag::SIMILE);
-            feed.number(repeat.kind as i64);
-        }
-        // Voices with nothing written (GP5's empty second voice, a voice of
-        // rests) are left out, so a format's padding doesn't count.
-        let mut voices: Vec<&Voice> = measure
-            .voices
-            .values()
-            .filter(|voice| voice.beats.iter().any(beat_written))
-            .collect();
-        voices.sort_by_key(|voice| voice.voice_id);
-        for voice in voices {
-            feed.tag(tag::VOICE);
-            for beat in voice.beats.iter().filter(|beat| !beat.gp_empty) {
-                written |= beat_written(beat);
-                write_beat(feed, beat, order);
-            }
-        }
+        written |= write_bar(feed, track, bar, order);
     }
     written | write_lyrics(feed, score, track)
+}
+
+fn track_instrument<'score>(score: &'score Score, track: &Track) -> Option<&'score Instrument> {
+    score.instruments.get(usize::from(track.instrument.0))
+}
+
+fn string_order(score: &Score, track: &Track) -> StringOrder {
+    track_instrument(score, track).map_or_else(StringOrder::default, |instrument| {
+        instrument.kind.string_order()
+    })
+}
+
+/// Feed bar `bar` (0-based) of a track; whether anything is written in it.
+fn write_bar(feed: &mut Feed, track: &Track, bar: usize, order: StringOrder) -> bool {
+    feed.tag(tag::BAR);
+    let measure = u16::try_from(bar)
+        .ok()
+        .and_then(|bar| track.measures.get(&MeasureIndex(bar)));
+    let Some(measure) = measure else {
+        return false;
+    };
+    if let Some(repeat) = &measure.repeat {
+        feed.tag(tag::SIMILE);
+        feed.number(repeat.kind as i64);
+    }
+    // Voices with nothing written (GP5's empty second voice, a voice of
+    // rests) are left out, so a format's padding doesn't count.
+    let mut voices: Vec<&Voice> = measure
+        .voices
+        .values()
+        .filter(|voice| voice.beats.iter().any(beat_written))
+        .collect();
+    voices.sort_by_key(|voice| voice.voice_id);
+    let mut written = false;
+    for voice in voices {
+        feed.tag(tag::VOICE);
+        for beat in voice.beats.iter().filter(|beat| !beat.gp_empty) {
+            written |= beat_written(beat);
+            write_beat(feed, beat, order);
+        }
+    }
+    written
+}
+
+/// A track's notation in parts, each hashed on its own: to tell where two
+/// differ.
+struct TrackParts {
+    setup: u64,
+    bars: Vec<u64>,
+    lyrics: u64,
+}
+
+fn track_parts(score: &Score, track: &Track) -> TrackParts {
+    let order = string_order(score, track);
+    let mut setup = Feed::new();
+    instrument_setup(&mut setup, track_instrument(score, track));
+    let bars = (0..score.timeline.len())
+        .map(|bar| {
+            let mut feed = Feed::new();
+            write_bar(&mut feed, track, bar, order);
+            feed.finish()
+        })
+        .collect();
+    let mut lyrics = Feed::new();
+    write_lyrics(&mut lyrics, score, track);
+    TrackParts {
+        setup: setup.finish(),
+        bars,
+        lyrics: lyrics.finish(),
+    }
+}
+
+/// Where a track's notation changed between two scores (see
+/// [`track_diff`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrackDiff {
+    /// Its tuning, capo or kind of instrument.
+    pub setup: bool,
+    /// The bars (0-based) whose notation differs, bars only one score has
+    /// included.
+    pub bars: Vec<u32>,
+    /// Its lyric lines' text.
+    pub lyrics: bool,
+}
+
+impl TrackDiff {
+    pub fn is_empty(&self) -> bool {
+        !self.setup && self.bars.is_empty() && !self.lyrics
+    }
+}
+
+/// What differs between track `before_track` of `before` and `after_track`
+/// of `after`, by the parts their notation hash is made of: empty when the
+/// two hashes are the same.
+pub fn track_diff(
+    before: &Score,
+    before_track: &Track,
+    after: &Score,
+    after_track: &Track,
+) -> TrackDiff {
+    let old = track_parts(before, before_track);
+    let new = track_parts(after, after_track);
+    let count = old.bars.len().max(new.bars.len());
+    TrackDiff {
+        setup: old.setup != new.setup,
+        bars: (0..count)
+            .filter(|&bar| old.bars.get(bar) != new.bars.get(bar))
+            .filter_map(|bar| u32::try_from(bar).ok())
+            .collect(),
+        lyrics: old.lyrics != new.lyrics,
+    }
 }
 
 /// The lyric lines sung on `track`: each one's verse, start bar and text

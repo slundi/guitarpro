@@ -34,13 +34,17 @@ export interface MergePreview {
   name: string;
 }
 
-/** What the server answers once saved. */
-export interface MergeSaved {
+/** What the merge makes (told by the check and by the save). */
+export interface MergeDone {
   track: number;
   name: string;
   dropped_notes: number;
   untied_notes: number;
   shared_channel: boolean;
+}
+
+/** What the server answers once saved. */
+export interface MergeSaved extends MergeDone {
   backup: boolean;
   warnings?: string[];
 }

@@ -3,31 +3,28 @@
 //! `guitarpro::edit::merge_tracks`).
 //!
 //! The preview reads the session: what each bar of the two tracks holds. A
-//! save merges the session's song, writes it in the file's own format over
-//! the file (its first version kept as `<name>.bak`, as metadata edits do),
-//! then what the server knows of the file follows (index row, favorites,
-//! open sessions). A file changed on disk since it was opened is refused.
-//! Unlike a metadata edit the whole file is written again: a GP7 (`.gp`) or
+//! check and a save go through the file edit pipeline (`file_edit`): the
+//! session's song merged, written in the file's own format, read back, the
+//! other tracks compared, then (a save) written over the file. Unlike a
+//! metadata edit the whole file is written again: a GP7 (`.gp`) or
 //! MuseScore file loses what the writers don't keep (layout, assets,
 //! styles), which the preview tells (`lossy`) so the client can warn.
 //!
-//! Off unless the server runs with `--allow-edit`.
+//! Saving is off unless the server runs with `--allow-edit`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use bytes::Bytes;
 use guitarpro::Song;
 use guitarpro::edit::merge_tracks::{BarTake, MergeError, MergeRequest, merge_tracks, plan_merge};
 use serde::{Deserialize, Serialize};
 
 use super::blocking;
 use super::error::ServiceError;
-use super::metadata::write::{make_backup, replace_contents};
-use super::metadata::{EDITING_OFF, MetadataService};
-use super::paths::RootedPath;
-use super::score_file::{ExportFormat, LoadedFile, encode, read_score_file, session_from_bytes};
+use super::file_edit::{self, Accepted, EditCheck, EditSaved, Edited, FileEdit, rewrite_is_lossy};
+use super::metadata::MetadataService;
+use super::score_file::LoadedFile;
 
 /// Longest name the new track may have.
 const MAX_NAME_CHARS: usize = 100;
@@ -42,12 +39,6 @@ pub fn voice_limit(ext: &str) -> usize {
         "gp5" => 2,
         _ => 4,
     }
-}
-
-/// Whether writing a file of extension `ext` again loses what our writers
-/// don't keep (GP7 layout and assets, MuseScore styles).
-pub fn rewrite_is_lossy(ext: &str) -> bool {
-    matches!(ext, "gp" | "mscz")
 }
 
 /// One bar of the preview.
@@ -115,23 +106,9 @@ pub struct SaveMerge {
     /// Blank: "First + Second".
     #[serde(default)]
     pub name: String,
-}
-
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
-pub struct MergeSaved {
-    /// The new track's index (the file's last track).
-    pub track: usize,
-    /// Its name as saved.
-    pub name: String,
-    pub dropped_notes: usize,
-    pub untied_notes: usize,
-    /// It shares the first track's MIDI channel (none was free).
-    pub shared_channel: bool,
-    /// A `.bak` was made (the file's first edit).
-    pub backup: bool,
-    /// What the server couldn't bring up to date (the file is saved).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<String>,
+    /// The other tracks' changes the user agreed to, from a check.
+    #[serde(default)]
+    pub accept: Accepted,
 }
 
 fn refused(err: MergeError) -> ServiceError {
@@ -215,38 +192,54 @@ pub async fn preview(
     .await
 }
 
-/// `song` written in the format of extension `ext`.
-fn encode_as(song: &Song, ext: &str) -> Result<Vec<u8>, ServiceError> {
-    match ext {
-        "gp3" | "gp4" | "gp5" => song
-            .write(song.version.number, None)
-            .map_err(|err| ServiceError::Encode(err.to_string())),
-        "gp" => song
-            .write_gp()
-            .map_err(|err| ServiceError::Encode(err.to_string())),
-        "gpx" => encode(song, ExportFormat::Gpx),
-        "mscz" => encode(song, ExportFormat::Mscz),
-        other => Err(ServiceError::UnsupportedFormat(other.to_owned())),
+/// The merge as a file edit.
+struct MergeEdit {
+    request: SaveMerge,
+    takes: BTreeMap<usize, BarTake>,
+}
+
+/// What the merge made (in the check and the save).
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MergeDone {
+    /// The new track's index (the file's last track).
+    pub track: usize,
+    /// Its name as saved.
+    pub name: String,
+    pub dropped_notes: usize,
+    pub untied_notes: usize,
+    /// It shares the first track's MIDI channel (none was free).
+    pub shared_channel: bool,
+}
+
+pub type MergeSaved = EditSaved<MergeDone>;
+
+impl FileEdit for MergeEdit {
+    type Outcome = MergeDone;
+
+    fn apply(&self, song: &mut Song, ext: &str) -> Result<Edited<MergeDone>, ServiceError> {
+        let request = &self.request;
+        let name = checked_name(song, ext, request.first, request.second, &request.name)?;
+        let file_tracks = song.tracks.len();
+        let merge = MergeRequest {
+            first: request.first,
+            second: request.second,
+            takes: self.takes.clone(),
+            name: name.clone(),
+            voice_limit: voice_limit(ext),
+        };
+        let outcome = merge_tracks(song, &merge).map_err(refused)?;
+        let done = MergeDone {
+            track: outcome.track,
+            name,
+            dropped_notes: outcome.dropped_notes,
+            untied_notes: outcome.untied_notes,
+            shared_channel: outcome.shared_channel,
+        };
+        Ok(Edited::keeping(done, file_tracks, song, &[]))
     }
 }
 
-/// Merge tracks of the session's file and write it over the file.
-pub async fn save(
-    metadata: &MetadataService,
-    root: &Path,
-    file: Arc<LoadedFile>,
-    request: SaveMerge,
-) -> Result<MergeSaved, ServiceError> {
-    if !metadata.allow_edit() {
-        return Err(ServiceError::Forbidden(EDITING_OFF.to_owned()));
-    }
-    let Some(source) = file.source_path.clone() else {
-        return Err(ServiceError::invalid(
-            "Not a file on disk",
-            "An uploaded score has no file to write to: download it instead",
-        ));
-    };
-    let path = RootedPath::score_file(root, &source)?.into_path_buf();
+fn merge_edit(request: SaveMerge) -> Result<MergeEdit, ServiceError> {
     let mut takes = BTreeMap::new();
     for choice in &request.takes {
         if takes
@@ -259,65 +252,28 @@ pub async fn save(
             ));
         }
     }
+    Ok(MergeEdit { request, takes })
+}
 
-    // One change to files at a time (metadata edits, moves, merges).
-    let _one_at_a_time = metadata.edit_lock().await;
-    let target = path.clone();
-    let saved = blocking(move || {
-        let (_, on_disk) = read_score_file(&target)?;
-        if on_disk != file.bytes {
-            return Err(ServiceError::Conflict(format!(
-                "{} changed on disk since it was opened: reload it",
-                target.display()
-            )));
-        }
-        let name = checked_name(
-            &file.song,
-            &file.ext,
-            request.first,
-            request.second,
-            &request.name,
-        )?;
-        let mut song = file.song.clone();
-        let merge = MergeRequest {
-            first: request.first,
-            second: request.second,
-            takes,
-            name: name.clone(),
-            voice_limit: voice_limit(&file.ext),
-        };
-        let outcome = merge_tracks(&mut song, &merge).map_err(refused)?;
-        let data = encode_as(&song, &file.ext)?;
-        // Never write a file that doesn't read back with its new track.
-        let reread = session_from_bytes(Bytes::from(data.clone()), file.file_name.clone())
-            .map_err(|err| {
-                ServiceError::Encode(format!("the merged file doesn't read back: {err}"))
-            })?;
-        if reread.song.tracks.len() != song.tracks.len() {
-            return Err(ServiceError::Encode(format!(
-                "the merged file reads back with {} tracks instead of {}",
-                reread.song.tracks.len(),
-                song.tracks.len()
-            )));
-        }
-        let failed = |err: std::io::Error| {
-            ServiceError::Internal(format!("writing {} failed: {err}", target.display()))
-        };
-        let backup = make_backup(&target, &on_disk).map_err(failed)?;
-        replace_contents(&target, &data).map_err(failed)?;
-        Ok(MergeSaved {
-            track: outcome.track,
-            name,
-            dropped_notes: outcome.dropped_notes,
-            untied_notes: outcome.untied_notes,
-            shared_channel: outcome.shared_channel,
-            backup,
-            warnings: Vec::new(),
-        })
-    })
-    .await?;
-    let warnings = metadata.follow_move(path.clone(), path).await;
-    Ok(MergeSaved { warnings, ..saved })
+/// What merging tracks of the session's file would write, without writing.
+pub async fn check(
+    metadata: &MetadataService,
+    root: &Path,
+    file: Arc<LoadedFile>,
+    request: SaveMerge,
+) -> Result<EditCheck<MergeDone>, ServiceError> {
+    file_edit::check(metadata, root, file, merge_edit(request)?).await
+}
+
+/// Merge tracks of the session's file and write it over the file.
+pub async fn save(
+    metadata: &MetadataService,
+    root: &Path,
+    file: Arc<LoadedFile>,
+    request: SaveMerge,
+) -> Result<MergeSaved, ServiceError> {
+    let accepted = request.accept.clone();
+    file_edit::save(metadata, root, file, accepted, merge_edit(request)?).await
 }
 
 #[cfg(test)]
@@ -326,7 +282,7 @@ mod tests {
     use crate::service::metadata::MetadataResources;
     use crate::service::metadata::write::backup_path;
     use crate::service::musicbrainz::{MusicBrainzConfig, MusicBrainzService};
-    use crate::service::score_file::load_file_from_disk;
+    use crate::service::score_file::{load_file_from_disk, session_from_bytes};
     use crate::service::sessions::SessionStore;
     use crate::service::settings::SettingsService;
     use std::path::PathBuf;
@@ -395,6 +351,7 @@ mod tests {
             second: 1,
             takes: Vec::new(),
             name: String::new(),
+            accept: Accepted::default(),
         }
     }
 
@@ -407,13 +364,11 @@ mod tests {
     }
 
     #[test]
-    fn voice_limits_and_lossy_formats() {
+    fn voice_limits() {
         assert_eq!(
             ["gp3", "gp4", "gp5", "gpx", "gp", "mscz"].map(voice_limit),
             [1, 1, 2, 4, 4, 4]
         );
-        assert!(rewrite_is_lossy("gp") && rewrite_is_lossy("mscz"));
-        assert!(!rewrite_is_lossy("gp5") && !rewrite_is_lossy("gpx"));
     }
 
     #[tokio::test]
@@ -451,8 +406,11 @@ mod tests {
             ..lead_and_rhythm()
         };
         let saved = save(&metadata, &setup.root, session(&setup).await?, request).await?;
-        assert_eq!((saved.track, saved.name.as_str()), (5, "Lead line"));
-        assert!(saved.backup && !saved.shared_channel);
+        assert_eq!(
+            (saved.outcome.track, saved.outcome.name.as_str()),
+            (5, "Lead line")
+        );
+        assert!(saved.backup && !saved.outcome.shared_channel);
         assert_eq!(std::fs::read(backup_path(&setup.path))?, original);
 
         // The file and the open session have the new track.
@@ -466,6 +424,33 @@ mod tests {
         let again = save(&metadata, &setup.root, reloaded, lead_and_rhythm()).await?;
         assert!(!again.backup);
         assert_eq!(std::fs::read(backup_path(&setup.path))?, original);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_check_tells_the_new_track_and_writes_nothing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let setup = setup("Demo v5.gp5").await?;
+        let original = std::fs::read(&setup.path)?;
+        let check = check(
+            &editor(&setup, true),
+            &setup.root,
+            session(&setup).await?,
+            lead_and_rhythm(),
+        )
+        .await?;
+        assert_eq!(check.outcome.track, 5);
+        assert!(
+            check.backup && !check.lossy && check.changed.is_empty() && !check.timeline_changed
+        );
+        assert_eq!(std::fs::read(&setup.path)?, original);
+        // The client sees one flat object.
+        let json = serde_json::to_value(&check)?;
+        assert_eq!(
+            (json["track"].as_u64(), json["format"].as_str()),
+            (Some(5), Some("gp5"))
+        );
+        assert!(json["changed"].as_array().is_some_and(Vec::is_empty));
         Ok(())
     }
 
@@ -550,7 +535,7 @@ mod tests {
         };
         let saved = save(&editor(&setup, true), &setup.root, file, request).await?;
         let reread = load_file_from_disk(&setup.path)?;
-        assert_eq!(reread.song.tracks.len(), saved.track + 1);
+        assert_eq!(reread.song.tracks.len(), saved.outcome.track + 1);
         Ok(())
     }
 

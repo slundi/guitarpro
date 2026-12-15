@@ -125,6 +125,7 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/soundfont/info", get(soundfont::info))
         .route("/api/score/{id}/extract", post(score::extract))
         .route("/api/score/{id}/merge", post(merge::save))
+        .route("/api/score/{id}/merge/check", post(merge::check))
         .route("/api/score/{id}/merge/preview", post(merge::preview))
         .route("/api/score/{id}/raw", get(score::raw))
         .route("/api/score/{id}/download", get(score::download))

@@ -14,6 +14,7 @@ pub mod analysis;
 pub mod bands;
 pub mod duplicates;
 pub mod favorites;
+pub mod file_edit;
 pub mod files;
 pub mod fingerprint;
 pub mod gear;

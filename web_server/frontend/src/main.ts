@@ -505,6 +505,7 @@ import {
 import { DEFAULT_RENAME_PATTERN, type SaveItem } from "./metadataEdit";
 import { isMetadataEditorOpen, openMetadataEditor } from "./metadataDialog";
 import { isOrganizerOpen, openOrganizer, type OrganizerHooks, resumeOrganizer } from "./organizeDialog";
+import { isFileEditDialogOpen } from "./fileEditDialog";
 import { type ApplyResult, DEFAULT_LAYOUT as DEFAULT_FOLDER_LAYOUT, folderLeft, movedPaths } from "./organizePlan";
 import { Selection, capFiles } from "./selection";
 import { attachSelection, editButton, rowCheckbox } from "./selectionView";
@@ -4947,7 +4948,7 @@ document.addEventListener("keydown", (e) => {
   const tag = (document.activeElement as HTMLElement)?.tagName?.toLowerCase();
   if (tag === "input" || tag === "select" || tag === "textarea") return;
   // The Edit info dialog has its own keys (Esc closes it).
-  if (isMetadataEditorOpen() || isOrganizerOpen()) return;
+  if (isMetadataEditorOpen() || isOrganizerOpen() || isFileEditDialogOpen()) return;
 
   // Escape (fixed) first dismisses any open overlay, then leaves game mode,
   // and only then stops playback.

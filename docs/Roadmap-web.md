@@ -1658,7 +1658,7 @@ share the chord builder of 22.6a.
 
 ### Steps
 
-- [ ] 22.0 **File edit pipeline**: what `service/merge.rs::save` does, made
+- [x] 22.0 **File edit pipeline**: what `service/merge.rs::save` does, made
       common (`service/file_edit.rs`): `--allow-edit`, a file on disk, the
       edit lock, the on-disk check (409), the change on a clone of the
       session's song, `encode_as` the file's format, **read back** with a
