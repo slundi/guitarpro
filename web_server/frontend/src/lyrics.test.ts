@@ -4,6 +4,10 @@ import {
   type LyricBeat,
   PREF_LYRICS_FROM,
   joinSyllables,
+  lyricsFromPairs,
+  lyricsFromQuery,
+  lyricsNoticeKinds,
+  parseLyricsNotice,
   loadLyricChoices,
   lyricSourcesFor,
   needsNotice,
@@ -301,5 +305,32 @@ describe("loadLyricChoices / saveLyricChoice", () => {
     };
     expect(loadLyricChoices(throwing, "song.gp5").size).toBe(0);
     expect(() => saveLyricChoice(throwing, "song.gp5", 0, 1)).not.toThrow();
+  });
+});
+
+describe("lyrics in exports", () => {
+  it("sends the shown choices by target, and as a link's pairs", () => {
+    const pairs = lyricsFromPairs(new Map([[3, 1], [0, 1]]));
+    expect(pairs).toEqual([{ target: 0, source: 1 }, { target: 3, source: 1 }]);
+    expect(lyricsFromQuery(pairs)).toBe("0:1,3:1");
+    expect(lyricsFromQuery([])).toBe("");
+  });
+
+  it("reads the server's notice, tolerating what isn't one", () => {
+    const notice = parseLyricsNotice(
+      '{"copied":9,"merged":0,"dropped":0,"moved":2,"kept_source":false,"unsupported":false}',
+    );
+    expect(notice).toEqual({ copied: 9, merged: 0, dropped: 0, moved: 2, kept_source: false, unsupported: false });
+    expect(parseLyricsNotice(null)).toBeNull();
+    expect(parseLyricsNotice("not json")).toBeNull();
+    expect(parseLyricsNotice("3")).toBeNull();
+    expect(parseLyricsNotice('{"kept_source":true}')?.copied).toBe(0);
+  });
+
+  it("tells only what the view doesn't show: the format's limits", () => {
+    const quiet = { copied: 9, merged: 2, dropped: 1, moved: 0, kept_source: false, unsupported: false };
+    expect(lyricsNoticeKinds(quiet)).toEqual([]);
+    expect(lyricsNoticeKinds({ ...quiet, moved: 2, kept_source: true })).toEqual(["keptSource", "moved"]);
+    expect(lyricsNoticeKinds({ ...quiet, unsupported: true })).toEqual(["unsupported"]);
   });
 });

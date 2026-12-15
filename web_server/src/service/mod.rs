@@ -21,6 +21,7 @@ pub mod gigs;
 pub mod index;
 pub mod library_duplicates;
 pub mod licks;
+pub mod lyrics_export;
 pub mod merge;
 pub mod metadata;
 pub mod moved_files;

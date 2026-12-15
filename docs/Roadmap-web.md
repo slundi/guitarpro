@@ -283,8 +283,44 @@ target beat at or before it in the same bar (rests included), colliding
 syllables are joined, missing bars dropped; a toast counts them. The track's own
 lyrics come back with "none"; remembered per file name.
 
-- [ ] Future: apply the projection in exports by writing a `LyricProjection`
-      into the `LoadedScore` before `download` / `extract` (8.1, 8.2)
+- [x] **In exports**: "🎤 Lyrics as shown" in ⋯ (Download as GP5 / GPX),
+      Extract and Export MIDI, shown while a choice is active, checked by
+      default
+
+      User's choices:
+      - **GPX**: the target gets the source's syllables, the source keeps its
+        own
+      - **GP5** holds one lyric track: the target takes it only when its
+        source isn't written (the guitar extracted alone), else the source
+        keeps it (notice). The target's syllables on rests move to its next
+        note (GP5 puts none on rests; counted in the notice)
+      - **MIDI**: lyric events on the target only (no doubles in karaoke);
+        "Lyrics" is possible when only the target is picked
+      - **GP3–5 lyrics on beats everywhere**: their text is placed on the
+        notes as Guitar Pro does, in the optimized model, so a GP5's lyrics
+        now sing in MIDI exports too
+
+      Done as:
+      - `guitarpro::edit::lyrics`: the projection of `src/lyrics.ts` on a
+        `Song` (same rules and tests), `to_track_lyrics`,
+        `song_lyrics_from_track` (a track's syllables as GP3–5 text),
+        `clear_track_lyrics`
+      - `convert/gp_lyrics.rs`: `split_gp_syllables` / `join_gp_syllables` /
+        `place_gp_line`, Guitar Pro's placement, checked against the
+        syllables GP6–7 placed in 16 000 GPX files (96 % of their lines
+        agree; most others hold no syllables): spaces separate (two leave a
+        beat empty), cut after each run of hyphens, a word's leading hyphens
+        go to the beat before, `+` joins, a line ending in a hyphen leaves a
+        beat; rests and fillers take none, tied notes take one. Song-level
+        lines are anchored on their track's beats in the optimized model, and
+        not written back to GP3–5 beats (the text holds them)
+      - `service/lyrics_export.rs`; `/extract` takes `lyrics_from: [{target,
+        source}]`, `/download` `lyrics_from=2:0,3:0`; the reply's
+        `X-Lyrics-Notice` (JSON: copied, merged, dropped, moved, kept_source,
+        unsupported) → a toast for what the format couldn't keep
+      - the MuseScore writer writes no lyrics (notice "unsupported"); alphaTab
+        places a GP5's text by its own rule (it skips double spaces), so the
+        view can differ from an export on such texts
 
 ### 10.3 Library index and search ✅
 
@@ -1581,3 +1617,137 @@ an **optional owner** (none = the user's).
 
 - Export a band (people, line-ups, setups, gigs) to share with its members
 - Length computed from the score; transpose or capo per band
+
+---
+
+## Part 22 — Edit tracks in the file
+
+Lyrics, chords, track order and track removal written **into the score
+file**, as the merge (13.4) does: `--allow-edit`, the whole file encoded
+again in its own format, its first version kept as `<name>.bak`, refused when
+the file changed on disk since it was opened, a warning for GP7 (`.gp`) and
+MuseScore files, which lose what the writers don't keep (layout, assets,
+styles).
+
+User's choices:
+
+- **Remove a track**: in place (22.2), and a copy without it, which exists:
+  ⋯ › Extract › _Invert selection_ (8.2) downloads every track but the ones
+  ticked, without `--allow-edit`
+- **Lyrics**: save the projection of 10.2 (🎤 from [track]) into the file, and
+  remove lyrics; no typed lyrics
+- **Chords**: save the detected chords (Overlays › Chords), place or edit one
+  by hand, remove a track's chords
+- **What hangs on a removed track** (licks, setups, players, ★ track stars):
+  listed in the confirmation, deleted by the save; the other tracks' rows are
+  renumbered
+
+### Order
+
+The order doesn't matter except for these dependencies:
+
+```
+22.0 file edit pipeline ──┬── 22.1 track remap ──┬── 22.2 remove tracks
+   (merge moved onto it)  │                      └── 22.4 reorder in the file
+                          ├── 22.5 lyrics
+                          └── 22.6 chords (a remove → b detected → c by hand)
+```
+
+22.5 and 22.6 change no track index: they need 22.0 only. 22.6b and 22.6c
+share the chord builder of 22.6a.
+
+### Steps
+
+- [ ] 22.0 **File edit pipeline**: what `service/merge.rs::save` does, made
+      common (`service/file_edit.rs`): `--allow-edit`, a file on disk, the
+      edit lock, the on-disk check (409), the change on a clone of the
+      session's song, `encode_as` the file's format, **read back** with a
+      check given by the edit, `.bak`, replace, `follow_move` (index row,
+      favorites, sessions). The merge is moved onto it unchanged (its tests
+      stay green). Each edit has a preview with `lossy` and what it will
+      change; the client shares one confirmation dialog (loss warning, what's
+      lost) and reloads the tab after the save, as the merge does
+      - read-back check for every edit: the **notation hash** (per track,
+      Notation duplicates) of each track the edit didn't touch is the same
+      after, so a writer bug can't silently change other tracks
+- [ ] 22.1 **Track remap**: an edit that moves or drops tracks returns
+      `old index → Some(new) | None`; one user-data transaction applies it to
+      `licks`, `favorite_tracks`, `track_setups`, `song_players` (names
+      updated too) and `track_orders` (cleared: the file has the order now);
+      rows of a dropped track are deleted and counted in the reply. The
+      preview lists them first (`n licks, setup "Live", Max plays it in
+      Foxes`). The client remaps its own per-file state: `lyricsFrom`
+      (`src/lyrics.ts`, source and target), the tab's hidden tracks,
+      per-track overlays, mixer and chord rewrites, else drops them
+- [ ] 22.2 **Remove tracks** (needs 22.0, 22.1): Tracks sidebar › a
+      track's menu › _Remove from file…_, several at once (☑); never all of
+      them. `guitarpro::edit::tracks::remove_tracks(song, &[indexes])`:
+      track numbers renumbered, GP3–5 song-level lyrics follow their track
+      (`track_choice` renumbered; dropped with it, said in the preview),
+      GPIF per-track lyrics and diagrams go with their track.
+      `/api/score/{id}/tracks/remove[/preview]`. Tests per format (GP3, GP4,
+      GP5, GPX, GP, MSCZ): remove the bass, read back, the others' notation
+      hashes unchanged
+- [x] 22.3 **A copy without a track**: exists, ⋯ › Extract › _Invert
+      selection_ (8.2)
+- [ ] 22.4 **Reorder in the file** (needs 22.0, 22.1): when the view order
+      of 13.2 differs from the file's, the timeline and sidebar offer
+      _Write this order into the file_; the view order is then cleared.
+      `guitarpro::edit::tracks::reorder_tracks(song, &permutation)`: GP3–5
+      `track_choice` follows, channels stay with their track.
+      `/api/score/{id}/tracks/order[/preview]`
+- [ ] 22.5 **Lyrics** (needs 22.0):
+      - _Save into the file_ beside 🎤 from [track] when a projection is
+      shown: the target track gets the source's syllables, as shown
+      - _Remove lyrics…_ in a track's menu: every line or one
+      - exists since 10.2's exports: `guitarpro::edit::lyrics`
+      (`project_tracks`, `clear_track_lyrics` (all lines: one line still to
+      add), `song_lyrics_from_track` for GP3–5) and
+      `service/lyrics_export.rs`; the save writes what an export of the
+      whole file writes
+      - per format: GPIF keeps syllables per beat and per track; the MuseScore
+      writer writes no lyrics yet. GP3–5 keep **one lyric track per file**,
+      5 lines of text placed one syllable per note from a start bar: see
+      the open decisions (the exports keep the source's when both are
+      written)
+      - `/api/score/{id}/lyrics/{project,clear}[/preview]`
+- [ ] 22.6 **Chords** (needs 22.0; a before b and c):
+      - a. _Remove chords_ in a track's menu (all of the track's symbols):
+      proves every writer's chord path, read back has none.
+      `guitarpro::edit::chords::{set_chord, clear_chords}`, a chord built
+      from a name (root, kind, extension, bass: the `analysis::chords`
+      names parsed back) with an optional diagram taken from the beat's
+      notes (strings, frets, first fret). GP3–5 `BeatEffects::chord`, GPIF
+      a new diagram item (`gpif_id: None`, the export makes it), MSCZ
+      `<Harmony>`
+      - b. _Save detected chords_ (Overlays › Chords on): the chords shown on
+      the track are written as symbols at their beats; the client sends
+      `{ bar, voice, beat, name }`, the server rebuilds each and its
+      diagram from the notes. Off while the tab is transposed (shown names
+      sound, the file is written)
+      - c. **By hand**: a beat's menu › _Chord…_: a name field (suggested:
+      the detected chord, the file's), diagram from the notes / none,
+      remove. Changes wait in the tab, _Save chords (n)_ writes them once
+      - `/api/score/{id}/chords[/preview]` (one list of set / cleared beats
+      for a, b and c)
+
+### Open decisions (settle when the step starts)
+
+- **22.5, GP3–5 one lyric track**: putting lyrics on another track of a
+  GP3/4/5 file (a) moves the file's lyrics to it (the vocal track loses
+  them), (b) is refused there, offering a GPX copy, or (c) asks between the
+  two each time. To research too: GP3–5 place a syllable on every beat with
+  a note (rests skipped; tied notes?), so the projection's joins and empty
+  beats may not survive. The preview counts the bars where they land
+  elsewhere
+- **22.6b, the file's own chords**: replace them, or fill only beats without
+  one; diagrams written by default or names only
+- **22.6c**: save each chord at once instead of a batch (a whole-file rewrite
+  each time)
+- **22.4**: only from the view order (13.2), or also a dialog of its own
+- **After a merge (13.4)**: offer to remove the two muted originals (22.2)
+
+### Later
+
+- Chord alternatives (19.2) written into the file, a note patcher
+- Lyrics typed or pasted for a track

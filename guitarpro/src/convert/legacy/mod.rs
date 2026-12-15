@@ -750,6 +750,13 @@ fn build_tracks(
 ) -> Vec<LTrack> {
     let s = &score.score;
     let starts = compute_measure_starts(&s.timeline);
+    // Song-level lyrics (GP3–5) live in the song's text, not on its beats.
+    let beat_lyric_lines: &[crate::model::optimized::global::LyricLine] =
+        if crate::convert::gp_lyrics::song_level(misc) {
+            &[]
+        } else {
+            &s.lyric_lines
+        };
 
     s.tracks
         .iter()
@@ -787,7 +794,7 @@ fn build_tracks(
                 &starts,
                 &strings,
                 percussion,
-                &s.lyric_lines,
+                beat_lyric_lines,
             );
 
             let get_track = |suffix: &str| -> Option<String> {

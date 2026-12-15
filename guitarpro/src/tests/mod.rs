@@ -15,6 +15,7 @@ mod gpif_lyrics;
 mod gpx;
 mod io_primitive;
 mod key_signatures;
+mod lyric_projection;
 mod merge_tracks;
 mod metadata_patch;
 mod midi_channels;

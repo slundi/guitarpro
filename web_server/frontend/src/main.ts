@@ -91,9 +91,15 @@ import {
 } from "./effort";
 import {
   type BarLyrics,
+  LYRICS_NOTICE_HEADER,
   type LyricBar,
+  type LyricsFrom,
   loadLyricChoices,
   lyricSourcesFor,
+  lyricsFromPairs,
+  lyricsFromQuery,
+  lyricsNoticeKinds,
+  parseLyricsNotice,
   needsNotice,
   projectLyrics,
   projectionSummary,
@@ -3098,6 +3104,7 @@ function buildTrackList(tracks: Array<{ name: string }>): void {
   // A new score model: the previous one's projections are gone with it.
   lyricSources.clear();
   lyricOriginals.clear();
+  refreshLyricsExports();
   tracks.forEach((track, i) => {
     const label = document.createElement("label");
     label.className = "track-item";
@@ -3328,6 +3335,7 @@ function setLyricsSource(target: number, source: number | null): ProjectionStats
  * a notice when syllables were merged or dropped (or none found). */
 function applyLyricsChoice(target: number, source: number | null, select: HTMLSelectElement): void {
   const stats = setLyricsSource(target, source);
+  refreshLyricsExports();
   if (source === null || !stats) {
     select.title = LYRICS_CONTROL_TITLE;
     return;
@@ -3386,6 +3394,47 @@ function restoreLyricChoices(): void {
     applied = true;
   }
   if (applied) api.render();
+}
+
+// The lyrics shown elsewhere in downloads, extracts and MIDI exports: a
+// "🎤 Lyrics as shown" checkbox in each, shown while a choice is active
+// and checked by default; the server says what its format couldn't keep.
+
+/** The shown choices, for the server. */
+function shownLyricsFrom(): LyricsFrom[] {
+  return lyricsFromPairs(lyricSources);
+}
+
+/** Show the "as shown" checkboxes while a choice is active, and point the
+ * download links at it. */
+function refreshLyricsExports(): void {
+  const active = lyricSources.size > 0;
+  for (const id of ["saveas-lyrics-wrap", "extract-lyrics-wrap", "midi-lyrics-from-wrap"]) {
+    const wrap = document.getElementById(id);
+    if (wrap) wrap.hidden = !active;
+  }
+  updateSaveasLinks();
+}
+
+/** The choices an export takes: none unless one is active (its checkbox
+ * shown) and its checkbox is checked. */
+function exportLyricsFrom(checkboxId: string): LyricsFrom[] {
+  const box = document.getElementById(checkboxId) as HTMLInputElement | null;
+  return box?.checked ? shownLyricsFrom() : [];
+}
+
+/** Tell what the server's format couldn't keep of the shown lyrics. */
+function showLyricsNotice(res: Response): void {
+  const notice = parseLyricsNotice(res.headers.get(LYRICS_NOTICE_HEADER));
+  if (!notice) return;
+  const lines = lyricsNoticeKinds(notice).map((kind) => {
+    switch (kind) {
+      case "moved": return t("lyrics.notice.moved", { count: notice.moved });
+      case "keptSource": return t("lyrics.notice.keptSource");
+      case "unsupported": return t("lyrics.notice.unsupported");
+    }
+  });
+  if (lines.length > 0) showToast("info", lines.join(" · "));
 }
 
 /** "Hide empty tracks": list only the tracks that play something. */
@@ -8844,6 +8893,7 @@ const midiMixerWrap = document.getElementById("midi-mixer-wrap")!;
 const midiMixer     = document.getElementById("midi-mixer") as HTMLInputElement;
 const midiDownload  = document.getElementById("midi-download-btn") as HTMLButtonElement;
 const midiClose     = document.getElementById("midi-close-btn") as HTMLButtonElement;
+const midiLyricsFrom = document.getElementById("midi-lyrics-from") as HTMLInputElement;
 
 /** The checked tracks, in the dialog's order (the view's). */
 function midiPickedTracks(): number[] {
@@ -8854,9 +8904,10 @@ function midiPickedTracks(): number[] {
 function updateMidiSummary(): void {
   const picked = midiPickedTracks();
   midiDownload.disabled = picked.length === 0;
-  // Lyrics only from a picked track that sings.
-  const singing = singingTracks(trackInfos);
+  // Lyrics only from a picked track that sings (its own, or as shown).
+  const singing = singingTracks(trackInfos, new Set(), exportLyricsFrom("midi-lyrics-from"));
   midiLyrics.disabled = !picked.some((index) => singing.has(index));
+  midiLyricsFrom.disabled = midiLyrics.disabled || !midiLyrics.checked;
   const parts = [picked.length === 0 ? t("midi.pickOne") : t("midi.summary", { count: picked.length })];
   if (transposeSemitones !== 0) parts.push(t("midi.transposed", { label: transposeLabel(transposeSemitones) }));
   midiSummary.textContent = parts.join(" · ");
@@ -8930,7 +8981,10 @@ async function downloadMidi(): Promise<void> {
   const title = score.title.trim() || (currentFileName ?? "").replace(/\.[^.]+$/, "");
   const fileName = midiFileName(title, picked.map((index) => score.tracks[index]?.name ?? ""));
   const mix = midiUsesMixer() ? exportMix(currentMix(), picked) : [];
-  const request = midiRequest(picked, midiLyrics.checked, transposeSemitones, singingTracks(trackInfos), mix);
+  const request = midiRequest(
+    picked, midiLyrics.checked, transposeSemitones, singingTracks(trackInfos), mix,
+    exportLyricsFrom("midi-lyrics-from"),
+  );
   midiDownload.disabled = true;
   try {
     const res = await postJson(`/api/score/${id}/extract`, request);
@@ -8941,6 +8995,7 @@ async function downloadMidi(): Promise<void> {
     }
     await saveBlob(await res.blob(), fileName);
     showToast("success", t("midi.saved"), fileName);
+    showLyricsNotice(res);
     closeMidiDialog();
   } catch (e) {
     showToast("error", t("midi.failed"), e instanceof Error ? e.message : String(e));
@@ -8953,6 +9008,8 @@ saveasMidiBtn.addEventListener("click", openMidiDialog);
 midiAll.addEventListener("click", () => setAllMidiTracks(true));
 midiNone.addEventListener("click", () => setAllMidiTracks(false));
 midiMixer.addEventListener("change", checkMidiTracks);
+midiLyrics.addEventListener("change", updateMidiSummary);
+midiLyricsFrom.addEventListener("change", updateMidiSummary);
 midiDownload.addEventListener("click", () => void downloadMidi());
 midiClose.addEventListener("click", closeMidiDialog);
 // Its track list belongs to the score it was opened on.
@@ -9049,12 +9106,18 @@ api.scoreLoaded.on(closeTabDialog);
 // Links in the score bar's ⋯ menu, pointed at the open score.
 const saveasGp5      = document.getElementById("saveas-gp5") as HTMLAnchorElement;
 const saveasGpx      = document.getElementById("saveas-gpx") as HTMLAnchorElement;
+const saveasLyricsFrom = document.getElementById("saveas-lyrics-from") as HTMLInputElement;
 
+/** Point the links at the open score, with the lyrics as shown when its
+ * menu checkbox asks. */
 function updateSaveasLinks(): void {
   if (!currentScoreId) return;
-  saveasGp5.href = `/api/score/${currentScoreId}/download?format=gp5`;
-  saveasGpx.href = `/api/score/${currentScoreId}/download?format=gpx`;
+  const pairs = lyricsFromQuery(exportLyricsFrom("saveas-lyrics-from"));
+  const lyrics = pairs ? `&lyrics_from=${encodeURIComponent(pairs)}` : "";
+  saveasGp5.href = `/api/score/${currentScoreId}/download?format=gp5${lyrics}`;
+  saveasGpx.href = `/api/score/${currentScoreId}/download?format=gpx${lyrics}`;
 }
+saveasLyricsFrom.addEventListener("change", updateSaveasLinks);
 
 // The desktop app's webview can't download a link: fetch the file and
 // have the app save it.
@@ -9144,7 +9207,7 @@ async function runExtract(): Promise<void> {
     const res = await fetch(`/api/score/${currentScoreId}/extract`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tracks: selected, invert, format }),
+      body: JSON.stringify({ tracks: selected, invert, format, lyrics_from: exportLyricsFrom("extract-lyrics-from") }),
     });
 
     if (!res.ok) {
@@ -9159,6 +9222,7 @@ async function runExtract(): Promise<void> {
     await saveBlob(blob, fileName);
 
     showToast("success", "Extract complete", fileName);
+    showLyricsNotice(res);
     closeExtractDialog();
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

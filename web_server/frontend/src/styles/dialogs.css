@@ -76,6 +76,7 @@
   align-items: center;
   gap: 8px;
 }
+.extract-row[hidden] { display: none; }
 
 .extract-row label {
   display: flex;

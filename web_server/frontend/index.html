@@ -449,6 +449,7 @@
         <details class="menu menu-right" id="actions-menu">
           <summary title="Download, extract, print" aria-label="More actions" data-i18n-title="actions.title" data-i18n-aria-label="actions.label">⋯</summary>
           <div class="menu-panel" role="menu">
+            <label id="saveas-lyrics-wrap" class="menu-item menu-check" title="Write the lyrics shown with 🎤 from on their tracks (a GP5 keeps one lyric track: the singing track's)" data-i18n-title="lyrics.asShown.menuTitle" hidden><input type="checkbox" id="saveas-lyrics-from" checked> <span data-i18n="lyrics.asShown">🎤 Lyrics as shown</span></label>
             <a id="saveas-gp5" class="menu-item" role="menuitem" href="#" download data-i18n="actions.gp5">Download as GP5</a>
             <a id="saveas-gpx" class="menu-item" role="menuitem" href="#" download data-i18n="actions.gpx">Download as GPX</a>
             <button id="saveas-svg" class="menu-item" role="menuitem" disabled title="Render must complete before export" data-i18n="actions.svg" data-i18n-title="actions.svg.title">Download as SVG</button>
@@ -700,6 +701,9 @@
       <div class="extract-row">
         <label><input type="checkbox" id="extract-invert"> <span data-i18n="extract.invert">Invert selection</span></label>
       </div>
+      <div class="extract-row" id="extract-lyrics-wrap" hidden>
+        <label title="Write the lyrics shown with 🎤 from on their tracks (a GP5 keeps one lyric track: the shown one only when its singing track isn't extracted)" data-i18n-title="lyrics.asShown.extractTitle"><input type="checkbox" id="extract-lyrics-from" checked> <span data-i18n="lyrics.asShown">🎤 Lyrics as shown</span></label>
+      </div>
       <div id="extract-summary"></div>
       <div class="extract-row">
         <button id="extract-download-btn" style="flex:1" data-i18n="common.download">Download</button>
@@ -716,6 +720,7 @@
       </div>
       <div id="midi-track-list" class="track-pick-list"></div>
       <label class="midi-lyrics" title="Lyric events on the tracks that sing them (🎤)" data-i18n-title="midi.lyrics.title"><input type="checkbox" id="midi-lyrics" checked> <span data-i18n="midi.lyrics">Lyrics</span></label>
+      <label class="midi-lyrics" id="midi-lyrics-from-wrap" title="Sing the lyrics shown with 🎤 from on the tracks showing them, instead of on the track they come from" data-i18n-title="lyrics.asShown.midiTitle" hidden><input type="checkbox" id="midi-lyrics-from" checked> <span data-i18n="lyrics.asShown">🎤 Lyrics as shown</span></label>
       <label class="midi-lyrics" id="midi-mixer-wrap" title="Write the volume and pan set in the mixer instead of the file's (with tracks muted or solo, the tracks heard start checked)" data-i18n-title="midi.mixer.title" hidden><input type="checkbox" id="midi-mixer" checked> <span data-i18n="midi.mixer">Mixer's volume and pan</span></label>
       <div class="midi-hint" data-i18n="midi.hint">As heard: repeats played, transposition applied, written tempo, section markers.</div>
       <div id="midi-summary"></div>

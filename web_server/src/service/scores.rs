@@ -9,11 +9,13 @@ use std::sync::Arc;
 use bytes::Bytes;
 use guitarpro::Song;
 use guitarpro::audio::midi_export::{ChannelMix, MidiExportOptions};
+use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 use serde::Serialize;
 use uuid::Uuid;
 
 use super::blocking;
 use super::favorites::record_recent;
+use super::lyrics_export::{LyricsFrom, LyricsNotice, apply_to_song, midi_song};
 use super::paths::RootedPath;
 use super::score_file::{
     ExportFormat, LoadedFile, encode, encode_midi, load_file_from_disk, session_from_bytes,
@@ -37,6 +39,8 @@ pub struct ScoreSummary {
 pub struct Download {
     pub bytes: Bytes,
     pub file_name: String,
+    /// With lyrics put on other tracks: what became of them.
+    pub lyrics: Option<LyricsNotice>,
 }
 
 pub struct ScoreService {
@@ -135,6 +139,7 @@ impl ScoreService {
             return Ok(Download {
                 bytes: file.bytes.clone(),
                 file_name: file.file_name.clone(),
+                lyrics: None,
             });
         }
         let file_name = format!("{}.gpx", file.stem());
@@ -142,59 +147,50 @@ impl ScoreService {
         Ok(Download {
             bytes: bytes.into(),
             file_name,
+            lyrics: None,
         })
     }
 
-    /// The score converted to `format` (encoded from the shared session,
-    /// without copying the song). A MIDI file has every track, with `midi`.
+    /// The score converted to `format`, every track, with `choices`
+    /// (encoded from the shared session, without copying the song unless
+    /// lyrics are put on other tracks).
     pub async fn export(
         &self,
         file: Arc<LoadedFile>,
         format: ExportFormat,
-        midi: MidiChoices,
+        choices: ExportChoices,
     ) -> Result<Download, ServiceError> {
         let file_name = format!("{}.{}", file.stem(), format.extension());
-        let bytes = blocking(move || {
-            if format == ExportFormat::Mid {
-                encode_midi(&file.score.score, &midi.options(Vec::new()))
-            } else {
-                encode(&file.song, format)
-            }
-        })
-        .await?;
+        let keep = vec![true; file.song.tracks.len()];
+        let (bytes, lyrics) =
+            blocking(move || write_tracks(&file, &keep, Vec::new(), format, choices)).await?;
         Ok(Download {
             bytes: bytes.into(),
             file_name,
+            lyrics,
         })
     }
 
     /// A copy of the score with only some tracks: `tracks` (0-based), or
     /// all the others with `invert`. A MIDI file has them in the order
-    /// given (with `invert`, the score's), with `midi`.
+    /// given (with `invert`, the score's), with `choices`.
     pub async fn extract(
         &self,
         file: Arc<LoadedFile>,
         tracks: Vec<usize>,
         invert: bool,
         format: ExportFormat,
-        midi: MidiChoices,
+        choices: ExportChoices,
     ) -> Result<Download, ServiceError> {
         let keep = selection(&tracks, invert, file.song.tracks.len())?;
         let file_name = format!("{}_extracted.{}", file.stem(), format.extension());
-        let bytes = blocking(move || {
-            if format == ExportFormat::Mid {
-                let picked = midi_order(&tracks, invert, &keep);
-                return encode_midi(&file.score.score, &midi.options(picked));
-            }
-            // The song is copied (it's changed), off the async workers.
-            let mut song = file.song.clone();
-            keep_tracks(&mut song, &keep);
-            encode(&song, format)
-        })
-        .await?;
+        let picked = midi_order(&tracks, invert, &keep);
+        let (bytes, lyrics) =
+            blocking(move || write_tracks(&file, &keep, picked, format, choices)).await?;
         Ok(Download {
             bytes: bytes.into(),
             file_name,
+            lyrics,
         })
     }
 
@@ -293,7 +289,7 @@ fn selection(tracks: &[usize], invert: bool, total: usize) -> Result<Vec<bool>, 
 
 /// What a MIDI export takes besides its tracks.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MidiChoices {
+pub struct ExportChoices {
     /// Write the lyrics of the tracks that sing them.
     pub lyrics: bool,
     /// Semitones to move the pitched notes by (the viewer's transposition).
@@ -301,9 +297,12 @@ pub struct MidiChoices {
     /// By score track: the channel volume and pan (0–127) set instead of
     /// the file's (the viewer's mixer).
     pub mix: BTreeMap<usize, ChannelMix>,
+    /// Lyrics shown on other tracks than theirs (the viewer's "🎤 from"),
+    /// written so ([`lyrics_export`](super::lyrics_export)); any format.
+    pub lyrics_from: Vec<LyricsFrom>,
 }
 
-impl MidiChoices {
+impl ExportChoices {
     fn options(self, tracks: Vec<usize>) -> MidiExportOptions {
         MidiExportOptions {
             tracks,
@@ -327,6 +326,49 @@ fn midi_order(tracks: &[usize], invert: bool, keep: &[bool]) -> Vec<usize> {
         .copied()
         .filter(|index| seen.insert(*index))
         .collect()
+}
+
+/// `file`'s song written as `format` with the tracks `keep` flags (a MIDI
+/// file: `picked`, in order; empty for all), with `choices`. With lyrics
+/// put on other tracks, what became of them.
+fn write_tracks(
+    file: &LoadedFile,
+    keep: &[bool],
+    picked: Vec<usize>,
+    format: ExportFormat,
+    mut choices: ExportChoices,
+) -> Result<(Vec<u8>, Option<LyricsNotice>), ServiceError> {
+    let lyrics_from = std::mem::take(&mut choices.lyrics_from);
+    // A MuseScore session has no lyrics to show elsewhere (not read yet).
+    let projected = !lyrics_from.is_empty() && file.ext != "mscz";
+    if format == ExportFormat::Mid {
+        if !projected {
+            return Ok((
+                encode_midi(&file.score.score, &choices.options(picked))?,
+                None,
+            ));
+        }
+        let sung: Vec<usize> = if picked.is_empty() {
+            (0..file.song.tracks.len()).collect()
+        } else {
+            picked.clone()
+        };
+        let (song, notice) = midi_song(&file.song, &lyrics_from, &sung)?;
+        let score = legacy_song_to_loaded_score(&song).score;
+        return Ok((encode_midi(&score, &choices.options(picked))?, Some(notice)));
+    }
+    if !projected && keep.iter().all(|&kept| kept) {
+        return Ok((encode(&file.song, format)?, None));
+    }
+    // The song is copied (it's changed), off the async workers.
+    let mut song = file.song.clone();
+    let notice = if projected {
+        Some(apply_to_song(&mut song, &lyrics_from, keep, format)?)
+    } else {
+        None
+    };
+    keep_tracks(&mut song, keep);
+    Ok((encode(&song, format)?, notice))
 }
 
 /// Keep the tracks whose `keep` flag is set, renumbered from 1. The lyrics'
@@ -487,7 +529,11 @@ mod tests {
         assert_eq!(viewer.bytes, file.bytes);
 
         let gpx = scores
-            .export(Arc::clone(&file), ExportFormat::Gpx, MidiChoices::default())
+            .export(
+                Arc::clone(&file),
+                ExportFormat::Gpx,
+                ExportChoices::default(),
+            )
             .await?;
         assert_eq!(gpx.file_name, "Demo v5.gpx");
         let extracted = scores
@@ -496,7 +542,7 @@ mod tests {
                 vec![2],
                 false,
                 ExportFormat::Gp5,
-                MidiChoices::default(),
+                ExportChoices::default(),
             )
             .await?;
         assert_eq!(extracted.file_name, "Demo v5_extracted.gp5");
@@ -516,6 +562,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_guitar_alone_sings_the_melody_s_lyrics() -> Result<(), ServiceError> {
+        let root = fixture_path("")
+            .canonicalize()
+            .map_err(|source| ServiceError::Read {
+                path: fixture_path(""),
+                source,
+            })?;
+        let scores = service(&root);
+        let demo = scores
+            .open(&root.join("Demo v5.gp5").to_string_lossy())
+            .await?;
+        let demo = scores.session(demo.id).await?;
+        // Track 1 (rhythm guitar) shows track 3's (melody) lyrics.
+        let choices = || ExportChoices {
+            lyrics: true,
+            lyrics_from: vec![LyricsFrom {
+                target: 0,
+                source: 2,
+            }],
+            ..ExportChoices::default()
+        };
+        let plain = scores
+            .extract(
+                Arc::clone(&demo),
+                vec![0],
+                false,
+                ExportFormat::Mid,
+                ExportChoices {
+                    lyrics: true,
+                    ..ExportChoices::default()
+                },
+            )
+            .await?;
+        assert!(!has_lyric(&plain.bytes));
+        assert_eq!(plain.lyrics, None);
+        let sung = scores
+            .extract(
+                Arc::clone(&demo),
+                vec![0],
+                false,
+                ExportFormat::Mid,
+                choices(),
+            )
+            .await?;
+        assert!(has_lyric(&sung.bytes));
+        assert_eq!(sung.lyrics.map(|notice| notice.copied), Some(9));
+
+        // A GP5 of the guitar alone: its lyrics.
+        let gp5 = scores
+            .extract(
+                Arc::clone(&demo),
+                vec![0],
+                false,
+                ExportFormat::Gp5,
+                choices(),
+            )
+            .await?;
+        let reread = session_from_bytes(gp5.bytes, "out.gp5".to_owned())?;
+        assert_eq!(reread.song.lyrics.track_choice, 1);
+        // The whole score as GP5: the melody keeps them.
+        let whole = scores
+            .export(Arc::clone(&demo), ExportFormat::Gp5, choices())
+            .await?;
+        assert_eq!(whole.lyrics.map(|notice| notice.kept_source), Some(true));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn a_score_exports_as_midi() -> Result<(), ServiceError> {
         let root = fixture_path("")
             .canonicalize()
@@ -526,12 +640,16 @@ mod tests {
         let scores = service(&root);
         let sung = scores.open(&root.join("test.gp").to_string_lossy()).await?;
         let sung = scores.session(sung.id).await?;
-        let lyrics = MidiChoices {
+        let lyrics = ExportChoices {
             lyrics: true,
-            ..MidiChoices::default()
+            ..ExportChoices::default()
         };
         let plain = scores
-            .export(Arc::clone(&sung), ExportFormat::Mid, MidiChoices::default())
+            .export(
+                Arc::clone(&sung),
+                ExportFormat::Mid,
+                ExportChoices::default(),
+            )
             .await?;
         assert_eq!(plain.file_name, "test.mid");
         assert_eq!(midi_tracks(&plain.bytes), 2);
@@ -551,7 +669,7 @@ mod tests {
                 vec![4, 0, 4],
                 false,
                 ExportFormat::Mid,
-                MidiChoices::default(),
+                ExportChoices::default(),
             )
             .await?;
         assert_eq!(picked.file_name, "Demo v5_extracted.mid");
@@ -572,14 +690,14 @@ mod tests {
                 vec![0],
                 true,
                 ExportFormat::Mid,
-                MidiChoices::default(),
+                ExportChoices::default(),
             )
             .await?;
         assert_eq!(midi_tracks(&others.bytes), 5);
 
-        let too_far = MidiChoices {
+        let too_far = ExportChoices {
             transpose: 13,
-            ..MidiChoices::default()
+            ..ExportChoices::default()
         };
         assert!(matches!(
             scores
@@ -595,9 +713,9 @@ mod tests {
         ));
 
         // The mixer's volume and pan go to the channel setup.
-        let mixed = MidiChoices {
+        let mixed = ExportChoices {
             mix: BTreeMap::from([(0, ChannelMix { volume: 42, pan: 7 })]),
-            ..MidiChoices::default()
+            ..ExportChoices::default()
         };
         let mixed = scores
             .extract(Arc::clone(&demo), vec![0], false, ExportFormat::Mid, mixed)
@@ -614,7 +732,7 @@ mod tests {
                 .windows(3)
                 .any(|event| event[1..] == [10, 7] && event[0] & 0xf0 == 0xb0)
         );
-        let loud = MidiChoices {
+        let loud = ExportChoices {
             mix: BTreeMap::from([(
                 0,
                 ChannelMix {
@@ -622,7 +740,7 @@ mod tests {
                     pan: 64,
                 },
             )]),
-            ..MidiChoices::default()
+            ..ExportChoices::default()
         };
         assert!(matches!(
             scores

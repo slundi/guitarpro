@@ -4,15 +4,16 @@
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use super::attachment;
 use super::extract::Session;
 use crate::http::error::ApiError;
+use crate::service::lyrics_export::{LyricsFrom, parse_pairs};
 use crate::service::score_file::ExportFormat;
-use crate::service::scores::MidiChoices;
+use crate::service::scores::{Download, ExportChoices};
 use crate::state::AppState;
 use guitarpro::audio::midi_export::ChannelMix;
 
@@ -28,24 +29,45 @@ pub struct DownloadQuery {
     /// MIDI: write the lyrics of the tracks that sing them.
     #[serde(default)]
     lyrics: bool,
+    /// Lyrics shown on other tracks, as `target:source` pairs (`2:0,3:0`).
+    #[serde(default)]
+    lyrics_from: String,
 }
 
-/// `GET /api/score/:id/download?format=gp5|gpx|mscz|mid[&lyrics=true]`:
-/// the score converted (a MIDI file with every track).
+/// The header telling what became of lyrics put on other tracks (a JSON
+/// `LyricsNotice`), when some were asked for.
+pub const LYRICS_NOTICE_HEADER: &str = "x-lyrics-notice";
+
+/// The file as an attachment, with the lyrics notice when there is one.
+fn download_response(file: Download) -> Result<Response, ApiError> {
+    let mut response = attachment(file.bytes, &file.file_name)?;
+    if let Some(notice) = file.lyrics {
+        let json =
+            serde_json::to_string(&notice).map_err(|err| ApiError::internal(err.to_string()))?;
+        let value =
+            HeaderValue::from_str(&json).map_err(|err| ApiError::internal(err.to_string()))?;
+        response.headers_mut().insert(LYRICS_NOTICE_HEADER, value);
+    }
+    Ok(response)
+}
+
+/// `GET /api/score/:id/download?format=gp5|gpx|mscz|mid[&lyrics=true]
+/// [&lyrics_from=2:0]`: the score converted (a MIDI file with every track).
 pub async fn download(
     State(state): State<AppState>,
     session: Session,
     Query(query): Query<DownloadQuery>,
 ) -> Result<Response, ApiError> {
-    let midi = MidiChoices {
+    let choices = ExportChoices {
         lyrics: query.lyrics,
-        ..MidiChoices::default()
+        lyrics_from: parse_pairs(&query.lyrics_from)?,
+        ..ExportChoices::default()
     };
     let file = state
         .scores
-        .export(session.into_inner(), query.format, midi)
+        .export(session.into_inner(), query.format, choices)
         .await?;
-    attachment(file.bytes, &file.file_name)
+    download_response(file)
 }
 
 #[derive(Deserialize)]
@@ -66,6 +88,9 @@ pub struct ExtractRequest {
     /// instead of the file's.
     #[serde(default)]
     mix: Vec<MixEntry>,
+    /// Lyrics shown on other tracks than theirs, written so (any format).
+    #[serde(default)]
+    lyrics_from: Vec<LyricsFrom>,
 }
 
 /// One track of [`ExtractRequest::mix`].
@@ -83,8 +108,9 @@ pub async fn extract(
     session: Session,
     Json(req): Json<ExtractRequest>,
 ) -> Result<Response, ApiError> {
-    let midi = MidiChoices {
+    let choices = ExportChoices {
         lyrics: req.lyrics,
+        lyrics_from: req.lyrics_from,
         transpose: req.transpose,
         mix: req
             .mix
@@ -105,10 +131,10 @@ pub async fn extract(
             req.tracks,
             req.invert,
             req.format,
-            midi,
+            choices,
         )
         .await?;
-    attachment(file.bytes, &file.file_name)
+    download_response(file)
 }
 
 /// `GET /api/score/:id/thumbnail`: the PNG embedded in the source MSCZ;
@@ -409,6 +435,51 @@ mod tests {
         )
         .await;
         assert_eq!(loud.status(), StatusCode::BAD_REQUEST);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn lyrics_from_another_track_come_with_a_notice()
+    -> Result<(), crate::service::error::ServiceError> {
+        let state = AppState::new("/".into());
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/Demo v5.gp5");
+        let id = state.scores.preload(&path).await?.id;
+        let shown = extract_response(
+            &state,
+            id,
+            r#"{"tracks":[0],"format":"gp5","lyrics_from":[{"target":0,"source":2}]}"#,
+        )
+        .await;
+        assert_eq!(shown.status(), StatusCode::OK);
+        let notice: serde_json::Value =
+            serde_json::from_slice(shown.headers()[LYRICS_NOTICE_HEADER].as_bytes())
+                .unwrap_or_default();
+        assert_eq!(notice["copied"], 9);
+        assert_eq!(notice["kept_source"], false);
+
+        // Without: no header.
+        let plain = extract_response(&state, id, r#"{"tracks":[0],"format":"gp5"}"#).await;
+        assert!(!plain.headers().contains_key(LYRICS_NOTICE_HEADER));
+
+        // A drum track can't take them; the link form must be pairs.
+        let drums = extract_response(
+            &state,
+            id,
+            r#"{"tracks":[4],"format":"gpx","lyrics_from":[{"target":4,"source":2}]}"#,
+        )
+        .await;
+        assert_eq!(drums.status(), StatusCode::BAD_REQUEST);
+        let request = Request::get(format!(
+            "/api/score/{id}/download?format=gpx&lyrics_from=0-2"
+        ))
+        .body(Body::empty())
+        .unwrap_or_default();
+        let bad_link = crate::http::api_routes()
+            .with_state(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap_or_else(|never| match never {});
+        assert_eq!(bad_link.status(), StatusCode::BAD_REQUEST);
         Ok(())
     }
 }

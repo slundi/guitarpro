@@ -163,6 +163,81 @@ export function showsLyricsControl(info: TrackInfo, infos: readonly TrackInfo[])
   return !info.is_percussion && lyricSourcesFor(infos, info.index).length > 0;
 }
 
+// ── In exports ──────────────────────────────────────────────────────────────
+// Downloads, extracts and MIDI exports can write the lyrics as shown: the
+// server applies the same projection to the file it writes
+// (`service/lyrics_export.rs`), with each format's limits, and tells what
+// became of them in the `X-Lyrics-Notice` header.
+
+/** One shown choice: `target` shows `source`'s lyrics. */
+export interface LyricsFrom {
+  target: number;
+  source: number;
+}
+
+/** The shown choices (target → source), as the server takes them, by
+ * target. */
+export function lyricsFromPairs(sources: ReadonlyMap<number, number>): LyricsFrom[] {
+  return [...sources]
+    .map(([target, source]) => ({ target, source }))
+    .sort((left, right) => left.target - right.target);
+}
+
+/** The pairs as a download link's `lyrics_from` (`2:0,3:0`). */
+export function lyricsFromQuery(pairs: readonly LyricsFrom[]): string {
+  return pairs.map((pair) => `${pair.target}:${pair.source}`).join(",");
+}
+
+/** What the server did with the pairs (`X-Lyrics-Notice`). */
+export interface LyricsNotice {
+  copied: number;
+  merged: number;
+  dropped: number;
+  /** GP5: syllables moved off the target's rests to its next note. */
+  moved: number;
+  /** GP5: a target was left without, its source keeping the file's one
+   * lyric track. */
+  kept_source: boolean;
+  /** The format writes no lyrics. */
+  unsupported: boolean;
+}
+
+export const LYRICS_NOTICE_HEADER = "X-Lyrics-Notice";
+
+/** The notice of a response's header; `null` without one or when it isn't
+ * a notice. */
+export function parseLyricsNotice(header: string | null): LyricsNotice | null {
+  if (!header) return null;
+  try {
+    const value: unknown = JSON.parse(header);
+    if (!value || typeof value !== "object") return null;
+    const fields = value as Record<string, unknown>;
+    const count = (key: string): number => (typeof fields[key] === "number" ? (fields[key] as number) : 0);
+    return {
+      copied: count("copied"),
+      merged: count("merged"),
+      dropped: count("dropped"),
+      moved: count("moved"),
+      kept_source: fields.kept_source === true,
+      unsupported: fields.unsupported === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** What a notice says that the view doesn't already (its merges and drops
+ * are in the 🎤 select's tooltip): the format's limits. */
+export type LyricsNoticeKind = "unsupported" | "keptSource" | "moved";
+
+export function lyricsNoticeKinds(notice: LyricsNotice): LyricsNoticeKind[] {
+  const kinds: LyricsNoticeKind[] = [];
+  if (notice.unsupported) kinds.push("unsupported");
+  if (notice.kept_source) kinds.push("keptSource");
+  if (notice.moved > 0) kinds.push("moved");
+  return kinds;
+}
+
 export const PREF_LYRICS_FROM = "lyricsFrom";
 
 /** Stored choices: file name → target track index → source track index. */

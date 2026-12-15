@@ -235,6 +235,8 @@ details.menu.has-active > summary { border-color: var(--accent); color: var(--ac
 }
 .menu-item:hover:not(:disabled) { background: var(--bg-active); border-color: var(--border-strong); color: var(--text-strong); }
 .menu-item:disabled { color: var(--text-faint); cursor: default; }
+.menu-check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.menu-check[hidden] { display: none; }
 .menu-sep { height: 1px; background: var(--border-soft); margin: 2px 0; }
 
 /* ── Playback bar at the bottom ─────────────────────────── */

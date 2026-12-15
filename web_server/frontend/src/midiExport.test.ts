@@ -10,7 +10,20 @@ describe("midiRequest", () => {
       lyrics: false,
       transpose: 0,
       mix: [],
+      lyrics_from: [],
     });
+  });
+
+  it("sings shown lyrics on a picked target, its pairs only", () => {
+    const singing = new Set([2]);
+    const pairs = [{ target: 0, source: 2 }, { target: 3, source: 2 }];
+    const guitar = midiRequest([0], true, 0, singing, [], pairs);
+    expect(guitar.lyrics).toBe(true);
+    expect(guitar.lyrics_from).toEqual([{ target: 0, source: 2 }]);
+    // Lyrics unchecked: no pairs either.
+    expect(midiRequest([0], false, 0, singing, [], pairs).lyrics_from).toEqual([]);
+    // A source without lyrics makes no singer.
+    expect(midiRequest([0], true, 0, new Set(), [], pairs).lyrics).toBe(false);
   });
 
   it("asks for lyrics only when a picked track sings", () => {
@@ -41,6 +54,12 @@ describe("singingTracks", () => {
       { index: 4, has_lyrics: true },
     ];
     expect([...singingTracks(infos)]).toEqual([1, 4]);
+  });
+
+  it("adds the targets of a singing source", () => {
+    const infos = [{ index: 1, has_lyrics: true }];
+    const pairs = [{ target: 0, source: 1 }, { target: 3, source: 2 }];
+    expect([...singingTracks(infos, new Set(), pairs)].sort()).toEqual([0, 1]);
   });
 });
 

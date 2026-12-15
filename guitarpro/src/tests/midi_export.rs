@@ -647,6 +647,31 @@ fn lyrics_are_written_only_when_asked() {
 }
 
 #[test]
+fn gp5_song_lyrics_sing_on_their_track() {
+    // "hi here is an e-xam-ple ple of+lyrics" on the Melody (track 3).
+    let score = score("test/Demo v5.gp5");
+    let file = export(
+        &score,
+        &MidiExportOptions {
+            lyrics: true,
+            ..Default::default()
+        },
+    );
+    let lyrics = file.texts(3, 0x05);
+    let texts: Vec<&str> = lyrics.iter().map(|(_, text)| text.as_str()).collect();
+    // Its bars are repeated: sung again on the second pass.
+    assert_eq!(
+        texts[..7],
+        ["hi ", "here ", "is ", "an ", "e-", "xam-", "ple "]
+    );
+    assert_eq!(texts[7..14], texts[..7]);
+    assert_eq!(texts.last(), Some(&"of lyrics "));
+    let onsets: Vec<u64> = file.note_ons(3).iter().map(|(tick, ..)| *tick).collect();
+    assert!(lyrics.iter().all(|(tick, _)| onsets.contains(tick)));
+    assert!(file.texts(1, 0x05).is_empty());
+}
+
+#[test]
 fn a_repeat_sings_its_verses_in_turn() {
     use crate::model::optimized::{
         beat::LyricAnchor,
