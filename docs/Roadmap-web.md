@@ -1542,9 +1542,29 @@ an **optional owner** (none = the user's).
         status statuses of a band picked (`POST /api/bands/convert-tags`),
         taken off the files then deleted; others stay tags
       - `src/bandFilter.ts` (pure), `src/bandFilterMenu.ts`
-- [ ] 21.7 **Gigs**: band, venue, date, target length; the songs in order
+- [x] 21.7 **Gigs**: band, venue, date, target length; the songs in order
       (drag), breaks, total time against the target; print the list. A song's
       length is typed, else MusicBrainz's when the file is matched
+
+      Done as:
+      - **Favorites › Gigs**, a panel of its own: every band's gigs, the next
+        first, the past folded; a gig opens its editor beside the list
+        (band, venue, date, time, target), each change saved at once
+      - the set list: the band's songs (approved first, the others marked;
+        a song can come twice) and breaks (15 min, a name); drag or ↑ ↓;
+        another band takes the songs out; a song out of the band leaves its
+        gigs, a band deleted takes its gigs (asked first)
+      - a length **per band song** (m:ss), typed in the gig or the band's
+        song list; else its sure MusicBrainz match's (the placeholder), else
+        "?"; totals say "+ 2 ?"
+      - the **target counts everything**, breaks too (± minutes); the music
+        alone beside it, and each set (between breaks) its total; gig-scale
+        times as "29 min", "1 h 30"
+      - **Print**: the set list only, big type, in a window of its own
+      - user-data migration 13 (`band_songs.length_s`, `gigs`,
+        `gig_entries`); `GET /api/gigs`, `POST /api/gigs/save`,
+        `/api/gigs/remove`, `/api/bands/length`; `src/gigs.ts` (pure),
+        `src/gigsPage.ts`
 
 ### Decided
 

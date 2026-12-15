@@ -1,0 +1,50 @@
+/* Gigs (Part 21.7): Favorites › Gigs, a list of gigs beside the gig's
+ * editor (laid out as the Gear tab, styles/gear.css). */
+#favorites-page .page-panel[data-panel="gigs"] { display: flex; max-width: none; padding: 0; }
+#favorites-page .page-panel[data-panel="gigs"][hidden] { display: none; }
+#favorites-page.gigs-shown #favorites-search { display: none; }
+#gigs-add { align-self: flex-start; }
+.gig-row .saved-sub { display: flex; align-items: center; gap: 5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gig-dot { width: 9px; height: 9px; flex-shrink: 0; border-radius: 50%; background: var(--tag-color, var(--text-muted)); }
+.gigs-none { padding: 4px 10px; }
+.gigs-past > summary { cursor: pointer; }
+.gigs-past[open] > summary { margin-bottom: 2px; }
+#gigs-empty { padding: 14px 16px; }
+
+.gig-totals { margin: 0; font-size: 0.86rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.gig-over { color: var(--danger, #d33); }
+.gig-under { color: var(--text-dim); }
+.gig-entries { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.gig-entry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 3px;
+  background: var(--bg-panel);
+  font-size: 0.84rem;
+}
+.gig-entry.dragging { opacity: 0.5; }
+.gig-entry.drop-target { border-color: var(--accent); }
+.gig-handle { cursor: grab; color: var(--text-muted); user-select: none; }
+.gig-number { min-width: 1.6em; text-align: right; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.gig-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.gig-status { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--bg-active); color: var(--text-soft); font-size: 0.66rem; }
+.gig-break { justify-content: center; border-style: dashed; background: transparent; }
+.gig-break-label { flex: 1; min-width: 0; text-align: center; }
+.gig-length { width: 5.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.gig-entry input, .band-song-head .gig-length {
+  padding: 2px 6px;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 0.8rem;
+}
+.gig-entry .gear-tool { flex-shrink: 0; padding: 0 5px; font-size: 0.72rem; }
+.gig-set-total { padding: 1px 6px 6px; text-align: right; font-size: 0.74rem; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.gig-empty { padding: 4px 0; }
+.gig-tools { align-items: center; }
+.gig-add-song { max-width: 320px; }
+#gigs-editor .gear-field > input, #gigs-editor .gear-field > select { height: 28px; box-sizing: border-box; }

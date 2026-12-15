@@ -10,8 +10,8 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-B1ZhdKSf.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-B2wPr6K3.css">
+    <script type="module" crossorigin src="/assets/index-Dh2q6M0Q.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CARPmxE1.css">
   </head>
   <body>
     <!-- Translations: data-i18n sets an element's text (a span holding only
@@ -106,6 +106,8 @@
                 <button type="button" id="search-songs" class="search-songs" aria-pressed="false" title="One line per song (same artist and title): a song found in several files opens to list them" data-i18n-title="search.songs.title">≡ <span data-i18n="search.songs">Songs</span></button>
                 <!-- Filled by tagsView.ts; hidden while there is no tag -->
                 <details class="menu search-tuning-menu" id="search-tag-menu" hidden></details>
+                <!-- Filled by bandFilterMenu.ts; hidden while there is no band -->
+                <details class="menu search-tuning-menu" id="search-band-menu" hidden></details>
                 <label class="search-favorites" id="search-favorites-label" hidden>
                   <input type="checkbox" id="search-favorites"> ★ <span data-i18n="search.favoritesOnly">only</span>
                 </label>
@@ -212,6 +214,7 @@
         <button class="page-nav-btn" data-panel="licks" aria-pressed="false">🎸 <span data-i18n="favorites.licks">Licks &amp; riffs</span> <span id="licks-count" class="saved-count"></span></button>
         <button class="page-nav-btn" data-panel="artists" aria-pressed="false">🎤 <span data-i18n="favorites.artists">Artists</span> <span id="artists-count" class="saved-count"></span></button>
         <button class="page-nav-btn" data-panel="bands" aria-pressed="false">👥 <span data-i18n="favorites.bands">Bands</span> <span id="bands-count" class="saved-count"></span></button>
+        <button class="page-nav-btn" data-panel="gigs" aria-pressed="false">📅 <span data-i18n="favorites.gigs">Gigs</span> <span id="gigs-count" class="saved-count"></span></button>
         <button class="page-nav-btn" data-panel="tags" aria-pressed="false">🏷 <span data-i18n="favorites.tags">Tags</span> <span id="tags-count" class="saved-count"></span></button>
       </nav>
       <div class="page-panels">
@@ -225,6 +228,7 @@
             <option value="year" data-i18n="group.year">Group: year</option>
           </select>
           <details class="menu search-tuning-menu" id="favorites-tag-menu" hidden></details>
+          <details class="menu search-tuning-menu" id="favorites-band-menu" hidden></details>
         </div>
         <div class="page-panel" data-panel="files">
           <div id="favorites-list" class="saved-list"></div>
@@ -249,6 +253,7 @@
                 <input type="text" id="bands-band-name" maxlength="60" placeholder="New band" autocomplete="off" aria-label="New band" data-i18n-placeholder="bands.band.new" data-i18n-aria-label="bands.band.new">
                 <button type="submit" data-i18n="tags.add">Add</button>
               </form>
+              <div id="bands-convert" class="bands-convert" hidden></div>
               <div id="bands-list"></div>
             </section>
             <section class="tag-section">
@@ -260,6 +265,19 @@
               </form>
               <div id="bands-people"></div>
             </section>
+          </div>
+        </div>
+        <!-- The bands' gigs and set lists (Part 21.7, src/gigsPage.ts) -->
+        <div class="page-panel" data-panel="gigs" hidden>
+          <div class="gear-layout">
+            <div class="gear-list-pane">
+              <button type="button" id="gigs-add" data-i18n="gigs.add">+ New gig</button>
+              <div id="gigs-list" class="gear-group"></div>
+            </div>
+            <div class="gear-editor-pane">
+              <p id="gigs-empty" class="settings-hint" data-i18n="gigs.pick">Pick a gig, or make a new one.</p>
+              <div id="gigs-editor" class="gear-editor" hidden></div>
+            </div>
           </div>
         </div>
         <!-- The user's tags (Part 14, src/tagsPage.ts) -->

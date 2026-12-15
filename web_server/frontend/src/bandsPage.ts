@@ -18,6 +18,7 @@ import { type BandTags } from "./bandFilter";
 import { saveStatus, statusLabel, statusSelect } from "./bandStatus";
 import { type BandStore } from "./bandsView";
 import { element, toolButton } from "./domKit";
+import { lengthField } from "./gigsPage";
 import { t } from "./i18n";
 import { shownTitle, showCandidates } from "./movedFile";
 import { colorSwatches } from "./tagsView";
@@ -154,8 +155,11 @@ export function initBandsPage(store: BandStore, deps: BandsPageDeps): BandsPage 
   }
 
   function removeBand(band: Band): void {
-    const linked = band.members.length > 0 || band.songs > 0;
-    if (linked && !confirm(t("bands.band.removeConfirm", { name: band.name, count: band.songs }))) return;
+    const linked = band.members.length > 0 || band.songs > 0 || band.gigs > 0;
+    const message = band.gigs > 0
+      ? t("bands.band.removeGigsConfirm", { name: band.name, songs: band.songs, count: band.gigs })
+      : t("bands.band.removeConfirm", { name: band.name, count: band.songs });
+    if (linked && !confirm(message)) return;
     void store.edit("/api/bands/band/remove", { id: band.id }).then((done) => {
       if (done) changedSongs();
     });
@@ -243,7 +247,7 @@ export function initBandsPage(store: BandStore, deps: BandsPageDeps): BandsPage 
       });
     });
     status.dataset.song = `${band.id} ${song.path}`;
-    head.append(status);
+    head.append(lengthField(store, song, () => undefined), status);
     head.append(toolButton("✕", t("players.remove", { band: band.name }), false, () => {
       if (players.length > 0 && !confirm(t("players.removeConfirm", { band: band.name }))) return;
       void changeSongs("/api/bands/songs/remove", { band: band.id, path: song.path });

@@ -21,6 +21,7 @@ pub mod edits;
 pub mod favorite_tracks;
 pub mod favorites;
 pub mod gear;
+pub mod gigs;
 pub mod known_files;
 pub mod licks;
 pub mod presets;
@@ -328,6 +329,44 @@ END;
 -- Where a song stands in its band (21.3): proposal, testing, approved,
 -- rejected or dropped. The songs there were had nobody's word yet.
 ALTER TABLE band_songs ADD COLUMN status TEXT NOT NULL DEFAULT 'proposal';
+",
+    "
+-- Gigs (21.7). A song's length as the band plays it, in seconds; NULL:
+-- MusicBrainz's, else unknown.
+ALTER TABLE band_songs ADD COLUMN length_s INTEGER;
+CREATE TABLE gigs (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    band_id  INTEGER NOT NULL,
+    venue    TEXT    NOT NULL DEFAULT '',
+    -- YYYY-MM-DD, and HH:MM or ''.
+    date     TEXT    NOT NULL,
+    time     TEXT    NOT NULL DEFAULT '',
+    -- The slot, breaks included, in seconds; NULL: none.
+    target_s INTEGER,
+    -- Milliseconds since the Unix epoch.
+    added_at INTEGER NOT NULL
+);
+CREATE INDEX gigs_band ON gigs(band_id);
+-- The set list: a band song (band_songs.id), or a break (song_id NULL)
+-- with its length in seconds and its name.
+CREATE TABLE gig_entries (
+    gig_id   INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    song_id  INTEGER,
+    break_s  INTEGER,
+    label    TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (gig_id, position)
+) WITHOUT ROWID;
+CREATE INDEX gig_entries_song ON gig_entries(song_id);
+CREATE TRIGGER band_gigs_deleted AFTER DELETE ON bands BEGIN
+    DELETE FROM gigs WHERE band_id = OLD.id;
+END;
+CREATE TRIGGER gig_deleted AFTER DELETE ON gigs BEGIN
+    DELETE FROM gig_entries WHERE gig_id = OLD.id;
+END;
+CREATE TRIGGER gig_song_deleted AFTER DELETE ON band_songs BEGIN
+    DELETE FROM gig_entries WHERE song_id = OLD.id;
+END;
 ",
 ];
 
@@ -666,6 +705,27 @@ pub(crate) mod tests {
                 Ok((row.get(0)?, row.get(1)?))
             })?;
         assert_eq!(song, ("/a.gp5".to_owned(), "proposal".to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_12_database_gains_gigs_and_keeps_its_statuses() -> Result<(), UserDataError> {
+        let mut conn = Connection::open_in_memory()?;
+        for step in &MIGRATIONS[..12] {
+            conn.execute_batch(step)?;
+        }
+        conn.execute_batch(
+            "PRAGMA user_version = 12;
+             INSERT INTO band_songs (band_id, path, added_at, status) VALUES (1, '/a.gp5', 1, 'approved');",
+        )?;
+        migrate(&mut conn)?;
+        let song: (String, Option<i64>) =
+            conn.query_row("SELECT status, length_s FROM band_songs", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+        assert_eq!(song, ("approved".to_owned(), None));
+        let gigs: i64 = conn.query_row("SELECT count(*) FROM gigs", [], |row| row.get(0))?;
+        assert_eq!(gigs, 0);
         Ok(())
     }
 

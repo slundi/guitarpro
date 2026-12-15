@@ -25,14 +25,17 @@ const MAX = { id: 1, name: "Maxime Dupont", nickname: "Max", is_me: true };
 const CATALOG: BandCatalog = {
   people: [LEA, MAX],
   bands: [
-    { id: 10, name: "Duo", color: "blue", members: [{ person: 2, songs: 1 }], songs: 1 },
-    { id: 11, name: "Foxes", color: "green", members: [{ person: 2, songs: 0 }, { person: 1, songs: 3 }], songs: 4 },
+    { id: 10, name: "Duo", color: "blue", members: [{ person: 2, songs: 1 }], songs: 1, gigs: 0 },
+    { id: 11, name: "Foxes", color: "green", members: [{ person: 2, songs: 0 }, { person: 1, songs: 3 }], songs: 4, gigs: 0 },
   ],
 };
 
 function song(band: number, players: Array<[number, number, string, number | null]> = [], status: SongStatus = "proposal"): BandSong {
   return {
+    id: band,
     band,
+    length_s: null,
+    mb_length_s: null,
     path: "/m/a.gp5",
     title: "A",
     artist: null,

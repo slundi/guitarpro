@@ -531,6 +531,7 @@ import { closePopover } from "./popover";
 import { bandStatuses } from "./bands";
 import { openBandStatus, statusLabel } from "./bandStatus";
 import { initBandsPage } from "./bandsPage";
+import { initGigsPage } from "./gigsPage";
 import { BandFilterMenu, bandVocabulary } from "./bandFilterMenu";
 import { type BandQuery, bandQuery, bandTags, isBandQuerySet, matchesBands, parseBandWords } from "./bandFilter";
 import { BandStore, initPlayersView } from "./bandsView";
@@ -904,9 +905,11 @@ const bandsPage = initBandsPage(bandStore, {
   tagsConverted: () => void refreshTags(),
 });
 const scoreBandBtn = document.getElementById("score-band-btn") as HTMLButtonElement;
+const gigsPage = initGigsPage(bandStore);
 bandStore.onChange(() => {
   document.documentElement.classList.toggle("has-bands", bandStore.available && bandStore.catalog.bands.length > 0);
   bandsPage.render();
+  gigsPage.render();
   updateScoreBand();
   // Declared further down: only called once the page runs.
   bandFiltersChanged();
@@ -10102,7 +10105,9 @@ initPanelNav(favoritesPage, (panel) => {
   favoritesPage.classList.toggle("artists-shown", panel === "artists");
   favoritesPage.classList.toggle("tags-shown", panel === "tags");
   favoritesPage.classList.toggle("bands-shown", panel === "bands");
+  favoritesPage.classList.toggle("gigs-shown", panel === "gigs");
   if (panel === "bands") void refreshBands();
+  if (panel === "gigs") void bandStore.refresh().then(() => gigsPage.load());
   if (panel === "tags") void tagsPage.loadMissing();
   placeSearch();
   if (panel === "artists") void loadPinnedArtists();

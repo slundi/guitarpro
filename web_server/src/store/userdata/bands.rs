@@ -161,9 +161,12 @@ pub fn paths_matching(conn: &Connection, query: &BandQuery) -> Result<BandPaths,
 /// A score a band plays, and who plays what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Song {
+    pub id: i64,
     pub band: i64,
     pub path: String,
     pub status: SongStatus,
+    /// As the band plays it, in seconds; typed.
+    pub length_s: Option<u32>,
     pub players: Vec<Player>,
 }
 
@@ -399,7 +402,8 @@ fn read_songs(
     bounds: [&str; 2],
 ) -> Result<Vec<Song>, UserDataError> {
     let mut statement = conn.prepare(&format!(
-        "SELECT s.id, s.band_id, s.path, p.person_id, p.track, p.track_name, p.setup_id, s.status
+        "SELECT s.id, s.band_id, s.path, p.person_id, p.track, p.track_name, p.setup_id, s.status,
+                s.length_s
          FROM band_songs s
          LEFT JOIN song_players p ON p.song_id = s.id
          LEFT JOIN people who ON who.id = p.person_id
@@ -414,9 +418,11 @@ fn read_songs(
         if last != Some(id) {
             last = Some(id);
             songs.push(Song {
+                id,
                 band: row.get(1)?,
                 path: row.get(2)?,
                 status: SongStatus::stored(&row.get::<_, String>(7)?),
+                length_s: row.get(8)?,
                 players: Vec::new(),
             });
         }
@@ -491,6 +497,27 @@ pub fn set_players(
     }
     tx.commit()?;
     Ok(())
+}
+
+/// The ids of `band`'s songs.
+pub fn song_ids(conn: &Connection, band: i64) -> Result<HashSet<i64>, UserDataError> {
+    let mut statement = conn.prepare("SELECT id FROM band_songs WHERE band_id = ?1")?;
+    let ids = statement.query_map([band], |row| row.get(0))?;
+    Ok(ids.collect::<Result<_, _>>()?)
+}
+
+/// The length `band` plays its song of the file `path` in (seconds;
+/// `None`: not typed); `false` when it isn't its song.
+pub fn set_length(
+    conn: &Connection,
+    band: i64,
+    path: &str,
+    length_s: Option<u32>,
+) -> Result<bool, UserDataError> {
+    Ok(conn.execute(
+        "UPDATE band_songs SET length_s = ?3 WHERE band_id = ?1 AND path = ?2",
+        params![band, path, length_s],
+    )? > 0)
 }
 
 /// The files `band` plays, wherever they are.
@@ -860,6 +887,12 @@ mod tests {
         assert_eq!(songs_of(&conn, &other)?[0].status, SongStatus::Dropped);
 
         assert_eq!(song_paths(&conn, foxes)?.len(), 2);
+        assert_eq!(song_ids(&conn, foxes)?.len(), 2);
+        assert!(set_length(&conn, foxes, &other, Some(340))?);
+        assert!(!set_length(&conn, duo, &other, Some(340))?);
+        assert_eq!(songs_of(&conn, &other)?[0].length_s, Some(340));
+        assert!(set_length(&conn, foxes, &other, None)?);
+        assert_eq!(songs_of(&conn, &other)?[0].length_s, None);
         let gone = [other.clone(), FILE.to_owned(), "/m/c.gp5".to_owned()];
         assert_eq!(remove_songs(&mut conn, foxes, &gone)?, 2);
         assert!(song_paths(&conn, foxes)?.is_empty());

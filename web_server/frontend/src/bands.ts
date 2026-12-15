@@ -30,6 +30,7 @@ export interface Band {
   /** By shown name. */
   members: Member[];
   songs: number;
+  gigs: number;
 }
 
 /** `GET /api/bands`: everybody by shown name, the bands by name. */
@@ -55,6 +56,8 @@ export type StatusChoice = SongStatus | "none";
 
 /** A file a band plays (`GET /api/bands/songs`). */
 export interface BandSong {
+  /** What a gig's set list names it by. */
+  id: number;
   band: number;
   path: string;
   title: string;
@@ -62,6 +65,9 @@ export interface BandSong {
   exists: boolean;
   can_find: boolean;
   status: SongStatus;
+  /** As the band plays it (seconds): typed; the file's MusicBrainz song's. */
+  length_s: number | null;
+  mb_length_s: number | null;
   players: Player[];
 }
 

@@ -34,6 +34,15 @@ pub struct SongRequest {
 }
 
 #[derive(Deserialize)]
+pub struct LengthRequest {
+    band: i64,
+    path: String,
+    /// Seconds; `null`: none typed.
+    #[serde(default)]
+    length_s: Option<u32>,
+}
+
+#[derive(Deserialize)]
 pub struct MoveRequest {
     from: String,
     to: String,
@@ -131,6 +140,20 @@ pub async fn set_status(
     Json(req): Json<StatusEdit>,
 ) -> Result<Json<StatusSet>, ApiError> {
     Ok(Json(state.bands.set_status(req).await?))
+}
+
+/// `POST /api/bands/length { band, path, length_s }`: the length the band
+/// plays its song in (seconds, `null` for none); the file's songs now.
+pub async fn set_length(
+    State(state): State<AppState>,
+    Json(req): Json<LengthRequest>,
+) -> Result<Json<Songs>, ApiError> {
+    state
+        .bands
+        .set_length(req.band, req.path.clone(), req.length_s)
+        .await?;
+    let songs = state.bands.songs_of(req.path).await?;
+    Ok(Json(Songs { songs }))
 }
 
 /// `POST /api/bands/convert-tags { band, tags: [{ tag, status }] }`: the

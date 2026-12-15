@@ -21,8 +21,11 @@ use crate::store::index::LibraryIndex;
 use crate::store::index::search::SearchParams;
 use crate::store::index::search::fold;
 use crate::store::index::store::fingerprints_under;
+use crate::store::musicbrainz::MusicBrainzDb;
+use crate::store::musicbrainz::data::match_details;
 use crate::store::userdata::bands::{self, Player, Saved, SongStatus};
 use crate::store::userdata::favorites::FavoriteInfo;
+use crate::store::userdata::gigs;
 use crate::store::userdata::known_files::{BANDS, KnownFile};
 use crate::store::userdata::tags::{self, COLORS};
 use crate::store::userdata::{UserLibrary, unix_millis};
@@ -35,6 +38,8 @@ const MAX_PLAYERS: usize = 1000;
 
 /// Files given a status at once (the client's selections stop there too).
 pub const MAX_FILES: usize = 2000;
+/// The longest song length typed.
+const MAX_LENGTH_S: u32 = 10 * 3600;
 /// Tags turned into statuses at once.
 const MAX_CONVERTED: usize = 100;
 
@@ -65,6 +70,7 @@ pub struct BandView {
     pub members: Vec<MemberView>,
     /// Its songs under the root.
     pub songs: u64,
+    pub gigs: u64,
 }
 
 /// Everybody by shown name, and every band by name.
@@ -87,6 +93,8 @@ pub struct PlayerView {
 /// A file a band plays.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct SongView {
+    /// What a gig's set list names it by.
+    pub id: i64,
     pub band: i64,
     pub path: String,
     pub title: String,
@@ -95,6 +103,10 @@ pub struct SongView {
     /// Find can look for it: it has a fingerprint and the server an index.
     pub can_find: bool,
     pub status: SongStatus,
+    /// As the band plays it, typed; else the file's MusicBrainz song's
+    /// (seconds).
+    pub length_s: Option<u32>,
+    pub mb_length_s: Option<u32>,
     pub players: Vec<PlayerView>,
 }
 
@@ -280,6 +292,7 @@ fn catalog_of(conn: &Connection, root: &Path) -> Result<BandCatalog, ServiceErro
     let mut members = bands::members(conn)?;
     let songs = bands::song_counts(conn, root)?;
     let played = bands::played_counts(conn, root)?;
+    let gigs = gigs::counts(conn)?;
     Ok(BandCatalog {
         people: bands::people(conn)?
             .into_iter()
@@ -303,6 +316,7 @@ fn catalog_of(conn: &Connection, root: &Path) -> Result<BandCatalog, ServiceErro
                     })
                     .collect(),
                 songs: songs.get(&band.id).copied().unwrap_or(0),
+                gigs: gigs.get(&band.id).copied().unwrap_or(0),
                 id: band.id,
                 name: band.name,
                 color: band.color,
@@ -341,7 +355,10 @@ fn views(songs: Vec<bands::Song>, files: Vec<KnownFile>, has_index: bool) -> Vec
                     .map(|name| name.to_string_lossy().into_owned())
             };
             SongView {
+                id: song.id,
                 band: song.band,
+                length_s: song.length_s,
+                mb_length_s: None,
                 title: file
                     .map(|file| file.title.clone())
                     .filter(|title| !title.is_empty())
@@ -411,9 +428,35 @@ fn checked_players(
     Ok(players)
 }
 
+/// `views` with the length of their files' sure MusicBrainz matches.
+fn with_mb_lengths(mut views: Vec<SongView>, db: Option<&MusicBrainzDb>) -> Vec<SongView> {
+    let Some(db) = db else {
+        return views;
+    };
+    let paths: Vec<&str> = views.iter().map(|song| song.path.as_str()).collect();
+    let found = db
+        .connect()
+        .map_err(|err| err.to_string())
+        .and_then(|conn| match_details(&conn, "main", &paths).map_err(|err| err.to_string()));
+    match found {
+        Ok(details) => {
+            for song in &mut views {
+                song.mb_length_s = details
+                    .get(&song.path)
+                    .and_then(|found| found.length_ms)
+                    .and_then(|ms| u32::try_from((ms + 500) / 1000).ok());
+            }
+        }
+        // Only the lengths are lost.
+        Err(err) => tracing::warn!("reading MusicBrainz lengths of band songs failed: {err}"),
+    }
+    views
+}
+
 pub struct BandService {
     userdata: Option<Arc<UserLibrary>>,
     index: Option<Arc<LibraryIndex>>,
+    musicbrainz: Option<Arc<MusicBrainzDb>>,
     root: PathBuf,
 }
 
@@ -426,8 +469,16 @@ impl BandService {
         Self {
             userdata,
             index,
+            musicbrainz: None,
             root,
         }
+    }
+
+    /// With MusicBrainz's lengths of the songs' files.
+    #[must_use]
+    pub fn with_musicbrainz(mut self, db: Option<Arc<MusicBrainzDb>>) -> Self {
+        self.musicbrainz = db;
+        self
     }
 
     fn userdata(&self) -> Result<Arc<UserLibrary>, ServiceError> {
@@ -535,10 +586,12 @@ impl BandService {
         let userdata = self.userdata()?;
         let has_index = self.index.is_some();
         let root = self.root.clone();
+        let musicbrainz = self.musicbrainz.clone();
         blocking(move || {
             let conn = userdata.connect()?;
             let files = BANDS.under(&conn, &root)?;
-            Ok(views(bands::songs_under(&conn, &root)?, files, has_index))
+            let views = views(bands::songs_under(&conn, &root)?, files, has_index);
+            Ok(with_mb_lengths(views, musicbrainz.as_deref()))
         })
         .await
     }
@@ -548,13 +601,15 @@ impl BandService {
         let userdata = self.userdata()?;
         let has_index = self.index.is_some();
         let root = self.root.clone();
+        let musicbrainz = self.musicbrainz.clone();
         blocking(move || {
             if !Path::new(&path).starts_with(&root) {
                 return Err(ServiceError::OutsideRoot);
             }
             let conn = userdata.connect()?;
             let files = BANDS.get(&conn, &path)?.into_iter().collect();
-            Ok(views(bands::songs_of(&conn, &path)?, files, has_index))
+            let views = views(bands::songs_of(&conn, &path)?, files, has_index);
+            Ok(with_mb_lengths(views, musicbrainz.as_deref()))
         })
         .await
     }
@@ -690,6 +745,28 @@ impl BandService {
                 changed: changed.len(),
                 skipped: skipped.difference(&changed).count(),
             })
+        })
+        .await
+    }
+
+    /// The length the band plays its song of the file `path` in (seconds;
+    /// `None`: MusicBrainz's, else unknown).
+    pub async fn set_length(
+        &self,
+        band: i64,
+        path: String,
+        length_s: Option<u32>,
+    ) -> Result<(), ServiceError> {
+        let userdata = self.userdata()?;
+        if length_s.is_some_and(|length| length == 0 || length > MAX_LENGTH_S) {
+            return Err(invalid("A song's length is between a second and 10 hours"));
+        }
+        blocking(move || {
+            if bands::set_length(&userdata.connect()?, band, &path, length_s)? {
+                Ok(())
+            } else {
+                Err(not_a_song())
+            }
         })
         .await
     }
@@ -1120,6 +1197,96 @@ mod tests {
             ],
         };
         assert!(library.bands.convert_tags(too_many).await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn without_one_typed_a_song_has_musicbrainz_length() -> TestResult {
+        use crate::store::musicbrainz::data::{
+            Artist, Match, Song, Source, put_artist, put_auto_match, put_song,
+        };
+        let library = Library::new()?;
+        let demo = library.copy("Demo v5.gp5", "demo.gp5")?;
+        let (band, _) = library.duo().await?;
+        let testing = StatusChoice::Song(SongStatus::Testing);
+        library
+            .bands
+            .set_status(status(band, &[&demo], testing))
+            .await?;
+
+        let db = MusicBrainzDb::open(&library.root.join("../musicbrainz.db"))?;
+        {
+            let mut conn = db.connect()?;
+            let artist = Artist {
+                mbid: "a1".to_owned(),
+                name: "Franck".to_owned(),
+                sort_name: "Franck".to_owned(),
+                ..Artist::default()
+            };
+            put_artist(&mut conn, &artist, Source::Api, 1)?;
+            let song = Song {
+                mbid: "s1".to_owned(),
+                artist_mbid: "a1".to_owned(),
+                title: "Demo".to_owned(),
+                length_ms: Some(339_600),
+                ..Song::default()
+            };
+            put_song(&conn, &song, Source::Api, 1)?;
+            let found = Match {
+                artist_mbid: Some("a1".to_owned()),
+                album_mbid: None,
+                song_mbid: Some("s1".to_owned()),
+                confidence: 100,
+            };
+            put_auto_match(&conn, &demo, &found, 1)?;
+        }
+        let bands = BandService::new(
+            Some(Arc::clone(&library.userdata)),
+            None,
+            library.root.clone(),
+        )
+        .with_musicbrainz(Some(Arc::new(db)));
+        let songs = bands.songs().await?;
+        assert_eq!(
+            (songs[0].length_s, songs[0].mb_length_s),
+            (None, Some(340)),
+            "rounded"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_song_has_the_length_typed() -> TestResult {
+        let library = Library::new()?;
+        let demo = library.copy("Demo v5.gp5", "demo.gp5")?;
+        let (band, _) = library.duo().await?;
+        let testing = StatusChoice::Song(SongStatus::Testing);
+        library
+            .bands
+            .set_status(status(band, &[&demo], testing))
+            .await?;
+        library
+            .bands
+            .set_length(band, demo.clone(), Some(340))
+            .await?;
+        let songs = library.bands.songs_of(demo.clone()).await?;
+        assert_eq!((songs[0].length_s, songs[0].mb_length_s), (Some(340), None));
+        assert!(songs[0].id > 0);
+        for (band, length) in [
+            (band, Some(0)),
+            (band, Some(MAX_LENGTH_S + 1)),
+            (band + 1, Some(60)),
+        ] {
+            assert!(
+                library
+                    .bands
+                    .set_length(band, demo.clone(), length)
+                    .await
+                    .is_err()
+            );
+        }
+        library.bands.set_length(band, demo.clone(), None).await?;
+        assert_eq!(library.bands.songs().await?[0].length_s, None);
         Ok(())
     }
 

@@ -25,8 +25,8 @@ const CATALOG: BandCatalog = {
     { id: 1, name: "Maxime Dupont", nickname: "Max", is_me: true },
   ],
   bands: [
-    { id: 10, name: "Duo", color: "blue", members: [], songs: 1 },
-    { id: 11, name: "The Foxes", color: "green", members: [], songs: 2 },
+    { id: 10, name: "Duo", color: "blue", members: [], songs: 1, gigs: 0 },
+    { id: 11, name: "The Foxes", color: "green", members: [], songs: 2, gigs: 0 },
   ],
 };
 
@@ -40,7 +40,10 @@ const FRENCH = withWords({
 
 function song(band: number, status: SongStatus, players: number[] = []): BandSong {
   return {
+    id: band,
     band,
+    length_s: null,
+    mb_length_s: null,
     path: "/m/a.gp5",
     title: "A",
     artist: null,

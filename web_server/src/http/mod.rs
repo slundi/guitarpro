@@ -22,6 +22,7 @@ pub mod error;
 mod extract;
 mod files;
 mod gear;
+mod gigs;
 mod library;
 mod merge;
 mod metadata;
@@ -194,6 +195,10 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/bands/songs/remove", post(bands::remove_song))
         .route("/api/bands/players", post(bands::set_players))
         .route("/api/bands/status", post(bands::set_status))
+        .route("/api/bands/length", post(bands::set_length))
+        .route("/api/gigs", get(gigs::gigs))
+        .route("/api/gigs/save", post(gigs::save))
+        .route("/api/gigs/remove", post(gigs::remove))
         .route("/api/bands/convert-tags", post(bands::convert_tags))
         .route("/api/bands/find", get(bands::find))
         .route("/api/bands/move", post(bands::relocate))

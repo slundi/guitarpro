@@ -286,6 +286,59 @@ async fn band_tags_become_song_statuses() {
 }
 
 #[tokio::test]
+async fn a_band_plays_gigs() {
+    let setup = Setup::new();
+    let band = setup
+        .post("/api/bands/band", json!({ "name": "Duo" }))
+        .await["bands"][0]["id"]
+        .clone();
+    let path = setup.path("demo.gp5");
+    setup
+        .post(
+            "/api/bands/status",
+            json!({ "band": band, "paths": [path], "status": "approved" }),
+        )
+        .await;
+    let songs = setup
+        .post(
+            "/api/bands/length",
+            json!({ "band": band, "path": path, "length_s": 340 }),
+        )
+        .await["songs"]
+        .clone();
+    assert_eq!(songs[0]["length_s"], 340);
+    assert_eq!(songs[0]["mb_length_s"], Value::Null);
+    let song = songs[0]["id"].clone();
+
+    assert_eq!(setup.get("/api/gigs").await, json!({ "gigs": [] }));
+    let gig = json!({
+        "band": band, "venue": "Le Bar", "date": "2027-06-20", "time": "21:00", "target_s": 5400,
+        "entries": [{ "kind": "song", "song": song }, { "kind": "break", "length_s": 900 }],
+    });
+    let saved = setup.post("/api/gigs/save", gig).await;
+    assert_eq!(
+        saved["gigs"][0]["entries"][1],
+        json!({ "kind": "break", "length_s": 900, "label": "" })
+    );
+    let bad =
+        json!({ "band": band, "date": "2027-06-20", "entries": [{ "kind": "song", "song": 999 }] });
+    assert_eq!(
+        setup.refused("/api/gigs/save", bad).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(setup.get("/api/bands").await["bands"][0]["gigs"], 1);
+    let left = setup
+        .post("/api/gigs/remove", json!({ "id": saved["id"] }))
+        .await;
+    assert_eq!(left, json!({ "gigs": [] }));
+    let none = json!({ "band": band, "path": setup.path("none.gp5"), "length_s": 60 });
+    assert_eq!(
+        setup.refused("/api/bands/length", none).await,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
 async fn without_the_user_database_bands_say_so() {
     let dir = tempfile::tempdir().expect("temp dir");
     let root = dir.path().canonicalize().expect("canonical");

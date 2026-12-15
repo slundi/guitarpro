@@ -13,9 +13,10 @@ use crate::service::musicbrainz::dump::import::DumpConfig;
 use crate::service::organize::OrganizeResources;
 use crate::service::soundfont::SoundFont;
 use crate::service::{
-    AnalysisService, BandService, FavoritesService, FileService, GearService, LibraryService,
-    MetadataService, MusicBrainzService, OrganizeService, PresetService, ScoreService,
-    SessionStore, SettingsService, SetupService, TagService, TrackOrderService, TransferService,
+    AnalysisService, BandService, FavoritesService, FileService, GearService, GigService,
+    LibraryService, MetadataService, MusicBrainzService, OrganizeService, PresetService,
+    ScoreService, SessionStore, SettingsService, SetupService, TagService, TrackOrderService,
+    TransferService,
 };
 use crate::store::index::LibraryIndex;
 use crate::store::musicbrainz::MusicBrainzDb;
@@ -52,6 +53,7 @@ pub struct AppState {
     pub track_order: Arc<TrackOrderService>,
     pub tags: Arc<TagService>,
     pub bands: Arc<BandService>,
+    pub gigs: Arc<GigService>,
     pub musicbrainz: Arc<MusicBrainzService>,
     /// Whether score files may be edited (`--allow-edit`).
     pub allow_edit: bool,
@@ -130,6 +132,7 @@ impl AppState {
             track_order: Arc::new(TrackOrderService::new(None, root.clone())),
             tags: Arc::new(TagService::new(None, None, root.clone())),
             bands: Arc::new(BandService::new(None, None, root.clone())),
+            gigs: Arc::new(GigService::new(None)),
             musicbrainz,
             allow_edit: false,
             metadata,
@@ -184,11 +187,11 @@ impl AppState {
             self.index.clone(),
             root.clone(),
         ));
-        self.bands = Arc::new(BandService::new(
-            self.userdata.clone(),
-            self.index.clone(),
-            root.clone(),
-        ));
+        self.bands = Arc::new(
+            BandService::new(self.userdata.clone(), self.index.clone(), root.clone())
+                .with_musicbrainz(self.musicbrainz_db.clone()),
+        );
+        self.gigs = Arc::new(GigService::new(self.userdata.clone()));
         self.musicbrainz = Arc::new(MusicBrainzService::new(
             self.musicbrainz_db.clone(),
             self.index.clone(),
