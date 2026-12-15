@@ -1524,8 +1524,24 @@ an **optional owner** (none = the user's).
       person in 🎛 Gear. Names become unique per kind **and owner** (the `gear`
       and `presets` tables are rebuilt). Setups exports (12.4) carry the
       owner's name
-- [ ] 21.6 **Filters**: band, player and status in Search and Favorites, as
+- [x] 21.6 **Filters**: band, player and status in Search and Favorites, as
       menus and typed words
+
+      Done as:
+      - what's asked holds for **one same band's song** of the file
+        (`band:Duo status:approved` isn't another band's approval); several
+        of one kind are any of them; `-band:X` = X doesn't play the file,
+        `-status:` / `-player:` stay on the song
+      - words in English and the UI language (`groupe:`, `musicien:`,
+        `statut:validé`); a name by its start or a word's (`band:foxes`),
+        `player:me`; read only once there's a band, before the tags
+      - a Bands menu (☑ / ≠ per band, status, person) beside Tags; Search
+        sends `band_song`, `bands`, `statuses`, `players`,
+        `without_players`, `without_bands`; Favorites filters on the client
+      - `band:` tags: Favorites › Bands offers to make the ones named like a
+        status statuses of a band picked (`POST /api/bands/convert-tags`),
+        taken off the files then deleted; others stay tags
+      - `src/bandFilter.ts` (pure), `src/bandFilterMenu.ts`
 - [ ] 21.7 **Gigs**: band, venue, date, target length; the songs in order
       (drag), breaks, total time against the target; print the list. A song's
       length is typed, else MusicBrainz's when the file is matched

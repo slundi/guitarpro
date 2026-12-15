@@ -32,6 +32,8 @@ export interface BandsDeps {
  * listens (`onChange`). */
 export class BandStore {
   catalog: BandCatalog = EMPTY_BANDS;
+  /** The bands' songs under the root, by title. */
+  songs: BandSong[] = [];
   /** The server keeps bands (`false` until it answered). */
   available = false;
   private readonly listeners: Array<() => void> = [];
@@ -46,15 +48,22 @@ export class BandStore {
     for (const listener of this.listeners) listener();
   }
 
+  /** The people, the bands and their songs, asked again. */
   async refresh(): Promise<void> {
     try {
-      const res = await fetch("/api/bands");
+      const [res, songs] = await Promise.all([fetch("/api/bands"), fetch("/api/bands/songs")]);
       this.available = res.ok;
       if (res.ok) this.catalog = await res.json() as BandCatalog;
+      if (songs.ok) this.songs = (await songs.json() as { songs: BandSong[] }).songs;
     } catch {
       return;
     }
     this.changed();
+  }
+
+  /** The songs of the file `path` (those known since the last refresh). */
+  songsOf(path: string): BandSong[] {
+    return this.songs.filter((song) => song.path === path);
   }
 
   /** Change a person or a band: the server answers the catalog. */

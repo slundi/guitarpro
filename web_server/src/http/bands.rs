@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::http::error::ApiError;
 use crate::service::bands::{
-    BandCatalog, BandEdit, LineUp, PersonEdit, SongView, StatusEdit, StatusSet,
+    BandCatalog, BandEdit, LineUp, PersonEdit, SongView, StatusEdit, StatusSet, TagConversion,
 };
 use crate::service::favorites::Candidate;
 use crate::state::AppState;
@@ -131,6 +131,16 @@ pub async fn set_status(
     Json(req): Json<StatusEdit>,
 ) -> Result<Json<StatusSet>, ApiError> {
     Ok(Json(state.bands.set_status(req).await?))
+}
+
+/// `POST /api/bands/convert-tags { band, tags: [{ tag, status }] }`: the
+/// tags' files get the status in the band, the tags come off them;
+/// `{ changed, skipped }`.
+pub async fn convert_tags(
+    State(state): State<AppState>,
+    Json(req): Json<TagConversion>,
+) -> Result<Json<StatusSet>, ApiError> {
+    Ok(Json(state.bands.convert_tags(req).await?))
 }
 
 /// `POST /api/bands/songs/remove { band, path }`: the file's other songs.

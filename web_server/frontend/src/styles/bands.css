@@ -63,3 +63,14 @@ html:not(.has-bands) .band-only { display: none !important; }
 .band-song-head .band-status { flex: 0 0 auto; width: auto; }
 .band-songs-status { margin: 5px 0 1px; font-size: 0.7rem; font-weight: 600; color: var(--text-muted); }
 .band-song.not-played .saved-open { opacity: 0.6; }
+
+/* ── Filters (Search, Favorites) and band: tags ─────────── */
+#search-band-menu, #favorites-band-menu { flex: 0 1 150px; min-width: 0; }
+#favorites-band-menu { margin-left: 6px; }
+.band-filter-row[data-color] .tag-filter-name { color: var(--tag-color); }
+.bands-convert { max-width: 460px; margin: 8px 0 4px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-raised); font-size: 0.78rem; }
+.bands-convert[hidden] { display: none; }
+.bands-convert-text { margin: 0 0 6px; color: var(--text); }
+.bands-convert-row { display: flex; align-items: center; gap: 6px; color: var(--text-dim); }
+.bands-convert-row .setup-select { flex: 0 1 auto; width: auto; min-width: 0; }
+.bands-convert .settings-hint { margin: 6px 0 0; }

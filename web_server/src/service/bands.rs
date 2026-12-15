@@ -18,11 +18,13 @@ use super::paths::RootedPath;
 use super::score_file::{parse_song, read_score_file};
 use crate::service::error::ServiceError;
 use crate::store::index::LibraryIndex;
+use crate::store::index::search::SearchParams;
 use crate::store::index::search::fold;
 use crate::store::index::store::fingerprints_under;
 use crate::store::userdata::bands::{self, Player, Saved, SongStatus};
+use crate::store::userdata::favorites::FavoriteInfo;
 use crate::store::userdata::known_files::{BANDS, KnownFile};
-use crate::store::userdata::tags::COLORS;
+use crate::store::userdata::tags::{self, COLORS};
 use crate::store::userdata::{UserLibrary, unix_millis};
 
 const UNAVAILABLE: &str = "Bands are unavailable (the user database couldn't be opened)";
@@ -33,6 +35,8 @@ const MAX_PLAYERS: usize = 1000;
 
 /// Files given a status at once (the client's selections stop there too).
 pub const MAX_FILES: usize = 2000;
+/// Tags turned into statuses at once.
+const MAX_CONVERTED: usize = 100;
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct PersonView {
@@ -168,6 +172,84 @@ pub struct StatusEdit {
 pub struct StatusSet {
     pub changed: usize,
     pub skipped: usize,
+}
+
+/// A tag whose files get a status.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TagStatus {
+    pub tag: i64,
+    pub status: SongStatus,
+}
+
+/// Tags (a `band:` namespace's) turned into statuses in `band`.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct TagConversion {
+    pub band: i64,
+    pub tags: Vec<TagStatus>,
+}
+
+/// `params` with the files its band words stand for, next to its tags'.
+pub fn with_band_songs(
+    userdata: Option<&UserLibrary>,
+    mut params: SearchParams,
+) -> Result<SearchParams, ServiceError> {
+    if !params.bands.is_set() {
+        return Ok(params);
+    }
+    let conn = userdata
+        .ok_or_else(|| ServiceError::Unavailable(UNAVAILABLE.to_owned()))?
+        .connect()?;
+    let found = bands::paths_matching(&conn, &params.bands)?;
+    let mut tagged = params.tagged.as_deref().cloned().unwrap_or_default();
+    if let Some(only) = found.only {
+        tagged.only = Some(match tagged.only {
+            None => only,
+            Some(before) => {
+                let kept: HashSet<String> = only.into_iter().collect();
+                before
+                    .into_iter()
+                    .filter(|path| kept.contains(path))
+                    .collect()
+            }
+        });
+    }
+    tagged.without.extend(found.without);
+    params.tagged = Some(Arc::new(tagged));
+    Ok(params)
+}
+
+/// Where files asked for stand: those the band plays (as stored), the
+/// others under the root to add, which of those asked are either, and why
+/// the last one left out was.
+#[derive(Default)]
+struct Placed {
+    songs: Vec<String>,
+    added: Vec<String>,
+    asked: Vec<String>,
+    refused: Option<ServiceError>,
+}
+
+fn place(played: &HashSet<String>, root: &Path, paths: &[String]) -> Placed {
+    let mut placed = Placed::default();
+    for raw in paths {
+        if played.contains(raw) {
+            placed.songs.push(raw.clone());
+            placed.asked.push(raw.clone());
+            continue;
+        }
+        match RootedPath::score_file(root, raw).and_then(|path| Ok(path_text(&path)?.to_owned())) {
+            Ok(path) if played.contains(&path) => placed.songs.push(path),
+            Ok(path) => placed.added.push(path),
+            Err(err) => {
+                placed.refused = Some(err);
+                continue;
+            }
+        }
+        placed.asked.push(raw.clone());
+    }
+    placed
 }
 
 fn invalid(detail: impl Into<String>) -> ServiceError {
@@ -541,31 +623,72 @@ impl BandService {
                 }
             };
             let played = bands::song_paths(&conn, edit.band)?;
-            let mut songs = Vec::new();
-            let mut added = Vec::new();
-            let mut refused = None;
-            for raw in &edit.paths {
-                if played.contains(raw) {
-                    songs.push(raw.clone());
-                    continue;
-                }
-                match RootedPath::score_file(&root, raw)
-                    .and_then(|path| Ok(path_text(&path)?.to_owned()))
-                {
-                    Ok(path) if played.contains(&path) => songs.push(path),
-                    Ok(path) => added.push(path),
-                    Err(err) => refused = Some(err),
-                }
-            }
-            let changed = songs.len() + added.len();
-            if let (0, Some(err)) = (changed, refused) {
+            let placed = place(&played, &root, &edit.paths);
+            let changed = placed.asked.len();
+            if let (0, Some(err)) = (changed, placed.refused) {
                 return Err(err);
             }
-            let added = infos_of(index.as_deref(), added);
-            bands::set_status(&mut conn, edit.band, &songs, &added, status, unix_millis())?;
+            let added = infos_of(index.as_deref(), placed.added);
+            let now = unix_millis();
+            bands::set_status(&mut conn, edit.band, &placed.songs, &added, status, now)?;
             Ok(StatusSet {
                 changed,
                 skipped: edit.paths.len() - changed,
+            })
+        })
+        .await
+    }
+
+    /// Give the files of each tag its status in the band (the later one in
+    /// the statuses' order, for a file with two), then take the tag off
+    /// them; a tag left on no file is deleted. Files no longer there keep
+    /// their tag.
+    pub async fn convert_tags(&self, edit: TagConversion) -> Result<StatusSet, ServiceError> {
+        let userdata = self.userdata()?;
+        if edit.tags.len() > MAX_CONVERTED {
+            return Err(invalid(format!("At most {MAX_CONVERTED} tags at once")));
+        }
+        let index = self.index.clone();
+        let root = self.root.clone();
+        blocking(move || {
+            let mut conn = userdata.connect()?;
+            check_band(&conn, edit.band)?;
+            let mut order = edit.tags;
+            order.sort_by_key(|tag| {
+                SongStatus::ALL
+                    .iter()
+                    .position(|status| *status == tag.status)
+            });
+            let mut changed = HashSet::new();
+            let mut skipped = HashSet::new();
+            let nothing = FavoriteInfo {
+                title: String::new(),
+                artist: None,
+                fingerprint: None,
+            };
+            for TagStatus { tag, status } in order {
+                let paths = tags::paths_with(&conn, &[tag])?;
+                let played = bands::song_paths(&conn, edit.band)?;
+                let placed = place(&played, &root, &paths);
+                let added = infos_of(index.as_deref(), placed.added);
+                let now = unix_millis();
+                bands::set_status(&mut conn, edit.band, &placed.songs, &added, status, now)?;
+                let converted: Vec<(String, FavoriteInfo)> = placed
+                    .asked
+                    .iter()
+                    .map(|path| (path.clone(), nothing.clone()))
+                    .collect();
+                tags::apply(&mut conn, &converted, &[], &[tag], now)?;
+                if tags::paths_with(&conn, &[tag])?.is_empty() {
+                    tags::remove(&mut conn, tag)?;
+                }
+                let asked: HashSet<&String> = placed.asked.iter().collect();
+                skipped.extend(paths.iter().filter(|path| !asked.contains(path)).cloned());
+                changed.extend(placed.asked);
+            }
+            Ok(StatusSet {
+                changed: changed.len(),
+                skipped: skipped.difference(&changed).count(),
             })
         })
         .await
@@ -816,6 +939,187 @@ mod tests {
             .await?;
         assert_eq!((set.changed, set.skipped), (2, 1));
         assert!(library.bands.songs().await?.is_empty());
+        Ok(())
+    }
+
+    /// The paths a search with `query` finds.
+    fn searched(
+        library: &Library,
+        query: bands::BandQuery,
+    ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let params = SearchParams {
+            bands: query,
+            limit: 100,
+            ..SearchParams::default()
+        };
+        let params = with_band_songs(Some(&library.userdata), params)?;
+        let conn = library.index.connect()?;
+        let found =
+            crate::store::index::search::search(&conn, &library.root, &params, &HashSet::new())?;
+        let mut paths: Vec<String> = found.results.into_iter().map(|hit| hit.path).collect();
+        paths.sort();
+        Ok(paths)
+    }
+
+    #[tokio::test]
+    async fn a_search_keeps_the_files_its_band_words_stand_for() -> TestResult {
+        let library = Library::new()?;
+        let demo = library.copy("Demo v5.gp5", "demo.gp5")?;
+        let ring = library.copy("let-ring.gp", "ring.gp")?;
+        let (band, ann) = library.duo().await?;
+        library
+            .bands
+            .set_players(line_up(band, &demo, &[(ann, 0, None)]))
+            .await?;
+        let dropped = StatusChoice::Song(SongStatus::Dropped);
+        library
+            .bands
+            .set_status(status(band, &[&ring], dropped))
+            .await?;
+        library.run()?;
+
+        assert_eq!(
+            searched(&library, bands::BandQuery::default())?,
+            [demo.clone(), ring.clone()]
+        );
+        let playing = bands::BandQuery {
+            song: true,
+            players: vec![ann],
+            ..bands::BandQuery::default()
+        };
+        assert_eq!(searched(&library, playing)?, std::slice::from_ref(&demo));
+        let not_its = bands::BandQuery {
+            without_bands: vec![band],
+            ..bands::BandQuery::default()
+        };
+        assert!(searched(&library, not_its)?.is_empty());
+
+        // Next to tags: both hold.
+        let conn = &mut library.userdata.connect()?;
+        let calm = tags::TagName {
+            namespace: None,
+            name: "calm".to_owned(),
+        };
+        let nothing = FavoriteInfo {
+            title: String::new(),
+            artist: None,
+            fingerprint: None,
+        };
+        tags::apply(
+            conn,
+            &[(demo.clone(), nothing.clone()), (ring.clone(), nothing)],
+            &[calm],
+            &[],
+            1,
+        )?;
+        let calm_id = tags::all(conn)?[0].id;
+        let params = SearchParams {
+            tags: vec![vec![calm_id]],
+            bands: bands::BandQuery {
+                song: true,
+                statuses: vec![SongStatus::Dropped],
+                ..bands::BandQuery::default()
+            },
+            ..SearchParams::default()
+        };
+        let params = crate::service::tags::with_tagged(Some(&library.userdata), params)?;
+        let params = with_band_songs(Some(&library.userdata), params)?;
+        assert_eq!(
+            params.tagged.and_then(|tagged| tagged.only.clone()),
+            Some(vec![ring])
+        );
+        assert!(with_band_songs(None, SearchParams::default()).is_ok());
+        let asked = SearchParams {
+            bands: bands::BandQuery {
+                song: true,
+                ..bands::BandQuery::default()
+            },
+            ..SearchParams::default()
+        };
+        assert!(with_band_songs(None, asked).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn band_tags_become_statuses() -> TestResult {
+        let library = Library::new()?;
+        let demo = library.copy("Demo v5.gp5", "demo.gp5")?;
+        let ring = library.copy("let-ring.gp", "ring.gp")?;
+        let gone = library.root.join("gone.gp5").to_string_lossy().into_owned();
+        let (band, _) = library.duo().await?;
+        let conn = &mut library.userdata.connect()?;
+        let tag = |name: &str| tags::TagName {
+            namespace: Some("band".to_owned()),
+            name: name.to_owned(),
+        };
+        let nothing = FavoriteInfo {
+            title: String::new(),
+            artist: None,
+            fingerprint: None,
+        };
+        let on = |paths: &[&String]| -> Vec<(String, FavoriteInfo)> {
+            paths
+                .iter()
+                .map(|path| ((*path).clone(), nothing.clone()))
+                .collect()
+        };
+        tags::apply(conn, &on(&[&demo, &gone]), &[tag("testing")], &[], 1)?;
+        tags::apply(conn, &on(&[&demo, &ring]), &[tag("approved")], &[], 1)?;
+        tags::apply(conn, &on(&[&ring]), &[tag("live")], &[], 1)?;
+        let id = |name: &str| -> Result<i64, Box<dyn std::error::Error>> {
+            Ok(tags::all(conn)?
+                .into_iter()
+                .find(|tag| tag.name == name)
+                .ok_or("no tag")?
+                .id)
+        };
+        let (testing, approved) = (id("testing")?, id("approved")?);
+        let conversion = |band: i64| TagConversion {
+            band,
+            tags: vec![
+                TagStatus {
+                    tag: approved,
+                    status: SongStatus::Approved,
+                },
+                TagStatus {
+                    tag: testing,
+                    status: SongStatus::Testing,
+                },
+            ],
+        };
+        assert!(
+            library
+                .bands
+                .convert_tags(conversion(band + 1))
+                .await
+                .is_err()
+        );
+        let done = library.bands.convert_tags(conversion(band)).await?;
+        assert_eq!((done.changed, done.skipped), (2, 1));
+        let songs = library.bands.songs().await?;
+        assert_eq!(songs.len(), 2);
+        assert!(
+            songs.iter().all(|song| song.status == SongStatus::Approved),
+            "the later one"
+        );
+        let left: Vec<String> = tags::all(conn)?.into_iter().map(|tag| tag.name).collect();
+        assert_eq!(left, ["live", "testing"], "approved on no file: gone");
+        assert_eq!(
+            tags::paths_with(conn, &[testing])?,
+            [gone],
+            "a file no longer there keeps it"
+        );
+        let too_many = TagConversion {
+            band,
+            tags: vec![
+                TagStatus {
+                    tag: testing,
+                    status: SongStatus::Testing,
+                };
+                MAX_CONVERTED + 1
+            ],
+        };
+        assert!(library.bands.convert_tags(too_many).await.is_err());
         Ok(())
     }
 

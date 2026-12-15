@@ -120,6 +120,9 @@ describe("isSearchActive / searchQueryString", () => {
     expect([params.get("tags"), params.get("without_tags")]).toEqual(["1,2\n7", "3,4"]);
     expect(isSearchActive({ ...EMPTY_SEARCH, tags: [[1]] })).toBe(true);
     expect(isSearchActive({ ...EMPTY_SEARCH, without_tags: [1] })).toBe(true);
+    const banded = { ...EMPTY_SEARCH, bands: { ...EMPTY_SEARCH.bands, without_bands: [4] } };
+    expect(isSearchActive(banded)).toBe(true);
+    expect(new URLSearchParams(searchQueryString(banded)).get("without_bands")).toBe("4");
     expect(searchQueryString({ ...EMPTY_SEARCH, group: "tag:3" })).toBe("group=tag%3A3&limit=50");
   });
 

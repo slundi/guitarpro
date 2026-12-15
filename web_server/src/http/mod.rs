@@ -194,6 +194,7 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/bands/songs/remove", post(bands::remove_song))
         .route("/api/bands/players", post(bands::set_players))
         .route("/api/bands/status", post(bands::set_status))
+        .route("/api/bands/convert-tags", post(bands::convert_tags))
         .route("/api/bands/find", get(bands::find))
         .route("/api/bands/move", post(bands::relocate))
         .route("/api/bands/forget", post(bands::forget))

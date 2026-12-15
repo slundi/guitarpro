@@ -27,6 +27,7 @@ use crate::store::index::passage::{
     DEFAULT_MIN_RUN, MAX_RUN_NOTES, MIN_RUN_NOTES, PassageSearch, RunSearch, SourceBars,
 };
 use crate::store::userdata::artists::ArtistId;
+use crate::store::userdata::bands::{BandQuery, SongStatus};
 
 #[derive(Deserialize, Default)]
 pub struct RebuildRequest {
@@ -92,6 +93,16 @@ pub struct SearchQuery {
     tags: Option<String>,
     /// Tag ids (commas between): a file with none of them.
     without_tags: Option<String>,
+    /// `true`: one same band's song of the file is of one of `bands`
+    /// (band ids), has one of `statuses`, one of `players` (person ids)
+    /// plays in it and none of `without_players`; empty lists: any.
+    band_song: Option<String>,
+    bands: Option<String>,
+    statuses: Option<String>,
+    players: Option<String>,
+    without_players: Option<String>,
+    /// Band ids: none of them plays the file.
+    without_bands: Option<String>,
     /// Consecutive notes ("C E G", "F# A C#", "Bb D F").
     notes: Option<String>,
     /// `true`: `notes` (or `passage`) in any key (the interval pattern).
@@ -264,6 +275,52 @@ fn parse_tag_ids(name: &str, text: &str) -> Result<Vec<i64>, ApiError> {
         .collect()
 }
 
+/// What's asked of the bands' songs: ids and statuses, commas between.
+fn parse_bands(query: &mut SearchQuery) -> Result<BandQuery, ApiError> {
+    let ids = |name: &str, value: Option<String>| -> Result<Vec<i64>, ApiError> {
+        value
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(|id| {
+                id.parse().map_err(|_| {
+                    ApiError::bad_request(
+                        format!("Invalid {name}"),
+                        format!("expected ids, got '{id}'"),
+                    )
+                })
+            })
+            .collect()
+    };
+    let statuses = query
+        .statuses
+        .take()
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|status| !status.is_empty())
+        .map(|status| {
+            SongStatus::parse(status).ok_or_else(|| {
+                ApiError::bad_request(
+                    "Invalid statuses",
+                    format!(
+                        "expected proposal, testing, approved, rejected or dropped, got '{status}'"
+                    ),
+                )
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(BandQuery {
+        song: parse_flag("band_song", query.band_song.take())?.unwrap_or(false),
+        bands: ids("bands", query.bands.take())?,
+        statuses,
+        players: ids("players", query.players.take())?,
+        without_players: ids("without_players", query.without_players.take())?,
+        without_bands: ids("without_bands", query.without_bands.take())?,
+    })
+}
+
 /// The tags asked for: a list of ids per line.
 fn parse_tags(value: Option<String>) -> Result<Vec<Vec<i64>>, ApiError> {
     let clauses = value
@@ -382,7 +439,8 @@ fn notes_search(
 }
 
 impl SearchQuery {
-    fn into_params(self) -> Result<SearchParams, ApiError> {
+    fn into_params(mut self) -> Result<SearchParams, ApiError> {
+        let bands = parse_bands(&mut self)?;
         let any_key = parse_flag("any_key", self.any_key)?.unwrap_or(false);
         let (notes, run) = notes_search(
             NotesQuery {
@@ -450,6 +508,7 @@ impl SearchQuery {
                 "without_tags",
                 self.without_tags.as_deref().unwrap_or_default(),
             )?,
+            bands,
             tagged: None,
             genre: clean(self.genre),
             genre_contains: clean(self.genre_contains),
@@ -923,6 +982,39 @@ mod tests {
             Some(GroupBy::Tag(12))
         );
         assert!(query("tag:mood").into_params().is_err());
+    }
+
+    #[test]
+    fn band_words_are_ids_and_statuses() {
+        let query = |song: &str, statuses: &str, bands: &str| {
+            SearchQuery {
+                band_song: Some(song.into()),
+                statuses: Some(statuses.into()),
+                bands: Some(bands.into()),
+                players: Some("4".into()),
+                without_players: Some(" ".into()),
+                without_bands: Some("7, 8".into()),
+                ..SearchQuery::default()
+            }
+            .into_params()
+            .ok()
+            .map(|params| params.bands)
+        };
+        assert_eq!(
+            query("true", "approved, dropped", "1,2"),
+            Some(BandQuery {
+                song: true,
+                bands: vec![1, 2],
+                statuses: vec![SongStatus::Approved, SongStatus::Dropped],
+                players: vec![4],
+                without_players: vec![],
+                without_bands: vec![7, 8],
+            })
+        );
+        assert_eq!(query("", "", "").map(|bands| bands.song), Some(false));
+        assert_eq!(query("true", "someday", ""), None);
+        assert_eq!(query("true", "", "Foxes"), None);
+        assert_eq!(query("yes", "", ""), None);
     }
 
     #[test]

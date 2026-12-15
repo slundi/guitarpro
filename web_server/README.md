@@ -32,9 +32,11 @@ Reads `.gp3`, `.gp4`, `.gp5`, `.gpx` (Guitar Pro 6), `.gp` (Guitar Pro 7+) and
   licks and riffs, gear, presets and per-track setups
 - **Bands**: people (with nicknames) and their bands; per band, who plays which
   track of a score with which of its setups, and where each song stands
-  (proposal, testing, approved, rejected, dropped), on one file or several
+  (proposal, testing, approved, rejected, dropped), on one file or several;
+  Search and Favorites find them by band, status and player (a menu, or typed:
+  `band:Foxes status:approved`, `player:me`, `-status:dropped`)
 - **Tags**: plain (`to learn`) or in a colored namespace (`ambiance:calm`), on one
-  file or several; typed in the search box too (`ambiance:calm -band:proposal`)
+  file or several; typed in the search box too (`ambiance:calm -ambiance:dark`)
 - **MusicBrainz**: covers, artist, album, year and song length for matched files
 - **Editing** (opt-in): write title, artist, album… into the files, rename them,
   organize the library into `<letter>/<artist>/<title>` folders

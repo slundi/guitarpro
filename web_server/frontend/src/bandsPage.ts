@@ -14,6 +14,7 @@ import {
   songsByStatus,
   statusCounts,
 } from "./bands";
+import { type BandTags } from "./bandFilter";
 import { saveStatus, statusLabel, statusSelect } from "./bandStatus";
 import { type BandStore } from "./bandsView";
 import { element, toolButton } from "./domKit";
@@ -26,12 +27,16 @@ export interface BandsPageDeps {
   open(path: string): void;
   /** Songs were moved, removed or given a status: the open score's again. */
   songsChanged(): void;
+  /** The `band:` tags that can become statuses; `null` for none. */
+  bandTags(): BandTags | null;
+  /** Tags were turned into statuses: the tags again. */
+  tagsConverted(): void;
 }
 
 export interface BandsPage {
   /** The people and the bands, as the store knows them now. */
   render(): void;
-  /** The songs, asked again. */
+  /** The bands and their songs, asked again. */
   loadSongs(): Promise<void>;
 }
 
@@ -44,8 +49,7 @@ export function initBandsPage(store: BandStore, deps: BandsPageDeps): BandsPage 
   const personNickname = document.getElementById("bands-person-nickname") as HTMLInputElement;
   const bandForm = document.getElementById("bands-add-band") as HTMLFormElement;
   const bandName = document.getElementById("bands-band-name") as HTMLInputElement;
-
-  let songs: BandSong[] = [];
+  const convertBox = document.getElementById("bands-convert")!;
   /** What's being edited ("person 3", "band 1"), and the band whose colors
    * or songs show. */
   let editing: string | null = null;
@@ -255,7 +259,6 @@ export function initBandsPage(store: BandStore, deps: BandsPageDeps): BandsPage 
 
   async function changeSongs(url: string, request: object): Promise<void> {
     if ((await store.post(url, request)) === null) return;
-    await store.refresh();
     changedSongs();
   }
 
@@ -303,7 +306,7 @@ export function initBandsPage(store: BandStore, deps: BandsPageDeps): BandsPage 
       if (list.open) opened.add(band.id);
       else opened.delete(band.id);
     });
-    const own = songs.filter((song) => song.band === band.id);
+    const own = store.songs.filter((song) => song.band === band.id);
     const counts = statusCounts(own).map(({ status, count }) => `${statusLabel(status)} ${count}`);
     list.append(element("summary", "", [t("bands.songs", { count: own.length }), ...counts].join(" · ")));
     if (own.length === 0) list.append(element("p", "settings-hint", t("bands.songs.none")));
@@ -314,8 +317,51 @@ export function initBandsPage(store: BandStore, deps: BandsPageDeps): BandsPage 
     return box;
   }
 
+  // ── `band:` tags into statuses ─────────────────────────────────────────
+
+  function renderConversion(): void {
+    const found = store.available && store.catalog.bands.length > 0 ? deps.bandTags() : null;
+    convertBox.hidden = found === null;
+    if (!found) {
+      convertBox.replaceChildren();
+      return;
+    }
+    const files = found.convertible.reduce((sum, { tag }) => sum + tag.files, 0);
+    const list = found.convertible
+      .map(({ tag, status }) => `${found.namespace}:${tag.name} → ${t(`bands.status.${status}`)} (${tag.files})`)
+      .join(", ");
+    const line = element("p", "bands-convert-text", t("bands.convert.text", { tags: list }));
+    const band = element("select", "setup-select");
+    band.setAttribute("aria-label", t("bands.convert.band"));
+    for (const other of store.catalog.bands) band.append(new Option(other.name, String(other.id)));
+    const go = element("button", undefined, t("bands.convert.go"));
+    go.type = "button";
+    go.addEventListener("click", () => {
+      const picked = store.catalog.bands.find((other) => String(other.id) === band.value);
+      if (!picked || !confirm(t("bands.convert.confirm", { count: found.convertible.length, band: picked.name, files }))) return;
+      go.disabled = true;
+      const tags = found.convertible.map(({ tag, status }) => ({ tag: tag.id, status }));
+      void store.post<{ changed: number; skipped: number }>("/api/bands/convert-tags", { band: picked.id, tags }).then(async (done) => {
+        go.disabled = false;
+        if (!done) return;
+        store.deps.toast("success", t("bands.convert.done", { count: done.changed, band: picked.name }),
+          done.skipped > 0 ? t("bands.convert.skipped", { count: done.skipped }) : undefined);
+        deps.tagsConverted();
+        changedSongs();
+      });
+    });
+    const row = element("div", "bands-convert-row");
+    row.append(element("span", "", t("bands.convert.for")), band, go);
+    convertBox.replaceChildren(line, row);
+    if (found.others.length > 0) {
+      const others = found.others.map((tag) => `${found.namespace}:${tag.name}`).join(", ");
+      convertBox.append(element("p", "settings-hint", t("bands.convert.others", { tags: others })));
+    }
+  }
+
   function render(): void {
     const { catalog, available } = store;
+    renderConversion();
     count.textContent = catalog.bands.length > 0 ? `(${catalog.bands.length})` : "";
     personForm.hidden = !available;
     bandForm.hidden = !available;
@@ -343,16 +389,8 @@ export function initBandsPage(store: BandStore, deps: BandsPageDeps): BandsPage 
     });
   });
 
-  async function loadSongs(): Promise<void> {
-    if (!store.available) return;
-    try {
-      const res = await fetch("/api/bands/songs");
-      if (!res.ok) return;
-      songs = (await res.json() as { songs: BandSong[] }).songs;
-      render();
-    } catch {
-      // Asked again with the next visit.
-    }
+  function loadSongs(): Promise<void> {
+    return store.refresh();
   }
 
   return { render, loadSongs };

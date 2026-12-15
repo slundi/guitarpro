@@ -81,13 +81,81 @@ impl SongStatus {
         }
     }
 
+    /// As the API spells it; `None` for another word.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|status| status.as_str() == text)
+    }
+
     /// A stored status; an unknown one is a proposal again.
     fn stored(text: &str) -> Self {
-        Self::ALL
-            .into_iter()
-            .find(|status| status.as_str() == text)
-            .unwrap_or_default()
+        Self::parse(text).unwrap_or_default()
     }
+}
+
+/// What a search asks of the bands' songs (21.6): with `song`, one same
+/// band's song of the file is of one of `bands`, has one of `statuses`,
+/// one of `players` playing in it and none of `without_players` (an
+/// empty list: any); and none of `without_bands` plays the file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BandQuery {
+    pub song: bool,
+    pub bands: Vec<i64>,
+    pub statuses: Vec<SongStatus>,
+    pub players: Vec<i64>,
+    pub without_players: Vec<i64>,
+    pub without_bands: Vec<i64>,
+}
+
+impl BandQuery {
+    pub fn is_set(&self) -> bool {
+        self.song || !self.without_bands.is_empty()
+    }
+}
+
+/// The files a [`BandQuery`] keeps (`None`: any), and those it leaves out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BandPaths {
+    pub only: Option<Vec<String>>,
+    pub without: Vec<String>,
+}
+
+/// The files `query` stands for, under whatever root.
+pub fn paths_matching(conn: &Connection, query: &BandQuery) -> Result<BandPaths, UserDataError> {
+    let only = if query.song {
+        let statuses: Vec<&str> = query
+            .statuses
+            .iter()
+            .map(|status| status.as_str())
+            .collect();
+        let mut statement = conn.prepare(
+            "SELECT DISTINCT s.path FROM band_songs s
+             WHERE (?1 = '[]' OR s.band_id IN (SELECT value FROM json_each(?1)))
+               AND (?2 = '[]' OR s.status IN (SELECT value FROM json_each(?2)))
+               AND (?3 = '[]' OR EXISTS (SELECT 1 FROM song_players p WHERE p.song_id = s.id
+                   AND p.person_id IN (SELECT value FROM json_each(?3))))
+               AND NOT EXISTS (SELECT 1 FROM song_players p WHERE p.song_id = s.id
+                   AND p.person_id IN (SELECT value FROM json_each(?4)))",
+        )?;
+        let rows = statement.query_map(
+            params![
+                json_ids(&query.bands),
+                serde_json::to_string(&statuses).unwrap_or_else(|_| "[]".to_owned()),
+                json_ids(&query.players),
+                json_ids(&query.without_players)
+            ],
+            |row| row.get(0),
+        )?;
+        Some(rows.collect::<Result<_, _>>()?)
+    } else {
+        None
+    };
+    let mut statement = conn.prepare(
+        "SELECT DISTINCT path FROM band_songs WHERE band_id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let without = statement
+        .query_map([json_ids(&query.without_bands)], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(BandPaths { only, without })
 }
 
 /// A score a band plays, and who plays what.
@@ -800,12 +868,126 @@ mod tests {
     }
 
     #[test]
+    fn a_search_asks_of_one_same_song() -> Result<(), UserDataError> {
+        let mut conn = memory_db();
+        let (ann, bob) = (person(&mut conn, "Ann")?, person(&mut conn, "Bob")?);
+        let foxes = band(&mut conn, "Foxes", &[ann, bob])?;
+        let duo = band(&mut conn, "Duo", &[ann])?;
+        let (first, second, third) = ("/m/1.gp5", "/m/2.gp5", "/m/3.gp5");
+        // 1: Foxes approved it, Ann plays; Duo dropped it, nobody plays.
+        set_players(
+            &mut conn,
+            foxes,
+            first,
+            &info("1"),
+            &[plays(ann, 0, None)],
+            1,
+        )?;
+        set_players(&mut conn, duo, first, &info("1"), &[], 1)?;
+        // 2: Foxes testing, Bob plays. 3: Duo approved, Ann plays.
+        set_players(
+            &mut conn,
+            foxes,
+            second,
+            &info("2"),
+            &[plays(bob, 0, None)],
+            1,
+        )?;
+        set_players(&mut conn, duo, third, &info("3"), &[plays(ann, 1, None)], 1)?;
+        let approved = SongStatus::Approved;
+        set_status(&mut conn, foxes, &[first.to_owned()], &[], approved, 2)?;
+        set_status(
+            &mut conn,
+            duo,
+            &[first.to_owned()],
+            &[],
+            SongStatus::Dropped,
+            2,
+        )?;
+        set_status(
+            &mut conn,
+            foxes,
+            &[second.to_owned()],
+            &[],
+            SongStatus::Testing,
+            2,
+        )?;
+        set_status(&mut conn, duo, &[third.to_owned()], &[], approved, 2)?;
+
+        let found =
+            |query: BandQuery| -> Result<(Option<Vec<String>>, Vec<String>), UserDataError> {
+                let mut paths = paths_matching(&conn, &query)?;
+                if let Some(only) = paths.only.as_mut() {
+                    only.sort();
+                }
+                paths.without.sort();
+                Ok((paths.only, paths.without))
+            };
+        let song = |query: BandQuery| BandQuery {
+            song: true,
+            ..query
+        };
+        let some = |paths: &[&str]| Some(paths.iter().map(|path| (*path).to_owned()).collect());
+        assert_eq!(found(BandQuery::default())?, (None, vec![]));
+        assert!(!BandQuery::default().is_set());
+        assert_eq!(
+            found(song(BandQuery::default()))?.0,
+            some(&[first, second, third])
+        );
+        let duo_approved = song(BandQuery {
+            bands: vec![duo],
+            statuses: vec![approved],
+            ..BandQuery::default()
+        });
+        assert_eq!(
+            found(duo_approved)?.0,
+            some(&[third]),
+            "not Foxes' approval"
+        );
+        let not_dropped = song(BandQuery {
+            statuses: vec![SongStatus::Proposal, SongStatus::Testing, approved],
+            ..BandQuery::default()
+        });
+        assert_eq!(found(not_dropped)?.0, some(&[first, second, third]));
+        let ann_plays = song(BandQuery {
+            players: vec![ann],
+            ..BandQuery::default()
+        });
+        assert_eq!(found(ann_plays)?.0, some(&[first, third]));
+        let ann_doesnt = song(BandQuery {
+            without_players: vec![ann],
+            ..BandQuery::default()
+        });
+        assert_eq!(
+            found(ann_doesnt)?.0,
+            some(&[first, second]),
+            "Duo's 1: nobody"
+        );
+        let no_band = song(BandQuery {
+            bands: vec![0],
+            ..BandQuery::default()
+        });
+        assert_eq!(found(no_band)?.0, some(&[]));
+        let without_duo = BandQuery {
+            without_bands: vec![duo],
+            ..BandQuery::default()
+        };
+        assert!(without_duo.is_set());
+        assert_eq!(
+            found(without_duo)?,
+            (None, vec![first.to_owned(), third.to_owned()])
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_status_is_stored_as_the_api_spells_it() -> Result<(), serde_json::Error> {
         for status in SongStatus::ALL {
             assert_eq!(SongStatus::stored(status.as_str()), status);
             assert_eq!(serde_json::to_value(status)?, status.as_str());
         }
         assert_eq!(SongStatus::stored("someday"), SongStatus::Proposal);
+        assert_eq!(SongStatus::parse("someday"), None);
         Ok(())
     }
 

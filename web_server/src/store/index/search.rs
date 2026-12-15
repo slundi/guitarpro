@@ -25,6 +25,7 @@ use super::{IndexError, root_range};
 use crate::store::musicbrainz::data::{match_details, sure_match_sql};
 use crate::store::musicbrainz::keys::{artist_key, strip_track_number};
 use crate::store::userdata::artists::{ArtistId, ArtistRef};
+use crate::store::userdata::bands::BandQuery;
 
 pub const DEFAULT_LIMIT: u32 = 50;
 pub const MAX_LIMIT: u32 = 200;
@@ -74,8 +75,10 @@ pub struct SearchParams {
     /// `without_tags`.
     pub tags: Vec<Vec<i64>>,
     pub without_tags: Vec<i64>,
-    /// What the user library knows of those tags and of a grouping by tag,
-    /// filled in by the service: what's read here.
+    /// What's asked of the bands' songs (band, status, player).
+    pub bands: BandQuery,
+    /// What the user library knows of those tags, of the bands' songs and
+    /// of a grouping by tag, filled in by the services: what's read here.
     pub tagged: Option<Arc<TaggedPaths>>,
     /// A genre of the file's sure MusicBrainz match: its song's, else its
     /// album's, else its artist's (a picked suggestion).
@@ -111,13 +114,15 @@ pub struct SearchParams {
     pub offset: u32,
 }
 
-/// The files a search's tags stand for (the user library isn't attached to
-/// the index).
+/// The files a search's tags and band words stand for (the user library
+/// isn't attached to the index).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TaggedPaths {
-    /// The files [`SearchParams::tags`] keeps; `None` without any.
+    /// The files [`SearchParams::tags`] and [`SearchParams::bands`] keep;
+    /// `None` without any.
     pub only: Option<Vec<String>>,
-    /// The files with a tag of [`SearchParams::without_tags`].
+    /// The files with a tag of [`SearchParams::without_tags`], or played by
+    /// a band it leaves out.
     pub without: Vec<String>,
     /// With [`GroupBy::Tag`]: the files with a tag of its namespace, once
     /// per tag (path, the tag's id, its name).

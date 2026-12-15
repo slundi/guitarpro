@@ -18,6 +18,7 @@ pub mod run;
 pub mod walk;
 pub mod watch;
 
+use super::bands::with_band_songs;
 use super::blocking;
 use super::moved_files::follow_moved_files;
 use super::tags::with_tagged;
@@ -365,6 +366,7 @@ impl LibraryService {
         cancellable(index, move |conn| {
             let favorites = favorite_paths(userdata.as_deref());
             let params = with_tagged(userdata.as_deref(), params)?;
+            let params = with_band_songs(userdata.as_deref(), params)?;
             let params = with_run_hits(conn, params, &runs)?;
             let mut results = search::search(conn, &root, &params, &favorites)?;
             if matches!(params.run, Some(PassageSearch::Bars(_))) {
@@ -409,6 +411,7 @@ impl LibraryService {
         cancellable(index, move |conn| {
             let favorites = favorite_paths(userdata.as_deref());
             let params = with_tagged(userdata.as_deref(), params)?;
+            let params = with_band_songs(userdata.as_deref(), params)?;
             let params = with_run_hits(conn, params, &runs)?;
             Ok(search::search_paths(conn, &root, &params, &favorites, cap)?)
         })

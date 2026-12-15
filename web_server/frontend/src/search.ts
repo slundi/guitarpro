@@ -15,6 +15,7 @@ import {
   trackIcons,
 } from "./tracks";
 import type { GroupBy } from "./grouping";
+import { type BandQuery, NO_BAND_QUERY, bandParams, isBandQuerySet } from "./bandFilter";
 import { type EffortLevel, type TrackEffort, parseEffortLevel } from "./effort";
 
 /** A track as the index keeps it (`GET /api/search`). */
@@ -289,6 +290,8 @@ export interface SearchState {
   /** Tag ids: a file with one of each list, and none of `without_tags`. */
   tags: number[][];
   without_tags: number[];
+  /** What's asked of the bands' songs (band, status, player). */
+  bands: BandQuery;
   /** Consecutive notes of a melody ("C E G"). */
   notes: string;
   /** The notes in any key (their interval pattern). */
@@ -357,6 +360,7 @@ export const EMPTY_SEARCH: SearchState = {
   favorite: false,
   tags: [],
   without_tags: [],
+  bands: NO_BAND_QUERY,
   notes: "",
   any_key: false,
   run: false,
@@ -440,6 +444,7 @@ export function isSearchActive(state: SearchState): boolean {
     state.favorite ||
     state.tags.length > 0 ||
     state.without_tags.length > 0 ||
+    isBandQuerySet(state.bands) ||
     TEXT_FILTERS.some((key) => state[key].trim() !== "") ||
     FILTER_KEYS.some((key) => state[key] !== "") ||
     state.tunings.length > 0 ||
@@ -591,6 +596,7 @@ export function searchQueryString(state: SearchState, offset = 0, limit = PAGE_S
   if (state.favorite) params.set("favorite", "true");
   if (state.tags.length > 0) params.set("tags", state.tags.map((ids) => ids.join(",")).join("\n"));
   if (state.without_tags.length > 0) params.set("without_tags", state.without_tags.join(","));
+  bandParams(state.bands, params);
   const notes = state.notes.trim();
   if (state.passage) {
     // A passage's runs: the typed notes aside.

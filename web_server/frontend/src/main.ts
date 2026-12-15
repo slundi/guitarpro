@@ -531,6 +531,8 @@ import { closePopover } from "./popover";
 import { bandStatuses } from "./bands";
 import { openBandStatus, statusLabel } from "./bandStatus";
 import { initBandsPage } from "./bandsPage";
+import { BandFilterMenu, bandVocabulary } from "./bandFilterMenu";
+import { type BandQuery, bandQuery, bandTags, isBandQuerySet, matchesBands, parseBandWords } from "./bandFilter";
 import { BandStore, initPlayersView } from "./bandsView";
 import { type ScoreLike, initSetupsView } from "./setupsView";
 import { initScalesView } from "./scalesView";
@@ -882,6 +884,8 @@ const setupsView = initSetupsView({
 
 // ── Bands (Part 21): Tracks sidebar › Players, Favorites › Bands ─────────────
 const bandStore = new BandStore({ toast: showToast, apiError: parseApiError });
+/** The band words typed (English, and the UI language's). */
+const BAND_WORDS = bandVocabulary();
 const playersView = initPlayersView(bandStore, {
   path: () => currentScorePath,
   trackNames: () => api.score?.tracks.map((track) => track.name) ?? null,
@@ -893,16 +897,19 @@ const playersView = initPlayersView(bandStore, {
   },
   songsChanged: () => updateScoreBand(),
 });
-const bandsPanel = document.querySelector<HTMLElement>('#favorites-page .page-panel[data-panel="bands"]')!;
 const bandsPage = initBandsPage(bandStore, {
   open: (path) => void openFilePath(path),
   songsChanged: () => void playersView.load(),
+  bandTags: () => (tagStore.available ? bandTags(tagStore.catalog, BAND_WORDS) : null),
+  tagsConverted: () => void refreshTags(),
 });
 const scoreBandBtn = document.getElementById("score-band-btn") as HTMLButtonElement;
 bandStore.onChange(() => {
   document.documentElement.classList.toggle("has-bands", bandStore.available && bandStore.catalog.bands.length > 0);
   bandsPage.render();
   updateScoreBand();
+  // Declared further down: only called once the page runs.
+  bandFiltersChanged();
 });
 
 /** The score bar's 👥, for the open score: its status in the band that
@@ -932,10 +939,10 @@ function setBandStatus(paths: string[], anchor: HTMLElement): void {
   void openBandStatus(bandStore, anchor, some, refreshBands);
 }
 
-/** The people and bands, and the songs shown, again. */
+/** The people, bands and songs, and the open score's, again. */
 async function refreshBands(): Promise<void> {
   await bandStore.refresh();
-  await Promise.all([playersView.load(), bandsPanel.hidden ? null : bandsPage.loadSongs()]);
+  await playersView.load();
 }
 
 // ── Track timeline (Part 13.1): bottom panel, beside the instrument view ─────
@@ -5384,6 +5391,11 @@ const searchTags    = new TagFilterMenu(
   tagStore,
   () => onSearchChange(true),
 );
+const searchBands   = new BandFilterMenu(
+  document.getElementById("search-band-menu") as HTMLDetailsElement,
+  bandStore,
+  () => onSearchChange(true),
+);
 const searchInfo    = document.getElementById("search-info")!;
 const searchEffortPending = document.getElementById("search-effort-pending")!;
 const searchResults = document.getElementById("search-results")!;
@@ -5598,8 +5610,9 @@ const searchRequests = latestRequest();
 
 function readSearchState(): SearchState {
   const lyrics = searchLyrics.value;
-  // "ambiance:calm" typed is a filter, next to the tags picked.
-  const typed = parseTagWords(searchInput.value, tagStore.catalog);
+  // "band:Foxes" and "ambiance:calm" typed are filters, next to those picked.
+  const banded = parseBandWords(searchInput.value, bandStore.catalog, BAND_WORDS);
+  const typed = parseTagWords(banded.text, tagStore.catalog);
   const tags = tagQuery(tagStore.catalog, searchTags.filter, typed.words);
   return {
     q: typed.text,
@@ -5620,6 +5633,7 @@ function readSearchState(): SearchState {
     favorite: searchFavorites.checked,
     tags: tags.all,
     without_tags: tags.none,
+    bands: bandQuery(searchBands.filter, banded.words),
     notes: searchNotes.value,
     any_key: searchAnyKey.checked,
     run: searchRun.checked,
@@ -6197,6 +6211,11 @@ const favoritesTags    = new TagFilterMenu(
   tagStore,
   () => renderFavoritesAndLicks(),
 );
+const favoritesBands   = new BandFilterMenu(
+  document.getElementById("favorites-band-menu") as HTMLDetailsElement,
+  bandStore,
+  () => renderFavoritesAndLicks(),
+);
 /** The folded groups of each Favorites list (all open when the grouping changes). */
 const foldedFavoriteGroups = new Set<string>();
 const foldedLickGroups = new Set<string>();
@@ -6526,24 +6545,33 @@ async function loadFavorites(): Promise<void> {
   renderFavorites();
 }
 
-/** The Favorites page's field and tag menu: the words left once the tags
- * typed are read, and the tags wanted. */
-function favoritesQuery(): { text: string; tags: TagQuery } {
-  const typed = parseTagWords(favoritesSearchInput.value, tagStore.catalog);
-  return { text: typed.text, tags: tagQuery(tagStore.catalog, favoritesTags.filter, typed.words) };
+/** The Favorites page's field and menus: the words left once the band
+ * words and tags typed are read, the tags and the band songs wanted. */
+function favoritesQuery(): { text: string; tags: TagQuery; bands: BandQuery } {
+  const banded = parseBandWords(favoritesSearchInput.value, bandStore.catalog, BAND_WORDS);
+  const typed = parseTagWords(banded.text, tagStore.catalog);
+  return {
+    text: typed.text,
+    tags: tagQuery(tagStore.catalog, favoritesTags.filter, typed.words),
+    bands: bandQuery(favoritesBands.filter, banded.words),
+  };
 }
 
-/** `items` (favorites, licks) whose file has the tags wanted. */
-function withWantedTags<Item extends { path: string }>(items: Item[], tags: TagQuery): Item[] {
-  if (!isTagQuerySet(tags)) return items;
-  for (const item of items) tagStore.want(item.path);
-  return items.filter((item) => matchesTags(tagStore.of(item.path), tags));
+/** `items` (favorites, licks) whose file has the tags and the band songs
+ * wanted. */
+function withWantedTags<Item extends { path: string }>(items: Item[], query: { tags: TagQuery; bands: BandQuery }): Item[] {
+  const { tags, bands } = query;
+  if (isTagQuerySet(tags)) for (const item of items) tagStore.want(item.path);
+  return items.filter((item) =>
+    (!isTagQuerySet(tags) || matchesTags(tagStore.of(item.path), tags)) &&
+    (!isBandQuerySet(bands) || matchesBands(bandStore.songsOf(item.path), bands))
+  );
 }
 
 /** The favorites the search field and the tag menu find. */
 function favoritesFound(): FavoriteView[] {
-  const { text, tags } = favoritesQuery();
-  return withWantedTags(searchSaved(favorites, text), tags);
+  const query = favoritesQuery();
+  return withWantedTags(searchSaved(favorites, query.text), query);
 }
 
 function renderFavoritesAndLicks(): void {
@@ -7156,6 +7184,14 @@ function fillTagGroups(): void {
   if (isSearchActive(readSearchState())) void runSearch(0);
 }
 
+/** The band menus with the bands and songs now; the Favorites lists
+ * depend on the songs. (Search results don't run again, as for tags.) */
+function bandFiltersChanged(): void {
+  searchBands.refresh();
+  favoritesBands.refresh();
+  if (isBandQuerySet(favoritesQuery().bands)) renderFavoritesAndLicks();
+}
+
 /** The Favorites lists depend on the files' tags. */
 function favoritesUseTags(): boolean {
   return isTagQuerySet(favoritesQuery().tags) || groupNamespace(parseGroupBy(favoritesGroup.value)) !== null;
@@ -7171,6 +7207,7 @@ tagStore.onChange(() => {
   refreshTagEditor();
   updateScoreTags();
   tagsPage.render();
+  bandsPage.render();
 });
 
 /** The tags, and those of the files shown, again. */
@@ -7558,6 +7595,7 @@ function captureControls(): SearchControls {
     country: searchCountry.value,
     favorite: searchFavorites.checked,
     tags: searchTags.filter,
+    bands: searchBands.filter,
     notes: searchNotes.value,
     any_key: searchAnyKey.checked,
     run: searchRun.checked,
@@ -7583,6 +7621,7 @@ function applyControls(controls: SearchControls): void {
   searchCountry.value = controls.country;
   searchFavorites.checked = controls.favorite;
   searchTags.filter = controls.tags;
+  searchBands.filter = controls.bands;
   searchNotes.value = controls.notes;
   searchAnyKey.checked = controls.any_key;
   searchRun.checked = controls.run;
@@ -8541,8 +8580,8 @@ async function loadLicks(): Promise<void> {
 
 function renderLicks(): void {
   const ofKind = filterLicks(licks, lickFilter);
-  const { text, tags } = favoritesQuery();
-  const shown = withWantedTags(searchLicks(ofKind, text), tags);
+  const query = favoritesQuery();
+  const shown = withWantedTags(searchLicks(ofKind, query.text), query);
   licksCountEl.textContent = sectionCount(shown.length, licks.length);
   for (const button of licksFilterButtons) {
     button.setAttribute("aria-pressed", String(button.dataset.filter === lickFilter));

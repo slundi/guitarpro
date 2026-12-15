@@ -254,6 +254,38 @@ async fn a_band_gives_its_songs_a_status() {
 }
 
 #[tokio::test]
+async fn band_tags_become_song_statuses() {
+    let setup = Setup::new();
+    let band = setup
+        .post("/api/bands/band", json!({ "name": "Duo" }))
+        .await["bands"][0]["id"]
+        .clone();
+    let path = setup.path("demo.gp5");
+    let tagged = setup
+        .post(
+            "/api/tags/apply",
+            json!({ "paths": [path], "add": ["band:approved"], "remove": [] }),
+        )
+        .await;
+    let tag = tagged["tags"][0]["id"].clone();
+    let refused = json!({ "band": band, "tags": [{ "tag": tag, "status": "someday" }] });
+    let status = setup.refused("/api/bands/convert-tags", refused).await;
+    assert!(status.is_client_error(), "{status}");
+    let done = setup
+        .post(
+            "/api/bands/convert-tags",
+            json!({ "band": band, "tags": [{ "tag": tag, "status": "approved" }] }),
+        )
+        .await;
+    assert_eq!(done, json!({ "changed": 1, "skipped": 0 }));
+    assert_eq!(
+        setup.get("/api/bands/songs").await["songs"][0]["status"],
+        "approved"
+    );
+    assert_eq!(setup.get("/api/tags").await["tags"], json!([]));
+}
+
+#[tokio::test]
 async fn without_the_user_database_bands_say_so() {
     let dir = tempfile::tempdir().expect("temp dir");
     let root = dir.path().canonicalize().expect("canonical");

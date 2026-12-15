@@ -7,6 +7,7 @@
 import { matchesText } from "./favorites";
 import type { GroupBy } from "./grouping";
 import { NO_TAG_FILTER, type TagFilter } from "./tags";
+import { type BandFilter, NO_BAND_FILTER } from "./bandFilter";
 import { DEFAULT_MIN_BARS, DEFAULT_MIN_RUN, type PinnedArtist, type SearchPassage, type SearchSort, formatCount } from "./search";
 
 /** Where the open artist is remembered (local storage): reopened on reload. */
@@ -61,6 +62,7 @@ export interface SearchControls {
   country: string;
   favorite: boolean;
   tags: TagFilter;
+  bands: BandFilter;
   notes: string;
   any_key: boolean;
   /** Longest run search, its shortest run, a passage from a score. */
@@ -92,6 +94,7 @@ export function emptyControls(group: GroupBy): SearchControls {
     country: "",
     favorite: false,
     tags: NO_TAG_FILTER,
+    bands: NO_BAND_FILTER,
     notes: "",
     any_key: false,
     run: false,
