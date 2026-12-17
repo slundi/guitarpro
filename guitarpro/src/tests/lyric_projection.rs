@@ -11,8 +11,8 @@ use crate::convert::gp_lyrics::place_gp_line;
 use crate::convert::legacy::loaded_score_to_legacy_song;
 use crate::convert::optimized::legacy::legacy_song_to_loaded_score;
 use crate::edit::lyrics::{
-    LyricsError, clear_track_lyrics, line_text, project_tracks, song_lyrics_from_track,
-    to_track_lyrics, track_lyric_bars,
+    LyricsError, clear_track_lyrics, line_text, project_tracks, remove_lyrics,
+    song_lyrics_from_track, to_track_lyrics, track_lyric_bars,
 };
 use crate::model::legacy::song::Song;
 
@@ -278,4 +278,96 @@ fn a_cleared_track_has_no_lyrics_left() {
     clear_track_lyrics(&mut song, 0);
     assert!(song.tracks[0].lyrics.is_empty());
     assert!((0..5).all(|line| syllables(&song, 0, line).is_empty()));
+}
+
+#[test]
+fn removing_gp5_lyrics_clears_the_song_text() -> Result<(), LyricsError> {
+    let mut song = demo();
+    // Not the lyric track: nothing to remove.
+    assert_eq!(
+        remove_lyrics(&mut song, RHYTHM, None),
+        Err(LyricsError::NoLyrics(RHYTHM))
+    );
+    assert_eq!(
+        remove_lyrics(&mut song, MELODY, Some(1)),
+        Err(LyricsError::NoLyrics(MELODY))
+    );
+    remove_lyrics(&mut song, MELODY, None)?;
+    assert!(song.lyrics.lines.is_empty());
+    assert_eq!(song.lyrics.track_choice, 0);
+    Ok(())
+}
+
+#[test]
+fn removing_one_line_keeps_the_others() -> Result<(), LyricsError> {
+    let mut song = demo();
+    // Melody's line 1 on the rhythm guitar too, as lines 1 and 2.
+    project_tracks(&mut song, &[(RHYTHM, MELODY)])?;
+    let first: Vec<String> = song.tracks[RHYTHM]
+        .measures
+        .iter_mut()
+        .flat_map(|measure| measure.voices.first_mut())
+        .flat_map(|voice| voice.beats.iter_mut())
+        .filter(|beat| !beat.lyrics.is_empty())
+        .map(|beat| {
+            let syllable = beat.lyrics[0].clone();
+            beat.lyrics[1] = syllable.clone();
+            syllable
+        })
+        .collect();
+    song.tracks[RHYTHM].lyrics.push((1, 1, "copy".to_owned()));
+    remove_lyrics(&mut song, RHYTHM, Some(0))?;
+    assert!(syllables(&song, RHYTHM, 0).is_empty());
+    assert_eq!(texts(&syllables(&song, RHYTHM, 1)), first);
+    assert!(
+        song.tracks[RHYTHM]
+            .lyrics
+            .iter()
+            .all(|(number, ..)| *number == 1)
+    );
+    // The melody keeps its own.
+    assert!(!syllables(&song, MELODY, 0).is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_gpx_track_cleared_of_all_lyrics_doesn_t_get_the_song_copy_back() -> Result<(), LyricsError> {
+    // GPX-like: per-track lyrics, and the song-level copy on the same track.
+    let mut song = demo();
+    to_track_lyrics(&mut song);
+    assert_eq!(usize::from(song.lyrics.track_choice), MELODY + 1);
+    remove_lyrics(&mut song, MELODY, None)?;
+    assert!(song.tracks.iter().all(|track| track.lyrics.is_empty()));
+    assert!((0..5).all(|line| syllables(&song, MELODY, line).is_empty()));
+    assert_eq!(song.lyrics.track_choice, 0);
+    assert_eq!(
+        remove_lyrics(&mut song, 99, None),
+        Err(LyricsError::NoTrack(99))
+    );
+    Ok(())
+}
+
+#[test]
+fn track_lines_known_by_text_only_are_placed() {
+    // GP6 keeps a track's lines as text, no syllable on the beats.
+    let song = demo();
+    let placed = track_lyric_bars(&song, MELODY);
+    let mut per_track = demo();
+    to_track_lyrics(&mut per_track);
+    for beat in per_track.tracks[MELODY]
+        .measures
+        .iter_mut()
+        .flat_map(|measure| &mut measure.voices)
+        .flat_map(|voice| &mut voice.beats)
+    {
+        beat.lyrics.clear();
+    }
+    assert!(!per_track.tracks[MELODY].lyrics.is_empty());
+    assert_eq!(track_lyric_bars(&per_track, MELODY), placed);
+    assert!(
+        placed
+            .iter()
+            .flatten()
+            .any(|beat| beat.lyrics.iter().any(|syllable| !syllable.is_empty()))
+    );
 }

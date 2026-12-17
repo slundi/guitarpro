@@ -13,6 +13,8 @@ pub use error::ServiceError;
 pub mod analysis;
 pub mod bands;
 pub mod duplicates;
+#[cfg(test)]
+pub(crate) mod edit_fixtures;
 pub mod favorites;
 pub mod file_edit;
 pub mod files;
@@ -22,6 +24,7 @@ pub mod gigs;
 pub mod index;
 pub mod library_duplicates;
 pub mod licks;
+pub mod lyrics_edit;
 pub mod lyrics_export;
 pub mod merge;
 pub mod metadata;

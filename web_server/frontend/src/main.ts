@@ -557,6 +557,8 @@ import { type OrderedTrack, type TrackOrder, fileOrder, inOrder, isFileOrder, re
 import { type TrackRemap, orderRemap, remapTab } from "./trackRemap";
 import { type TrackMenuItem, initTrackMenu } from "./trackMenu";
 import { initRemoveTracksView } from "./removeTracksView";
+import { canWriteLyrics, lyricLines } from "./lyricsEdit";
+import { initLyricsEditView } from "./lyricsEditView";
 import { midiFileName, midiRequest, singingTracks } from "./midiExport";
 
 // Files checked for a batch edit, one selection per list (Part 15.4; wired
@@ -3346,6 +3348,7 @@ function setLyricsSource(target: number, source: number | null): ProjectionStats
 function applyLyricsChoice(target: number, source: number | null, select: HTMLSelectElement): void {
   const stats = setLyricsSource(target, source);
   refreshLyricsExports();
+  refreshLyricsSave();
   if (source === null || !stats) {
     select.title = LYRICS_CONTROL_TITLE;
     return;
@@ -3379,12 +3382,25 @@ function buildLyricsControl(info: TrackInfo): HTMLElement {
     if (currentFileName) saveLyricChoice(browserStorage(), currentFileName, info.index, source);
     api.render();
   });
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "track-lyrics-save";
+  save.dataset.index = String(info.index);
+  save.textContent = t("lyricsEdit.save");
+  save.title = t("lyricsEdit.saveTitle");
+  save.setAttribute("aria-label", save.title);
+  save.hidden = !canSaveLyrics(info.index);
+  save.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    saveShownLyrics(info.index);
+  });
   // Inside the <label>: a click beside the select mustn't toggle the
   // track's checkbox (one on the select doesn't).
   row.addEventListener("click", (event) => {
     if (event.target !== select) event.preventDefault();
   });
-  row.append(caption, select);
+  row.append(caption, select, save);
   return row;
 }
 
@@ -3404,6 +3420,42 @@ function restoreLyricChoices(): void {
     applied = true;
   }
   if (applied) api.render();
+}
+
+// ── Lyrics written into the file (22.5) ───────────────────────────────────────
+// The lyrics a track shows from another saved as its own (💾 beside its
+// select, or its menu), a track's own removed (its menu › "Remove
+// lyrics…"); the file is written through the shared edit pipeline, then
+// loaded again. Not for GP3 (no lyrics) nor MuseScore files (written
+// without).
+
+/** The open file may get lyrics written into it. */
+function canEditLyrics(): boolean {
+  return scoreReady && canEditScore() && canWriteLyrics(currentFileName);
+}
+
+/** `target` shows another track's lyrics that may be saved into the file. */
+function canSaveLyrics(target: number): boolean {
+  return canEditLyrics() && lyricSources.has(target);
+}
+
+/** Show each 💾 where its track's shown lyrics may be saved, and the
+ * tracks' menus. */
+function refreshLyricsSave(): void {
+  trackList.querySelectorAll<HTMLButtonElement>(".track-lyrics-save").forEach((button) => {
+    button.hidden = !canSaveLyrics(parseInt(button.dataset.index ?? "-1", 10));
+  });
+  trackMenu.refresh();
+}
+
+function saveShownLyrics(target: number): void {
+  const source = lyricSources.get(target);
+  if (source !== undefined && canSaveLyrics(target)) lyricsEditView.saveProjection(target, source);
+}
+
+/** A track's own lyric lines (not those shown from another). */
+function ownLyricLines(index: number): ReturnType<typeof lyricLines> {
+  return lyricLines(sourceLyricBars(index));
 }
 
 // The lyrics shown elsewhere in downloads, extracts and MIDI exports: a
@@ -4957,7 +5009,7 @@ document.addEventListener("keydown", (e) => {
   const tag = (document.activeElement as HTMLElement)?.tagName?.toLowerCase();
   if (tag === "input" || tag === "select" || tag === "textarea") return;
   // The Edit info dialog has its own keys (Esc closes it).
-  if (isMetadataEditorOpen() || isOrganizerOpen() || isFileEditDialogOpen() || removeTracksView.isOpen()) return;
+  if (isMetadataEditorOpen() || isOrganizerOpen() || isFileEditDialogOpen() || removeTracksView.isOpen() || lyricsEditView.isOpen()) return;
 
   // Escape (fixed) first dismisses any open overlay, then leaves game mode,
   // and only then stops playback.
@@ -6922,7 +6974,7 @@ function refreshEditAffordance(): void {
   const editInfo = document.getElementById("edit-info-btn");
   if (editInfo) editInfo.hidden = !editable;
   refreshOrderWrite();
-  trackMenu.refresh();
+  refreshLyricsSave();
 }
 
 function editCurrentScore(): void {
@@ -7203,12 +7255,22 @@ function reloadWithTracksMoved(id: string, remap: TrackRemap): void {
 // to tick the tracks, the server's check, the shared confirmation, the save;
 // then what the page keeps by track index follows (22.1).
 
-/** What a track's menu offers: removing needs editing, a file on disk and
- * another track to keep. */
+/** What a track's menu offers, all writing into the file (editing on, a
+ * file on disk): its shown lyrics saved, its lyrics removed (formats that
+ * keep lyrics), the track removed (another kept). */
 function trackMenuItems(index: number): TrackMenuItem[] {
   const count = api.score?.tracks.length ?? 0;
-  if (!scoreReady || !canEditScore() || count < 2 || index >= count) return [];
-  return [{ label: t("trackMenu.remove"), run: () => removeTracksView.open([index]) }];
+  if (!scoreReady || !canEditScore() || index >= count) return [];
+  const items: TrackMenuItem[] = [];
+  if (canSaveLyrics(index)) items.push({ label: t("trackMenu.saveLyrics"), run: () => saveShownLyrics(index) });
+  if (canEditLyrics()) {
+    const lines = ownLyricLines(index);
+    if (lines.length > 0) {
+      items.push({ label: t("trackMenu.removeLyrics"), run: () => lyricsEditView.removeLyrics(index, ownLyricLines(index)) });
+    }
+  }
+  if (count >= 2) items.push({ label: t("trackMenu.remove"), run: () => removeTracksView.open([index]) });
+  return items;
 }
 
 const trackMenu = initTrackMenu(trackList, { items: trackMenuItems });
@@ -7243,6 +7305,49 @@ const removeTracksView = initRemoveTracksView({
     details.push(...(result.warnings ?? []));
     showToast("success", t("removeTracks.done", { count: result.tracks.length }), details.join("\n"));
     reloadWithTracksMoved(id, remap);
+  },
+});
+
+/** The toast details every file edit's save shares. */
+function savedDetails(result: EditSavedBase): string {
+  const details: string[] = [];
+  if (result.backup) details.push(t("merge.done.backup"));
+  details.push(...(result.warnings ?? []));
+  return details.join("\n");
+}
+
+/** The file of session `id` was written: load the score again, if open. */
+function reloadEdited(id: string): void {
+  if (id === currentScoreId) reloadOpenScore();
+  refreshLibrary();
+}
+
+const lyricsEditView = initLyricsEditView({
+  sessionId: () => currentScoreId,
+  trackName: (index) => api.score?.tracks[index]?.name.trim() || t("setups.track", { number: index + 1 }),
+  toast: (kind, title, detail) => showToast(kind, title, detail),
+  parseError: (res) => parseApiError(res),
+  download: (url) => {
+    if (inDesktopApp()) {
+      void saveLinkTarget(url);
+      return;
+    }
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "";
+    document.body.append(link);
+    link.click();
+    link.remove();
+  },
+  projected: (result, id) => {
+    // The target's lyrics are its own now: no longer shown from another.
+    if (currentFileName) saveLyricChoice(browserStorage(), currentFileName, result.target, null);
+    showToast("success", t("lyricsEdit.projected", { name: result.target_name }), savedDetails(result));
+    reloadEdited(id);
+  },
+  cleared: (result, id) => {
+    showToast("success", t("lyricsEdit.cleared", { name: result.name }), savedDetails(result));
+    reloadEdited(id);
   },
 });
 

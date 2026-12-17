@@ -913,6 +913,24 @@
       </div>
     </div>
 
+    <div id="remove-lyrics-dialog" class="files-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="remove-lyrics-title">
+      <div class="files-modal-box file-edit-box">
+        <div class="files-modal-header">
+          <span class="files-modal-title" id="remove-lyrics-title"></span>
+          <div style="flex:1"></div>
+          <button id="remove-lyrics-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+        </div>
+        <div class="meta-dialog-body">
+          <div id="remove-lyrics-list" class="track-pick-list"></div>
+        </div>
+        <div class="file-edit-actions">
+          <div style="flex:1"></div>
+          <button id="remove-lyrics-cancel" data-i18n="common.cancel">Cancel</button>
+          <button id="remove-lyrics-next" class="meta-primary" data-i18n="lyricsEdit.next">Remove…</button>
+        </div>
+      </div>
+    </div>
+
     <div id="file-edit-dialog" class="files-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="file-edit-title">
       <div class="files-modal-box file-edit-box">
         <div class="files-modal-header">
@@ -923,6 +941,7 @@
         <div id="file-edit-body" class="meta-dialog-body"></div>
         <div class="file-edit-actions">
           <div style="flex:1"></div>
+          <button id="file-edit-alt" hidden></button>
           <button id="file-edit-cancel" data-i18n="common.cancel">Cancel</button>
           <button id="file-edit-save" class="meta-primary" data-i18n="fileEdit.save">Save into the file</button>
         </div>

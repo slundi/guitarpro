@@ -1646,6 +1646,13 @@ User's choices:
 - **Track menu** (22.2): ⋯ on each sidebar track and right-click; tracks to
   remove ticked in a dialog; a GP3–5 removed track's tempo changes move to
   a kept track; after a merge, the toast offers to remove the originals
+- **Lyrics in GP3–5** (22.5): the file keeps one lyric track, so saving a
+  projection moves the lyrics to the target and the source loses them; the
+  confirmation says so (with the syllables moved off rests) and offers
+  _Download a GPX copy instead_, which keeps both and leaves the file alone
+- **Remove lyrics** (22.5): a small dialog, _All n lines_ (default) or one
+  line shown with its first words; a track with one line goes straight to
+  the confirmation
 
 ### Order
 
@@ -1749,21 +1756,36 @@ share the chord builder of 22.6a.
       track stays hidden at its new index)
       - known, not from this step: our GP5 rewrite of `Demo v5.gp5` and our
       GPX export of `all-percussion.gpx` don't load in alphaTab (see 13.4)
-- [ ] 22.5 **Lyrics** (needs 22.0):
-      - _Save into the file_ beside 🎤 from [track] when a projection is
-      shown: the target track gets the source's syllables, as shown
-      - _Remove lyrics…_ in a track's menu: every line or one
-      - exists since 10.2's exports: `guitarpro::edit::lyrics`
-      (`project_tracks`, `clear_track_lyrics` (all lines: one line still to
-      add), `song_lyrics_from_track` for GP3–5) and
-      `service/lyrics_export.rs`; the save writes what an export of the
-      whole file writes
-      - per format: GPIF keeps syllables per beat and per track; the MuseScore
-      writer writes no lyrics yet. GP3–5 keep **one lyric track per file**,
-      5 lines of text placed one syllable per note from a start bar: see
-      the open decisions (the exports keep the source's when both are
-      written)
-      - `/api/score/{id}/lyrics/{project,clear}[/preview]`
+- [x] 22.5 **Lyrics** (needs 22.0):
+      - _Save into the file_: 💾 beside 🎤 from [track] when a projection is
+      shown, and the track's menu › _Save the shown lyrics into the
+      file…_; the target gets the source's syllables, as shown; its 🎤
+      choice is then forgotten (the lyrics are its own)
+      - _Remove lyrics…_ in a track's menu (`#remove-lyrics-dialog`): all
+      lines or one (user's choice above)
+      - GPX / GP: the source keeps its own. GP4–5: one lyric track per file
+      (user's choice above); `song_lyrics_from_track` makes the file's text,
+      syllables on rests join the next note. GP3 (no lyrics in the format)
+      and MuseScore (our writer writes none) are refused, and the client
+      offers neither there
+      - `guitarpro::edit::lyrics::remove_lyrics(song, track, line)`: the
+      track's lines and syllables, and the song-level text when it's sung on
+      that track (`track_choice` cleared with the last line)
+      - `track_lyric_bars` now places a track's lines known by their text
+      only (GP6 files keep no syllable on the beats): 10.2's GPX exports of
+      such files copied nothing before
+      - `POST /api/score/{id}/lyrics/project[/check]` `{ target, source,
+      accept }` → `{ target, source, target_name, source_name, replaced,
+      copied, merged, dropped, source_loses, moved }`;
+      `POST /api/score/{id}/lyrics/clear[/check]` `{ track, line?, accept }`
+      → `{ track, name, line }`; the read back must have the target's
+      lyrics (and not the source's in GP4–5), or not the removed ones
+      - `service/lyrics_edit.rs`, `http/lyrics_edit.rs`;
+      `src/lyricsEdit.ts` (pure), `src/lyricsEditView.ts`; the shared
+      confirmation gained an optional third button (`confirmFileEditChoice`)
+      - tested per format (GP4, GP5, GPX, GP; GP3 and MSCZ refused) and in
+      headless Firefox (GP5 confirmation and GPX alternative, GPX save and
+      removal, one line of five removed from a GP7 file)
 - [ ] 22.6 **Chords** (needs 22.0; a before b and c):
       - a. _Remove chords_ in a track's menu (all of the track's symbols):
       proves every writer's chord path, read back has none.
@@ -1786,13 +1808,6 @@ share the chord builder of 22.6a.
 
 ### Open decisions (settle when the step starts)
 
-- **22.5, GP3–5 one lyric track**: putting lyrics on another track of a
-  GP3/4/5 file (a) moves the file's lyrics to it (the vocal track loses
-  them), (b) is refused there, offering a GPX copy, or (c) asks between the
-  two each time. To research too: GP3–5 place a syllable on every beat with
-  a note (rests skipped; tied notes?), so the projection's joins and empty
-  beats may not survive. The preview counts the bars where they land
-  elsewhere
 - **22.6b, the file's own chords**: replace them, or fill only beats without
   one; diagrams written by default or names only
 - **22.6c**: save each chord at once instead of a batch (a whole-file rewrite

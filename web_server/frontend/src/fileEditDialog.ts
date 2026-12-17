@@ -2,7 +2,8 @@
 // 22.0): what the edit does (its own lines), the loss warning for formats
 // written again with less (GP7, MuseScore), the other tracks that change
 // all the same (from the server's check), the .bak note; Cancel or "Save
-// into the file". Rules in fileEdit.ts.
+// into the file", and for some edits a third way (a copy downloaded
+// instead). Rules in fileEdit.ts.
 
 import { element } from "./domKit";
 import { type ChangePart, type EditCheckBase, type RemovedPart, changeParts, needsCare, removedParts } from "./fileEdit";
@@ -14,44 +15,53 @@ export interface FileEditConfirm {
   /** What the edit does (dropped notes…), one line each. */
   details: string[];
   check: EditCheckBase;
+  /** A third button's label: another way than writing the file (22.5's
+   * "Download a GPX copy instead"). */
+  alternative?: string;
 }
+
+/** The user's answer: write the file, take the alternative, or cancel
+ * (`null`). */
+export type FileEditChoice = "save" | "alternative" | null;
 
 const dialog = (): HTMLElement => document.getElementById("file-edit-dialog")!;
 const body = (): HTMLElement => document.getElementById("file-edit-body")!;
 const heading = (): HTMLElement => document.getElementById("file-edit-title")!;
 const saveButton = (): HTMLButtonElement => document.getElementById("file-edit-save") as HTMLButtonElement;
 const cancelButton = (): HTMLButtonElement => document.getElementById("file-edit-cancel") as HTMLButtonElement;
+const altButton = (): HTMLButtonElement => document.getElementById("file-edit-alt") as HTMLButtonElement;
 
 /** The open confirmation's answer. */
-let answer: ((save: boolean) => void) | null = null;
+let answer: ((choice: FileEditChoice) => void) | null = null;
 let handlersSet = false;
 
 export function isFileEditDialogOpen(): boolean {
   return dialog().classList.contains("visible");
 }
 
-function close(save: boolean): void {
+function close(choice: FileEditChoice): void {
   dialog().classList.remove("visible");
   body().textContent = "";
   const resolve = answer;
   answer = null;
-  resolve?.(save);
+  resolve?.(choice);
 }
 
 function setUpHandlers(): void {
   if (handlersSet) return;
   handlersSet = true;
-  saveButton().addEventListener("click", () => close(true));
-  cancelButton().addEventListener("click", () => close(false));
-  document.getElementById("file-edit-close")!.addEventListener("click", () => close(false));
+  saveButton().addEventListener("click", () => close("save"));
+  altButton().addEventListener("click", () => close("alternative"));
+  cancelButton().addEventListener("click", () => close(null));
+  document.getElementById("file-edit-close")!.addEventListener("click", () => close(null));
   dialog().addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.stopPropagation();
-      close(false);
+      close(null);
     }
   });
   dialog().addEventListener("mousedown", (event) => {
-    if (event.target === dialog()) close(false);
+    if (event.target === dialog()) close(null);
   });
 }
 
@@ -112,10 +122,18 @@ function removedSection(check: EditCheckBase): HTMLElement | null {
 }
 
 /** Ask before writing an edit into the file: whether to save. */
-export function confirmFileEdit(options: FileEditConfirm): Promise<boolean> {
+export async function confirmFileEdit(options: FileEditConfirm): Promise<boolean> {
+  return await confirmFileEditChoice({ ...options, alternative: undefined }) === "save";
+}
+
+/** Ask before writing an edit into the file, with the alternative's button
+ * when `options.alternative` names one. */
+export function confirmFileEditChoice(options: FileEditConfirm): Promise<FileEditChoice> {
   setUpHandlers();
   // One at a time: a confirmation still open is cancelled.
-  if (answer) close(false);
+  if (answer) close(null);
+  altButton().hidden = !options.alternative;
+  altButton().textContent = options.alternative ?? "";
   const { check } = options;
   heading().textContent = options.title;
   const content = body();

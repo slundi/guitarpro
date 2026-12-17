@@ -73,6 +73,8 @@ pub enum LyricsError {
     Percussion(usize),
     #[error("track {0} is given lyrics twice")]
     TargetTwice(usize),
+    #[error("track {0} has no lyrics to remove")]
+    NoLyrics(usize),
 }
 
 /// Two syllables on one beat: after a split word's hyphen they stay joined
@@ -156,7 +158,8 @@ fn is_filler(beat: &Beat) -> bool {
 /// A track's beats (voice 1), bar by bar, with their starts in the bar and
 /// the track's own syllables: on its beats when the song's lyrics are per
 /// track (GP6–7), else from the song-level text when they're sung on this
-/// track (GP3–5), placed as Guitar Pro does.
+/// track (GP3–5); text with no syllable on the beats (GP6 lines, GP3–5) is
+/// placed as Guitar Pro does.
 pub fn track_lyric_bars(song: &Song, track_index: usize) -> Vec<Vec<LyricBeat>> {
     let Some(track) = song.tracks.get(track_index) else {
         return Vec::new();
@@ -188,18 +191,45 @@ pub fn track_lyric_bars(song: &Song, track_index: usize) -> Vec<Vec<LyricBeat>> 
                 .collect()
         })
         .collect();
-    if !per_track && usize::from(song.lyrics.track_choice) == track_index + 1 {
-        for (number, start, text) in &song.lyrics.lines {
-            for (measure, beat, syllable) in place_gp_line(track, *start, text) {
-                set_syllable(
-                    &mut bars[measure][beat].lyrics,
-                    usize::from(*number),
-                    syllable,
-                );
-            }
+    for (number, start, text) in text_lines(song, track_index) {
+        for (measure, beat, syllable) in place_gp_line(track, start, text) {
+            set_syllable(
+                &mut bars[measure][beat].lyrics,
+                usize::from(number),
+                syllable,
+            );
         }
     }
     bars
+}
+
+/// The lyric lines of a track known by their text only, to place on its
+/// beats as Guitar Pro does: the song-level text sung on it (GP3–5), or
+/// the track's own lines with no syllable on its beats (GP6 keeps only
+/// the text).
+fn text_lines(song: &Song, track_index: usize) -> Vec<(u8, u16, &str)> {
+    let Some(track) = song.tracks.get(track_index) else {
+        return Vec::new();
+    };
+    let lines = if has_track_lyrics(song) {
+        &track.lyrics
+    } else if usize::from(song.lyrics.track_choice) == track_index + 1 {
+        &song.lyrics.lines
+    } else {
+        return Vec::new();
+    };
+    let on_beats = |number: u8| {
+        track.measures.iter().flat_map(voice_beats).any(|beat| {
+            beat.lyrics
+                .get(usize::from(number))
+                .is_some_and(|syllable| !syllable.trim().is_empty())
+        })
+    };
+    lines
+        .iter()
+        .filter(|(number, _, text)| !text.trim().is_empty() && !on_beats(*number))
+        .map(|(number, start, text)| (*number, *start, text.as_str()))
+        .collect()
 }
 
 /// `syllable` as line `line` of a beat's lyrics (at least [`LINE_COUNT`]
@@ -259,6 +289,67 @@ pub fn clear_track_lyrics(song: &mut Song, track_index: usize) {
         .flat_map(|voice| &mut voice.beats)
     {
         beat.lyrics.clear();
+    }
+}
+
+/// Removes track `track_index`'s lyrics: line `line` (0-based) only, or
+/// every line. Both forms go: the track's own (GP6–7: its lines' text and
+/// its beats' syllables) and the song's text when it's on this track (GP3–5,
+/// and the copy GPX readers keep, which a GPIF writer falls back to when no
+/// track has lyrics of its own).
+pub fn remove_lyrics(
+    song: &mut Song,
+    track_index: usize,
+    line: Option<usize>,
+) -> Result<(), LyricsError> {
+    check_track(song, track_index)?;
+    let wanted = |number: usize| line.is_none_or(|line| line == number);
+    let mut removed = false;
+
+    let track = &mut song.tracks[track_index];
+    let before = track.lyrics.len();
+    track
+        .lyrics
+        .retain(|(number, ..)| !wanted(usize::from(*number)));
+    removed |= track.lyrics.len() != before;
+    for beat in track
+        .measures
+        .iter_mut()
+        .flat_map(|measure| &mut measure.voices)
+        .flat_map(|voice| &mut voice.beats)
+    {
+        for (number, syllable) in beat.lyrics.iter_mut().enumerate() {
+            if wanted(number) && !syllable.is_empty() {
+                syllable.clear();
+                removed = true;
+            }
+        }
+        if beat.lyrics.iter().all(String::is_empty) {
+            beat.lyrics.clear();
+        }
+    }
+
+    if usize::from(song.lyrics.track_choice) == track_index + 1 {
+        for (number, _, text) in &mut song.lyrics.lines {
+            if wanted(usize::from(*number)) && !text.trim().is_empty() {
+                text.clear();
+                removed = true;
+            }
+        }
+        if song
+            .lyrics
+            .lines
+            .iter()
+            .all(|(.., text)| text.trim().is_empty())
+        {
+            song.lyrics.lines.clear();
+            song.lyrics.track_choice = 0;
+        }
+    }
+    if removed {
+        Ok(())
+    } else {
+        Err(LyricsError::NoLyrics(track_index))
     }
 }
 

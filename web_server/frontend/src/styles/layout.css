@@ -158,6 +158,20 @@
   font-size: 0.72rem;
   cursor: pointer;
 }
+/* Save the shown lyrics into the file (22.5) */
+.track-lyrics-save {
+  flex-shrink: 0;
+  background: var(--bg-bar);
+  color: var(--text-soft);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0 4px;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.track-lyrics-save:hover { border-color: var(--control); }
+.track-lyrics-save[hidden] { display: none; }
 .track-mode-group input[type="checkbox"] { accent-color: var(--control); cursor: pointer; flex-shrink: 0; }
 
 .sidebar-divider { height: 1px; background: var(--border-soft); margin: 6px 0; flex-shrink: 0; }

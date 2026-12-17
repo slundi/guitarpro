@@ -24,6 +24,7 @@ mod files;
 mod gear;
 mod gigs;
 mod library;
+mod lyrics_edit;
 mod merge;
 mod metadata;
 mod musicbrainz;
@@ -128,6 +129,22 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/score/{id}/merge", post(merge::save))
         .route("/api/score/{id}/merge/check", post(merge::check))
         .route("/api/score/{id}/merge/preview", post(merge::preview))
+        .route(
+            "/api/score/{id}/lyrics/project",
+            post(lyrics_edit::save_project),
+        )
+        .route(
+            "/api/score/{id}/lyrics/project/check",
+            post(lyrics_edit::check_project),
+        )
+        .route(
+            "/api/score/{id}/lyrics/clear",
+            post(lyrics_edit::save_clear),
+        )
+        .route(
+            "/api/score/{id}/lyrics/clear/check",
+            post(lyrics_edit::check_clear),
+        )
         .route("/api/score/{id}/tracks/order", post(track_edit::save))
         .route(
             "/api/score/{id}/tracks/remove",

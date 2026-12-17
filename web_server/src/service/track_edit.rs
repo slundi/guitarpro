@@ -218,85 +218,12 @@ pub async fn save_remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service::edit_fixtures::{fixture, setup, setup_with, setup_written};
     use crate::service::file_edit::encode_as;
-    use crate::service::metadata::MetadataResources;
     use crate::service::metadata::write::backup_path;
-    use crate::service::musicbrainz::{MusicBrainzConfig, MusicBrainzService};
     use crate::service::score_file::load_file_from_disk;
-    use crate::service::sessions::SessionStore;
-    use crate::service::settings::SettingsService;
-    use crate::store::userdata::UserLibrary;
     use guitarpro::analysis::notation::track_diff;
     use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
-    use std::path::PathBuf;
-
-    fn fixture(name: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../test")
-            .join(name)
-    }
-
-    /// A copy of `name` in a temporary root, with a user database.
-    struct Setup {
-        _dir: tempfile::TempDir,
-        root: PathBuf,
-        path: PathBuf,
-        file: Arc<LoadedFile>,
-        userdata: Arc<UserLibrary>,
-        metadata: MetadataService,
-    }
-
-    fn setup(name: &str) -> Result<Setup, Box<dyn std::error::Error>> {
-        let file_name = Path::new(name)
-            .file_name()
-            .and_then(|file_name| file_name.to_str())
-            .unwrap_or(name);
-        setup_with(file_name, &std::fs::read(fixture(name))?)
-    }
-
-    /// Demo v5.gp5 (five tracks) written as a file of extension `ext`.
-    fn setup_written(ext: &str) -> Result<Setup, Box<dyn std::error::Error>> {
-        let mut song = load_file_from_disk(&fixture("Demo v5.gp5"))?.song;
-        match ext {
-            "gp3" => song.version.number = (3, 0, 0),
-            "gp4" => song.version.number = (4, 0, 0),
-            _ => {}
-        }
-        setup_with(&format!("demo.{ext}"), &encode_as(&song, ext)?)
-    }
-
-    fn setup_with(name: &str, bytes: &[u8]) -> Result<Setup, Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let root = dir.path().canonicalize()?;
-        let path = root.join(name);
-        std::fs::write(&path, bytes)?;
-        let file = Arc::new(load_file_from_disk(&path)?.with_source_path(path.clone()));
-        let userdata = Arc::new(UserLibrary::open(&root.join("user.db"))?);
-        let metadata = MetadataService::new(MetadataResources {
-            allow_edit: true,
-            root: root.clone(),
-            sessions: Arc::new(SessionStore::default()),
-            index: None,
-            userdata: Some(Arc::clone(&userdata)),
-            musicbrainz_db: None,
-            musicbrainz: Arc::new(MusicBrainzService::new(
-                None,
-                None,
-                None,
-                root.clone(),
-                MusicBrainzConfig::default(),
-            )),
-            settings: Arc::new(SettingsService::new(None)),
-        });
-        Ok(Setup {
-            _dir: dir,
-            root,
-            path,
-            file,
-            userdata,
-            metadata,
-        })
-    }
 
     /// The last track first, the others after it.
     fn last_first(count: usize) -> Vec<usize> {
