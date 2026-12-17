@@ -470,6 +470,11 @@
         <div id="track-order-bar" class="edit-only" hidden>
           <button type="button" id="track-order-write" title="Save the tracks in the order shown into the file itself (the whole file is written again)…" data-i18n-title="trackOrder.write.title">💾 <span data-i18n="trackOrder.write">Write this order into the file</span></button>
         </div>
+        <!-- Hand-edited chords waiting to be written into the file (22.6c) -->
+        <div id="chord-edits-bar" class="edit-only" hidden>
+          <button type="button" id="chord-edits-save">💾 <span id="chord-edits-label">Save chords</span></button>
+          <button type="button" id="chord-edits-discard" data-i18n="chordEdit.discard">Discard</button>
+        </div>
         <div id="track-list"></div>
         <div class="sidebar-divider"></div>
         <div class="sidebar-label" data-i18n="sidebar.selection">Selection</div>
@@ -927,6 +932,32 @@
           <div style="flex:1"></div>
           <button id="remove-lyrics-cancel" data-i18n="common.cancel">Cancel</button>
           <button id="remove-lyrics-next" class="meta-primary" data-i18n="lyricsEdit.next">Remove…</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="chord-edit-dialog" class="files-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="chord-edit-title">
+      <div class="files-modal-box file-edit-box">
+        <div class="files-modal-header">
+          <span class="files-modal-title" id="chord-edit-title"></span>
+          <div style="flex:1"></div>
+          <button id="chord-edit-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+        </div>
+        <div class="meta-dialog-body chord-edit-body">
+          <label class="chord-edit-field"><span data-i18n="chordEdit.name">Chord</span>
+            <input id="chord-edit-name" type="text" list="chord-edit-suggestions" autocomplete="off" spellcheck="false" placeholder="Am, G/B, Cmaj7…" />
+          </label>
+          <datalist id="chord-edit-suggestions"></datalist>
+          <div id="chord-edit-error" class="chord-edit-error" role="alert"></div>
+          <label id="chord-edit-diagram-row" class="chord-edit-check"><input id="chord-edit-diagram" type="checkbox" /> <span data-i18n="chordEdit.diagram">Diagram from the notes</span></label>
+          <div class="file-edit-note" data-i18n="chordEdit.hint">Waits in this tab until "Save chords" writes it into the file.</div>
+        </div>
+        <div class="file-edit-actions">
+          <button id="chord-edit-remove" data-i18n="chordEdit.remove">Remove the chord</button>
+          <button id="chord-edit-revert" data-i18n="chordEdit.revert">Undo this change</button>
+          <div style="flex:1"></div>
+          <button id="chord-edit-cancel" data-i18n="common.cancel">Cancel</button>
+          <button id="chord-edit-ok" class="meta-primary" data-i18n="chordEdit.ok">Set</button>
         </div>
       </div>
     </div>

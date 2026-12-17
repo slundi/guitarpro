@@ -215,6 +215,7 @@ import {
   chordDiagram,
   chordDisplayOf,
   defaultChordRules,
+  detectBar,
   detectTrack,
   parseChordRules,
   parseChordsMode,
@@ -296,6 +297,7 @@ import {
 } from "./grouping";
 import { buildGroupSection, closeMenus, initMenus, initPanelNav, refreshMenuBadges, renderTabStrip, showPage, showPanel } from "./shell";
 import {
+  type SelectionAction,
   type SelectionActionId,
   type SelectionState,
   barInSelection,
@@ -559,6 +561,8 @@ import { type TrackMenuItem, initTrackMenu } from "./trackMenu";
 import { initRemoveTracksView } from "./removeTracksView";
 import { canWriteLyrics, lyricLines } from "./lyricsEdit";
 import { initLyricsEditView } from "./lyricsEditView";
+import { type ChordBeat, type ChordChange, PendingChords, canWriteChords } from "./chordEdit";
+import { type BeatChordEdit, initChordEditView } from "./chordEditView";
 import { midiFileName, midiRequest, singingTracks } from "./midiExport";
 
 // Files checked for a batch edit, one selection per list (Part 15.4; wired
@@ -2431,7 +2435,7 @@ function setTranspose(semitones: number): void {
   if (score && scoreReady) {
     transposeScore(score, next);
     // Chord names are the sounding chords: named again in the new key.
-    if (chordsMode !== "off") applyChords(score);
+    applyChords(score);
     scalesView.notesChanged(false);
     api.render();
     tickCacheStale = true;
@@ -2553,7 +2557,10 @@ function applyChords(score: alphaTab.model.Score): void {
   for (const [beat, chordId] of original.beats) beat.chordId = chordId;
   score.stylesheet.globalDisplayChordDiagramsOnTop = original.onTop;
   score.stylesheet.globalDisplayChordDiagramsInScore = original.inScore;
-  if (chordsMode === "off") return;
+  if (chordsMode === "off") {
+    applyPendingChords(score);
+    return;
+  }
 
   // Detected only: the file's chords stay hidden (their list on top too).
   for (const [beat] of original.beats) beat.chordId = null;
@@ -2592,6 +2599,183 @@ function applyChords(score: alphaTab.model.Score): void {
     });
   }
   score.stylesheet.globalDisplayChordDiagramsInScore = anyDiagram;
+  applyPendingChords(score);
+}
+
+// ── Chords written into the file (22.6) ───────────────────────────────────────
+// A track's menu › "Remove chords from file…" (22.6a) and, with Overlays ›
+// Chords on and no transposition, "Save detected chords into the file…"
+// (22.6b: they replace the track's own, with the diagrams the overlay
+// draws); a right-click on a beat › "Chord…" (22.6c) sets or removes one by
+// hand: the edit waits in the tab, shown at once, until "Save chords (n)".
+// Not for MuseScore files (written without chord symbols).
+
+/** Hand edits waiting, by session. */
+const pendingChordsBySession = new Map<string, PendingChords>();
+
+function pendingChords(): PendingChords | null {
+  const id = currentScoreId;
+  if (!id) return null;
+  let pending = pendingChordsBySession.get(id);
+  if (!pending) {
+    pending = new PendingChords();
+    pendingChordsBySession.set(id, pending);
+  }
+  return pending;
+}
+
+/** The beat a chord change is on, in the loaded model (first staff). */
+function modelBeatAt(score: alphaTab.model.Score, at: ChordBeat): alphaTab.model.Beat | undefined {
+  return score.tracks[at.track]?.staves[0]?.bars[at.bar]?.voices[at.voice]?.beats.find(
+    (beat) => !beat.isEmpty && beat.playbackStart === at.onset,
+  );
+}
+
+/** Show the hand edits waiting on top of what the score shows. */
+function applyPendingChords(score: alphaTab.model.Score): void {
+  const pending = currentScoreId ? pendingChordsBySession.get(currentScoreId) : undefined;
+  let next = 0;
+  for (const change of pending?.changes() ?? []) {
+    const beat = modelBeatAt(score, change);
+    if (!beat) continue;
+    if (change.chord === null) {
+      beat.chordId = null;
+      continue;
+    }
+    const staff = beat.voice.bar.staff;
+    const chord = new alphaTab.model.Chord();
+    chord.name = change.chord.name;
+    chord.showName = true;
+    chord.showFingering = false;
+    const diagram = staff.showTablature ? change.chord.diagram : undefined;
+    chord.showDiagram = diagram !== undefined;
+    chord.strings = diagram?.frets ?? [];
+    chord.firstFret = diagram?.first_fret ?? 1;
+    // The overlay draws its diagrams in the score: one set by hand joins
+    // them. Off, the file's own setting stays (on top, or in the score).
+    if (diagram && chordsMode === "on") score.stylesheet.globalDisplayChordDiagramsInScore = true;
+    const chordId = `pending-${next++}`;
+    staff.addChord(chordId, chord);
+    beat.chordId = chordId;
+  }
+  refreshChordEditsBar();
+}
+
+/** The open file may get chords written into it. */
+function canEditChords(): boolean {
+  return scoreReady && canEditScore() && canWriteChords(currentFileName);
+}
+
+/** A chord may be set by hand on `beat`: the first staff of a pitched
+ * track, the tab not transposed (shown names would be sounding ones). */
+function canEditChordAt(beat: alphaTab.model.Beat): boolean {
+  const staff = beat.voice.bar.staff;
+  return canEditChords() && transposeSemitones === 0 && staff.index === 0 && !staff.isPercussion && !beat.isEmpty;
+}
+
+function chordBeatOf(beat: alphaTab.model.Beat): ChordBeat {
+  return { track: beat.voice.bar.staff.track.index, bar: beat.voice.bar.index, voice: beat.voice.index, onset: beat.playbackStart };
+}
+
+/** The file's own chord name on `beat`, if any. */
+function fileChordOn(score: alphaTab.model.Score, beat: alphaTab.model.Beat): string | null {
+  const original = chordsOriginalOf(score);
+  const chordId = original.beats.find(([other]) => other === beat)?.[1];
+  if (chordId === undefined) return null;
+  const chords = original.staves.find(([staff]) => staff === beat.voice.bar.staff)?.[1];
+  return chords?.get(chordId)?.name ?? null;
+}
+
+/** Whether track `index` has chords of its own in the file. */
+function hasFileChords(score: alphaTab.model.Score, index: number): boolean {
+  return chordsOriginalOf(score).beats.some(([beat]) => beat.voice.bar.staff.track.index === index);
+}
+
+/** The detected chords the overlay shows on track `index` (first staff),
+ * as changes with the diagram it draws. */
+function detectedChanges(score: alphaTab.model.Score, index: number): ChordChange[] {
+  const staff = score.tracks[index]?.staves[0];
+  if (!staff) return [];
+  return everyBeat(staff).flatMap((beat): ChordChange[] => {
+    const chordId = beat.chordId;
+    if (!chordId?.startsWith("detected-")) return [];
+    const chord = staff.chords?.get(chordId);
+    if (!chord) return [];
+    const diagram = chord.showDiagram && chord.strings.length > 0 ? { frets: [...chord.strings], first_fret: chord.firstFret } : undefined;
+    return [{ ...chordBeatOf(beat), chord: diagram ? { name: chord.name, diagram } : { name: chord.name } }];
+  });
+}
+
+/** A track's menu items for its chords. */
+function chordMenuItems(index: number): TrackMenuItem[] {
+  const score = api.score;
+  const track = score?.tracks[index];
+  if (!score || !track || !canEditChords() || track.staves.every((staff) => staff.isPercussion)) return [];
+  const name = track.name.trim() || t("setups.track", { number: index + 1 });
+  const items: TrackMenuItem[] = [];
+  if (chordsMode === "on" && transposeSemitones === 0 && detectedChanges(score, index).length > 0) {
+    items.push({
+      label: t("trackMenu.saveDetectedChords"),
+      run: () => chordEditView.save({ clear: [index], changes: detectedChanges(score, index) }, t("chordEdit.confirm.detected", { name })),
+    });
+  }
+  if (hasFileChords(score, index)) {
+    items.push({
+      label: t("trackMenu.removeChords"),
+      run: () => chordEditView.save({ clear: [index], changes: [] }, t("chordEdit.confirm.remove", { name })),
+    });
+  }
+  return items;
+}
+
+/** Open the chord editor on `beat`. */
+function openChordEditor(beat: alphaTab.model.Beat): void {
+  const score = api.score;
+  const pending = pendingChords();
+  if (!score || !pending || !canEditChordAt(beat)) return;
+  const at = chordBeatOf(beat);
+  const staff = beat.voice.bar.staff;
+  const waiting = pending.get(at);
+  const fileChord = fileChordOn(score, beat);
+  const detected = detectBar(chordBarOf(staff.track, at.bar).bar).find((found) => found.onset === at.onset)?.chord.name;
+  // The notes struck at the beat's start on this staff, every voice.
+  const notes: ChordNote[] = (staff.bars[at.bar]?.voices ?? []).flatMap((voice) =>
+    voice.beats
+      .filter((other) => other.playbackStart === at.onset && !other.isRest)
+      .flatMap((other) =>
+        other.notes
+          .filter((note) => !note.isDead)
+          .map((note) => ({ pitch: note.realValue, onset: at.onset, string: note.string, fret: note.fret }))
+      )
+  );
+  const shape = staff.showTablature && staff.tuning.length > 0 ? chordDiagram(notes, staff.tuning.length) : null;
+  chordEditView.editBeat({
+    beat: at,
+    where: t("chordEdit.where", { name: staff.track.name.trim() || t("setups.track", { number: at.track + 1 }), bar: at.bar + 1 }),
+    current: waiting ? waiting.chord?.name ?? null : fileChord,
+    fileChord: fileChord !== null,
+    pending: waiting !== undefined,
+    suggestions: [detected, fileChord].filter((name): name is string => !!name),
+    diagram: shape ? { frets: shape.strings, first_fret: shape.firstFret } : null,
+  });
+}
+
+/** Show "Save chords (n)" while hand edits wait and the file may take them. */
+function refreshChordEditsBar(): void {
+  const bar = document.getElementById("chord-edits-bar");
+  if (!bar) return;
+  const count = currentScoreId ? pendingChordsBySession.get(currentScoreId)?.count ?? 0 : 0;
+  bar.hidden = count === 0 || !canEditChords();
+  const label = document.getElementById("chord-edits-label");
+  if (label) label.textContent = t("chordEdit.save", { count });
+}
+
+function redrawChords(): void {
+  const score = api.score;
+  if (!score || !scoreReady) return;
+  applyChords(score);
+  api.render();
+  trackMenu.refresh();
 }
 
 /** New rules from Settings: kept, and shown on the score now. */
@@ -2620,13 +2804,15 @@ chordsButtons.forEach((button) => {
     if (api.score && scoreReady) {
       applyChords(api.score);
       api.render();
+      // "Save detected chords…" comes and goes with the overlay.
+      trackMenu.refresh();
     }
   });
 });
 showChordsMode();
 // After the transposition (the chords are named from the sounding notes).
 api.scoreLoaded.on((score) => {
-  if (chordsMode !== "off") applyChords(score);
+  applyChords(score);
 });
 // The scales too (and after the chords played otherwise).
 api.scoreLoaded.on(() => scalesView.notesChanged(false));
@@ -2731,7 +2917,7 @@ function notesChanged(score: alphaTab.model.Score, change: () => void): void {
   const colored = uncolorFingeringNotes();
   change();
   if (colored) colorFingeringNotes();
-  if (chordsMode !== "off") applyChords(score);
+  applyChords(score);
   scalesView.notesChanged(false);
   api.render();
   tickCacheStale = true;
@@ -5009,7 +5195,7 @@ document.addEventListener("keydown", (e) => {
   const tag = (document.activeElement as HTMLElement)?.tagName?.toLowerCase();
   if (tag === "input" || tag === "select" || tag === "textarea") return;
   // The Edit info dialog has its own keys (Esc closes it).
-  if (isMetadataEditorOpen() || isOrganizerOpen() || isFileEditDialogOpen() || removeTracksView.isOpen() || lyricsEditView.isOpen()) return;
+  if (isMetadataEditorOpen() || isOrganizerOpen() || isFileEditDialogOpen() || removeTracksView.isOpen() || lyricsEditView.isOpen() || chordEditView.isOpen()) return;
 
   // Escape (fixed) first dismisses any open overlay, then leaves game mode,
   // and only then stops playback.
@@ -6975,6 +7161,7 @@ function refreshEditAffordance(): void {
   if (editInfo) editInfo.hidden = !editable;
   refreshOrderWrite();
   refreshLyricsSave();
+  refreshChordEditsBar();
 }
 
 function editCurrentScore(): void {
@@ -7235,6 +7422,8 @@ interface Reordered {
 function reloadWithTracksMoved(id: string, remap: TrackRemap): void {
   const tab = findBySession(tabs, id);
   if (!tab) return;
+  // Waiting chord edits name tracks by index: they go.
+  pendingChordsBySession.delete(id);
   const count = api.score?.tracks.length ?? remap.length;
   const snapshot = snapshotOf(tab) ?? {};
   const merged = { ...tab, ...snapshot };
@@ -7269,6 +7458,7 @@ function trackMenuItems(index: number): TrackMenuItem[] {
       items.push({ label: t("trackMenu.removeLyrics"), run: () => lyricsEditView.removeLyrics(index, ownLyricLines(index)) });
     }
   }
+  items.push(...chordMenuItems(index));
   if (count >= 2) items.push({ label: t("trackMenu.remove"), run: () => removeTracksView.open([index]) });
   return items;
 }
@@ -7350,6 +7540,50 @@ const lyricsEditView = initLyricsEditView({
     reloadEdited(id);
   },
 });
+
+const chordEditView = initChordEditView({
+  sessionId: () => currentScoreId,
+  toast: (kind, title, detail) => showToast(kind, title, detail),
+  parseError: (res) => parseApiError(res),
+  saved: (result, request, id) => {
+    const pending = pendingChordsBySession.get(id);
+    // The hand edits are written; a cleared track's waiting ones go too.
+    if (request.clear.length === 0) pending?.clear();
+    for (const track of request.clear) pending?.clear(track);
+    showToast("success", t("chordEdit.done"), savedDetails(result));
+    reloadEdited(id);
+  },
+  edited: (beat: ChordBeat, edit: BeatChordEdit) => {
+    const pending = pendingChords();
+    const score = api.score;
+    if (!pending || !score) return;
+    if (edit === "revert") {
+      pending.revert(beat);
+    } else {
+      const target = modelBeatAt(score, beat);
+      pending.put({ ...beat, chord: edit }, target !== undefined && fileChordOn(score, target) !== null);
+    }
+    redrawChords();
+  },
+});
+
+{
+  const save = document.getElementById("chord-edits-save")!;
+  save.title = t("chordEdit.saveTitle");
+  save.addEventListener("click", () => {
+    const pending = pendingChords();
+    if (!pending || pending.count === 0 || !canEditChords() || chordEditView.isBusy()) return;
+    chordEditView.save({ clear: [], changes: pending.changes() }, t("chordEdit.confirm.hand", { count: pending.count }));
+  });
+  document.getElementById("chord-edits-discard")!.addEventListener("click", () => {
+    const pending = pendingChords();
+    if (!pending || pending.count === 0) return;
+    const count = pending.count;
+    pending.clear();
+    redrawChords();
+    showToast("info", t("chordEdit.discarded", { count }));
+  });
+}
 
 // Each list's "Select" toggle and bar.
 {
@@ -8052,8 +8286,22 @@ function placeSelectionMenu(): void {
   selectionMenuPanel.style.top = `${place.top}px`;
 }
 
+/** The beat a right-click opened the selection menu on (its Chord… item). */
+let selectionChordBeat: alphaTab.model.Beat | null = null;
+
+/** The selection menu's items, and "Chord… (this beat)" when it was opened
+ * by a right-click on a beat (22.6c). */
+function withChordBeat(actions: SelectionAction[]): SelectionAction[] {
+  const beat = selectionChordBeat;
+  if (!beat) return actions;
+  return [...actions, { id: "chordBeat", label: "selection.chordBeat", blocked: canEditChordAt(beat) ? null : "selection.blocked.chordBeat" }];
+}
+
 function pickSelectionAction(id: SelectionActionId): void {
   switch (id) {
+    case "chordBeat":
+      if (selectionChordBeat) openChordEditor(selectionChordBeat);
+      break;
     case "saveLick":
       openLickDialog();
       break;
@@ -8084,7 +8332,7 @@ function pickSelectionAction(id: SelectionActionId): void {
  * the loop range, the score or the user data change). */
 function updateLickSave(): void {
   const state = selectionState();
-  renderSelectionMenu(selectionMenuPanel, selectionHeading(state), selectionActions(state), pickSelectionAction);
+  renderSelectionMenu(selectionMenuPanel, selectionHeading(state), withChordBeat(selectionActions(state)), pickSelectionAction);
   if (selectionMenu.open) placeSelectionMenu();
 }
 
@@ -8094,6 +8342,7 @@ selectionMenu.addEventListener("toggle", () => {
     return;
   }
   selectionMenuPointer = null;
+  selectionChordBeat = null;
   selectionMenuPanel.style.left = "";
   selectionMenuPanel.style.top = "";
 });
@@ -8107,17 +8356,26 @@ function openSelectionMenuAt(x: number, y: number): void {
 }
 
 // A right-click inside the selected bars opens the menu there, for the
-// track clicked; anywhere else the browser's own menu.
+// track clicked (with "Chord… (this beat)"); on another beat a chord may
+// go on, the beat's own menu (22.6c); anywhere else the browser's menu.
 scoreContainer.addEventListener("contextmenu", (event) => {
-  if (!scoreReady || loopRange.hidden || loopSelection.phase !== "idle" || loopBars === null) return;
+  if (!scoreReady) return;
   const box = atContainer.getBoundingClientRect();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const lookup = (api as any).renderer?.boundsLookup;
   const beat = lookup?.getBeatAtPos(event.clientX - box.left, event.clientY - box.top) as alphaTab.model.Beat | null | undefined;
-  if (!beat || !barInSelection(loopBars, beat.voice.bar.masterBar.index)) return;
+  if (!beat) return;
+  const selecting = !loopRange.hidden && loopSelection.phase === "idle" && loopBars !== null;
+  if (selecting && barInSelection(loopBars, beat.voice.bar.masterBar.index)) {
+    event.preventDefault();
+    rangeTrack = beat.voice.bar.staff.track.index;
+    selectionChordBeat = beat;
+    openSelectionMenuAt(event.clientX, event.clientY);
+    return;
+  }
+  if (!canEditChordAt(beat)) return;
   event.preventDefault();
-  rangeTrack = beat.voice.bar.staff.track.index;
-  openSelectionMenuAt(event.clientX, event.clientY);
+  trackMenu.openItems([{ label: t("beatMenu.chord"), run: () => openChordEditor(beat) }], event.clientX, event.clientY);
 });
 
 function openLickDialog(): void {

@@ -44,6 +44,7 @@ export type SelectionActionId =
   | "findPassage"
   | "findBars"
   | "practice"
+  | "chordBeat"
   | `bass:${BassMode}`;
 
 export interface SelectionAction {

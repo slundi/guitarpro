@@ -1,4 +1,5 @@
 mod arrangement;
+mod chord_edit;
 mod common;
 mod effort;
 mod gp345_beat_effects;

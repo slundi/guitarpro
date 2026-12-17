@@ -18,6 +18,7 @@ use crate::state::AppState;
 
 mod analysis;
 mod bands;
+mod chord_edit;
 pub mod error;
 mod extract;
 mod files;
@@ -129,6 +130,8 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/score/{id}/merge", post(merge::save))
         .route("/api/score/{id}/merge/check", post(merge::check))
         .route("/api/score/{id}/merge/preview", post(merge::preview))
+        .route("/api/score/{id}/chords", post(chord_edit::save))
+        .route("/api/score/{id}/chords/check", post(chord_edit::check))
         .route(
             "/api/score/{id}/lyrics/project",
             post(lyrics_edit::save_project),

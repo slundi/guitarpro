@@ -1,7 +1,7 @@
 // A track's menu in the Tracks sidebar: its ⋯ button (shown on hover or
 // focus) or a right-click on the track opens one shared menu, with what
-// can be done to that track (22.2 "Remove from file…"; lyrics and chords
-// later). A track with nothing to offer shows no ⋯ and keeps the browser's
+// can be done to that track (22.2 "Remove from file…", 22.5 lyrics, 22.6
+// chords); a beat's right-click menu (22.6c) shows in it too. A track with nothing to offer shows no ⋯ and keeps the browser's
 // own right-click menu.
 
 import { element } from "./domKit";
@@ -22,6 +22,8 @@ export interface TrackMenu {
   button(index: number, name: string): HTMLButtonElement;
   /** Show or hide each row's ⋯ after what's offered changed. */
   refresh(): void;
+  /** The same menu with `items`, at (`x`, `y`) (a beat's, 22.6c). */
+  openItems(items: TrackMenuItem[], x: number, y: number): void;
   close(): void;
 }
 
@@ -55,7 +57,10 @@ export function initTrackMenu(list: HTMLElement, deps: TrackMenuDeps): TrackMenu
   }
 
   function open(index: number, x: number, y: number, from: HTMLButtonElement | null): void {
-    const items = deps.items(index);
+    openWith(deps.items(index), x, y, from);
+  }
+
+  function openWith(items: TrackMenuItem[], x: number, y: number, from: HTMLButtonElement | null): void {
     close();
     if (items.length === 0) return;
     for (const item of items) {
@@ -139,6 +144,7 @@ export function initTrackMenu(list: HTMLElement, deps: TrackMenuDeps): TrackMenu
         button.hidden = deps.items(parseInt(button.dataset.index ?? "-1", 10)).length === 0;
       }
     },
+    openItems: (items, x, y) => openWith(items, x, y, null),
     close,
   };
 }

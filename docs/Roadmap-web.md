@@ -1653,6 +1653,10 @@ User's choices:
 - **Remove lyrics** (22.5): a small dialog, _All n lines_ (default) or one
   line shown with its first words; a track with one line goes straight to
   the confirmation
+- **Chords** (22.6): the detected chords replace the track's own; their
+  diagrams as the overlay draws them (the chord display rules), names only
+  on non-tab tracks; hand edits wait in the tab and are saved together
+  (_Save n chord changes_); a beat's _Chord…_ from a right-click on it
 
 ### Order
 
@@ -1786,32 +1790,49 @@ share the chord builder of 22.6a.
       - tested per format (GP4, GP5, GPX, GP; GP3 and MSCZ refused) and in
       headless Firefox (GP5 confirmation and GPX alternative, GPX save and
       removal, one line of five removed from a GP7 file)
-- [ ] 22.6 **Chords** (needs 22.0; a before b and c):
-      - a. _Remove chords_ in a track's menu (all of the track's symbols):
-      proves every writer's chord path, read back has none.
-      `guitarpro::edit::chords::{set_chord, clear_chords}`, a chord built
-      from a name (root, kind, extension, bass: the `analysis::chords`
-      names parsed back) with an optional diagram taken from the beat's
-      notes (strings, frets, first fret). GP3–5 `BeatEffects::chord`, GPIF
-      a new diagram item (`gpif_id: None`, the export makes it), MSCZ
-      `<Harmony>`
-      - b. _Save detected chords_ (Overlays › Chords on): the chords shown on
-      the track are written as symbols at their beats; the client sends
-      `{ bar, voice, beat, name }`, the server rebuilds each and its
-      diagram from the notes. Off while the tab is transposed (shown names
-      sound, the file is written)
-      - c. **By hand**: a beat's menu › _Chord…_: a name field (suggested:
-      the detected chord, the file's), diagram from the notes / none,
-      remove. Changes wait in the tab, _Save chords (n)_ writes them once
-      - `/api/score/{id}/chords[/preview]` (one list of set / cleared beats
-      for a, b and c)
-
-### Open decisions (settle when the step starts)
-
-- **22.6b, the file's own chords**: replace them, or fill only beats without
-  one; diagrams written by default or names only
-- **22.6c**: save each chord at once instead of a batch (a whole-file rewrite
-  each time)
+- [x] 22.6 **Chords** (needs 22.0; a before b and c):
+      - a. _Remove chords from file…_ in a track's menu (the track has
+      chords of its own): every chord symbol of the track goes, and its
+      GPIF diagram items with them (`prune_diagrams`)
+      - b. _Save detected chords into the file…_ in a track's menu, with
+      Overlays › Chords on and no transposition: the chords the overlay
+      shows on the track's first staff **replace** its own, with the
+      diagrams the overlay draws (the chord display rules) — user's choices
+      - c. **By hand**: right-click a beat › _Chord…_ (inside the loop
+      selection: the selection menu's _Chord… (this beat)_): a name field
+      (checked as typed; suggestions: the detected chord, the file's), its
+      diagram from the notes struck there (tab tracks), _Remove the chord_,
+      _Undo this change_. Edits wait in the tab, drawn at once;
+      `#chord-edits-bar` under the sidebar's Tracks: _Save n chord changes_
+      (one confirmation, one rewrite) and _Discard_ — user's choices. Not
+      while transposed (shown names sound); waiting edits go when the tracks
+      move (22.1)
+      - `guitarpro::edit::chords`: `ChordSpec::parse` (root, one of 25 kinds,
+      `/bass`) and `name`, `build_chord` (Guitar Pro type, extension, add,
+      fifth; the diagram turned to the track's string order: from the
+      highest in GP3–5, from the lowest in GP6–7), `set_chord`,
+      `clear_chords`, `chord_at`, `chord_beats`, `prune_diagrams`; a beat
+      is found by bar, voice and its start in the bar (alphaTab's
+      `playbackStart`), not by index
+      - `POST /api/score/{id}/chords[/check]` `{ clear: [tracks], changes:
+      [{ track, bar, voice, onset, chord: { name, diagram?: { frets (from
+      the highest string), first_fret } } | null }], accept }` → `{ tracks:
+      [{ track, name, set, diagrams, replaced, removed }] }`; the read back
+      must have each touched track's chord names in order
+      - MuseScore files refused: our MSCZ writer writes `<Harmony>` from the
+      optimized model's chord symbols only, which a Guitar Pro chord never
+      becomes (`gp_chord`)
+      - `service/chord_edit.rs`, `http/chord_edit.rs`; `src/chordEdit.ts`
+      (pure: names, pending edits), `src/chordEditView.ts`; the track menu
+      shows a beat's menu too (`openItems`)
+      - tested: names, kinds and diagrams in the library, read back in GP3,
+      GP4, GP5, GPX and GP; the service per format (GP3, GP4, GP5, GPX, GP;
+      MSCZ refused); headless Firefox on `Chords.gp5` and
+      `fret-diagram.gpx` (hand edits drawn then saved, the diagrams read
+      back the same way round, detected saved, chords removed)
+      - known: alphaTab's GP4/GP5 reader ignores Guitar Pro's "show
+      diagram" flag, so a chord saved with its name only shows an empty
+      grid in alphaTab's diagram list there (Guitar Pro and GPX don't)
 
 ### Later
 

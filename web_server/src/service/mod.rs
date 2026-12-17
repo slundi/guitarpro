@@ -12,6 +12,7 @@ pub use error::ServiceError;
 
 pub mod analysis;
 pub mod bands;
+pub mod chord_edit;
 pub mod duplicates;
 #[cfg(test)]
 pub(crate) mod edit_fixtures;
