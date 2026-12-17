@@ -67,6 +67,7 @@ describe("paths", () => {
     expect(parentDir("/song.gp5")).toBe("/");
     expect(parentDir("song.gp5")).toBe("/");
     expect(parentDir("C:\\Music\\song.gp5")).toBe("C:\\Music");
+    expect(parentDir("C:\\song.gp5")).toBe("C:\\");
   });
 });
 
@@ -132,6 +133,8 @@ describe("copies", () => {
       ["same bytes as the copy in classic/williams"],
     );
     expect(shortFolder("/march.gp5")).toBe("/");
+    expect(shortFolder("\\\\?\\C:\\Music\\Classic\\Williams\\march.gp5")).toBe("Classic\\Williams");
+    expect(shortFolder("\\\\?\\C:\\march.gp5")).toBe("C:");
   });
 
   it("shows the format and size", () => {

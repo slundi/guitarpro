@@ -4,6 +4,7 @@
 
 import { element, postJson } from "./domKit";
 import { t } from "./i18n";
+import { baseName } from "./paths";
 import { closePopover, openPopover } from "./popover";
 import { attachSuggest } from "./suggest";
 import {
@@ -242,7 +243,7 @@ export async function openTagEditor(store: TagStore, anchor: HTMLElement, paths:
   const place = anchor.getBoundingClientRect();
   await store.load(paths);
 
-  const name = paths[0].split("/").pop() ?? paths[0];
+  const name = baseName(paths[0]);
   const panel = openPopover(
     anchor,
     place,

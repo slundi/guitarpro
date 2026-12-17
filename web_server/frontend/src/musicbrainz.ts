@@ -4,6 +4,7 @@
 // Pure functions only — no DOM, no fetch — so they can be unit tested with
 // vitest. `main.ts` renders them.
 
+import { baseName } from "./paths";
 import { type ArtistRef, countryName, type FacetCount, facetLabel, formatCount, formatLength, formatTimestamp } from "./search";
 
 /** `GET /api/musicbrainz/status`. */
@@ -98,7 +99,7 @@ export function formatCrawler(status: MusicBrainzStatus): string {
   if (!status.enabled) return "";
   const { crawler } = status;
   const parts: string[] = [];
-  if (crawler.busy && crawler.current) parts.push(`Looking up ${crawler.current.split("/").pop()}`);
+  if (crawler.busy && crawler.current) parts.push(`Looking up ${baseName(crawler.current)}`);
   else parts.push(status.queued > 0 ? "Waiting" : "Idle");
   if (status.queued > 0) {
     const library = crawler.library_queued > 0 ? ` (${formatCount(crawler.library_queued)} of the library)` : "";

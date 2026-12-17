@@ -4,6 +4,8 @@
 // Pure functions only — no DOM, no fetch — so they can be unit tested with
 // vitest. `main.ts` renders them.
 
+import { baseName, shownFolder } from "./paths";
+
 /** A favorite as `GET /api/favorites` lists it. */
 export interface FavoriteView {
   path: string;
@@ -61,11 +63,7 @@ export const PREF_FAVORITES_OPEN = "favoritesOpen";
 export const PREF_RECENTS_OPEN = "recentsOpen";
 
 export function fileName(path: string): string {
-  return path.split("/").pop() || path;
-}
-
-function folder(path: string): string {
-  return path.split("/").slice(0, -1).join("/") || "/";
+  return baseName(path);
 }
 
 /** A row's heading: the title, else the file name. */
@@ -75,7 +73,7 @@ export function savedTitle(item: { title: string; path: string }): string {
 
 /** A row's second line: the artist, the favorite tracks and the folder. */
 export function savedSubtitle(item: { artist: string | null; path: string; tracks?: FavoriteTrack[] }): string {
-  return [item.artist?.trim(), favoriteTracksLabel(item.tracks ?? []), folder(item.path)]
+  return [item.artist?.trim(), favoriteTracksLabel(item.tracks ?? []), shownFolder(item.path)]
     .filter((part): part is string => !!part)
     .join(" · ");
 }

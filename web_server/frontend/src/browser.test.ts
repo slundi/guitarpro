@@ -29,6 +29,26 @@ describe("breadcrumbs", () => {
   it("ignores doubled and trailing separators", () => {
     expect(breadcrumbs("//music/").map((crumb) => crumb.path)).toEqual(["/", "/music"]);
   });
+
+  it("starts a canonical Windows path at its drive, prefix hidden but kept in the paths", () => {
+    expect(breadcrumbs("\\\\?\\C:\\Users\\me\\Tabs")).toEqual([
+      { label: "C:", path: "\\\\?\\C:\\", current: false },
+      { label: "Users", path: "\\\\?\\C:\\Users", current: false },
+      { label: "me", path: "\\\\?\\C:\\Users\\me", current: false },
+      { label: "Tabs", path: "\\\\?\\C:\\Users\\me\\Tabs", current: true },
+    ]);
+  });
+
+  it("starts a network share at the share", () => {
+    expect(breadcrumbs("\\\\?\\UNC\\nas\\tabs\\rock")).toEqual([
+      { label: "\\\\nas\\tabs", path: "\\\\?\\UNC\\nas\\tabs\\", current: false },
+      { label: "rock", path: "\\\\?\\UNC\\nas\\tabs\\rock", current: true },
+    ]);
+  });
+
+  it("keeps a backslash inside a POSIX folder name", () => {
+    expect(breadcrumbs("/tabs/AC\\DC").map((crumb) => crumb.label)).toEqual(["/", "tabs", "AC\\DC"]);
+  });
 });
 
 describe("entryIcon", () => {

@@ -4,6 +4,7 @@
 // Pure functions only — no DOM — so they can be unit tested with vitest.
 // `main.ts` renders them.
 
+import { pathParts, pathRoot, rootLabel, separatorOf } from "./paths";
 import type { NamedStyle } from "./tracks";
 
 /** An entry of `GET /api/files`. */
@@ -36,13 +37,18 @@ export interface Breadcrumb {
   current: boolean;
 }
 
-/** "/", then one crumb per folder of `current` (the last one being it). */
+/** The root ("/", "C:", "\\server\share"), then one crumb per folder of
+ * `current` (the last one being it). A crumb's path is written like
+ * `current` (a `\\?\` prefix kept), so the server resolves it the same. */
 export function breadcrumbs(current: string): Breadcrumb[] {
-  const crumbs: Breadcrumb[] = [{ label: "/", path: "/", current: false }];
-  const parts = current.split("/").filter((part) => part.length > 0);
-  let path = "";
+  const root = pathRoot(current) || "/";
+  const separator = separatorOf(current);
+  const crumbs: Breadcrumb[] = [{ label: rootLabel(root), path: root, current: false }];
+  const parts = pathParts(current);
+  let path = root;
   parts.forEach((part, index) => {
-    path += "/" + part;
+    const ended = separator === "/" ? path.endsWith("/") : /[\\/]$/.test(path);
+    path += (ended ? "" : separator) + part;
     crumbs.push({ label: part, path, current: index === parts.length - 1 });
   });
   return crumbs;

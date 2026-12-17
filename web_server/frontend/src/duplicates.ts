@@ -7,6 +7,7 @@
 // `main.ts` renders them.
 
 import { t } from "./i18n";
+import { parentDir, pathParts, pathRoot, rootLabel, separatorOf } from "./paths";
 import { formatCount } from "./search";
 
 /** The "similar notes" threshold the panel starts with. */
@@ -74,16 +75,7 @@ export interface DuplicatesQuery {
   offset: number;
 }
 
-/** The last segment of a `/` or `\` separated path. */
-export function baseName(path: string): string {
-  return path.split(/[/\\]/).pop() || path;
-}
-
-/** Everything before the last segment; `/` for a file at the root. */
-export function parentDir(path: string): string {
-  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  return cut > 0 ? path.slice(0, cut) : "/";
-}
+export { baseName, parentDir, shownFolder } from "./paths";
 
 /** The request for a page of `query`. */
 export function duplicatesUrl(query: DuplicatesQuery): string {
@@ -141,8 +133,8 @@ export function copyFlags(copy: DuplicateCopy, cluster: NotationCluster): string
 
 /** The last two folders of a file's path: "Classic/Williams". */
 export function shortFolder(path: string): string {
-  const folders = parentDir(path).split(/[/\\]/).filter(Boolean);
-  return folders.slice(-2).join("/") || "/";
+  const folder = parentDir(path);
+  return pathParts(folder).slice(-2).join(separatorOf(path)) || rootLabel(pathRoot(folder));
 }
 
 /** "GP5 · 12 KB". */

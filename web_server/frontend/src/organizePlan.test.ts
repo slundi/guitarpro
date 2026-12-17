@@ -86,6 +86,8 @@ describe("paths", () => {
     expect(relativeTo("/lib", "/lib")).toBe("");
     expect(relativeTo("C:\\Music", "C:\\Music\\M\\One.gp5")).toBe("M\\One.gp5");
     expect(relativeTo("", "/x.gp5")).toBe("x.gp5");
+    expect(relativeTo("\\\\?\\C:\\Music", "\\\\?\\C:\\Music\\M\\One.gp5")).toBe("M\\One.gp5");
+    expect(relativeTo("\\\\?\\C:\\Music", "\\\\?\\D:\\One.gp5")).toBe("D:\\One.gp5");
     expect(baseName("C:\\Music\\One.gp5")).toBe("One.gp5");
   });
 });

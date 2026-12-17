@@ -15,6 +15,7 @@ import {
   trackIcons,
 } from "./tracks";
 import type { GroupBy } from "./grouping";
+import { baseName } from "./paths";
 import { type BandQuery, NO_BAND_QUERY, bandParams, isBandQuerySet } from "./bandFilter";
 import { type EffortLevel, type TrackEffort, parseEffortLevel } from "./effort";
 
@@ -740,7 +741,7 @@ export function lyricsUnread(hit: Pick<SearchHit, "tracks">): boolean {
 }
 
 export function hitTitle(hit: SearchHit): string {
-  return hit.title.trim() || (hit.path.split("/").pop() ?? hit.path);
+  return hit.title.trim() || baseName(hit.path);
 }
 
 /** "Artist · Album · 1991 · 3:55", leaving out what's missing (the year

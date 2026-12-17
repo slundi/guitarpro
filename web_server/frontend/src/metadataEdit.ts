@@ -3,6 +3,8 @@
 // fields the user touched, the save request, and what a dry run says will
 // change. DOM-free; the dialog is metadataDialog.ts.
 
+import { baseName, displayPath, pathParts, pathRoot, separatorOf } from "./paths";
+
 export type MetadataField =
   | "title"
   | "subtitle"
@@ -275,19 +277,21 @@ export interface FileChange {
 
 /** The last part of a path. */
 export function fileName(path: string): string {
-  return path.split(/[\\/]/).pop() ?? path;
+  return baseName(path);
 }
 
 /** Where `to` is, from the folder it shares with `from`: the file name
  * when only that changes ("One.gp5"), else the folders that change too
- * ("M/Metallica/One.gp5" for "/lib/pack/a.gp5" → "/lib/M/Metallica/One.gp5"). */
+ * ("M/Metallica/One.gp5" for "/lib/pack/a.gp5" → "/lib/M/Metallica/One.gp5";
+ * `\` between them on Windows). A different drive shows the whole path. */
 export function movedName(from: string, to: string): string {
-  const fromParts = from.split(/[\\/]/);
-  const toParts = to.split(/[\\/]/);
+  const fromParts = [displayPath(pathRoot(from)), ...pathParts(from)];
+  const toParts = [displayPath(pathRoot(to)), ...pathParts(to)];
   let shared = 0;
   // Folders only: the file name is always shown.
   while (shared < fromParts.length - 1 && shared < toParts.length - 1 && fromParts[shared] === toParts[shared]) shared += 1;
-  return toParts.slice(shared).join("/");
+  if (shared === 0) return displayPath(to);
+  return toParts.slice(shared).join(separatorOf(to));
 }
 
 /** Per file, what the save changed (or would): the values that differ from

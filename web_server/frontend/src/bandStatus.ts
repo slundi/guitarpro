@@ -14,6 +14,7 @@ import {
 import { type BandStore } from "./bandsView";
 import { element } from "./domKit";
 import { t } from "./i18n";
+import { baseName } from "./paths";
 import { closePopover, openPopover } from "./popover";
 
 interface StatusSet {
@@ -80,7 +81,7 @@ export async function openBandStatus(
   let songs = await songsAmong(store, paths);
   if (!songs) return;
 
-  const name = paths[0].split("/").pop() ?? paths[0];
+  const name = baseName(paths[0]);
   const panel = openPopover(
     anchor,
     place,

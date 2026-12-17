@@ -5,6 +5,8 @@
 // Pure functions only — no DOM — so they can be unit tested with vitest.
 // `organizeDialog.ts` renders them.
 
+import { displayPath } from "./paths";
+
 export type PlanStatus = "move" | "clash" | "cannot_place";
 export type NameSource = "musicbrainz" | "file" | "file_name" | "folder";
 
@@ -241,22 +243,19 @@ export function folderLeft(folder: string, removed: readonly string[]): string {
   return current;
 }
 
-/** `path` under `base`, without it ("Metallica/One.gp5"); `path` itself
- * when it isn't under `base`. Both `/` and `\` separate. */
+/** `path` under `base`, without it ("Metallica/One.gp5"), to show; `path`
+ * itself, shown (no `\\?\`), when it isn't under `base`. Both `/` and `\`
+ * separate. */
 export function relativeTo(base: string, path: string): string {
   const trimmed = base.replace(/[\\/]+$/, "");
-  if (trimmed.length === 0) return path.replace(/^[\\/]+/, "");
+  if (trimmed.length === 0) return displayPath(path).replace(/^\/+/, "");
   if (path === trimmed) return "";
   const next = path.charAt(trimmed.length);
   if (path.startsWith(trimmed) && (next === "/" || next === "\\")) return path.slice(trimmed.length + 1);
-  return path;
+  return displayPath(path);
 }
 
-/** The last part of a path. */
-export function baseName(path: string): string {
-  const parts = path.split(/[\\/]/);
-  return parts[parts.length - 1] ?? path;
-}
+export { baseName } from "./paths";
 
 /** A file of the tree: where it comes from. */
 export interface TreeFile {

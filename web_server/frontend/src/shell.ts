@@ -3,6 +3,7 @@
 // menus. DOM only; what a tab holds is `tabs.ts`, what switching does is
 // `main.ts`.
 
+import { displayPath } from "./paths";
 import { type ActiveTab, type TabsState, isActive, tabLabel } from "./tabs";
 
 export interface TabStripHandlers {
@@ -33,7 +34,7 @@ export function renderTabStrip(state: TabsState, handlers: TabStripHandlers): vo
     open.className = "score-tab-open";
     open.setAttribute("role", "tab");
     open.setAttribute("aria-selected", String(active));
-    open.title = tab.path ?? `${label} (uploaded)`;
+    open.title = tab.path ? displayPath(tab.path) : `${label} (uploaded)`;
     open.textContent = `♪ ${label}`;
     open.addEventListener("click", () => handlers.activate({ kind: "score", key: tab.key }));
 

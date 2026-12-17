@@ -5,6 +5,7 @@
 import { element, postJson } from "./domKit";
 import { t } from "./i18n";
 import { showCandidates } from "./movedFile";
+import { displayPath } from "./paths";
 import type { SetupFile } from "./setups";
 
 export interface SetupFilesDeps {
@@ -50,7 +51,7 @@ export function initSetupFilesPage(deps: SetupFilesDeps): SetupFilesPage {
     } else {
       head.append(element("span", "setup-file-missing", t("setupFiles.missing")));
     }
-    row.append(head, element("span", "saved-sub setup-file-path", file.path));
+    row.append(head, element("span", "saved-sub setup-file-path", displayPath(file.path)));
 
     const byTrack = new Map<string, string[]>();
     for (const setup of file.setups) {

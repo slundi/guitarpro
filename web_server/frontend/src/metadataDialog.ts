@@ -5,6 +5,7 @@
 
 import { element, postJson } from "./domKit";
 import { type MessageKey, t } from "./i18n";
+import { displayPath } from "./paths";
 import {
   type EditModel,
   type FieldState,
@@ -196,7 +197,7 @@ class Editor {
     for (const file of files) {
       const line = element("div", "meta-failed-line");
       line.append(element("span", "meta-failed-name", fileName(file.path)), element("span", "meta-failed-detail", file.detail));
-      line.title = file.path;
+      line.title = displayPath(file.path);
       box.append(line);
     }
     return box;
@@ -524,7 +525,7 @@ class Editor {
     const list = element("div", "meta-changes");
     for (const file of changed) {
       const entry = element("div", "meta-change");
-      entry.title = file.path;
+      entry.title = displayPath(file.path);
       const name = element("div", "meta-change-name", file.name);
       if (file.newName) name.append(element("span", "meta-change-rename", ` → ${file.newName}`));
       entry.append(name);

@@ -9,6 +9,7 @@
 import { type BassRemoval, readBassRemovals } from "./bassRemoval";
 import { type ChordPick, readChordPicks } from "./chordAlternatives";
 import { EMPTY_MIX, type MixerState, readMixer } from "./mixer";
+import { baseName } from "./paths";
 import { clampTranspose } from "./transpose";
 
 /** How a score is shown; each score tab keeps its own. */
@@ -163,7 +164,7 @@ export function closeTab(state: TabsState, key: string): TabsState {
 
 /** A tab's label: its title, else the file name, else "Untitled". */
 export function tabLabel(tab: ScoreTab): string {
-  return tab.title.trim() || tab.path?.split("/").pop() || "Untitled";
+  return tab.title.trim() || (tab.path ? baseName(tab.path) : "") || "Untitled";
 }
 
 // ── Persistence ──────────────────────────────────────────────────────────────

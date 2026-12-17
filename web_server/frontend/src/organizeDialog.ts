@@ -9,6 +9,7 @@
 
 import { element, postJson } from "./domKit";
 import { type MessageKey, t } from "./i18n";
+import { displayPath } from "./paths";
 import {
   type ApplyResult,
   type ApplyStatus,
@@ -270,7 +271,7 @@ class Organizer {
 
   /** A path as shown: under the library root when the plan says it. */
   private shown(path: string): string {
-    return this.plan ? relativeTo(this.plan.root, path) : path;
+    return this.plan ? relativeTo(this.plan.root, path) : displayPath(path);
   }
 
   // ── Moving ───────────────────────────────────────────────────────────────
@@ -624,7 +625,7 @@ class Organizer {
       paths.append(element("div", "org-companion", `+ ${baseName(companion.path)} → ${relativeTo(plan?.root ?? "", companion.new_path)}`));
     }
     row.append(paths);
-    row.title = item.path;
+    row.title = displayPath(item.path);
     return row;
   }
 

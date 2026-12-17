@@ -5,6 +5,7 @@
 // vitest. `main.ts` renders them.
 
 import type { FileRef } from "./musicbrainz";
+import { shownFolder } from "./paths";
 import { formatCount, formatLength } from "./search";
 
 export interface AlbumBrief {
@@ -153,7 +154,7 @@ export function unsureMatchLine(row: UnsureRow): string {
 
 /** The file's own line: "Queen · /music/queen". */
 export function unsureFileLine(row: UnsureRow): string {
-  const folder = row.file.path.split("/").slice(0, -1).join("/") || "/";
+  const folder = shownFolder(row.file.path);
   return [row.file.artist?.trim(), folder].filter((part) => !!part).join(" · ");
 }
 

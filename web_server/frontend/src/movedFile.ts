@@ -4,6 +4,7 @@
 
 import { element } from "./domKit";
 import { t } from "./i18n";
+import { baseName, displayPath } from "./paths";
 
 interface Candidate {
   path: string;
@@ -18,7 +19,7 @@ export interface FindDeps {
 
 /** The file's title, else its name. */
 export function shownTitle(title: string, path: string): string {
-  return title || (path.split("/").pop() ?? path);
+  return title || baseName(path);
 }
 
 /** Fill `box` with the candidates of `GET url?path=`, each with a button
@@ -47,7 +48,7 @@ export async function showCandidates(
       const percent = Math.round(candidate.similarity * 100);
       line.append(
         element("span", undefined, `${shownTitle(candidate.title, candidate.path)} (${percent} %)`),
-        element("span", "saved-sub", candidate.path),
+        element("span", "saved-sub", displayPath(candidate.path)),
       );
       const button = element("button", "link-button", moveLabel);
       button.type = "button";

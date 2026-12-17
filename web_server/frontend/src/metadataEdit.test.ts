@@ -213,7 +213,9 @@ describe("moving to its place", () => {
   it("shows the folders that change", () => {
     expect(movedName("/lib/pack/a.gp5", "/lib/M/Metallica/One.gp5")).toBe("M/Metallica/One.gp5");
     expect(movedName("/lib/M/Metallica/a.gp5", "/lib/M/Metallica/One.gp5")).toBe("One.gp5");
-    expect(movedName("C:\\lib\\a.gp5", "C:\\lib\\M\\Mew\\Snow.gp5")).toBe("M/Mew/Snow.gp5");
+    expect(movedName("C:\\lib\\a.gp5", "C:\\lib\\M\\Mew\\Snow.gp5")).toBe("M\\Mew\\Snow.gp5");
+    expect(movedName("\\\\?\\C:\\lib\\a.gp5", "\\\\?\\C:\\lib\\Snow.gp5")).toBe("Snow.gp5");
+    expect(movedName("\\\\?\\C:\\lib\\a.gp5", "\\\\?\\D:\\lib\\Snow.gp5")).toBe("D:\\lib\\Snow.gp5");
     expect(movedName("/lib/M/Mew/deep/a.gp5", "/lib/M/Mew/a.gp5")).toBe("a.gp5");
   });
 

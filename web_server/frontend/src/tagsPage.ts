@@ -6,6 +6,7 @@
 import { element, postJson, toolButton } from "./domKit";
 import { t } from "./i18n";
 import { showCandidates, shownTitle } from "./movedFile";
+import { displayPath } from "./paths";
 import {
   type MissingTaggedFile,
   type Tag,
@@ -230,7 +231,7 @@ export function initTagsPage(store: TagStore, deps: TagsPageDeps): TagsPage {
         void moveOrForget("/api/tags/forget", { path: file.path }, t("tags.failed"));
       });
       actions.append(forget);
-      row.append(head, element("span", "saved-sub setup-file-path", file.path), chips, actions, candidates);
+      row.append(head, element("span", "saved-sub setup-file-path", displayPath(file.path)), chips, actions, candidates);
       missingBox.append(row);
     }
   }

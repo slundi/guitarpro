@@ -21,6 +21,7 @@ import { element, toolButton } from "./domKit";
 import { lengthField } from "./gigsPage";
 import { t } from "./i18n";
 import { shownTitle, showCandidates } from "./movedFile";
+import { displayPath } from "./paths";
 import { colorSwatches } from "./tagsView";
 
 export interface BandsPageDeps {
@@ -220,7 +221,7 @@ export function initBandsPage(store: BandStore, deps: BandsPageDeps): BandsPage 
     const players = songPlayers(store.catalog, song, (track) => t("setups.track", { number: track + 1 }));
     const line = players.map(({ name, tracks }) => `${name}: ${tracks.join(", ")}`).join(" · ");
     open.append(element("span", "saved-sub", line || t("bands.song.noPlayer")));
-    open.title = song.path;
+    open.title = displayPath(song.path);
     open.addEventListener("click", () => deps.open(song.path));
     const head = element("div", "band-song-head");
     const candidates = element("div", "setup-file-candidates");

@@ -428,7 +428,6 @@ import {
   moreText,
   notHashedText,
   notesLine,
-  parentDir,
   relationText,
   thresholdText,
   totalText,
@@ -539,6 +538,7 @@ import {
 } from "./tagsView";
 import { initTagsPage } from "./tagsPage";
 import { closePopover } from "./popover";
+import { baseName, displayPath, separatorOf, shownFolder } from "./paths";
 import { bandStatuses } from "./bands";
 import { openBandStatus, statusLabel } from "./bandStatus";
 import { initBandsPage } from "./bandsPage";
@@ -2007,7 +2007,7 @@ function openPicker(file: FileRef, done: () => void): void {
   mbPickerFile.textContent = [file.title?.trim() || fileName(file.path), file.artist?.trim(), file.album?.trim()]
     .filter(Boolean)
     .join(" — ");
-  mbPickerFile.title = file.path;
+  mbPickerFile.title = displayPath(file.path);
   mbPickerArtist.value = file.artist ?? "";
   mbPickerTitle.value = file.title ?? "";
   mbPickerArtists.open = false;
@@ -2294,7 +2294,7 @@ function buildReviewRow(row: UnsureRow): HTMLDivElement {
   wrapper.append(rowCover(row.cover));
   const open = document.createElement("button");
   open.className = "saved-open";
-  open.title = row.file.path;
+  open.title = displayPath(row.file.path);
   const title = document.createElement("span");
   title.textContent = row.file_title;
   const matched = document.createElement("span");
@@ -5359,7 +5359,7 @@ function renderBreadcrumbs(current: string): void {
     if (index > 0) {
       const sep = document.createElement("span");
       sep.className = "breadcrumb-sep";
-      sep.textContent = "/";
+      sep.textContent = separatorOf(current);
       breadcrumbs.appendChild(sep);
     }
     const btn = document.createElement("button");
@@ -5397,7 +5397,7 @@ function renderFileList(entries: FileEntry[]): void {
     const name = document.createElement("span");
     name.className = "file-entry-name";
     name.textContent = entry.name;
-    name.title = entry.path;
+    name.title = displayPath(entry.path);
 
     btn.append(icon, name);
     if (!entry.is_dir) btn.append(tagChips(tagStore, entry.path));
@@ -5570,7 +5570,7 @@ function buildDuplicateGroup(group: DuplicateGroup): HTMLElement {
       name.type = "button";
       name.className = "dup-file-name";
       name.textContent = copy.name;
-      name.title = copy.path;
+      name.title = displayPath(copy.path);
       name.addEventListener("click", () => void openFilePath(copy.path));
 
       const meta = document.createElement("div");
@@ -5580,8 +5580,8 @@ function buildDuplicateGroup(group: DuplicateGroup): HTMLElement {
       format.textContent = copyFormat(copy);
       const folder = document.createElement("span");
       folder.className = "dup-folder";
-      folder.textContent = parentDir(copy.path);
-      folder.title = copy.path;
+      folder.textContent = shownFolder(copy.path);
+      folder.title = displayPath(copy.path);
       meta.append(format, folder);
       item.append(name, meta);
 
@@ -6292,7 +6292,7 @@ function buildSearchHitButton(hit: SearchHit): HTMLButtonElement {
 
   const sub = document.createElement("div");
   sub.className = "search-hit-sub";
-  sub.textContent = hitSubtitle(hit) || (hit.path.split("/").slice(0, -1).join("/") || "/");
+  sub.textContent = hitSubtitle(hit) || shownFolder(hit.path);
   row.append(sub, tagChips(tagStore, hit.path));
 
   if (hit.snippet) {
@@ -6712,7 +6712,7 @@ function buildSavedRow(
   if (withCover) row.append(rowCover(item.cover));
   const open = document.createElement("button");
   open.className = "saved-open";
-  open.title = item.path;
+  open.title = displayPath(item.path);
   const title = document.createElement("span");
   title.textContent = savedTitle(item);
   const sub = document.createElement("span");
@@ -6778,8 +6778,8 @@ async function findFavorite(favorite: FavoriteView, row: HTMLElement): Promise<v
     for (const candidate of candidates) {
       const pick = document.createElement("button");
       pick.className = "saved-candidate";
-      pick.textContent = `${candidateLabel(candidate)} · ${candidate.path}`;
-      pick.title = `Move the favorite to ${candidate.path}`;
+      pick.textContent = `${candidateLabel(candidate)} · ${displayPath(candidate.path)}`;
+      pick.title = `Move the favorite to ${displayPath(candidate.path)}`;
       pick.addEventListener("click", () => void moveFavorite(favorite.path, candidate.path));
       box.append(pick);
     }
@@ -9169,7 +9169,7 @@ function buildLickRow(lick: LickView): HTMLDivElement {
   row.append(rowCover(lick.cover));
   const open = document.createElement("button");
   open.className = "saved-open";
-  open.title = lick.path;
+  open.title = displayPath(lick.path);
   const title = document.createElement("span");
   const badge = document.createElement("span");
   badge.className = "lick-kind-badge";
@@ -9243,8 +9243,8 @@ async function findLick(lick: LickView, row: HTMLElement): Promise<void> {
     for (const candidate of candidates) {
       const pick = document.createElement("button");
       pick.className = "saved-candidate";
-      pick.textContent = `${candidateLabel(candidate)} · ${candidate.path}`;
-      pick.title = `Move this file's licks and riffs to ${candidate.path}`;
+      pick.textContent = `${candidateLabel(candidate)} · ${displayPath(candidate.path)}`;
+      pick.title = `Move this file's licks and riffs to ${displayPath(candidate.path)}`;
       pick.addEventListener("click", () => void moveLicks(lick.id, candidate.path));
       box.append(pick);
     }
@@ -10134,7 +10134,7 @@ async function refreshIndexStatus(): Promise<void> {
 
 function handleIndexEvent(event: IndexEvent): void {
   if (event.type === "progress") {
-    const name = event.file.split("/").pop() ?? event.file;
+    const name = baseName(event.file);
     indexStatusText.textContent = `Indexing ${formatCount(event.current)}/${formatCount(event.total)}: ${name}`;
   } else if (event.type === "done") {
     showToast("success", "Library indexed", runSummary(event));
@@ -10715,7 +10715,7 @@ async function adoptUrlSession(id: string): Promise<void> {
     await switchTo(tabs.active);
     return;
   }
-  const opened = openScoreTab(tabs, { sessionId: id, path, title: path?.split("/").pop() ?? "" });
+  const opened = openScoreTab(tabs, { sessionId: id, path, title: path ? baseName(path) : "" });
   await switchTo({ kind: "score", key: opened.tab.key }, opened.state);
 }
 

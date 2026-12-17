@@ -229,7 +229,7 @@ of the whole score from alphaTab's render events.
 - [ ] Alternative: `GET /api/score/:id/svg?measures=1-8&track=<name>` — server-side
       SVG generation via LilyPond or a headless renderer (future / optional)
 
-## Part 9 — Polish and Infrastructure
+## Part 9 — Polish and Infrastructure ✅
 
 Done ✅:
 
@@ -263,13 +263,13 @@ Done ✅:
   `src/running.rs`), with the score passed through `/api/score/open`, and
   exits; with `--no-open` a taken port is still an error. Built on Debian /
   Ubuntu only (refused on NixOS)
-
-### Open
-
-- [ ] Windows paths in the frontend: it splits paths on `/` (breadcrumbs,
-      file names in the duplicate scan, search, favorites and recent rows), so
-      `C:\…` paths show whole; canonical paths also start with `\\?\`, which
-      should be hidden
+- 9.7 **Windows paths in the frontend** (`src/paths.ts`): file names, folders
+  and breadcrumbs split `C:\…`, `\\server\share\…` and canonical `\\?\…`
+  paths; `\\?\` is hidden wherever a path is shown (rows, tooltips, folder
+  lines, the organizer and edit dialogs) but kept in what is sent back, so
+  the server resolves it unchanged. Breadcrumbs start at the drive (`C:`) or
+  the share, with `\` between them. A POSIX path (starting with `/`) is split
+  on `/` only: `\` is a valid character in its names
 
 ---
 
