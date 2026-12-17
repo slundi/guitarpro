@@ -16,6 +16,36 @@ path = "src/lib.rs"
 name = "score_server"
 path = "src/main.rs"
 
+# `just deb` → target/debian/guitar-io-server_<version>-1_<arch>.deb
+# (cargo-deb). Build it on Debian / Ubuntu: a binary built on NixOS links
+# against /nix/store. The desktop app's .deb is `guitar-io` (Tauri bundler);
+# both install side by side.
+[package.metadata.deb]
+name = "guitar-io-server"
+maintainer = "slundi"
+copyright = "slundi, MIT license"
+license-file = ["../LICENSE", "0"]
+extended-description = """\
+score_server: view, play and search Guitar Pro (.gp, .gp3/4/5, .gpx), \
+MuseScore and MusicXML scores in the web browser. Ships a systemd user unit \
+(not enabled: `systemctl --user enable --now guitar-io-server`) and a menu \
+entry that starts the server, or reuses the one running, and opens the \
+browser."""
+section = "sound"
+priority = "optional"
+features = ["embed"]
+default-features = false
+depends = "$auto"
+assets = [
+  ["target/release/score_server", "usr/bin/", "755"],
+  ["README.md", "usr/share/doc/guitar-io-server/README.md", "644"],
+  ["packaging/score_server.toml", "usr/share/doc/guitar-io-server/examples/score_server.toml", "644"],
+  ["packaging/guitar-io-server.service", "usr/lib/systemd/user/guitar-io-server.service", "644"],
+  ["packaging/guitar-io-server.desktop", "usr/share/applications/guitar-io-server.desktop", "644"],
+  ["../desktop/icons/app-icon.svg", "usr/share/icons/hicolor/scalable/apps/guitar-io-server.svg", "644"],
+  ["../desktop/icons/128x128.png", "usr/share/icons/hicolor/128x128/apps/guitar-io-server.png", "644"],
+]
+
 [features]
 embed = ["dep:rust-embed", "dep:mime_guess"]
 
@@ -33,7 +63,7 @@ mime_guess = { version = "2", optional = true }
 notify = "9.0"
 open = "5"
 rayon = "1.12"
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "gzip", "query", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "gzip", "json", "query", "stream"] }
 rusqlite = { version = "0.44", features = ["bundled", "functions", "hooks"] }
 rust-embed = { version = "8", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

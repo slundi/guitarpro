@@ -13,6 +13,7 @@ use axum::routing::{any, get, post};
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::http::error::ApiError;
+use crate::running::ServerInfo;
 use crate::service::score_file::{MAX_MSCZ_FILE_SIZE, panic_message};
 use crate::state::AppState;
 
@@ -99,8 +100,16 @@ pub fn attachment(bytes: impl Into<Bytes>, filename: &str) -> Result<Response, A
         .map_err(|e| ApiError::internal(e.to_string()))
 }
 
+/// `GET /api/server`: `{ name: "guitar-io", version }`, so a second
+/// `score_server` on a taken port knows it can open the browser on this one
+/// (`crate::running`).
+async fn server_info() -> axum::Json<ServerInfo> {
+    axum::Json(ServerInfo::current())
+}
+
 pub fn api_routes() -> Router<AppState> {
     Router::new()
+        .route("/api/server", get(server_info))
         .route("/api/files", get(files::list))
         .route("/api/files/thumbnail", get(files::thumbnail))
         .route("/api/duplicates", post(files::duplicates))

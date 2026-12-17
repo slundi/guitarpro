@@ -59,6 +59,19 @@ build-web: frontend-build
 build-web-dev: frontend-build
     cargo build -p web_server --features embed
 
+# target/debian/guitar-io-server_<version>-1_<arch>.deb holds the binary
+# (frontend embedded), a systemd user unit, a menu entry and an example
+# config. Refused on NixOS, where the binary would link against /nix/store.
+# Build the Debian/Ubuntu package of score_server (needs cargo-deb)
+deb: frontend-build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -e /etc/NIXOS ]; then
+        echo "build the .deb on Debian/Ubuntu: here score_server links against /nix/store" >&2
+        exit 1
+    fi
+    cargo deb -p web_server
+
 # --- Desktop app (Tauri, desktop/) ---
 
 # Run the desktop app (debug). Pass a score path to open it on launch.

@@ -266,6 +266,39 @@ distroless).
 
 Options in [`nix/module.nix`](../nix/module.nix).
 
+### Debian / Ubuntu
+
+```sh
+cargo install cargo-deb   # once
+just deb                  # → target/debian/guitar-io-server_<version>-1_<arch>.deb
+sudo apt install ./target/debian/guitar-io-server_*.deb
+```
+
+Build it on Debian or Ubuntu (`just deb` refuses on NixOS, where the binary
+links against `/nix/store`). The package `guitar-io-server` installs next to
+the desktop app's `guitar-io`:
+
+| File                                                         | What                               |
+| ------------------------------------------------------------ | ---------------------------------- |
+| `/usr/bin/score_server`                                      | the server, frontend embedded      |
+| `/usr/lib/systemd/user/guitar-io-server.service`             | user unit, not enabled             |
+| `/usr/share/applications/guitar-io-server.desktop`           | menu entry **guitar-io (browser)** |
+| `/usr/share/doc/guitar-io-server/examples/score_server.toml` | commented config                   |
+
+To keep it running in your session:
+
+```sh
+systemctl --user enable --now guitar-io-server   # http://localhost:3000
+```
+
+It runs as you, with `--no-open`, so the scores under `$HOME`, the config in
+`~/.config/guitar-io/` and the databases are the ones the desktop app and a
+`score_server` started by hand use. The menu entry runs `score_server`, which
+opens the browser; when a guitar-io server already listens on the port (the
+unit, or an earlier click), it opens the browser on that one instead (with
+the score, if one was passed and is under that server's root) and exits. With
+`--no-open`, a taken port is still an error.
+
 ### Exposing it
 
 The server has no login. Keep the default `127.0.0.1` unless the network is

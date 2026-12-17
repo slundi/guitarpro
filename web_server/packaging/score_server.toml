@@ -1,0 +1,41 @@
+# Example score_server.toml. Copy it to ~/.config/guitar-io/score_server.toml
+# (or ./score_server.toml) and uncomment what you change. Command-line flags
+# win over this file; relative paths are read from the file's folder.
+
+# Address to bind: 127.0.0.1 keeps it on this machine, 0.0.0.0 exposes it to
+# the network.
+# host = "127.0.0.1"
+# port = 3000
+
+# Open the browser on start (the user unit passes --no-open).
+# open = true
+
+# Folder scores may be opened, listed and indexed from (default: $HOME).
+# root = "/home/me/Music/tabs"
+
+# Playback SoundFont, .sf2 or .sf3 (default: the first one in
+# ~/.local/share/guitar-io/soundfonts/, else the browser's small bundled one).
+# soundfont = "/home/me/.local/share/guitar-io/soundfonts/FluidR3Mono_GM.sf3"
+
+# Library index (a cache: deleting it only means re-indexing); false turns
+# search off. Default: ~/.cache/guitar-io/index.db
+# index = "/home/me/.cache/guitar-io/index.db"
+
+# Favorites, recents, tags, setups, bands, settings. Default:
+# ~/.local/share/guitar-io/library.db
+# favorites = "/home/me/.local/share/guitar-io/library.db"
+
+# MusicBrainz metadata (covers, artist and song details); false stays
+# offline. Default: ~/.local/share/guitar-io/musicbrainz.db
+# musicbrainz = false
+
+# Covers folder cap in MiB; the covers fetched longest ago are dropped past it.
+# cover_cache_mb = 1024
+
+# Let the page write metadata, merged tracks and track edits into the files,
+# and move them; the first version of an edited file is kept as <name>.bak.
+# allow_edit = false
+
+# Index the files added, changed or removed under the root as it happens
+# (needs the index).
+# watch = false

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=guitar-io (browser)
+GenericName=Score viewer
+Comment=View, play and search guitar scores in the web browser
+Exec=score_server %f
+Icon=guitar-io-server
+Terminal=false
+StartupNotify=false
+Categories=AudioVideo;Audio;Music;
+Keywords=guitar;tablature;score;Guitar Pro;MuseScore;MusicXML;

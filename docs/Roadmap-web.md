@@ -253,10 +253,19 @@ Done ✅:
   tracks unchecked in the sidebar, still listed and still heard
   (`tracksShownOnOpen` in `src/tracks.ts`). A saved tab state and the
   favorite-track rule win; a score with only percussion tracks shows them
+- 9.6 **Debian package** (`just deb`, cargo-deb; `[package.metadata.deb]` in
+  `web_server/Cargo.toml`, files in `web_server/packaging/`): `guitar-io-server`
+  with `/usr/bin/score_server` (frontend embedded), a systemd **user** unit
+  (not enabled), a menu entry and a commented example config. cargo-bundle
+  dropped: the desktop app already gets its .deb / .rpm / .AppImage / .app /
+  .msi from the Tauri bundler. A second `score_server` on a taken port opens
+  the browser on the guitar-io server already there (`GET /api/server`,
+  `src/running.rs`), with the score passed through `/api/score/open`, and
+  exits; with `--no-open` a taken port is still an error. Built on Debian /
+  Ubuntu only (refused on NixOS)
 
 ### Open
 
-- [ ] Optional: `cargo-bundle` or `cargo-deb` packaging
 - [ ] Windows paths in the frontend: it splits paths on `/` (breadcrumbs,
       file names in the duplicate scan, search, favorites and recent rows), so
       `C:\…` paths show whole; canonical paths also start with `\\?\`, which

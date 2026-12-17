@@ -1,10 +1,11 @@
 use anyhow::{Context, Result};
 use argh::FromArgs;
+use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr};
 use tokio::net::TcpListener;
 
-use web_server::frontend;
 use web_server::launch::{self, Overrides};
+use web_server::{frontend, running};
 
 const DEFAULT_PORT: u16 = 3000;
 const DEFAULT_HOST: &str = "127.0.0.1";
@@ -125,6 +126,21 @@ async fn main() -> Result<()> {
     };
     let addr = SocketAddr::from((host, port));
 
+    // Bound before the databases open: a second server started to show a
+    // page (the desktop launcher) uses the one already there.
+    let listener = match TcpListener::bind(addr).await {
+        Ok(listener) => listener,
+        Err(err) if err.kind() == ErrorKind::AddrInUse && auto_open => {
+            let Some(url) = running::page_on_running(addr, args.file.as_deref()).await else {
+                return Err(err).with_context(|| format!("Cannot listen on {addr}"));
+            };
+            tracing::info!("a guitar-io server already listens on {addr}: opening {url}");
+            open_browser(&url);
+            return Ok(());
+        }
+        Err(err) => return Err(err).with_context(|| format!("Cannot listen on {addr}")),
+    };
+
     let overrides = Overrides {
         root: args.root,
         soundfont: args.soundfont,
@@ -146,19 +162,10 @@ async fn main() -> Result<()> {
 
     let library = std::sync::Arc::clone(&state.library);
     let router = frontend::router(state, port);
-    let listener = TcpListener::bind(addr).await?;
     tracing::info!("Listening on http://{}", addr);
 
     if auto_open {
-        let url = match preloaded_id {
-            Some(id) => format!("http://localhost:{port}/?id={id}"),
-            None => format!("http://localhost:{port}"),
-        };
-        // Detached: `open::that` waits for the opener (xdg-open, a fresh
-        // browser) to exit, and nothing is served until it does.
-        if let Err(e) = open::that_detached(&url) {
-            tracing::warn!("Failed to open browser: {e}");
-        }
+        open_browser(&running::page_url(port, preloaded_id));
     }
 
     axum::serve(listener, router)
@@ -166,6 +173,14 @@ async fn main() -> Result<()> {
         .await?;
 
     Ok(())
+}
+
+/// Detached: `open::that` waits for the opener (xdg-open, a fresh browser)
+/// to exit, and nothing is served until it does.
+fn open_browser(url: &str) {
+    if let Err(e) = open::that_detached(url) {
+        tracing::warn!("Failed to open browser: {e}");
+    }
 }
 
 /// Ctrl+C: the open pages' library event streams end, so the server

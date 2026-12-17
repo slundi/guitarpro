@@ -1,0 +1,23 @@
+# systemd user unit for score_server, installed by the guitar-io-server .deb
+# and never enabled by it. Run it as yourself:
+#
+#   systemctl --user enable --now guitar-io-server
+#
+# It reads ~/.config/guitar-io/score_server.toml (see the example in
+# /usr/share/doc/guitar-io-server/examples/) and keeps its databases in
+# ~/.local/share/guitar-io and ~/.cache/guitar-io, the folders the desktop
+# app and a score_server started by hand use too.
+
+[Unit]
+Description=guitar-io score viewer (http://localhost:3000)
+Documentation=file:///usr/share/doc/guitar-io-server/README.md
+
+[Service]
+ExecStart=/usr/bin/score_server --no-open
+# The server shuts down gracefully on Ctrl+C only.
+KillSignal=SIGINT
+Restart=on-failure
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

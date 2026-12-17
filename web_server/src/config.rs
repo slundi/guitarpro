@@ -281,6 +281,63 @@ mod tests {
         );
     }
 
+    /// The commented example shipped in the .deb
+    /// (`packaging/score_server.toml`).
+    const PACKAGED_EXAMPLE: &str = include_str!("../packaging/score_server.toml");
+
+    #[test]
+    fn the_packaged_example_changes_nothing_as_shipped() {
+        assert_eq!(
+            ServerConfig::parse(PACKAGED_EXAMPLE).ok(),
+            Some(ServerConfig::default())
+        );
+    }
+
+    #[test]
+    fn the_packaged_example_sets_every_key_once_uncommented() {
+        // A setting is a commented `# key = value` line (dprint keeps the
+        // space after `#`); the rest is prose.
+        let is_key = |key: &str| {
+            !key.is_empty() && key.chars().all(|ch| ch.is_ascii_lowercase() || ch == '_')
+        };
+        let uncommented: String = PACKAGED_EXAMPLE
+            .lines()
+            .map(|line| match line.strip_prefix("# ") {
+                Some(setting)
+                    if setting
+                        .split_once(" = ")
+                        .is_some_and(|(key, _)| is_key(key)) =>
+                {
+                    setting
+                }
+                _ => line,
+            })
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let parsed = ServerConfig::parse(&uncommented);
+        assert!(parsed.is_ok(), "{parsed:?}");
+        let parsed = parsed.unwrap_or_default();
+        // Exhaustive: a new field fails to compile here until the example
+        // documents it.
+        let ServerConfig {
+            port,
+            host,
+            root,
+            open,
+            soundfont,
+            index,
+            favorites,
+            musicbrainz,
+            cover_cache_mb,
+            allow_edit,
+            watch,
+        } = parsed;
+        assert!(port.is_some() && host.is_some() && root.is_some() && open.is_some());
+        assert!(soundfont.is_some() && index.is_some() && favorites.is_some());
+        assert!(musicbrainz.is_some() && cover_cache_mb.is_some());
+        assert!(allow_edit.is_some() && watch.is_some());
+    }
+
     #[test]
     fn soundfont_wrong_type_reports_invalid_type() {
         let err = ServerConfig::parse("soundfont = 42").unwrap_err();
