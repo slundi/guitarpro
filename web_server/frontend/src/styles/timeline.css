@@ -117,6 +117,9 @@
 .timeline-corner-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 #timeline-reset-order { padding: 0 5px; font-size: 0.72rem; cursor: pointer; }
 #timeline-reset-order[hidden] { display: none; }
+#timeline-write-order { padding: 0 5px; font-size: 0.72rem; cursor: pointer; }
+#timeline-write-order[hidden] { display: none; }
+#timeline-write-order:disabled { opacity: 0.6; cursor: wait; }
 #timeline-drop {
   position: absolute;
   left: 0;

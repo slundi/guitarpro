@@ -560,16 +560,13 @@ fn write_voice(
         for (beat_idx, beat) in voice.beats.iter().enumerate() {
             let here = (position, voice_idx, beat_idx);
             let beat_tuplet = beat.duration.tuplet.filter(|t| t.actual != t.normal);
-            let should_close =
-                in_tuplet
-                    .as_ref()
-                    .is_some_and(|(open, written, base_ticks, ..)| {
-                        *written >= u32::from(open.actual.max(1)) * *base_ticks
-                            || beat_tuplet != Some(*open)
-                    });
-            if should_close
-                && let Some((ratio, written, base, id, pos)) = in_tuplet.take()
-            {
+            let should_close = in_tuplet
+                .as_ref()
+                .is_some_and(|(open, written, base_ticks, ..)| {
+                    *written >= u32::from(open.actual.max(1)) * *base_ticks
+                        || beat_tuplet != Some(*open)
+                });
+            if should_close && let Some((ratio, written, base, id, pos)) = in_tuplet.take() {
                 close_tuplet_group(out, &ratio, written, base, id, pos);
             }
             if let Some(&gap) = layout.gaps.get(beat_idx)
@@ -1111,8 +1108,18 @@ fn close_tuplet_group(
 fn write_tuplet_def(out: &mut String, id: u32, ratio: &Tuplet, base_value: NoteValue) {
     let base = duration_kind_name(base_value);
     writeln!(out, "          <Tuplet id=\"{id}\">").ok();
-    writeln!(out, "            <normalNotes>{}</normalNotes>", ratio.normal).ok();
-    writeln!(out, "            <actualNotes>{}</actualNotes>", ratio.actual).ok();
+    writeln!(
+        out,
+        "            <normalNotes>{}</normalNotes>",
+        ratio.normal
+    )
+    .ok();
+    writeln!(
+        out,
+        "            <actualNotes>{}</actualNotes>",
+        ratio.actual
+    )
+    .ok();
     writeln!(out, "            <baseNote>{base}</baseNote>").ok();
     writeln!(out, "            <Number>").ok();
     writeln!(out, "              <style>Tuplet</style>").ok();

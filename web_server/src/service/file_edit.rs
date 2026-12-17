@@ -32,6 +32,10 @@ use super::metadata::write::{backup_path, make_backup, replace_contents};
 use super::metadata::{EDITING_OFF, MetadataService};
 use super::paths::RootedPath;
 use super::score_file::{ExportFormat, LoadedFile, encode, read_score_file, session_from_bytes};
+use crate::store::userdata::UserLibrary;
+use crate::store::userdata::track_remap::{
+    DroppedRows, TrackUserData, remap_tracks, track_user_data,
+};
 
 /// Whether writing a file of extension `ext` again loses what our writers
 /// don't keep (GP7 layout and assets, MuseScore styles).
@@ -62,6 +66,10 @@ pub struct Edited<T> {
     /// untouched; `None` for one the edit made or changed. Untouched tracks
     /// are checked against the file read back.
     pub origins: Vec<Option<usize>>,
+    /// The edit moved or removed tracks (22.1): for each of the file's
+    /// tracks, its index after (`None`: removed). The user's data kept by
+    /// track index follows it once the file is saved.
+    pub remap: Option<Vec<Option<usize>>>,
 }
 
 impl<T> Edited<T> {
@@ -71,7 +79,28 @@ impl<T> Edited<T> {
         let origins = (0..song.tracks.len())
             .map(|index| (index < file_tracks && !changed.contains(&index)).then_some(index))
             .collect();
-        Self { outcome, origins }
+        Self {
+            outcome,
+            origins,
+            remap: None,
+        }
+    }
+
+    /// The file's tracks moved or removed as `remap` says (for each, its
+    /// index after), untouched otherwise; the song's tracks no file track
+    /// went to are new.
+    pub fn moving(outcome: T, song: &Song, remap: Vec<Option<usize>>) -> Self {
+        let mut origins = vec![None; song.tracks.len()];
+        for (old, new) in remap.iter().enumerate() {
+            if let Some(origin) = new.and_then(|new| origins.get_mut(new)) {
+                *origin = Some(old);
+            }
+        }
+        Self {
+            outcome,
+            origins,
+            remap: Some(remap),
+        }
     }
 }
 
@@ -125,6 +154,18 @@ pub struct EditCheck<T> {
     pub changed: Vec<TrackChange>,
     /// Bars, time or key signatures, tempos, markers or repeats change.
     pub timeline_changed: bool,
+    /// What the user keeps on the tracks the edit removes, deleted by the
+    /// save (tracks with none left out).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed_data: Vec<RemovedTrackData>,
+}
+
+/// What the user keeps on a track the edit removes.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct RemovedTrackData {
+    pub name: String,
+    #[serde(flatten)]
+    pub data: TrackUserData,
 }
 
 /// The changes of a [`check`] the user agreed to.
@@ -144,6 +185,9 @@ pub struct EditSaved<T> {
     pub outcome: T,
     /// A `.bak` was made (the file's first edit).
     pub backup: bool,
+    /// The user's data deleted with removed tracks.
+    #[serde(skip_serializing_if = "DroppedRows::is_empty")]
+    pub dropped: DroppedRows,
     /// What the server couldn't bring up to date (the file is saved).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
@@ -174,6 +218,69 @@ struct Trial<T> {
     on_disk: Vec<u8>,
     changed: Vec<TrackChange>,
     timeline_changed: bool,
+    /// The edit's track remap, with the tracks' names after.
+    remap: Option<Remap>,
+}
+
+/// Where the file's tracks went (22.1), and the names of the tracks after.
+struct Remap {
+    tracks: Vec<Option<usize>>,
+    names: Vec<String>,
+}
+
+impl Remap {
+    /// The file's tracks the edit removes.
+    fn removed(&self) -> Vec<usize> {
+        self.tracks
+            .iter()
+            .enumerate()
+            .filter_map(|(old, new)| new.is_none().then_some(old))
+            .collect()
+    }
+}
+
+/// What the user keeps on the tracks of `file` that `remap` removes.
+fn removed_data(
+    userdata: Option<&UserLibrary>,
+    path: &Path,
+    file: &LoadedFile,
+    remap: &Remap,
+) -> Result<Vec<RemovedTrackData>, ServiceError> {
+    let removed = remap.removed();
+    let (Some(userdata), false, Some(path)) = (userdata, removed.is_empty(), path.to_str()) else {
+        return Ok(Vec::new());
+    };
+    let found = userdata
+        .connect()
+        .and_then(|conn| track_user_data(&conn, path, &removed))
+        .map_err(|err| {
+            ServiceError::Internal(format!("reading the tracks' user data failed: {err}"))
+        })?;
+    Ok(found
+        .into_iter()
+        .map(|data| RemovedTrackData {
+            name: track_name(&file.song, data.track),
+            data,
+        })
+        .collect())
+}
+
+/// The user's data on the file at `path` follows its tracks; what was
+/// deleted, else a warning.
+fn follow_tracks(
+    userdata: Option<&UserLibrary>,
+    path: &Path,
+    remap: &Remap,
+) -> Result<DroppedRows, String> {
+    let (Some(userdata), Some(path)) = (userdata, path.to_str()) else {
+        return Ok(DroppedRows::default());
+    };
+    userdata
+        .connect()
+        .and_then(|mut conn| remap_tracks(&mut conn, path, &remap.tracks, &remap.names))
+        .map_err(|err| {
+            format!("The licks, setups and players of the tracks weren't updated: {err}")
+        })
 }
 
 /// Consecutive bars as ranges.
@@ -257,6 +364,22 @@ fn trial<E: FileEdit>(
             song.tracks.len()
         )));
     }
+    let remap = match edited.remap {
+        Some(tracks) if tracks.len() != file.song.tracks.len() => {
+            return Err(ServiceError::Internal(format!(
+                "the edit moves {} tracks, the file has {}",
+                tracks.len(),
+                file.song.tracks.len()
+            )));
+        }
+        Some(tracks) => Some(Remap {
+            tracks,
+            names: (0..song.tracks.len())
+                .map(|index| song.tracks[index].name.trim().to_owned())
+                .collect(),
+        }),
+        None => None,
+    };
     let data = encode_as(&song, &file.ext)?;
     // Never write a file that doesn't read back as edited.
     let reread = session_from_bytes(Bytes::from(data.clone()), file.file_name.clone())
@@ -278,6 +401,7 @@ fn trial<E: FileEdit>(
         on_disk: on_disk.to_vec(),
         changed,
         timeline_changed,
+        remap,
     })
 }
 
@@ -289,8 +413,13 @@ pub async fn check<E: FileEdit>(
     edit: E,
 ) -> Result<EditCheck<E::Outcome>, ServiceError> {
     let path = target_path(metadata, root, &file)?;
+    let userdata = metadata.userdata();
     blocking(move || {
         let trial = trial(&file, &path, &edit)?;
+        let removed_data = match &trial.remap {
+            Some(remap) => removed_data(userdata.as_deref(), &path, &file, remap)?,
+            None => Vec::new(),
+        };
         Ok(EditCheck {
             outcome: trial.outcome,
             format: file.ext.clone(),
@@ -298,6 +427,7 @@ pub async fn check<E: FileEdit>(
             backup: !backup_path(&path).exists(),
             changed: trial.changed,
             timeline_changed: trial.timeline_changed,
+            removed_data,
         })
     })
     .await
@@ -350,15 +480,34 @@ pub async fn save<E: FileEdit>(
         };
         let backup = make_backup(&target, &trial.on_disk).map_err(failed)?;
         replace_contents(&target, &trial.data).map_err(failed)?;
-        Ok(EditSaved {
-            outcome: trial.outcome,
-            backup,
-            warnings: Vec::new(),
-        })
+        Ok((
+            EditSaved {
+                outcome: trial.outcome,
+                backup,
+                dropped: DroppedRows::default(),
+                warnings: Vec::new(),
+            },
+            trial.remap,
+        ))
     })
     .await?;
-    let warnings = metadata.follow_move(path.clone(), path).await;
-    Ok(EditSaved { warnings, ..saved })
+    let (saved, remap) = saved;
+    let mut warnings = metadata.follow_move(path.clone(), path.clone()).await;
+    let mut dropped = DroppedRows::default();
+    if let Some(remap) = remap {
+        let userdata = metadata.userdata();
+        let followed =
+            blocking(move || Ok(follow_tracks(userdata.as_deref(), &path, &remap))).await?;
+        match followed {
+            Ok(rows) => dropped = rows,
+            Err(warning) => warnings.push(warning),
+        }
+    }
+    Ok(EditSaved {
+        dropped,
+        warnings,
+        ..saved
+    })
 }
 
 #[cfg(test)]
@@ -488,6 +637,20 @@ mod tests {
         // Three in the file, the fourth added.
         let edited = Edited::keeping((), 3, &song, &[1]);
         assert_eq!(edited.origins, [Some(0), None, Some(2), None]);
+        assert_eq!(edited.remap, None);
+    }
+
+    #[test]
+    fn origins_of_moved_tracks_point_back() {
+        let song = Song {
+            tracks: vec![Default::default(); 3],
+            ..Song::default()
+        };
+        // Four in the file: the second removed, the last moved first.
+        let remap = vec![Some(1), None, Some(2), Some(0)];
+        let edited = Edited::moving((), &song, remap.clone());
+        assert_eq!(edited.origins, [Some(3), Some(0), Some(2)]);
+        assert_eq!(edited.remap, Some(remap));
     }
 
     #[tokio::test]

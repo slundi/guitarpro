@@ -13,6 +13,7 @@ import {
   needsNotice,
   projectLyrics,
   projectionSummary,
+  remapLyricChoices,
   saveLyricChoice,
   showsLyricsControl,
   snapshotLyrics,
@@ -332,5 +333,28 @@ describe("lyrics in exports", () => {
     expect(lyricsNoticeKinds(quiet)).toEqual([]);
     expect(lyricsNoticeKinds({ ...quiet, moved: 2, kept_source: true })).toEqual(["keptSource", "moved"]);
     expect(lyricsNoticeKinds({ ...quiet, unsupported: true })).toEqual(["unsupported"]);
+  });
+});
+
+describe("remapLyricChoices", () => {
+  it("moves a file's choices with its tracks, dropping removed ones", () => {
+    const storage = new MemoryStorage();
+    saveLyricChoice(storage, "song.gp5", 0, 2);
+    saveLyricChoice(storage, "song.gp5", 3, 1);
+    saveLyricChoice(storage, "other.gp", 0, 1);
+    // 0 → 1, 1 removed, 2 → 0, 3 → 2.
+    remapLyricChoices(storage, "song.gp5", [1, null, 0, 2]);
+    expect([...loadLyricChoices(storage, "song.gp5")]).toEqual([[1, 0]]);
+    expect([...loadLyricChoices(storage, "other.gp")]).toEqual([[0, 1]]);
+  });
+
+  it("forgets a file left without choices, and leaves unknown files alone", () => {
+    const storage = new MemoryStorage();
+    saveLyricChoice(storage, "song.gp5", 0, 1);
+    remapLyricChoices(storage, "song.gp5", [0, null]);
+    expect(JSON.parse(storage.getItem(PREF_LYRICS_FROM) ?? "")).toEqual({});
+    remapLyricChoices(storage, "missing.gp5", [1, 0]);
+    expect(JSON.parse(storage.getItem(PREF_LYRICS_FROM) ?? "")).toEqual({});
+    expect(() => remapLyricChoices(null, "song.gp5", [1, 0])).not.toThrow();
   });
 });

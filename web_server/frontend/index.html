@@ -466,6 +466,10 @@
     <div id="main">
       <aside id="sidebar">
         <div class="sidebar-label" data-i18n="sidebar.tracks">Tracks</div>
+        <!-- Shown when the tracks aren't in the file's order (13.2) and the file may be edited (22.4) -->
+        <div id="track-order-bar" class="edit-only" hidden>
+          <button type="button" id="track-order-write" title="Save the tracks in the order shown into the file itself (the whole file is written again)…" data-i18n-title="trackOrder.write.title">💾 <span data-i18n="trackOrder.write">Write this order into the file</span></button>
+        </div>
         <div id="track-list"></div>
         <div class="sidebar-divider"></div>
         <div class="sidebar-label" data-i18n="sidebar.selection">Selection</div>
@@ -576,6 +580,8 @@
               <span data-i18n="sidebar.tracks">Tracks</span>
               <!-- Shown when the tracks aren't in the file's order (13.2) -->
               <button type="button" id="timeline-reset-order" class="gear-tool" title="Back to the file's track order" aria-label="Back to the file's track order" data-i18n-title="timeline.resetOrder" data-i18n-aria-label="timeline.resetOrder" hidden>↺</button>
+              <!-- Write the order shown into the file (22.4) -->
+              <button type="button" id="timeline-write-order" class="gear-tool edit-only" title="Save the tracks in the order shown into the file itself (the whole file is written again)…" aria-label="Write this order into the file" data-i18n-title="trackOrder.write.title" data-i18n-aria-label="trackOrder.write" hidden>💾</button>
               <!-- Merge two tracks into a new one (src/mergeView.ts) -->
               <button type="button" id="timeline-merge" class="timeline-switch" aria-pressed="false" title="Merge two tracks into a new one (a lead and its solo or intro)…" aria-label="Merge tracks" data-i18n-title="merge.button.title" data-i18n-aria-label="merge.button.label">⊕</button>
             </span>

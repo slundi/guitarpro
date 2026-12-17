@@ -30,6 +30,7 @@ pub mod settings;
 pub mod setups;
 pub mod tags;
 pub mod track_orders;
+pub mod track_remap;
 
 const DB_FILE: &str = "library.db";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);

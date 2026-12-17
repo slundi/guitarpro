@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { acceptedOf, barCount, barRangesText, changeParts, type EditCheckBase, needsCare, type TrackChange } from "./fileEdit";
+import {
+  acceptedOf,
+  barCount,
+  barRangesText,
+  changeParts,
+  type EditCheckBase,
+  needsCare,
+  orderLines,
+  type RemovedTrackData,
+  removedParts,
+  type TrackChange,
+} from "./fileEdit";
 
 const clean: EditCheckBase = { format: "gp5", lossy: false, backup: true, changed: [], timeline_changed: false };
 
@@ -9,6 +20,15 @@ const lead: TrackChange = {
   setup: false,
   bars: [{ first: 2, last: 4 }, { first: 8, last: 8 }],
   lyrics: false,
+};
+
+const drums: RemovedTrackData = {
+  track: 4,
+  name: "Drums",
+  licks: 2,
+  favorite: true,
+  setups: ["Live", "Studio"],
+  players: [{ person: "Max", band: "Foxes" }],
 };
 
 describe("bar ranges", () => {
@@ -37,10 +57,32 @@ describe("a check", () => {
     expect(needsCare({ ...clean, lossy: true })).toBe(true);
     expect(needsCare({ ...clean, changed: [lead] })).toBe(true);
     expect(needsCare({ ...clean, timeline_changed: true })).toBe(true);
+    expect(needsCare({ ...clean, removed_data: [] })).toBe(false);
+    expect(needsCare({ ...clean, removed_data: [drums] })).toBe(true);
   });
 
   it("tells a track's setup, bars and lyrics in that order", () => {
     expect(changeParts(lead)).toEqual([{ kind: "bars", count: 4, text: "3–5, 9" }]);
     expect(changeParts({ ...lead, setup: true, lyrics: true, bars: [] })).toEqual([{ kind: "setup" }, { kind: "lyrics" }]);
+  });
+});
+
+describe("removed tracks and orders", () => {
+  it("tells what a removed track takes with it", () => {
+    expect(removedParts(drums)).toEqual([
+      { kind: "licks", count: 2 },
+      { kind: "favorite" },
+      { kind: "setups", names: "“Live”, “Studio”" },
+      { kind: "players", names: "Max (Foxes)" },
+    ]);
+    expect(removedParts({ ...drums, licks: 0, favorite: false, setups: [], players: [] })).toEqual([]);
+  });
+
+  it("numbers the tracks in their new order", () => {
+    expect(orderLines([2, 0, 1], ["Bass", " ", "Rhythm"], (old) => `Track ${old + 1}`)).toEqual([
+      "1. Bass",
+      "2. Track 1",
+      "3. Rhythm",
+    ]);
   });
 });

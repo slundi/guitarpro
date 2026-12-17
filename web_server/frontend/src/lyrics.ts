@@ -287,3 +287,27 @@ export function saveLyricChoice(
     // Storage unavailable: keep the in-memory state only.
   }
 }
+
+/** A file's tracks moved (22.1): its remembered choices follow, those
+ * naming a removed track (`null` in `remap`, old index → new) go. */
+export function remapLyricChoices(
+  storage: FlagStorage | null,
+  fileName: string,
+  remap: ReadonlyArray<number | null>,
+): void {
+  const all = readChoices(storage);
+  if (!all[fileName]) return;
+  const moved: Record<string, number> = {};
+  for (const [target, source] of loadLyricChoices(storage, fileName)) {
+    const to = remap[target] ?? null;
+    const from = remap[source] ?? null;
+    if (to !== null && from !== null) moved[String(to)] = from;
+  }
+  if (Object.keys(moved).length > 0) all[fileName] = moved;
+  else delete all[fileName];
+  try {
+    storage?.setItem(PREF_LYRICS_FROM, JSON.stringify(all));
+  } catch {
+    // Storage unavailable: the old choices stay, for indexes that moved.
+  }
+}

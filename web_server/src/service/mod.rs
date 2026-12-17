@@ -40,6 +40,7 @@ pub mod settings;
 pub mod setups;
 pub mod soundfont;
 pub mod tags;
+pub mod track_edit;
 pub mod track_info;
 pub mod track_order;
 pub mod track_style;

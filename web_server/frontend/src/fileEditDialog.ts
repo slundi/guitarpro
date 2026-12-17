@@ -5,7 +5,7 @@
 // into the file". Rules in fileEdit.ts.
 
 import { element } from "./domKit";
-import { type ChangePart, type EditCheckBase, changeParts, needsCare } from "./fileEdit";
+import { type ChangePart, type EditCheckBase, type RemovedPart, changeParts, needsCare, removedParts } from "./fileEdit";
 import { t } from "./i18n";
 
 export interface FileEditConfirm {
@@ -82,6 +82,35 @@ function changedSection(check: EditCheckBase): HTMLElement | null {
   return section;
 }
 
+function removedPartText(part: RemovedPart): string {
+  switch (part.kind) {
+    case "licks":
+      return t("fileEdit.removed.licks", { count: part.count });
+    case "favorite":
+      return t("fileEdit.removed.favorite");
+    case "setups":
+      return t("fileEdit.removed.setups", { names: part.names });
+    case "players":
+      return t("fileEdit.removed.players", { names: part.names });
+  }
+}
+
+/** What the user keeps on the tracks the edit removes (22.1). */
+function removedSection(check: EditCheckBase): HTMLElement | null {
+  const removed = check.removed_data ?? [];
+  if (removed.length === 0) return null;
+  const section = element("div", "file-edit-changed file-edit-removed");
+  section.append(element("div", "file-edit-changed-title", t("fileEdit.removed.title")));
+  const list = element("ul", "file-edit-changed-list");
+  for (const data of removed) {
+    const item = element("li");
+    item.append(element("strong", undefined, data.name), document.createTextNode(`: ${removedParts(data).map(removedPartText).join(", ")}`));
+    list.append(item);
+  }
+  section.append(list);
+  return section;
+}
+
 /** Ask before writing an edit into the file: whether to save. */
 export function confirmFileEdit(options: FileEditConfirm): Promise<boolean> {
   setUpHandlers();
@@ -94,6 +123,8 @@ export function confirmFileEdit(options: FileEditConfirm): Promise<boolean> {
   for (const line of options.details) content.append(element("div", "file-edit-detail", line));
   content.append(element("div", "file-edit-note", t("fileEdit.rewrite", { format: check.format.toUpperCase() })));
   if (check.lossy) content.append(element("div", "file-edit-warning", t("fileEdit.lossy")));
+  const removed = removedSection(check);
+  if (removed) content.append(removed);
   const changed = changedSection(check);
   if (changed) content.append(changed);
   content.append(element("div", "file-edit-note", check.backup ? t("fileEdit.backup") : t("fileEdit.backupKept")));

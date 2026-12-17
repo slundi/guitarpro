@@ -104,6 +104,7 @@ import {
   projectLyrics,
   projectionSummary,
   type ProjectionStats,
+  remapLyricChoices,
   saveLyricChoice,
   showsLyricsControl,
   snapshotLyrics,
@@ -505,7 +506,8 @@ import {
 import { DEFAULT_RENAME_PATTERN, type SaveItem } from "./metadataEdit";
 import { isMetadataEditorOpen, openMetadataEditor } from "./metadataDialog";
 import { isOrganizerOpen, openOrganizer, type OrganizerHooks, resumeOrganizer } from "./organizeDialog";
-import { isFileEditDialogOpen } from "./fileEditDialog";
+import { type EditCheck, type EditSavedBase, acceptedOf, orderLines } from "./fileEdit";
+import { confirmFileEdit, isFileEditDialogOpen } from "./fileEditDialog";
 import { type ApplyResult, DEFAULT_LAYOUT as DEFAULT_FOLDER_LAYOUT, folderLeft, movedPaths } from "./organizePlan";
 import { Selection, capFiles } from "./selection";
 import { attachSelection, editButton, rowCheckbox } from "./selectionView";
@@ -552,6 +554,7 @@ import { EMPTY_MIX, type MixerState, exportMix, isSilenced, levelFromAlphaTab, s
 import { type MergeSaved, orderWithMerged } from "./merge";
 import { initMergeView } from "./mergeView";
 import { type OrderedTrack, type TrackOrder, fileOrder, inOrder, isFileOrder, resolveOrder, savedOrder } from "./trackOrder";
+import { type TrackRemap, orderRemap, remapTab } from "./trackRemap";
 import { midiFileName, midiRequest, singingTracks } from "./midiExport";
 
 // Files checked for a batch edit, one selection per list (Part 15.4; wired
@@ -970,6 +973,8 @@ const timelineView = initTimelineView({
   loopTicks: () => api.playbackRange,
   order: () => trackOrder ?? fileOrder(api.score?.tracks.length ?? 0),
   setOrder: (order) => applyTrackOrder(order, true),
+  canWriteOrder: () => canEditScore(),
+  writeOrder: () => void writeTrackOrder(),
   barEfforts: (track) => barEffortsOf(track),
   // Only called once the page is up, after `mergeView` below exists.
   mergeRow: () => mergeView.row(),
@@ -1745,6 +1750,7 @@ function loadScore(id: string): void {
   currentScorePath = null;
   refreshEditAffordance();
   trackOrder = null;
+  refreshOrderWrite();
   setupsView.reset();
   playersView.reset();
   currentFavoriteTracks = [];
@@ -3159,6 +3165,7 @@ function applyTrackOrder(order: TrackOrder, save: boolean): void {
     const sorted = inOrder(shown, trackOrder);
     if (sorted.some((track, position) => track !== shown[position])) renderShownTracks(sorted);
   }
+  refreshOrderWrite();
   timelineView.refresh();
   mixerView.refresh();
   if (save && currentScorePath && score) void saveTrackOrder(currentScorePath, score.tracks.map((track) => track.name));
@@ -6912,6 +6919,7 @@ function refreshEditAffordance(): void {
   // Looked up here: a score can load before this part of the page has run.
   const editInfo = document.getElementById("edit-info-btn");
   if (editInfo) editInfo.hidden = !editable;
+  refreshOrderWrite();
 }
 
 function editCurrentScore(): void {
@@ -7085,6 +7093,100 @@ async function showMergedTrack(result: MergeSaved, first: number, second: number
   details.push(...(result.warnings ?? []));
   showToast("success", t("merge.done", { name: result.name }), details.join("\n"));
 
+  pendingRestore = findTab(tabs, tab.key) ?? null;
+  favoriteTrackPending = false;
+  loadScore(id);
+  refreshLibrary();
+}
+
+// ── Track order written into the file (22.4) ──────────────────────────────────
+// The view order (13.2) offered for the file itself, in the sidebar and the
+// timeline's corner: check → confirmation → save, then what the page keeps
+// by track index follows the tracks (22.1) and the score is loaded again.
+
+/** The sidebar's "Write this order into the file": while the order shown
+ * isn't the file's and the file may be edited. */
+function refreshOrderWrite(): void {
+  const bar = document.getElementById("track-order-bar");
+  if (bar) bar.hidden = trackOrder === null || !canEditScore();
+}
+
+function orderWriteButtons(): HTMLButtonElement[] {
+  return ["track-order-write", "timeline-write-order"].flatMap((id) => {
+    const button = document.getElementById(id);
+    return button instanceof HTMLButtonElement ? [button] : [];
+  });
+}
+
+/** Write the order shown into the open file. */
+async function writeTrackOrder(): Promise<void> {
+  const id = currentScoreId;
+  const order = trackOrder;
+  const buttons = orderWriteButtons();
+  if (!id || !order || !canEditScore() || buttons.some((button) => button.disabled)) return;
+  const post = (path: string, body: object): Promise<Response> =>
+    fetch(`/api/score/${id}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const failed = async (res: Response): Promise<void> => {
+    const err = await parseApiError(res);
+    const detail = res.status === 409 ? t("merge.conflict") : err.detail || err.error;
+    showToast("error", t("trackOrder.failed"), detail);
+  };
+  for (const button of buttons) button.disabled = true;
+  try {
+    // A trial run first: what the save writes, other tracks that change.
+    const checked = await post("/tracks/order/check", { order });
+    if (!checked.ok) {
+      await failed(checked);
+      return;
+    }
+    const check = await checked.json() as EditCheck<Reordered>;
+    const details = orderLines(check.order, check.names, (old) => t("setups.track", { number: old + 1 }));
+    if (!await confirmFileEdit({ title: t("trackOrder.confirm.title"), details, check })) return;
+    const res = await post("/tracks/order", { order, accept: acceptedOf(check) });
+    if (!res.ok) {
+      await failed(res);
+      return;
+    }
+    const saved = await res.json() as Reordered & EditSavedBase;
+    const notes = saved.backup ? [t("merge.done.backup")] : [];
+    showToast("success", t("trackOrder.done"), [...notes, ...(saved.warnings ?? [])].join("\n"));
+    reloadWithTracksMoved(id, orderRemap(saved.order));
+  } catch (e) {
+    showToast("error", t("trackOrder.failed"), e instanceof Error ? e.message : String(e));
+  } finally {
+    for (const button of buttons) button.disabled = false;
+  }
+}
+
+document.getElementById("track-order-write")?.addEventListener("click", () => void writeTrackOrder());
+
+/** What a reorder wrote: the file's track indexes in their new order, and
+ * the tracks' names in it. */
+interface Reordered {
+  order: number[];
+  names: string[];
+}
+
+/** The open file's tracks moved or were removed (`remap`, old index → new):
+ * the tab's shown tracks, setups, mix and view edits and the remembered
+ * lyrics choices follow (the server moved its own data and cleared the
+ * view order), then the score is loaded again from its reloaded session. */
+function reloadWithTracksMoved(id: string, remap: TrackRemap): void {
+  const tab = findBySession(tabs, id);
+  if (!tab) return;
+  const count = api.score?.tracks.length ?? remap.length;
+  const snapshot = snapshotOf(tab) ?? {};
+  const merged = { ...tab, ...snapshot };
+  // Every track shown is all of them, whatever the order.
+  const shown = merged.tracks && merged.tracks.length < count ? merged.tracks : null;
+  tabs = updateTab(tabs, tab.key, { ...snapshot, ...remapTab({ ...merged, tracks: shown }, remap) });
+  persistTabs();
+  if (currentFileName) remapLyricChoices(browserStorage(), currentFileName, remap);
+  trackOrder = null;
   pendingRestore = findTab(tabs, tab.key) ?? null;
   favoriteTrackPending = false;
   loadScore(id);

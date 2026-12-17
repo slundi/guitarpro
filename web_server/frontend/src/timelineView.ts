@@ -67,6 +67,11 @@ export interface TimelineDeps {
   barEfforts(track: number): Map<number, BarEffort>;
   /** Show the tracks in `order` (`null`: the file's) and keep it. */
   setOrder(order: number[] | null): void;
+  /** The order shown may be written into the file (22.4): editing on, a
+   * file on disk. */
+  canWriteOrder(): boolean;
+  /** Write the order shown into the file. */
+  writeOrder(): void;
   /** Merging tracks: the preview row under the tracks, `null` otherwise. */
   mergeRow(): MergeRow | null;
 }
@@ -170,7 +175,9 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
   };
   const legend = panel.querySelector<HTMLElement>(".timeline-legend");
   const corner = panel.querySelector<HTMLElement>(".timeline-corner");
+  const writeOrder = document.getElementById("timeline-write-order") as HTMLButtonElement;
   resetOrder.addEventListener("click", () => deps.setOrder(null));
+  writeOrder.addEventListener("click", () => deps.writeOrder());
 
   let cells: TimelineCell[][] = [];
   let contents: string[][] = [];
@@ -530,6 +537,7 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
       names.append(line);
     }
     resetOrder.hidden = isFileOrder(rowOrder());
+    writeOrder.hidden = resetOrder.hidden || !deps.canWriteOrder();
   }
 
   /** Drag a row by its handle: a line shows where it goes. */

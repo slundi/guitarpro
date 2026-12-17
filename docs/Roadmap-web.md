@@ -1641,6 +1641,8 @@ User's choices:
 - **What hangs on a removed track** (licks, setups, players, ★ track stars):
   listed in the confirmation, deleted by the save; the other tracks' rows are
   renumbered
+- **Reorder** (22.4): written from the view order of 13.2 only (timeline and
+  sidebar), no dialog of its own
 
 ### Order
 
@@ -1670,7 +1672,7 @@ share the chord builder of 22.6a.
       - read-back check for every edit: the **notation hash** (per track,
       Notation duplicates) of each track the edit didn't touch is the same
       after, so a writer bug can't silently change other tracks
-- [ ] 22.1 **Track remap**: an edit that moves or drops tracks returns
+- [x] 22.1 **Track remap**: an edit that moves or drops tracks returns
       `old index → Some(new) | None`; one user-data transaction applies it to
       `licks`, `favorite_tracks`, `track_setups`, `song_players` (names
       updated too) and `track_orders` (cleared: the file has the order now);
@@ -1679,6 +1681,19 @@ share the chord builder of 22.6a.
       Foxes`). The client remaps its own per-file state: `lyricsFrom`
       (`src/lyrics.ts`, source and target), the tab's hidden tracks,
       per-track overlays, mixer and chord rewrites, else drops them
+      - `Edited::moving(outcome, song, remap)` (`file_edit.rs`): the
+      notation check compares each moved track with its old self; the check
+      tells `removed_data` (what hangs on removed tracks), the save
+      `dropped` (rows deleted); edits without a remap (the merge) leave the
+      user's data and the view order alone
+      - `store/userdata/track_remap.rs`: `remap_tracks` (through negative
+      indexes, so `(path, track)` keys never meet), `track_user_data`; rows
+      of an index the remap doesn't know are left alone
+      - client: `src/trackRemap.ts` (pure: shown tracks, setups, mix, chord
+      picks, bass removals, lyrics sources), `remapLyricChoices`
+      (`lyrics.ts`), `reloadWithTracksMoved` in `main.ts`; the per-track
+      overlays (chords, scales, fingering) are computed again at load, they
+      keep nothing by index
 - [ ] 22.2 **Remove tracks** (needs 22.0, 22.1): Tracks sidebar › a
       track's menu › _Remove from file…_, several at once (☑); never all of
       them. `guitarpro::edit::tracks::remove_tracks(song, &[indexes])`:
@@ -1690,12 +1705,27 @@ share the chord builder of 22.6a.
       hashes unchanged
 - [x] 22.3 **A copy without a track**: exists, ⋯ › Extract › _Invert
       selection_ (8.2)
-- [ ] 22.4 **Reorder in the file** (needs 22.0, 22.1): when the view order
+- [x] 22.4 **Reorder in the file** (needs 22.0, 22.1): when the view order
       of 13.2 differs from the file's, the timeline and sidebar offer
       _Write this order into the file_; the view order is then cleared.
       `guitarpro::edit::tracks::reorder_tracks(song, &permutation)`: GP3–5
       `track_choice` follows, channels stay with their track.
       `/api/score/{id}/tracks/order[/preview]`
+      - only from the view order, no dialog of its own (user's choice)
+      - `POST /api/score/{id}/tracks/order/check` and `…/tracks/order` with
+      `{ order: [file indexes, new order], accept }` → `{ order, names }`;
+      the file's own order is refused (400); the read back must name the
+      tracks in the new order
+      - `service/track_edit.rs`, `http/track_edit.rs`; 💾 in the timeline's
+      corner (beside ↺) and `#track-order-bar` under the sidebar's Tracks,
+      both only when editing is on; the confirmation lists the new order
+      - tested per format (GP3, GP4, GP5, GPX, GP, MSCZ): each track reads
+      back where it went with its notation, the changes a plain rewrite
+      makes anyway are the only ones shown; in headless Firefox on
+      `fret-diagram_2instruments.gpx` and `all-percussion.gpx` (a hidden
+      track stays hidden at its new index)
+      - known, not from this step: our GP5 rewrite of `Demo v5.gp5` and our
+      GPX export of `all-percussion.gpx` don't load in alphaTab (see 13.4)
 - [ ] 22.5 **Lyrics** (needs 22.0):
       - _Save into the file_ beside 🎤 from [track] when a projection is
       shown: the target track gets the source's syllables, as shown
@@ -1744,7 +1774,6 @@ share the chord builder of 22.6a.
   one; diagrams written by default or names only
 - **22.6c**: save each chord at once instead of a batch (a whole-file rewrite
   each time)
-- **22.4**: only from the view order (13.2), or also a dialog of its own
 - **After a merge (13.4)**: offer to remove the two muted originals (22.2)
 
 ### Later

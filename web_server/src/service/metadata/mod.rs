@@ -464,6 +464,11 @@ impl MetadataService {
         Ok(items)
     }
 
+    /// The user's data, when the server keeps it.
+    pub(crate) fn userdata(&self) -> Option<Arc<UserLibrary>> {
+        self.userdata.clone()
+    }
+
     /// Wait for the saves and moves before: one change to files at a time.
     pub(crate) async fn edit_lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.edits.lock().await

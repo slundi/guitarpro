@@ -35,6 +35,7 @@ mod setups;
 mod soundfont;
 mod sse;
 mod tags;
+mod track_edit;
 mod track_order;
 mod upload;
 mod userdata;
@@ -127,6 +128,11 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/score/{id}/merge", post(merge::save))
         .route("/api/score/{id}/merge/check", post(merge::check))
         .route("/api/score/{id}/merge/preview", post(merge::preview))
+        .route("/api/score/{id}/tracks/order", post(track_edit::save))
+        .route(
+            "/api/score/{id}/tracks/order/check",
+            post(track_edit::check),
+        )
         .route("/api/score/{id}/raw", get(score::raw))
         .route("/api/score/{id}/download", get(score::download))
         .route("/api/score/{id}/info", get(score::info))
