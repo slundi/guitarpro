@@ -506,7 +506,7 @@ import {
 import { DEFAULT_RENAME_PATTERN, type SaveItem } from "./metadataEdit";
 import { isMetadataEditorOpen, openMetadataEditor } from "./metadataDialog";
 import { isOrganizerOpen, openOrganizer, type OrganizerHooks, resumeOrganizer } from "./organizeDialog";
-import { type EditCheck, type EditSavedBase, acceptedOf, orderLines } from "./fileEdit";
+import { type DroppedPart, type EditCheck, type EditSavedBase, acceptedOf, droppedParts, orderLines } from "./fileEdit";
 import { confirmFileEdit, isFileEditDialogOpen } from "./fileEditDialog";
 import { type ApplyResult, DEFAULT_LAYOUT as DEFAULT_FOLDER_LAYOUT, folderLeft, movedPaths } from "./organizePlan";
 import { Selection, capFiles } from "./selection";
@@ -555,6 +555,8 @@ import { type MergeSaved, orderWithMerged } from "./merge";
 import { initMergeView } from "./mergeView";
 import { type OrderedTrack, type TrackOrder, fileOrder, inOrder, isFileOrder, resolveOrder, savedOrder } from "./trackOrder";
 import { type TrackRemap, orderRemap, remapTab } from "./trackRemap";
+import { type TrackMenuItem, initTrackMenu } from "./trackMenu";
+import { initRemoveTracksView } from "./removeTracksView";
 import { midiFileName, midiRequest, singingTracks } from "./midiExport";
 
 // Files checked for a batch edit, one selection per list (Part 15.4; wired
@@ -3134,7 +3136,7 @@ function buildTrackList(tracks: Array<{ name: string }>): void {
     head.append(buildTrackStar(i, track.name), name);
     body.append(head);
 
-    label.append(cb, body);
+    label.append(cb, body, trackMenu.button(i, track.name));
     trackList.appendChild(label);
   });
   orderTrackList();
@@ -4955,7 +4957,7 @@ document.addEventListener("keydown", (e) => {
   const tag = (document.activeElement as HTMLElement)?.tagName?.toLowerCase();
   if (tag === "input" || tag === "select" || tag === "textarea") return;
   // The Edit info dialog has its own keys (Esc closes it).
-  if (isMetadataEditorOpen() || isOrganizerOpen() || isFileEditDialogOpen()) return;
+  if (isMetadataEditorOpen() || isOrganizerOpen() || isFileEditDialogOpen() || removeTracksView.isOpen()) return;
 
   // Escape (fixed) first dismisses any open overlay, then leaves game mode,
   // and only then stops playback.
@@ -6920,6 +6922,7 @@ function refreshEditAffordance(): void {
   const editInfo = document.getElementById("edit-info-btn");
   if (editInfo) editInfo.hidden = !editable;
   refreshOrderWrite();
+  trackMenu.refresh();
 }
 
 function editCurrentScore(): void {
@@ -7091,7 +7094,9 @@ async function showMergedTrack(result: MergeSaved, first: number, second: number
   if (result.shared_channel) details.push(t("merge.done.shared", { track: trackName(first) }));
   if (result.backup) details.push(t("merge.done.backup"));
   details.push(...(result.warnings ?? []));
-  showToast("success", t("merge.done", { name: result.name }), details.join("\n"));
+  // The two originals may go now (22.2), from the reloaded score.
+  const removeOriginals = { label: t("merge.removeOriginals"), run: () => removeTracksView.open([first, second]) };
+  showToast("success", t("merge.done", { name: result.name }), details.join("\n"), 12000, removeOriginals);
 
   pendingRestore = findTab(tabs, tab.key) ?? null;
   favoriteTrackPending = false;
@@ -7192,6 +7197,54 @@ function reloadWithTracksMoved(id: string, remap: TrackRemap): void {
   loadScore(id);
   refreshLibrary();
 }
+
+// ── Tracks removed from the file (22.2) ───────────────────────────────────────
+// A track's menu (sidebar ⋯ or right-click) › "Remove from file…": a dialog
+// to tick the tracks, the server's check, the shared confirmation, the save;
+// then what the page keeps by track index follows (22.1).
+
+/** What a track's menu offers: removing needs editing, a file on disk and
+ * another track to keep. */
+function trackMenuItems(index: number): TrackMenuItem[] {
+  const count = api.score?.tracks.length ?? 0;
+  if (!scoreReady || !canEditScore() || count < 2 || index >= count) return [];
+  return [{ label: t("trackMenu.remove"), run: () => removeTracksView.open([index]) }];
+}
+
+const trackMenu = initTrackMenu(trackList, { items: trackMenuItems });
+
+function droppedText(part: DroppedPart): string {
+  switch (part.kind) {
+    case "licks":
+      return t("fileEdit.removed.licks", { count: part.count });
+    case "favorites":
+      return t("fileEdit.dropped.favorites", { count: part.count });
+    case "setups":
+      return t("fileEdit.dropped.setups", { count: part.count });
+    case "players":
+      return t("fileEdit.dropped.players", { count: part.count });
+  }
+}
+
+const removeTracksView = initRemoveTracksView({
+  tracks: () => {
+    const score = api.score;
+    if (!score || !scoreReady) return null;
+    return { names: score.tracks.map((track) => track.name), order: trackOrder ?? fileOrder(score.tracks.length) };
+  },
+  sessionId: () => currentScoreId,
+  toast: (kind, title, detail) => showToast(kind, title, detail),
+  parseError: (res) => parseApiError(res),
+  saved: (result, remap, id) => {
+    const details: string[] = [];
+    const dropped = droppedParts(result.dropped).map(droppedText);
+    if (dropped.length > 0) details.push(t("fileEdit.dropped.title", { what: dropped.join(", ") }));
+    if (result.backup) details.push(t("merge.done.backup"));
+    details.push(...(result.warnings ?? []));
+    showToast("success", t("removeTracks.done", { count: result.tracks.length }), details.join("\n"));
+    reloadWithTracksMoved(id, remap);
+  },
+});
 
 // Each list's "Select" toggle and bar.
 {

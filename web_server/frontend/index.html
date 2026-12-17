@@ -890,6 +890,29 @@
     </div>
 
     <!-- Confirmation of an edit written into the file (src/fileEditDialog.ts) -->
+    <!-- A track's menu (sidebar ⋯ or right-click on a track, src/trackMenu.ts) -->
+    <div id="track-menu" class="track-menu" role="menu" aria-label="Track actions" data-i18n-aria-label="trackMenu.label" hidden></div>
+
+    <!-- Tracks removed from the file (22.2, src/removeTracksView.ts) -->
+    <div id="remove-tracks-dialog" class="files-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="remove-tracks-title">
+      <div class="files-modal-box file-edit-box">
+        <div class="files-modal-header">
+          <span class="files-modal-title" id="remove-tracks-title" data-i18n="removeTracks.title">Remove tracks from the file</span>
+          <div style="flex:1"></div>
+          <button id="remove-tracks-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+        </div>
+        <div class="meta-dialog-body">
+          <div class="file-edit-note" data-i18n="removeTracks.hint">Tick the tracks to remove. At least one track stays.</div>
+          <div id="remove-tracks-list" class="track-pick-list"></div>
+        </div>
+        <div class="file-edit-actions">
+          <div style="flex:1"></div>
+          <button id="remove-tracks-cancel" data-i18n="common.cancel">Cancel</button>
+          <button id="remove-tracks-next" class="meta-primary" disabled>Remove…</button>
+        </div>
+      </div>
+    </div>
+
     <div id="file-edit-dialog" class="files-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="file-edit-title">
       <div class="files-modal-box file-edit-box">
         <div class="files-modal-header">

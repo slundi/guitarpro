@@ -130,6 +130,14 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/score/{id}/merge/preview", post(merge::preview))
         .route("/api/score/{id}/tracks/order", post(track_edit::save))
         .route(
+            "/api/score/{id}/tracks/remove",
+            post(track_edit::save_remove),
+        )
+        .route(
+            "/api/score/{id}/tracks/remove/check",
+            post(track_edit::check_remove),
+        )
+        .route(
             "/api/score/{id}/tracks/order/check",
             post(track_edit::check),
         )

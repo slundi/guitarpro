@@ -5,6 +5,7 @@ import type { ChordPick } from "./chordAlternatives";
 import type { ViewState } from "./tabs";
 import {
   orderRemap,
+  removalRemap,
   remapBass,
   remapChordPicks,
   remapIndex,
@@ -79,5 +80,12 @@ describe("remapping a tab's state", () => {
       mix: {},
       view: null,
     });
+  });
+});
+
+describe("removalRemap", () => {
+  it("closes up the tracks left", () => {
+    expect(removalRemap(4, [1, 3])).toEqual([0, null, 1, null]);
+    expect(removalRemap(2, [])).toEqual([0, 1]);
   });
 });

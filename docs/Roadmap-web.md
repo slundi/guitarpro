@@ -1643,6 +1643,9 @@ User's choices:
   renumbered
 - **Reorder** (22.4): written from the view order of 13.2 only (timeline and
   sidebar), no dialog of its own
+- **Track menu** (22.2): ⋯ on each sidebar track and right-click; tracks to
+  remove ticked in a dialog; a GP3–5 removed track's tempo changes move to
+  a kept track; after a merge, the toast offers to remove the originals
 
 ### Order
 
@@ -1694,7 +1697,7 @@ share the chord builder of 22.6a.
       (`lyrics.ts`), `reloadWithTracksMoved` in `main.ts`; the per-track
       overlays (chords, scales, fingering) are computed again at load, they
       keep nothing by index
-- [ ] 22.2 **Remove tracks** (needs 22.0, 22.1): Tracks sidebar › a
+- [x] 22.2 **Remove tracks** (needs 22.0, 22.1): Tracks sidebar › a
       track's menu › _Remove from file…_, several at once (☑); never all of
       them. `guitarpro::edit::tracks::remove_tracks(song, &[indexes])`:
       track numbers renumbered, GP3–5 song-level lyrics follow their track
@@ -1703,6 +1706,26 @@ share the chord builder of 22.6a.
       `/api/score/{id}/tracks/remove[/preview]`. Tests per format (GP3, GP4,
       GP5, GPX, GP, MSCZ): remove the bass, read back, the others' notation
       hashes unchanged
+      - track menu (`src/trackMenu.ts`): ⋯ at the end of each sidebar track
+      row (on hover or focus) and right-click on the row open one menu; a
+      track with nothing to offer (editing off, an upload, the last track)
+      shows no ⋯ and keeps the browser's menu. 22.5 and 22.6 add to it
+      - `#remove-tracks-dialog` (`src/removeTracksView.ts`): every track in
+      the order shown, ticked as asked; _Remove n tracks…_ off with none or
+      all ticked; then the shared confirmation: names, lyrics that go,
+      tempo changes moved or lost, user data on the tracks (22.1)
+      - GP3–5 tempo changes on a removed track's beats (mix tables) move to
+      the first kept track's beat starting there in the bar, else the one
+      playing then; a beat with a tempo of its own keeps it; with no kept
+      beat in the bar the change is lost and the preview says so (the
+      timeline then changes too)
+      - `POST /api/score/{id}/tracks/remove/check` and `…/tracks/remove` with
+      `{ tracks, accept }` → `{ tracks, removed_names, names,
+      lyrics_dropped, tempos_moved, tempo_tracks, tempos_lost }`
+      - after a merge, its toast's _Remove the originals…_ opens the dialog
+      with both originals ticked
+      - tested per format (GP3, GP4, GP5, GPX, GP, MSCZ) and in headless
+      Firefox (menu, dialog rules, removal, merge then remove)
 - [x] 22.3 **A copy without a track**: exists, ⋯ › Extract › _Invert
       selection_ (8.2)
 - [x] 22.4 **Reorder in the file** (needs 22.0, 22.1): when the view order
@@ -1774,7 +1797,6 @@ share the chord builder of 22.6a.
   one; diagrams written by default or names only
 - **22.6c**: save each chord at once instead of a batch (a whole-file rewrite
   each time)
-- **After a merge (13.4)**: offer to remove the two muted originals (22.2)
 
 ### Later
 

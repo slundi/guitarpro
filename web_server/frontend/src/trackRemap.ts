@@ -91,3 +91,10 @@ export function remapTab(
     view: tab.view ? remapView(tab.view, remap) : null,
   };
 }
+
+/** The remap of removing tracks `removed` from `count`: the others close up. */
+export function removalRemap(count: number, removed: readonly number[]): TrackRemap {
+  const gone = new Set(removed);
+  let kept = 0;
+  return Array.from({ length: count }, (_, index) => (gone.has(index) ? null : kept++));
+}

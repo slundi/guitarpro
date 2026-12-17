@@ -75,6 +75,26 @@
 .track-star[hidden] { display: none; }
 .track-star:hover { color: var(--star); background: transparent; }
 .track-star[aria-pressed="true"] { color: var(--star); }
+/* A track's ⋯ (its menu, src/trackMenu.ts): at the row's end, shown on hover or focus. */
+.track-menu-btn[hidden] { display: none; }
+.track-menu-btn { flex-shrink: 0; background: transparent; border: none; padding: 0 3px; font-size: 0.8rem; line-height: 1; color: var(--text-faint); cursor: pointer; opacity: 0; }
+.track-item:hover .track-menu-btn, .track-menu-btn:focus-visible, .track-menu-btn[aria-expanded="true"] { opacity: 1; }
+.track-menu-btn:hover { color: var(--text-strong); background: transparent; }
+.track-menu {
+  position: fixed;
+  z-index: 300;
+  min-width: 170px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  box-shadow: 0 6px 20px var(--shadow);
+}
+.track-menu[hidden] { display: none; }
+.track-menu .menu-item { text-align: left; cursor: pointer; }
 .track-icons {
   display: flex;
   gap: 1px;

@@ -4,6 +4,7 @@ import {
   barCount,
   barRangesText,
   changeParts,
+  droppedParts,
   type EditCheckBase,
   needsCare,
   orderLines,
@@ -83,6 +84,16 @@ describe("removed tracks and orders", () => {
       "1. Bass",
       "2. Track 1",
       "3. Rhythm",
+    ]);
+  });
+});
+
+describe("dropped rows", () => {
+  it("lists the kinds a save deleted", () => {
+    expect(droppedParts(undefined)).toEqual([]);
+    expect(droppedParts({ licks: 2, favorite_tracks: 0, setups: 1, players: 0 })).toEqual([
+      { kind: "licks", count: 2 },
+      { kind: "setups", count: 1 },
     ]);
   });
 });

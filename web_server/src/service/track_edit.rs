@@ -1,8 +1,9 @@
-//! The tracks of an open score's file moved (Roadmap-web 22.4): the view
-//! order (13.2) written into the file, through the file edit pipeline
-//! (`file_edit`). Each track keeps its notes, instrument and MIDI channel;
-//! the user's data kept by track index follows it (22.1), and the view
-//! order is cleared.
+//! The tracks of an open score's file moved or removed, through the file
+//! edit pipeline (`file_edit`): the view order (13.2) written into the file
+//! (Roadmap-web 22.4), tracks removed from it (22.2). Each track kept keeps
+//! its notes, instrument and MIDI channel; the user's data kept by track
+//! index follows it, a removed track's is deleted (22.1), and the view order
+//! is cleared.
 //!
 //! Saving is off unless the server runs with `--allow-edit`.
 
@@ -10,7 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use guitarpro::Song;
-use guitarpro::edit::tracks::reorder_tracks;
+use guitarpro::edit::tracks::{remove_tracks, reorder_tracks};
 use serde::{Deserialize, Serialize};
 
 use super::error::ServiceError;
@@ -50,6 +51,20 @@ fn names(song: &Song) -> Vec<String> {
         .collect()
 }
 
+/// The song read back has the tracks `expected` names, in that order.
+fn same_names(song: &Song, expected: &[String]) -> Result<(), String> {
+    let read = names(song);
+    if read == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "the tracks read back as {}, not {}",
+            read.join(", "),
+            expected.join(", ")
+        ))
+    }
+}
+
 impl FileEdit for ReorderEdit {
     type Outcome = Reordered;
 
@@ -75,16 +90,7 @@ impl FileEdit for ReorderEdit {
     }
 
     fn verify(&self, outcome: &Reordered, reread: &LoadedFile) -> Result<(), String> {
-        let read = names(&reread.song);
-        if read == outcome.names {
-            Ok(())
-        } else {
-            Err(format!(
-                "the tracks read back as {}, not {}",
-                read.join(", "),
-                outcome.names.join(", ")
-            ))
-        }
+        same_names(&reread.song, &outcome.names)
     }
 }
 
@@ -111,6 +117,100 @@ pub async fn save(
 ) -> Result<ReorderSaved, ServiceError> {
     let edit = ReorderEdit {
         order: request.order,
+    };
+    file_edit::save(metadata, root, file, request.accept, edit).await
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveRequest {
+    /// The file's track indexes (0-based) to remove, each once; never all.
+    pub tracks: Vec<usize>,
+    /// The other tracks' changes the user agreed to, from a check.
+    #[serde(default)]
+    pub accept: Accepted,
+}
+
+/// What a removal makes (in the check and the save).
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct Removed {
+    /// As asked, in the file's order.
+    pub tracks: Vec<usize>,
+    /// The removed tracks' names, in the file's order.
+    pub removed_names: Vec<String>,
+    /// The names of the tracks left.
+    pub names: Vec<String>,
+    /// The file's GP3–5 lyrics were on a removed track: they go too.
+    pub lyrics_dropped: bool,
+    /// GP3–5 tempo changes on removed tracks' beats, moved onto kept
+    /// tracks (named), so the song keeps its tempos.
+    pub tempos_moved: usize,
+    pub tempo_tracks: Vec<String>,
+    /// Those no kept track had a beat for.
+    pub tempos_lost: usize,
+}
+
+pub type RemoveSaved = EditSaved<Removed>;
+
+struct RemoveEdit {
+    tracks: Vec<usize>,
+}
+
+impl FileEdit for RemoveEdit {
+    type Outcome = Removed;
+
+    fn apply(&self, song: &mut Song, _ext: &str) -> Result<Edited<Removed>, ServiceError> {
+        let before = names(song);
+        let done = remove_tracks(song, &self.tracks)
+            .map_err(|err| ServiceError::invalid("Can't remove these tracks", err.to_string()))?;
+        let mut tracks = self.tracks.clone();
+        tracks.sort_unstable();
+        let outcome = Removed {
+            removed_names: tracks
+                .iter()
+                .map(|&track| before.get(track).cloned().unwrap_or_default())
+                .collect(),
+            tracks,
+            names: names(song),
+            lyrics_dropped: done.lyrics_dropped,
+            tempos_moved: done.tempos_moved,
+            tempo_tracks: done
+                .tempo_tracks
+                .iter()
+                .map(|&track| names(song).get(track).cloned().unwrap_or_default())
+                .collect(),
+            tempos_lost: done.tempos_lost,
+        };
+        Ok(Edited::moving(outcome, song, done.remap))
+    }
+
+    fn verify(&self, outcome: &Removed, reread: &LoadedFile) -> Result<(), String> {
+        same_names(&reread.song, &outcome.names)
+    }
+}
+
+/// What removing tracks from the session's file would do, without writing.
+pub async fn check_remove(
+    metadata: &MetadataService,
+    root: &Path,
+    file: Arc<LoadedFile>,
+    request: RemoveRequest,
+) -> Result<EditCheck<Removed>, ServiceError> {
+    let edit = RemoveEdit {
+        tracks: request.tracks,
+    };
+    file_edit::check(metadata, root, file, edit).await
+}
+
+/// Remove tracks from the session's file, written over it.
+pub async fn save_remove(
+    metadata: &MetadataService,
+    root: &Path,
+    file: Arc<LoadedFile>,
+    request: RemoveRequest,
+) -> Result<RemoveSaved, ServiceError> {
+    let edit = RemoveEdit {
+        tracks: request.tracks,
     };
     file_edit::save(metadata, root, file, request.accept, edit).await
 }
@@ -392,20 +492,148 @@ mod tests {
         Ok(())
     }
 
-    /// Removes the file's last track (what 22.2 will do), to try the
-    /// pipeline's remap with a removed track.
-    struct DropLast;
+    fn removing(tracks: Vec<usize>, accept: Accepted) -> RemoveRequest {
+        RemoveRequest { tracks, accept }
+    }
 
-    impl FileEdit for DropLast {
-        type Outcome = ();
-        fn apply(&self, song: &mut Song, _ext: &str) -> Result<Edited<()>, ServiceError> {
-            let count = song.tracks.len();
-            song.tracks.pop();
-            let remap = (0..count)
-                .map(|old| (old + 1 < count).then_some(old))
+    /// Every format: the bass (or a track) removed, the others read back
+    /// with their notation (but what a plain rewrite changes too).
+    #[tokio::test]
+    async fn each_format_removes_a_track() -> Result<(), Box<dyn std::error::Error>> {
+        let written = ["gp3", "gp4", "gp5", "gpx", "gp", "mscz"];
+        let fixtures = [
+            ("edge_cases/gp3_int_chord_layout_diagram.gp3", 3),
+            ("all-percussion.gpx", 5),
+            ("fret-diagram_2instruments.gp", 0),
+        ];
+        // Demo v5's bass is its fourth track.
+        let setups = written
+            .iter()
+            .map(|ext| (format!("demo.{ext}"), 3, setup_written(ext)))
+            .chain(
+                fixtures
+                    .iter()
+                    .map(|(name, track)| ((*name).to_owned(), *track, setup(name))),
+            );
+        for (name, gone, setup) in setups {
+            let setup = setup?;
+            let count = setup.file.song.tracks.len();
+            let check = check_remove(
+                &setup.metadata,
+                &setup.root,
+                Arc::clone(&setup.file),
+                removing(vec![gone], Accepted::default()),
+            )
+            .await?;
+            let plain = file_edit::check(
+                &setup.metadata,
+                &setup.root,
+                Arc::clone(&setup.file),
+                Rewrite,
+            )
+            .await?;
+            let plain_changed: Vec<_> = plain
+                .changed
+                .iter()
+                .filter(|change| change.track != gone)
                 .collect();
-            Ok(Edited::moving((), song, remap))
+            assert_eq!(
+                (
+                    check.changed.iter().collect::<Vec<_>>(),
+                    check.timeline_changed
+                ),
+                (plain_changed, plain.timeline_changed),
+                "{name}: {:?}",
+                check.outcome
+            );
+            assert_eq!(check.outcome.tracks, [gone]);
+            assert_eq!(
+                check.outcome.removed_names,
+                [setup.file.song.tracks[gone].name.trim()]
+            );
+            let lost: Vec<usize> = check.changed.iter().map(|change| change.track).collect();
+
+            let saved = save_remove(
+                &setup.metadata,
+                &setup.root,
+                Arc::clone(&setup.file),
+                removing(
+                    vec![gone],
+                    Accepted {
+                        tracks: lost.clone(),
+                        timeline: check.timeline_changed,
+                    },
+                ),
+            )
+            .await?;
+            let reread = load_file_from_disk(&setup.path)?;
+            assert_eq!(reread.song.tracks.len(), count - 1, "{name}");
+            assert_eq!(names(&reread.song), saved.outcome.names, "{name}");
+            let before = legacy_song_to_loaded_score(&setup.file.song).score;
+            let after = &reread.score.score;
+            let kept = (0..count).filter(|&old| old != gone);
+            for (new, old) in kept.enumerate() {
+                if lost.contains(&old) {
+                    continue;
+                }
+                let diff = track_diff(&before, &before.tracks[old], after, &after.tracks[new]);
+                assert!(diff.is_empty(), "{name}: track {old} → {new}: {diff:?}");
+            }
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_gp5_lyrics_go_with_their_track() -> Result<(), Box<dyn std::error::Error>> {
+        let mut song = load_file_from_disk(&fixture("Demo v5.gp5"))?.song;
+        // On the melody (third track).
+        song.lyrics.track_choice = 3;
+        song.lyrics.lines = vec![(0, 1, "Hel-lo world".to_owned())];
+        let setup = setup_with("lyrics.gp5", &encode_as(&song, "gp5")?)?;
+        assert_eq!(setup.file.song.lyrics.track_choice, 3);
+
+        // Before it: they follow it.
+        let check = check_remove(
+            &setup.metadata,
+            &setup.root,
+            Arc::clone(&setup.file),
+            removing(vec![0], Accepted::default()),
+        )
+        .await?;
+        assert!(!check.outcome.lyrics_dropped);
+
+        // Itself: they go.
+        let check = check_remove(
+            &setup.metadata,
+            &setup.root,
+            Arc::clone(&setup.file),
+            removing(vec![2], Accepted::default()),
+        )
+        .await?;
+        assert!(check.outcome.lyrics_dropped);
+        let accept = Accepted {
+            tracks: check.changed.iter().map(|change| change.track).collect(),
+            timeline: check.timeline_changed,
+        };
+        save_remove(
+            &setup.metadata,
+            &setup.root,
+            Arc::clone(&setup.file),
+            removing(vec![2], accept),
+        )
+        .await?;
+        let reread = load_file_from_disk(&setup.path)?;
+        assert!(
+            reread
+                .song
+                .lyrics
+                .lines
+                .iter()
+                .all(|(_, _, text)| text.trim().is_empty()),
+            "{:?}",
+            reread.song.lyrics
+        );
+        Ok(())
     }
 
     #[tokio::test]
@@ -422,13 +650,15 @@ mod tests {
              INSERT INTO favorite_tracks (path, track, name, added_at)
                  VALUES ('{path}', 4, 'Percussions', 1);"
         ))?;
-        let check = file_edit::check(
+        // Solo Guitar (1) and Percussions (4) removed: the bass moves to 2.
+        let check = check_remove(
             &setup.metadata,
             &setup.root,
             Arc::clone(&setup.file),
-            DropLast,
+            removing(vec![4, 1], Accepted::default()),
         )
         .await?;
+        assert_eq!(check.outcome.tracks, [1, 4]);
         assert_eq!(check.removed_data.len(), 1, "{check:?}");
         let removed = &check.removed_data[0];
         assert_eq!(removed.name, "Percussions");
@@ -443,17 +673,101 @@ mod tests {
         let json = serde_json::to_value(&check)?;
         assert_eq!(json["removed_data"][0]["licks"], 1);
 
-        let saved = file_edit::save(
+        let saved = save_remove(
             &setup.metadata,
             &setup.root,
             Arc::clone(&setup.file),
-            Accepted::default(),
-            DropLast,
+            removing(vec![4, 1], Accepted::default()),
         )
         .await?;
         assert_eq!((saved.dropped.licks, saved.dropped.favorite_tracks), (1, 1));
-        let left: i64 = conn.query_row("SELECT COUNT(*) FROM licks", [], |row| row.get(0))?;
-        assert_eq!(left, 1);
+        let (track, name): (i64, String) = conn.query_row(
+            "SELECT track, track_name FROM licks WHERE path = ?1",
+            [&path],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!((track, name.as_str()), (2, "Bass"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn every_track_or_none_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let setup = setup("fret-diagram_2instruments.gp")?;
+        for tracks in [vec![], vec![0, 1], vec![2], vec![0, 0]] {
+            let result = check_remove(
+                &setup.metadata,
+                &setup.root,
+                Arc::clone(&setup.file),
+                removing(tracks.clone(), Accepted::default()),
+            )
+            .await;
+            assert!(
+                matches!(result, Err(ServiceError::Invalid { .. })),
+                "{tracks:?}: {result:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// "Pad 2" holds a tempo change in bar 112, where no other track plays:
+    /// it can't be kept, which the check tells (and the timeline changes).
+    #[tokio::test]
+    async fn a_tempo_change_no_kept_track_can_hold_is_told()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let setup = setup("edge_cases/gp3_int_chord_layout_diagram.gp3")?;
+        let check = check_remove(
+            &setup.metadata,
+            &setup.root,
+            Arc::clone(&setup.file),
+            removing(vec![1], Accepted::default()),
+        )
+        .await?;
+        assert_eq!(
+            (check.outcome.tempos_moved, check.outcome.tempos_lost),
+            (0, 1)
+        );
+        assert!(check.timeline_changed);
+        Ok(())
+    }
+
+    /// A tempo change on the drums' beat, the drums removed: the file keeps
+    /// the tempo (on another track's beat), so the bars don't change.
+    #[tokio::test]
+    async fn a_removed_track_s_tempo_change_stays_in_the_file()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use guitarpro::model::legacy::mix_table::{MixTableChange, MixTableItem};
+        let mut song = load_file_from_disk(&fixture("Demo v5.gp5"))?.song;
+        let beat = song.tracks[4].measures[9]
+            .voices
+            .iter_mut()
+            .flat_map(|voice| voice.beats.iter_mut())
+            .next()
+            .ok_or("no beat")?;
+        beat.effect.mix_table_change = Some(MixTableChange {
+            tempo: Some(MixTableItem {
+                value: 120,
+                ..MixTableItem::default()
+            }),
+            hide_tempo: false,
+            ..MixTableChange::default()
+        });
+        let setup = setup_with("tempo.gp5", &encode_as(&song, "gp5")?)?;
+        let check = check_remove(
+            &setup.metadata,
+            &setup.root,
+            Arc::clone(&setup.file),
+            removing(vec![4], Accepted::default()),
+        )
+        .await?;
+        assert_eq!(
+            (check.outcome.tempos_moved, check.outcome.tempos_lost),
+            (1, 0)
+        );
+        assert_eq!(check.outcome.tempo_tracks, ["Rhythm Guitar"]);
+        assert!(
+            !check.timeline_changed && check.changed.is_empty(),
+            "{check:?}"
+        );
         Ok(())
     }
 }

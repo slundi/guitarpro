@@ -146,3 +146,18 @@ export function removedParts(data: RemovedTrackData): RemovedPart[] {
 export function orderLines(order: readonly number[], names: readonly string[], unnamed: (old: number) => string): string[] {
   return order.map((old, position) => `${position + 1}. ${names[position]?.trim() || unnamed(old)}`);
 }
+
+/** The user's data a save deleted with removed tracks, kinds with none left
+ * out. */
+export type DroppedPart = { kind: "licks" | "favorites" | "setups" | "players"; count: number };
+
+export function droppedParts(dropped: DroppedRows | undefined): DroppedPart[] {
+  if (!dropped) return [];
+  const parts: DroppedPart[] = [
+    { kind: "licks", count: dropped.licks },
+    { kind: "favorites", count: dropped.favorite_tracks },
+    { kind: "setups", count: dropped.setups },
+    { kind: "players", count: dropped.players },
+  ];
+  return parts.filter((part) => part.count > 0);
+}
