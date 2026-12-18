@@ -1,0 +1,167 @@
+---
+source: renderer/tests/snapshots.rs
+expression: "render(&score(\"keysig.gp5\")?, 8)?"
+---
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90.472 21.324" width="723.776" height="170.592" fill="currentColor">
+<defs>
+  <path id="smufl-accidentalNatural" d="M 0.564 -0.724 C 0.556 -0.724 0.552 -0.72 0.548 -0.72 C 0.548 -0.72 0.292 -0.628 0.188 -0.628 C 0.164 -0.628 0.148 -0.632 0.148 -0.648 L 0.148 -1.316 C 0.148 -1.344 0.124 -1.364 0.1 -1.364 L 0.048 -1.364 C 0.02 -1.364 0 -1.344 0 -1.316 L 0 0.744 C 0 0.768 0.012 0.78 0.032 0.78 C 0.036 0.78 0.044 0.776 0.048 0.776 C 0.048 0.776 0.056 0.776 0.06 0.772 C 0.116 0.748 0.34 0.652 0.456 0.652 C 0.496 0.652 0.524 0.664 0.524 0.696 L 0.524 1.292 C 0.524 1.32 0.544 1.34 0.572 1.34 L 0.624 1.34 C 0.648 1.34 0.672 1.32 0.672 1.292 L 0.672 -0.716 C 0.672 -0.736 0.656 -0.748 0.64 -0.748 C 0.636 -0.748 0.628 -0.748 0.624 -0.744 Z M 0.148 -0.156 C 0.148 -0.212 0.392 -0.316 0.488 -0.316 C 0.512 -0.316 0.524 -0.312 0.524 -0.296 L 0.524 0.116 C 0.524 0.188 0.296 0.28 0.196 0.28 C 0.168 0.28 0.148 0.272 0.148 0.256 Z"/>
+  <path id="smufl-accidentalSharp" d="M 0.948 -0.472 C 0.976 -0.484 0.996 -0.516 0.996 -0.54 L 0.996 -0.824 C 0.996 -0.844 0.984 -0.856 0.968 -0.856 C 0.96 -0.856 0.956 -0.856 0.948 -0.852 C 0.948 -0.852 0.868 -0.82 0.848 -0.816 C 0.82 -0.816 0.792 -0.836 0.792 -0.868 L 0.792 -1.356 C 0.792 -1.38 0.768 -1.4 0.736 -1.4 C 0.696 -1.4 0.672 -1.38 0.672 -1.356 L 0.672 -0.836 C 0.668 -0.796 0.656 -0.744 0.62 -0.72 C 0.572 -0.692 0.436 -0.636 0.368 -0.62 C 0.332 -0.62 0.32 -0.668 0.32 -0.7 L 0.32 -1.18 C 0.32 -1.204 0.292 -1.224 0.264 -1.224 C 0.224 -1.224 0.2 -1.204 0.2 -1.18 L 0.2 -0.64 C 0.2 -0.584 0.176 -0.544 0.152 -0.532 C 0.128 -0.52 0.048 -0.488 0.048 -0.488 C 0.02 -0.48 0 -0.448 0 -0.424 L 0 -0.14 C 0 -0.116 0.012 -0.104 0.032 -0.104 C 0.036 -0.104 0.044 -0.108 0.048 -0.108 C 0.048 -0.108 0.108 -0.132 0.136 -0.148 C 0.14 -0.148 0.144 -0.152 0.148 -0.152 C 0.176 -0.152 0.2 -0.112 0.2 -0.08 L 0.2 0.316 C 0.2 0.36 0.18 0.396 0.156 0.408 C 0.132 0.416 0.048 0.452 0.048 0.452 C 0.02 0.46 0 0.492 0 0.516 L 0 0.8 C 0 0.824 0.012 0.836 0.032 0.836 C 0.036 0.836 0.044 0.832 0.048 0.832 C 0.048 0.832 0.104 0.808 0.14 0.796 C 0.144 0.792 0.148 0.792 0.152 0.792 C 0.18 0.792 0.2 0.836 0.2 0.856 L 0.2 1.348 C 0.2 1.372 0.224 1.392 0.252 1.392 C 0.292 1.392 0.32 1.372 0.32 1.348 L 0.32 0.792 C 0.32 0.74 0.34 0.712 0.36 0.704 L 0.604 0.604 C 0.608 0.604 0.616 0.6 0.62 0.6 C 0.652 0.6 0.672 0.648 0.672 0.672 L 0.672 1.172 C 0.672 1.196 0.696 1.216 0.724 1.216 C 0.768 1.216 0.792 1.196 0.792 1.172 L 0.792 0.604 C 0.792 0.572 0.808 0.524 0.836 0.512 C 0.864 0.5 0.948 0.468 0.948 0.468 C 0.976 0.456 0.996 0.424 0.996 0.4 L 0.996 0.116 C 0.996 0.096 0.984 0.084 0.968 0.084 C 0.96 0.084 0.956 0.084 0.948 0.088 L 0.844 0.128 C 0.82 0.128 0.792 0.104 0.792 0.056 L 0.792 -0.316 C 0.792 -0.344 0.812 -0.42 0.844 -0.432 Z M 0.672 0.18 C 0.648 0.26 0.46 0.34 0.368 0.34 C 0.344 0.34 0.324 0.332 0.32 0.32 C 0.312 0.304 0.308 0.216 0.308 0.12 C 0.308 -0.004 0.312 -0.144 0.32 -0.176 C 0.328 -0.244 0.512 -0.328 0.612 -0.328 C 0.64 -0.328 0.664 -0.32 0.672 -0.304 C 0.68 -0.284 0.688 -0.184 0.688 -0.076 C 0.688 0.032 0.68 0.144 0.672 0.18 Z"/>
+  <path id="smufl-gClef8vb" d="M 1.504 -1.66 C 1.496 -1.708 1.504 -1.712 1.528 -1.736 C 1.592 -1.796 1.676 -1.88 1.752 -1.964 C 2.088 -2.332 2.288 -2.808 2.288 -3.26 C 2.288 -3.608 2.192 -3.952 2.028 -4.192 C 1.968 -4.28 1.864 -4.392 1.82 -4.392 C 1.764 -4.392 1.64 -4.288 1.56 -4.2 C 1.264 -3.872 1.168 -3.372 1.168 -2.956 C 1.168 -2.724 1.196 -2.464 1.224 -2.3 C 1.232 -2.252 1.236 -2.244 1.188 -2.204 C 0.932 -1.992 0.656 -1.748 0.448 -1.492 C 0.172 -1.148 0 -0.776 0 -0.348 C 0 0.348 0.476 1.008 1.456 1.008 C 1.548 1.008 1.652 1 1.732 0.984 C 1.776 0.976 1.784 0.972 1.792 1.02 C 1.84 1.288 1.9 1.636 1.9 1.824 C 1.9 2.416 1.5 2.488 1.264 2.488 C 1.048 2.488 0.944 2.424 0.944 2.372 C 0.944 2.344 0.98 2.332 1.072 2.304 C 1.196 2.268 1.34 2.16 1.34 1.928 C 1.34 1.708 1.2 1.52 0.956 1.52 C 0.688 1.52 0.528 1.732 0.528 1.98 C 0.528 2.224 0.664 2.58 1.176 2.628 C 1.104 2.672 1.064 2.744 1.064 2.836 C 1.064 2.896 1.08 2.944 1.112 2.984 C 1.132 3.012 1.14 3.02 1.092 3.04 C 0.964 3.092 0.912 3.18 0.912 3.276 C 0.912 3.408 1.008 3.512 1.224 3.512 C 1.42 3.512 1.588 3.412 1.588 3.228 C 1.588 3.156 1.572 3.104 1.524 3.052 C 1.496 3.02 1.488 3.012 1.536 2.988 C 1.644 2.932 1.684 2.848 1.684 2.776 C 1.684 2.696 1.644 2.628 1.56 2.592 C 1.808 2.516 2.076 2.316 2.076 1.832 C 2.076 1.604 2.004 1.224 1.96 0.976 C 1.952 0.928 1.956 0.932 2.012 0.908 C 2.416 0.748 2.684 0.408 2.684 -0.044 C 2.684 -0.556 2.308 -1.008 1.72 -1.008 C 1.616 -1.008 1.616 -1.008 1.604 -1.08 Z M 1.88 -3.772 C 2.012 -3.772 2.12 -3.664 2.12 -3.444 C 2.12 -3.168 1.988 -2.912 1.676 -2.6 C 1.612 -2.536 1.516 -2.444 1.424 -2.364 C 1.396 -2.34 1.38 -2.344 1.372 -2.396 C 1.356 -2.5 1.348 -2.636 1.348 -2.764 C 1.348 -3.388 1.636 -3.772 1.88 -3.772 Z M 1.444 -1.048 C 1.456 -0.972 1.456 -0.976 1.384 -0.952 C 1.032 -0.832 0.804 -0.516 0.804 -0.176 C 0.804 0.184 0.992 0.44 1.264 0.532 C 1.296 0.544 1.344 0.556 1.372 0.556 C 1.404 0.556 1.42 0.536 1.42 0.512 C 1.42 0.484 1.388 0.472 1.36 0.46 C 1.192 0.388 1.072 0.216 1.072 0.032 C 1.072 -0.196 1.228 -0.368 1.472 -0.436 C 1.536 -0.452 1.544 -0.448 1.552 -0.404 L 1.752 0.788 C 1.76 0.832 1.756 0.832 1.696 0.844 C 1.632 0.856 1.552 0.864 1.472 0.864 C 0.772 0.864 0.32 0.476 0.32 -0.08 C 0.32 -0.316 0.36 -0.632 0.692 -1.008 C 0.932 -1.276 1.116 -1.424 1.304 -1.576 C 1.344 -1.608 1.352 -1.604 1.36 -1.56 Z M 1.72 -0.412 C 1.712 -0.46 1.716 -0.472 1.764 -0.468 C 2.088 -0.44 2.356 -0.168 2.356 0.184 C 2.356 0.436 2.204 0.64 1.98 0.752 C 1.932 0.776 1.924 0.776 1.916 0.728 Z M 1.404 2.628 C 1.5 2.628 1.532 2.692 1.532 2.756 C 1.532 2.824 1.504 2.892 1.436 2.94 C 1.42 2.952 1.408 2.952 1.376 2.932 C 1.284 2.86 1.252 2.824 1.252 2.768 C 1.252 2.68 1.316 2.628 1.404 2.628 Z M 1.18 3.092 C 1.2 3.08 1.212 3.084 1.24 3.104 C 1.368 3.204 1.4 3.232 1.4 3.292 C 1.4 3.396 1.324 3.452 1.228 3.452 C 1.108 3.452 1.068 3.372 1.068 3.3 C 1.068 3.236 1.096 3.144 1.18 3.092 Z"/>
+  <path id="smufl-noteheadBlack" d="M 0.388 0.5 C 0.744 0.5 1.18 0.172 1.18 -0.168 C 1.18 -0.372 1.02 -0.5 0.792 -0.5 C 0.352 -0.5 0 -0.176 0 0.168 C 0 0.376 0.172 0.5 0.388 0.5 Z"/>
+  <path id="smufl-timeSig4" d="M 1.448 0.296 L 1.448 -0.56 C 1.448 -0.592 1.444 -0.628 1.4 -0.628 C 1.364 -0.628 1.344 -0.62 1.32 -0.592 L 0.94 -0.132 C 0.924 -0.112 0.904 -0.088 0.904 -0.04 L 0.904 0.296 L 0.364 0.296 C 0.684 0.024 1.324 -0.884 1.336 -0.928 C 1.336 -0.936 1.34 -0.94 1.34 -0.948 C 1.34 -0.98 1.312 -1.004 1.28 -1.004 C 1.244 -1.004 1.08 -0.996 1.008 -0.996 C 0.936 -0.996 0.756 -1.004 0.724 -1.004 C 0.688 -1.004 0.632 -0.992 0.632 -0.928 C 0.632 -0.432 0.24 0.124 0.12 0.292 L 0.096 0.324 C 0.096 0.328 0.092 0.332 0.092 0.336 C 0.084 0.352 0.08 0.368 0.08 0.38 C 0.08 0.42 0.112 0.448 0.16 0.448 L 0.904 0.448 L 0.904 0.7 C 0.904 0.808 0.816 0.84 0.744 0.84 C 0.68 0.84 0.652 0.876 0.652 0.916 C 0.652 0.956 0.668 1 0.728 1 L 1.58 1 C 1.62 1 1.66 0.972 1.66 0.916 C 1.66 0.86 1.612 0.836 1.572 0.836 C 1.532 0.836 1.448 0.812 1.448 0.684 L 1.448 0.448 L 1.74 0.448 C 1.78 0.448 1.8 0.42 1.8 0.372 C 1.8 0.324 1.784 0.296 1.74 0.296 Z"/>
+</defs>
+<g class="system" transform="translate(1 2.9)">
+  <line x1="0" y1="4" x2="64.096" y2="4" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="3" x2="64.096" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="2" x2="64.096" y2="2" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="1" x2="64.096" y2="1" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="0" x2="64.096" y2="0" stroke="currentColor" stroke-width="0.13"/>
+  <use href="#smufl-gClef8vb" x="0.5" y="3"/>
+  <use href="#smufl-timeSig4" x="3.984" y="1"/>
+  <use href="#smufl-timeSig4" x="3.984" y="3"/>
+  <g class="bar" data-bar="0">
+    <line x1="6.264" y1="5" x2="8.244" y2="5" stroke="currentColor" stroke-width="0.16"/>
+    <use href="#smufl-noteheadBlack" x="6.664" y="5"/>
+    <line x1="7.784" y1="4.832" x2="7.784" y2="1.5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="9.064" y="4.5"/>
+    <line x1="10.184" y1="4.332" x2="10.184" y2="1" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="11.464" y="4"/>
+    <line x1="12.584" y1="3.832" x2="12.584" y2="0.5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="13.864" y="3.5"/>
+    <line x1="14.984" y1="3.332" x2="14.984" y2="0" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="16.844" y1="0" x2="16.844" y2="4" stroke="currentColor" stroke-width="0.16"/>
+  </g>
+  <g class="bar" data-bar="1">
+    <use href="#smufl-accidentalSharp" x="17.524" y="0"/>
+    <use href="#smufl-noteheadBlack" x="20.42" y="3"/>
+    <line x1="21.54" y1="2.832" x2="21.54" y2="-0.5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="22.82" y="2.5"/>
+    <line x1="23.94" y1="2.332" x2="23.94" y2="-1" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="25.22" y="2"/>
+    <line x1="25.28" y1="2.168" x2="25.28" y2="5.5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="27.62" y="1.5"/>
+    <line x1="27.68" y1="1.668" x2="27.68" y2="5" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="30.6" y1="0" x2="30.6" y2="4" stroke="currentColor" stroke-width="0.16"/>
+  </g>
+  <g class="bar" data-bar="2">
+    <use href="#smufl-accidentalSharp" x="31.28" y="0"/>
+    <use href="#smufl-accidentalSharp" x="32.376" y="1.5"/>
+    <use href="#smufl-noteheadBlack" x="36.144" y="1.5"/>
+    <use href="#smufl-accidentalNatural" x="35.272" y="1.5"/>
+    <line x1="36.204" y1="1.668" x2="36.204" y2="5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="38.544" y="2"/>
+    <line x1="38.604" y1="2.168" x2="38.604" y2="5.5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="40.944" y="2.5"/>
+    <line x1="42.064" y1="2.332" x2="42.064" y2="-1" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="43.344" y="3"/>
+    <line x1="44.464" y1="2.832" x2="44.464" y2="-0.5" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="46.324" y1="0" x2="46.324" y2="4" stroke="currentColor" stroke-width="0.16"/>
+  </g>
+  <g class="bar" data-bar="3">
+    <use href="#smufl-accidentalSharp" x="47.004" y="0"/>
+    <use href="#smufl-accidentalSharp" x="48.1" y="1.5"/>
+    <use href="#smufl-accidentalSharp" x="49.196" y="-0.5"/>
+    <use href="#smufl-noteheadBlack" x="52.964" y="3.5"/>
+    <use href="#smufl-accidentalNatural" x="52.092" y="3.5"/>
+    <line x1="54.084" y1="3.332" x2="54.084" y2="0" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="55.364" y="4"/>
+    <line x1="56.484" y1="3.832" x2="56.484" y2="0.5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="57.764" y="4.5"/>
+    <line x1="58.884" y1="4.332" x2="58.884" y2="1" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="60.636" y1="5" x2="62.616" y2="5" stroke="currentColor" stroke-width="0.16"/>
+    <use href="#smufl-noteheadBlack" x="61.036" y="5"/>
+    <use href="#smufl-accidentalNatural" x="60.164" y="5"/>
+    <line x1="62.156" y1="4.832" x2="62.156" y2="1.5" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="64.016" y1="0" x2="64.016" y2="4" stroke="currentColor" stroke-width="0.16"/>
+  </g>
+</g>
+<g class="system" transform="translate(1 13.812)">
+  <line x1="0" y1="4" x2="88.472" y2="4" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="3" x2="88.472" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="2" x2="88.472" y2="2" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="1" x2="88.472" y2="1" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="0" x2="88.472" y2="0" stroke="currentColor" stroke-width="0.13"/>
+  <use href="#smufl-gClef8vb" x="0.5" y="3"/>
+  <use href="#smufl-accidentalSharp" x="3.984" y="0"/>
+  <use href="#smufl-accidentalSharp" x="5.08" y="1.5"/>
+  <use href="#smufl-accidentalSharp" x="6.176" y="-0.5"/>
+  <use href="#smufl-accidentalSharp" x="7.272" y="1"/>
+  <g class="bar" data-bar="4">
+    <line x1="9.64" y1="5" x2="11.62" y2="5" stroke="currentColor" stroke-width="0.16"/>
+    <use href="#smufl-noteheadBlack" x="10.04" y="5"/>
+    <use href="#smufl-accidentalNatural" x="9.168" y="5"/>
+    <line x1="11.16" y1="4.832" x2="11.16" y2="1.5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="13.312" y="4.5"/>
+    <use href="#smufl-accidentalNatural" x="12.44" y="4.5"/>
+    <line x1="14.432" y1="4.332" x2="14.432" y2="1" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="15.712" y="4"/>
+    <line x1="16.832" y1="3.832" x2="16.832" y2="0.5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="18.984" y="3.5"/>
+    <use href="#smufl-accidentalNatural" x="18.112" y="3.5"/>
+    <line x1="20.104" y1="3.332" x2="20.104" y2="0" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="21.964" y1="0" x2="21.964" y2="4" stroke="currentColor" stroke-width="0.16"/>
+  </g>
+  <g class="bar" data-bar="5">
+    <use href="#smufl-accidentalSharp" x="22.644" y="0"/>
+    <use href="#smufl-accidentalSharp" x="23.74" y="1.5"/>
+    <use href="#smufl-accidentalSharp" x="24.836" y="-0.5"/>
+    <use href="#smufl-accidentalSharp" x="25.932" y="1"/>
+    <use href="#smufl-accidentalSharp" x="27.028" y="2.5"/>
+    <use href="#smufl-noteheadBlack" x="30.796" y="3"/>
+    <use href="#smufl-accidentalNatural" x="29.924" y="3"/>
+    <line x1="31.916" y1="2.832" x2="31.916" y2="-0.5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="34.068" y="2.5"/>
+    <use href="#smufl-accidentalNatural" x="33.196" y="2.5"/>
+    <line x1="35.188" y1="2.332" x2="35.188" y2="-1" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="36.468" y="2"/>
+    <line x1="36.528" y1="2.168" x2="36.528" y2="5.5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="39.74" y="1.5"/>
+    <use href="#smufl-accidentalNatural" x="38.868" y="1.5"/>
+    <line x1="39.8" y1="1.668" x2="39.8" y2="5" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="42.72" y1="0" x2="42.72" y2="4" stroke="currentColor" stroke-width="0.16"/>
+  </g>
+  <g class="bar" data-bar="6">
+    <use href="#smufl-accidentalSharp" x="43.4" y="0"/>
+    <use href="#smufl-accidentalSharp" x="44.496" y="1.5"/>
+    <use href="#smufl-accidentalSharp" x="45.592" y="-0.5"/>
+    <use href="#smufl-accidentalSharp" x="46.688" y="1"/>
+    <use href="#smufl-accidentalSharp" x="47.784" y="2.5"/>
+    <use href="#smufl-accidentalSharp" x="48.88" y="0.5"/>
+    <use href="#smufl-noteheadBlack" x="52.648" y="1.5"/>
+    <use href="#smufl-accidentalNatural" x="51.776" y="1.5"/>
+    <line x1="52.708" y1="1.668" x2="52.708" y2="5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="55.048" y="2"/>
+    <line x1="55.108" y1="2.168" x2="55.108" y2="5.5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="58.32" y="2.5"/>
+    <use href="#smufl-accidentalNatural" x="57.448" y="2.5"/>
+    <line x1="59.44" y1="2.332" x2="59.44" y2="-1" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="61.592" y="3"/>
+    <use href="#smufl-accidentalNatural" x="60.72" y="3"/>
+    <line x1="62.712" y1="2.832" x2="62.712" y2="-0.5" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="64.572" y1="0" x2="64.572" y2="4" stroke="currentColor" stroke-width="0.16"/>
+  </g>
+  <g class="bar" data-bar="7">
+    <use href="#smufl-accidentalSharp" x="65.252" y="0"/>
+    <use href="#smufl-accidentalSharp" x="66.348" y="1.5"/>
+    <use href="#smufl-accidentalSharp" x="67.444" y="-0.5"/>
+    <use href="#smufl-accidentalSharp" x="68.54" y="1"/>
+    <use href="#smufl-accidentalSharp" x="69.636" y="2.5"/>
+    <use href="#smufl-accidentalSharp" x="70.732" y="0.5"/>
+    <use href="#smufl-accidentalSharp" x="71.828" y="2"/>
+    <use href="#smufl-noteheadBlack" x="75.596" y="3.5"/>
+    <use href="#smufl-accidentalNatural" x="74.724" y="3.5"/>
+    <line x1="76.716" y1="3.332" x2="76.716" y2="0" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="78.868" y="4"/>
+    <use href="#smufl-accidentalNatural" x="77.996" y="4"/>
+    <line x1="79.988" y1="3.832" x2="79.988" y2="0.5" stroke="currentColor" stroke-width="0.12"/>
+    <use href="#smufl-noteheadBlack" x="82.14" y="4.5"/>
+    <use href="#smufl-accidentalNatural" x="81.268" y="4.5"/>
+    <line x1="83.26" y1="4.332" x2="83.26" y2="1" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="85.012" y1="5" x2="86.992" y2="5" stroke="currentColor" stroke-width="0.16"/>
+    <use href="#smufl-noteheadBlack" x="85.412" y="5"/>
+    <use href="#smufl-accidentalNatural" x="84.54" y="5"/>
+    <line x1="86.532" y1="4.832" x2="86.532" y2="1.5" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="88.392" y1="0" x2="88.392" y2="4" stroke="currentColor" stroke-width="0.16"/>
+  </g>
+</g>
+</svg>

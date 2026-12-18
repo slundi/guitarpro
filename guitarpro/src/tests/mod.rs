@@ -30,6 +30,7 @@ mod mscz_notation;
 mod mscz_spelling;
 mod musicxml_export;
 mod notation;
+mod read_any;
 mod real_world_regressions;
 mod roundtrip;
 mod roundtrip_mscz;

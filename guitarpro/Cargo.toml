@@ -14,14 +14,22 @@ description = "Rust library and command line interface (CLI) for guitar tab file
 name = "guitarpro"
 path = "src/lib.rs"
 
+[features]
+default = ["zip-all-codecs"]
+# zip's codecs beyond deflate (bzip2, zstd, lzma, xz, ppmd, deflate64, AES).
+# Off for WebAssembly (renderer_wasm): zstd is C code.
+zip-all-codecs = ["zip/default"]
+
 [dependencies]
 encoding_rs = "0.8.44"
-fraction = "0.17.0"
+fraction = "0.17.1"
 quick-xml = { version = "0.42", features = ["serialize"] }
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 twox-hash = { version = "2.1.5", default-features = false, features = ["xxhash3_64", "std"] }
-zip = "9.6.1"
+# Deflate (and stored) is all GP7 and MuseScore archives use; zip's other
+# codecs come with the default `zip-all-codecs` feature.
+zip = { version = "9.6.1", default-features = false, features = ["deflate", "time"] }
 
 [dev-dependencies]
 serde_json = "1"

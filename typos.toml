@@ -6,11 +6,16 @@ tuplets = "tuplets"
 [default.extend-identifiers]
 # MusicXML's 32nd-note type (`NoteTypeValue::N32nd`), not a typo of "and".
 N32nd = "N32nd"
+# SMuFL glyphs for 32nd notes (`Glyph::Rest32nd`, `Glyph::Flag32ndUp`).
+Rest32nd = "Rest32nd"
+Flag32ndUp = "Flag32ndUp"
+Flag32ndDown = "Flag32ndDown"
 
 [files]
 # Generated frontend build (minified bundles): not prose.
 # Real MusicBrainz answers (song and album titles in any language): data.
-# SMuFL font data and the glyph enum generated from it (`articAccentAbove`).
+# SMuFL font data, the glyph enum generated from it (`articAccentAbove`) and
+# the renderer's SVG snapshots (glyph names in them).
 # UI translations other than English: typos only knows English ("mesure"
 # isn't "measure").
 extend-exclude = [
@@ -18,6 +23,7 @@ extend-exclude = [
   "web_server/src/service/musicbrainz/fixtures/",
   "renderer/assets/",
   "renderer/src/smufl/glyphs.rs",
+  "renderer/tests/snapshots/",
   "web_server/frontend/src/locales/*",
   "!web_server/frontend/src/locales/en.ts",
 ]

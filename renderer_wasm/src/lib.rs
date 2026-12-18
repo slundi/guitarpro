@@ -1,10 +1,11 @@
 //! WebAssembly binding of the score and tab renderer.
 //!
-//! Phase 0: load a SMuFL font (the embedded Bravura or one passed in) and
-//! query its glyphs. Each export is a thin wrapper around a plain function,
-//! so the logic is tested natively.
+//! Load a SMuFL font (the embedded Bravura or one passed in), query its
+//! glyphs, and draw a score file as SVG (`Font.renderSvg`). Each export is
+//! a thin wrapper around a plain function, so the logic is tested natively.
 
-use renderer::{Glyph, SmuflFont};
+use guitarpro::io::any::read_score_bytes;
+use renderer::{Glyph, RenderOptions, SmuflFont};
 use wasm_bindgen::prelude::*;
 
 /// A SMuFL music font.
@@ -43,6 +44,30 @@ impl Font {
     pub fn glyph_bbox(&self, name: &str) -> Option<Vec<f32>> {
         bbox_of(&self.inner, name).map(Vec::from)
     }
+
+    /// Draws a track of a score file (.gp3/.gp4/.gp5/.gpx/.gp/.mscz, told
+    /// by its content) as an SVG document: its standard staff, first voice,
+    /// `barsPerLine` bars on each line, 8 px a staff space.
+    #[wasm_bindgen(js_name = renderSvg)]
+    pub fn render_svg(
+        &self,
+        file: &[u8],
+        track: usize,
+        bars_per_line: u16,
+    ) -> Result<String, JsError> {
+        let options = RenderOptions {
+            track,
+            bars_per_system: bars_per_line,
+            ..RenderOptions::default()
+        };
+        render_file(&self.inner, file, &options).map_err(|message| JsError::new(&message))
+    }
+}
+
+/// [`Font::render_svg`], with errors as text.
+fn render_file(font: &SmuflFont, file: &[u8], options: &RenderOptions) -> Result<String, String> {
+    let (loaded, _format) = read_score_bytes(file).map_err(|error| error.to_string())?;
+    renderer::render_svg(&loaded, font, options).map_err(|error| error.to_string())
 }
 
 /// The codepoint of the glyph with this SMuFL name.
@@ -105,6 +130,30 @@ mod tests {
         )?;
         assert!(font.has_glyph("gClef"));
         assert!(load_font(b"not a font".to_vec(), "{}").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn renders_a_score_file() -> Result<(), String> {
+        let font = load_bravura()?;
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/keysig.gp5");
+        let file = std::fs::read(path).map_err(|error| error.to_string())?;
+        let options = RenderOptions {
+            bar_count: Some(2),
+            ..RenderOptions::default()
+        };
+        let svg = render_file(&font.inner, &file, &options)?;
+        assert!(svg.starts_with("<svg") && svg.contains("data-bar=\"1\""));
+
+        assert!(render_file(&font.inner, b"not a score", &options).is_err());
+        let no_track = RenderOptions {
+            track: 9,
+            ..RenderOptions::default()
+        };
+        let error = render_file(&font.inner, &file, &no_track)
+            .err()
+            .unwrap_or_default();
+        assert!(error.contains("no track 9"), "{error}");
         Ok(())
     }
 

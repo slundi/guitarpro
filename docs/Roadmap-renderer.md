@@ -4,8 +4,8 @@ Goal: draw the standard staff and tab from the `guitarpro` optimized model,
 with a SMuFL music font, to SVG; usable from Rust and from the browser
 (WASM). Later: PDF, Typst, LaTeX and LilyPond output.
 
-Status (2026-12-18): phase 0 done. The open decisions at the
-end must be settled before the phase that needs them.
+Status (2026-12-18): phases 0 and 1 done. The open
+decisions at the end must be settled before the phase that needs them.
 
 ## Decisions taken
 
@@ -25,6 +25,15 @@ end must be settled before the phase that needs them.
    `just renderer-glyphs` into `renderer/src/smufl/glyphs.rs`, committed; a
    test fails when it is out of date. No `build.rs`.
 8. **Crate names**: `renderer` and `renderer_wasm`.
+9. **Glyphs in SVG**: outlines as `<path>`s, each glyph once in `<defs>`
+   (id `smufl-<name>`), placed with `<use>`; `fill`/`stroke` are
+   `currentColor`.
+10. **Snapshot tests**: `insta` (`renderer/tests/snapshots/`; review with
+    `cargo insta review`, or `INSTA_UPDATE=always`).
+11. **WASM input**: the browser sends the file's bytes; the module reads
+    them (`guitarpro::io::any::read_score_bytes`, format told by content).
+    `guitarpro`'s zip codecs beyond deflate are behind its default
+    `zip-all-codecs` feature, off in the WASM build (zstd is C code).
 
 ## Crates
 
@@ -58,8 +67,13 @@ output, from `ScoreDefaults::scaling`.
 - Effects are point events on beats (`BeatEvent`, `EffectEvent`), state by
   backward scan; `prepare` turns them into ranges once.
 
-Gaps in the model are noted here as they are found (e.g. stem direction or
-beam overrides, if any file format gives them).
+Gaps in the model are noted here as they are found:
+
+- The Guitar Pro import keeps no clef change (every `MeasureData::clef` is
+  `None` for `test/clefs.gp`), and gives guitar tracks a plain treble clef
+  at sounding pitch. Phase 1 shows a fretted instrument (`Stringed`) in a
+  plain treble or bass clef as written: lowest string below C3 → treble
+  8vb, below C2 → bass 8vb (a violin-like tuning stays in treble).
 
 ## Linked notes (spanners) — the hard part
 
@@ -108,9 +122,31 @@ later. They are handled the same way:
    - `renderer_wasm` exports `Font` (`bravura()`, `fromBytes`, `name`,
      `hasGlyph`, `glyphBBox`), `glyphCodepoint`, `rendererVersion`.
    - `renderer` does not depend on `guitarpro` yet (phase 1 adds it).
-1. **One staff, one voice**: staff lines, clef, key and time signatures,
-   noteheads, rests, accidentals, ledger lines, stems, flags, dots,
-   barlines; fixed spacing; SVG out. Snapshot tests.
+1. **One staff, one voice** — done 2026-12-18: staff lines, clef, key and
+   time signatures, noteheads, rests, accidentals, ledger lines, stems,
+   flags, dots, barlines; fixed spacing; SVG out. Snapshot tests.
+   - `render_svg(&LoadedScore, &SmuflFont, &RenderOptions)` (track, bars
+     per line, first bar, bar count, px per staff space); `layout_scene`
+     gives the `Scene` (staff spaces, y down).
+   - `prepare`: clef/key/time in effect per bar and their changes, the
+     lowest voice with beats, grace and empty beats skipped, whole-bar rest
+     for a bar with one rest or nothing, measure-repeat signs, repeat
+     open/close, right barline (track override first), final barline on
+     the last bar. Accidentals: as the model says (parentheses for
+     cautionary, brackets for editorial), else when the alteration differs
+     from the key's or an earlier note on the same line in the bar; none on
+     a note tied from the one before.
+   - Layout: a fixed number of bars per line, each line as wide as its
+     content; spacing by note value (whole 4.5 … 64th 1.3 staff spaces,
+     +25% a dot) or the beat's own width; seconds across the stem;
+     accidentals in columns; stems 3.5 (longer for 32nd+) reaching the
+     middle line; flags by anchor; systems stacked by their item boxes.
+   - Not yet: beams (every eighth is flagged), tuplet brackets, other
+     voices, ties, grace notes, cancelling naturals at a key change,
+     dashed/dotted/tick barline styles (drawn plain).
+   - Entry points: `score_tool render-svg -i FILE [--track-index N]
+     [--bars-per-line N] [--first-bar N] [--bar-count N] [--scale PX]`, and
+     the WASM `Font.renderSvg(fileBytes, track, barsPerLine)`.
 2. **Tab + score together**: tab clef, fret numbers on strings, both staves
    of a track aligned on the same beats, bracket and shared barlines.
 3. **Spacing and breaking**: spacing by duration across all shown tracks,
@@ -148,11 +184,13 @@ later. They are handled the same way:
   GitHub/Forgejo workflow.
 - `guitarpro` passes `cargo check --target wasm32-unknown-unknown`
   (2026-12-18).
-- The release module is about 2.2–2.5 MB, mostly Bravura (889 KB) and its
-  metadata (533 KB). Later: `wasm-opt`, or a font cut down to the glyphs
-  used.
-- `zip` brings `bzip2`, `zstd` (C code) and `lzma-rust2`; a full WASM build
-  may need a feature in `guitarpro` to drop them, depending on decision 9.
+- The release module is about 4.5 MB with the file readers (2.2 MB before
+  them), mostly Bravura (889 KB) and its metadata (533 KB). Later:
+  `wasm-opt`, or a font cut down to the glyphs used.
+- `zip` brings `bzip2`, `zstd` (C code) and `lzma-rust2` by default:
+  `renderer` and `renderer_wasm` depend on `guitarpro` with
+  `default-features = false` (deflate only). A plain shell's Nix cargo may
+  predate the wasm target: build through `nix develop`.
 - The font bytes are passed in by the caller (or `include_bytes!`), no file
   access in the library.
 
@@ -162,19 +200,15 @@ later. They are handled the same way:
 2. **Music font choice**: Bravura is bundled (decision 6); should
    `ScoreDefaults::music_font` or a user setting pick another font (Leland,
    Petaluma), and where would its files come from?
-3. **Glyphs in SVG**: outlines as paths, each glyph once in `<defs>` and
-   placed with `<use>` (proposed: self-contained, PDF-safe), or `<text>`
-   with `@font-face` (smaller, needs the font loaded).
+3. ~~Glyphs in SVG~~: settled, paths in `<defs>` (decision 9).
 4. **Continuous layout**: systems wrapped to the viewer width, no pages
    (proposed), or one single horizontal line, or both.
 5. **Text** (lyrics, chord names, tempo, markers): SVG `<text>` first
    (proposed) or shaped outlines (`harfrust`) for exact widths and PDF.
 6. **Rhythm on tab**: stems under the tab only when the standard staff is
    hidden (proposed), always, or never.
-7. **Snapshot tests**: the `insta` crate or plain golden files.
+7. ~~Snapshot tests~~: settled, `insta` (decision 10).
 8. **Tied notes on tab**: hidden (proposed) or in parentheses.
-9. **WASM input**: the browser sends file bytes and WASM parses them (needs
-   the `guitarpro` readers in WASM), or the server sends a serialized
-   `LoadedScore` (smaller WASM, one more format to keep stable).
+9. ~~WASM input~~: settled, file bytes (decision 11).
 10. ~~Crate names~~: settled, `renderer` / `renderer_wasm` (decision 8).
 11. **Page size default**: A4 or Letter when `PageLayout` is missing.

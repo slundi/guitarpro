@@ -6,6 +6,7 @@ mod command_form;
 mod command_info;
 mod command_midi;
 mod command_mscz;
+mod command_render;
 mod command_repeats;
 mod loader;
 
@@ -22,6 +23,7 @@ enum Commands {
     Fingering(command_fingering::FingeringArgs),
     Mscz(command_mscz::MsczArgs),
     ExportMidi(command_midi::ExportMidiArgs),
+    RenderSvg(command_render::RenderSvgArgs),
 }
 
 fn parse_command() -> Commands {
@@ -34,6 +36,7 @@ fn parse_command() -> Commands {
     let fingering = command_fingering::fingering_args().map(Commands::Fingering);
     let mscz = command_mscz::mscz_args().map(Commands::Mscz);
     let export_midi = command_midi::export_midi_args().map(Commands::ExportMidi);
+    let render_svg = command_render::render_svg_args().map(Commands::RenderSvg);
 
     construct!([
         info,
@@ -44,7 +47,8 @@ fn parse_command() -> Commands {
         form,
         fingering,
         mscz,
-        export_midi
+        export_midi,
+        render_svg
     ])
     .to_options()
     .descr("Inspect and process Guitar Pro score files")
@@ -63,6 +67,7 @@ fn main() {
         Commands::Fingering(args) => command_fingering::run(&args),
         Commands::Mscz(args) => command_mscz::run(&args),
         Commands::ExportMidi(args) => command_midi::run(&args),
+        Commands::RenderSvg(args) => command_render::run(&args),
     };
     if let Err(e) = result {
         eprintln!("error: {e:#}");

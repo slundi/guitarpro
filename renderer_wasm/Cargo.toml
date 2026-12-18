@@ -13,5 +13,6 @@ description = "WebAssembly binding of the score and tab renderer."
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+guitarpro = { path = "../guitarpro", default-features = false }
 renderer = { path = "../renderer" }
 wasm-bindgen = "0.2.130"

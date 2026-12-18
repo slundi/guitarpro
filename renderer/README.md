@@ -4,6 +4,10 @@ Score and tab renderer for the `guitarpro` optimized model, drawn with SMuFL mus
 status: [`docs/Roadmap-renderer.md`](../docs/Roadmap-renderer.md). The WebAssembly binding is
 [`renderer_wasm`](../renderer_wasm).
 
+Phase 1 (done): one track's standard staff to SVG: `render_svg(&loaded_score, &font, &options)`.
+First voice only, fixed spacing, a fixed number of bars per line; no beams, ties or tab yet. From
+the command line: `score_tool render-svg -i song.gp5 -o song.svg`.
+
 Phase 0 (done): SMuFL font access.
 
 - `Glyph`: every glyph of the SMuFL standard (2,940), by name and codepoint.
@@ -26,6 +30,13 @@ Bravura is © Steinberg Media Technologies GmbH, under the
 
 `assets/` is left out of dprint, typos and the large-file pre-commit hook.
 
+## Tests
+
+SVG snapshots (`insta`) of small files in `test/` live in `tests/snapshots/`. After an intended
+change, review them with `cargo insta review`, or accept them all with
+`INSTA_UPDATE=always cargo test -p renderer --test snapshots`. `tests/render.rs` also renders every
+Guitar Pro and MuseScore file in `test/`.
+
 ## Updating
 
 - **SMuFL glyph list**: replace `assets/glyphnames.json`, then `just renderer-glyphs` regenerates
@@ -37,4 +48,7 @@ Bravura is © Steinberg Media Technologies GmbH, under the
 ## WebAssembly
 
 `just renderer-wasm` builds `renderer_wasm` for `wasm32-unknown-unknown` (the target is listed in
-`rust-toolchain.toml`). The release module is about 2.5 MB, mostly the embedded font and metadata.
+`rust-toolchain.toml`; build through `nix develop`). It exports `Font` with `renderSvg(fileBytes,
+track, barsPerLine)`, the file read by content. The release module is about 4.5 MB: the embedded
+font and metadata, and the score readers. It uses `guitarpro` without its default `zip-all-codecs`
+feature (deflate only), as zstd is C code.
