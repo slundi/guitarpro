@@ -139,9 +139,10 @@ lower case, no accents, NFKD).
 | `cover`           | `album_mbid` PK, `file` (in the cache folder), `missing` (no art), `fetched_at`                                                                                                          |
 | `meta`            | dump date imported, schema version                                                                                                                                                       |
 
-Covers: 250 px thumbnails in the user **cache** folder
-(`guitar-io/covers/<mbid>.jpg`, ~20–30 KB each: 20k albums ≈ 0.5 GB), with a
-size cap.
+Covers: 250 px thumbnails shrunk to 192 px JPEGs (q85, center-cropped: the
+biggest box is 96 CSS px, ×2 for 2× screens) in the user **cache** folder
+(`guitar-io/covers/<mbid>.jpg`), with a size cap. Covers kept before the
+shrink stay 250 px until evicted.
 
 ## Matching a file
 
@@ -248,8 +249,9 @@ From the index's `artist`, `album`, `title`, folded:
       `release-group/<mbid>/front-250` (a 307 to an archive.org JPEG, ~20 KB,
       ~1.4 s), else `release/<cover_release_mbid>/front-250` when an import
       knows one; its own throttle (250 ms apart); one fetch per album at a
-      time (rows ask at once); "no cover" (404) remembered 90 days; written
-      whole then renamed. **Only albums the database knows** are fetched (no
+      time (rows ask at once); "no cover" (404) remembered 90 days; shrunk
+      to a 192 px JPEG (`image` crate; kept as it came when it can't be
+      decoded); written whole then renamed. **Only albums the database knows** are fetched (no
       open image proxy); ids checked (36 characters, hex and dashes)
 - [x] Covers in `guitar-io/covers/` (user cache folder), **capped at 1 GiB**
       (`cover_cache_mb` in `score_server.toml`): past it, the covers fetched

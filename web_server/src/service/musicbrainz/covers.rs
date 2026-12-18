@@ -1,6 +1,7 @@
 //! Album covers from the Cover Art Archive: 250 px thumbnails fetched on
-//! first ask, kept in the covers folder (`guitar-io/covers/` in the user
-//! cache folder), the ones fetched longest ago dropped past the cap. "No
+//! first ask, shrunk to [`COVER_SIZE`] px JPEGs, kept in the covers folder
+//! (`guitar-io/covers/` in the user cache folder), the ones fetched longest
+//! ago dropped past the cap. "No
 //! cover" is remembered (asked again after 90 days). Only albums the
 //! database knows are fetched: the server is no open image proxy.
 
@@ -9,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
 use rusqlite::Connection;
 
 use super::client::{ApiError, Throttle, http_client};
@@ -18,8 +21,12 @@ use crate::store::musicbrainz::{MusicBrainzDb, MusicBrainzError};
 use crate::store::userdata::unix_millis;
 
 pub const CAA_BASE: &str = "https://coverartarchive.org";
-/// 1 GiB: about 50 000 covers.
+/// 1 GiB: tens of thousands of covers.
 pub const DEFAULT_CAP_MB: u64 = 1024;
+/// Side of a kept cover: the biggest box showing one is 96 CSS px (the
+/// MusicBrainz popover), twice that for 2× screens.
+pub const COVER_SIZE: u32 = 192;
+const JPEG_QUALITY: u8 = 85;
 
 #[derive(Debug, Clone)]
 pub struct CoverConfig {
@@ -87,6 +94,33 @@ fn extension(content_type: &str) -> &'static str {
         Some("image/gif") => "gif",
         Some("image/webp") => "webp",
         _ => "jpg",
+    }
+}
+
+/// A cover shrunk to a `COVER_SIZE` square (center-cropped, as the UI's
+/// `object-fit: cover` shows it; smaller ones aren't enlarged), as a JPEG.
+/// `None` when it can't be decoded or encoded: kept as it came.
+fn shrink(bytes: &[u8]) -> Option<Vec<u8>> {
+    let decoded = match image::load_from_memory(bytes) {
+        Ok(decoded) => decoded,
+        Err(err) => {
+            tracing::warn!("cover kept as it came, not decoded: {err}");
+            return None;
+        }
+    };
+    let side = decoded.width().min(decoded.height());
+    let fitted = if side > COVER_SIZE {
+        decoded.resize_to_fill(COVER_SIZE, COVER_SIZE, FilterType::Lanczos3)
+    } else {
+        decoded
+    };
+    let mut jpeg = Vec::new();
+    match JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY).encode_image(&fitted.to_rgb8()) {
+        Ok(()) => Some(jpeg),
+        Err(err) => {
+            tracing::warn!("cover kept as it came, not encoded: {err}");
+            None
+        }
     }
 }
 
@@ -199,6 +233,12 @@ impl Covers {
                 .await?;
             return Err(CoverError::NotFound);
         };
+        let (bytes, image_type) = tokio::task::spawn_blocking(move || match shrink(&bytes) {
+            Some(jpeg) => (jpeg, "image/jpeg".to_owned()),
+            None => (bytes, image_type),
+        })
+        .await
+        .map_err(|err| CoverError::Task(err.to_string()))?;
         let file = format!("{album_mbid}.{}", extension(&image_type));
         tokio::fs::create_dir_all(dir).await?;
         // Written whole, then renamed: never a half cover.
@@ -276,9 +316,23 @@ mod tests {
     const RELEASE_ONLY: &str = "41903fd2-2d7c-4c8f-a72c-951b84df3937";
     const COVER_RELEASE: &str = "9103d088-d102-47d4-98a4-d644b65db6e6";
     const WITHOUT: &str = "2474cceb-3c22-3a31-94d4-4367b4ca6199";
+    /// A real (decodable) 250 × 240 PNG cover.
+    const REAL: &str = "5a5e3e7c-0f43-4c9e-9a59-8c5c3d6d9b21";
     const PNG: &[u8] = b"\x89PNG fake";
 
     type Hits = Arc<AtomicUsize>;
+
+    /// An image of `width` × `height` encoded as `format`.
+    fn picture(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+        let pixels = image::RgbImage::from_fn(width, height, |column, row| {
+            image::Rgb([(column % 256) as u8, (row % 256) as u8, 128])
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(pixels)
+            .write_to(&mut bytes, format)
+            .expect("encode");
+        bytes.into_inner()
+    }
 
     /// The archive: a redirect to the image (like archive.org), 404 for
     /// the rest; release covers as PNG.
@@ -291,6 +345,11 @@ mod tests {
             ("release-group", WITH_COVER) => {
                 Redirect::temporary("/images/thumb250.jpg").into_response()
             }
+            ("release-group", REAL) => (
+                [("content-type", "image/png")],
+                picture(250, 240, image::ImageFormat::Png),
+            )
+                .into_response(),
             ("release", COVER_RELEASE) => ([("content-type", "image/png")], PNG).into_response(),
             _ => StatusCode::NOT_FOUND.into_response(),
         }
@@ -321,7 +380,7 @@ mod tests {
         let db = MusicBrainzDb::open(&dir.path().join("musicbrainz.db")).expect("database");
         {
             let conn = db.connect().expect("connection");
-            for album in [WITH_COVER, RELEASE_ONLY, WITHOUT] {
+            for album in [WITH_COVER, RELEASE_ONLY, WITHOUT, REAL] {
                 let row = Album {
                     mbid: album.to_owned(),
                     artist_mbid: "a".to_owned(),
@@ -453,6 +512,46 @@ mod tests {
         }
         assert_eq!(setup.hits.load(Ordering::SeqCst), 1);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn covers_are_kept_as_small_jpegs() -> Result<(), CoverError> {
+        let setup = setup(DEFAULT_CAP_MB * 1024 * 1024).await;
+        let served = setup.covers.get(REAL).await?;
+        assert_eq!(served.content_type, "image/jpeg");
+        let kept = setup.dir.path().join(format!("covers/{REAL}.jpg"));
+        assert_eq!(std::fs::read(&kept)?, served.bytes);
+        let decoded = image::load_from_memory(&served.bytes).expect("a JPEG");
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (COVER_SIZE, COVER_SIZE)
+        );
+        // Read back from the folder as the same JPEG.
+        assert_eq!(setup.covers.get(REAL).await?, served);
+        Ok(())
+    }
+
+    #[test]
+    fn shrink_crops_big_covers_and_never_enlarges_small_ones() {
+        let size = |bytes: &[u8]| {
+            let decoded = image::load_from_memory(bytes).expect("decodable");
+            (decoded.width(), decoded.height())
+        };
+        let jpeg = |bytes: &[u8]| image::guess_format(bytes).expect("a format");
+
+        let big = shrink(&picture(250, 250, image::ImageFormat::Jpeg)).expect("shrunk");
+        assert_eq!(size(&big), (COVER_SIZE, COVER_SIZE));
+        assert_eq!(jpeg(&big), image::ImageFormat::Jpeg);
+
+        let wide = shrink(&picture(500, 250, image::ImageFormat::Png)).expect("shrunk");
+        assert_eq!(size(&wide), (COVER_SIZE, COVER_SIZE), "center-cropped");
+
+        // The short side already fits: as it is, only made a JPEG.
+        let small = shrink(&picture(300, 150, image::ImageFormat::Png)).expect("re-encoded");
+        assert_eq!(size(&small), (300, 150));
+        assert_eq!(jpeg(&small), image::ImageFormat::Jpeg);
+
+        assert_eq!(shrink(PNG), None, "not an image: kept as it came");
     }
 
     #[test]

@@ -158,7 +158,7 @@ pub async fn score_details(
     Ok(Json(details))
 }
 
-/// `GET /api/musicbrainz/cover/{album_mbid}`: an album's 250 px cover,
+/// `GET /api/musicbrainz/cover/{album_mbid}`: an album's 192 px cover,
 /// fetched from the Cover Art Archive on first ask; 404 when it has none.
 pub async fn cover(
     State(state): State<AppState>,
