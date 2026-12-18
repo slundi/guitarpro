@@ -10,11 +10,14 @@ N32nd = "N32nd"
 [files]
 # Generated frontend build (minified bundles): not prose.
 # Real MusicBrainz answers (song and album titles in any language): data.
+# SMuFL font data and the glyph enum generated from it (`articAccentAbove`).
 # UI translations other than English: typos only knows English ("mesure"
 # isn't "measure").
 extend-exclude = [
   "web_server/frontend/dist/",
   "web_server/src/service/musicbrainz/fixtures/",
+  "renderer/assets/",
+  "renderer/src/smufl/glyphs.rs",
   "web_server/frontend/src/locales/*",
   "!web_server/frontend/src/locales/en.ts",
 ]

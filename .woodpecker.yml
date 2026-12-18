@@ -24,6 +24,7 @@ steps:
       NIX_CONFIG: "experimental-features = nix-command flakes"
     commands:
       - nix develop --command just test
+      - nix develop --command just renderer-wasm
 
   security:
     image: nixos/nix:latest

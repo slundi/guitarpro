@@ -11,7 +11,8 @@
   "excludes": [
     "**/.git",
     "**/target",
-    "Cargo.lock"
+    "Cargo.lock",
+    "renderer/assets"
   ],
   "plugins": [
     "https://plugins.dprint.dev/json-0.19.4.wasm",

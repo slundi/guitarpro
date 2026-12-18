@@ -7,6 +7,7 @@ This file provides high-level guidance for the entire workspace.
 - `guitarpro/`: The core library (`guitarpro`).
 - `cli/`: CLI tool (`score_tool`) for inspection and ASCII rendering.
 - `web_server/`: Experimental server implementation.
+- `renderer/`: SMuFL score + tab renderer (`docs/Roadmap-renderer.md`); `renderer_wasm/` is its WebAssembly binding.
 
 ## Global Development Workflow
 

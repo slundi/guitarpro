@@ -1,0 +1,21 @@
+[package]
+name = "renderer"
+version = "0.1.0"
+authors = ["slundi"]
+edition = "2024"
+license = "MIT"
+publish = false
+readme = "README.md"
+repository = "https://codeberg.org/slundi/scorelib"
+description = "Score and tab renderer for the guitarpro optimized model, drawn with SMuFL music fonts."
+
+[features]
+default = ["bravura"]
+# Embeds Bravura (SIL OFL 1.1) and its SMuFL metadata: `SmuflFont::bravura()`.
+bravura = []
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+skrifa = "0.50.0"
+thiserror = "2.0.21"

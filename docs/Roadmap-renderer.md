@@ -4,8 +4,8 @@ Goal: draw the standard staff and tab from the `guitarpro` optimized model,
 with a SMuFL music font, to SVG; usable from Rust and from the browser
 (WASM). Later: PDF, Typst, LaTeX and LilyPond output.
 
-Status (2026-12-18): plan, nothing started. The open decisions at the end
-must be settled before the phase that needs them.
+Status (2026-12-18): phase 0 done. The open decisions at the
+end must be settled before the phase that needs them.
 
 ## Decisions taken
 
@@ -17,6 +17,14 @@ must be settled before the phase that needs them.
    not one after the other.
 4. **Two layouts**: pages (fixed paper size, for print and PDF) and
    continuous (no pages, for the web view).
+5. **Font crate**: `skrifa` (0.50, its `Font` + `ScalerFont` API).
+6. **Font files**: Bravura (font, metadata, OFL) vendored in
+   `renderer/assets/`, embedded behind the default `bravura` feature; any
+   other SMuFL font can be passed at runtime (font bytes + metadata JSON).
+7. **`Glyph` enum**: generated from a vendored `glyphnames.json` by
+   `just renderer-glyphs` into `renderer/src/smufl/glyphs.rs`, committed; a
+   test fails when it is out of date. No `build.rs`.
+8. **Crate names**: `renderer` and `renderer_wasm`.
 
 ## Crates
 
@@ -89,9 +97,17 @@ later. They are handled the same way:
 
 ## Phases
 
-0. **Setup**: the two crates, the bundled font, the `Glyph` enum and
-   metadata loading. WASM build in CI (see "WASM notes"). Tests: glyph
-   lookup by name, bounding boxes, anchors.
+0. **Setup** — done 2026-12-18: the two crates, the bundled font, the
+   `Glyph` enum and metadata loading. WASM build in CI (see "WASM notes").
+   Tests: glyph lookup by name, bounding boxes, anchors.
+   - `SmuflFont`: outlines as `Path` (staff spaces, y up; em = 4 staff
+     spaces), boxes, anchors, advance widths (metadata, else the font),
+     `EngravingDefaults` (Bravura's values for missing keys).
+   - Every drawn Bravura glyph's box matches its `glyphBBoxes` within 0.02
+     staff spaces, except `caesuraSingleStroke` (a Bravura 1.48 mismatch).
+   - `renderer_wasm` exports `Font` (`bravura()`, `fromBytes`, `name`,
+     `hasGlyph`, `glyphBBox`), `glyphCodepoint`, `rendererVersion`.
+   - `renderer` does not depend on `guitarpro` yet (phase 1 adds it).
 1. **One staff, one voice**: staff lines, clef, key and time signatures,
    noteheads, rests, accidentals, ledger lines, stems, flags, dots,
    barlines; fixed spacing; SVG out. Snapshot tests.
@@ -126,9 +142,15 @@ later. They are handled the same way:
 
 ## WASM notes
 
-- `guitarpro` passes `cargo check --target wasm32-unknown-unknown` with the
-  rustup `stable` toolchain (2026-12-18). The Nix toolchain on PATH has no
-  wasm target, and it is commented out in `rust-toolchain.toml`.
+- `wasm32-unknown-unknown` is now listed in `rust-toolchain.toml`, so the
+  Nix dev shell has it (re-enter `nix develop` once). `just renderer-wasm`
+  builds the module; it runs in `ci-all`, `ci-local`, Woodpecker and the
+  GitHub/Forgejo workflow.
+- `guitarpro` passes `cargo check --target wasm32-unknown-unknown`
+  (2026-12-18).
+- The release module is about 2.2–2.5 MB, mostly Bravura (889 KB) and its
+  metadata (533 KB). Later: `wasm-opt`, or a font cut down to the glyphs
+  used.
 - `zip` brings `bzip2`, `zstd` (C code) and `lzma-rust2`; a full WASM build
   may need a feature in `guitarpro` to drop them, depending on decision 9.
 - The font bytes are passed in by the caller (or `include_bytes!`), no file
@@ -136,10 +158,10 @@ later. They are handled the same way:
 
 ## Open decisions
 
-1. **Font crate**: `skrifa` (proposed: maintained, variable fonts, CFF and
-   CFF2) or `ttf-parser` (simpler, `no_std`).
-2. **Music font**: bundle Bravura (proposed), Leland or Petaluma (all SIL
-   OFL); let `ScoreDefaults::music_font` or a setting pick another one?
+1. ~~Font crate~~: settled, `skrifa` (decision 5).
+2. **Music font choice**: Bravura is bundled (decision 6); should
+   `ScoreDefaults::music_font` or a user setting pick another font (Leland,
+   Petaluma), and where would its files come from?
 3. **Glyphs in SVG**: outlines as paths, each glyph once in `<defs>` and
    placed with `<use>` (proposed: self-contained, PDF-safe), or `<text>`
    with `@font-face` (smaller, needs the font loaded).
@@ -154,5 +176,5 @@ later. They are handled the same way:
 9. **WASM input**: the browser sends file bytes and WASM parses them (needs
    the `guitarpro` readers in WASM), or the server sends a serialized
    `LoadedScore` (smaller WASM, one more format to keep stable).
-10. **Crate names**: `renderer` / `renderer_wasm`, or something else.
+10. ~~Crate names~~: settled, `renderer` / `renderer_wasm` (decision 8).
 11. **Page size default**: A4 or Letter when `PageLayout` is missing.

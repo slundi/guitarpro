@@ -1,0 +1,17 @@
+[package]
+name = "renderer_wasm"
+version = "0.1.0"
+authors = ["slundi"]
+edition = "2024"
+license = "MIT"
+publish = false
+repository = "https://codeberg.org/slundi/scorelib"
+description = "WebAssembly binding of the score and tab renderer."
+
+[lib]
+# cdylib is the .wasm module; rlib lets the native tests link the crate.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+renderer = { path = "../renderer" }
+wasm-bindgen = "0.2.130"

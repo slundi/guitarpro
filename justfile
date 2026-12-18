@@ -109,6 +109,16 @@ ffi-demo *args:
        -o target/debug/gpio-demo
     ./target/debug/gpio-demo {{args}}
 
+# --- Renderer (SMuFL score + tab) ---
+
+# Regenerate renderer/src/smufl/glyphs.rs from renderer/assets/glyphnames.json
+renderer-glyphs:
+    cargo run -p renderer --example gen_glyphs
+
+# Build the renderer's WebAssembly module (target/wasm32-unknown-unknown/release/renderer_wasm.wasm)
+renderer-wasm:
+    cargo build -p renderer_wasm --target wasm32-unknown-unknown --release
+
 # --- Quality Control ---
 
 # Run all tests
@@ -165,7 +175,7 @@ clean:
 # --- CI ---
 
 # Run the complete CI pipeline (use this when already inside `nix develop`)
-ci-all: fmt lint test health-check scan-secrets
+ci-all: fmt lint test renderer-wasm health-check scan-secrets
 
 # Run the complete CI pipeline via Nix devshell — no docker/podman needed
 # Equivalent to what Woodpecker and Forgejo Actions run in containers
@@ -173,6 +183,7 @@ ci-local:
     nix develop --command just fmt
     nix develop --command just lint
     nix develop --command just test
+    nix develop --command just renderer-wasm
     nix develop --command just health-check
     nix develop --command just scan-secrets
     @echo "All CI checks passed!"

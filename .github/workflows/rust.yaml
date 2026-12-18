@@ -54,6 +54,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
+          targets: wasm32-unknown-unknown
 
       # The desktop app (desktop/, Tauri) links WebKitGTK.
       - name: Install the desktop app's system libraries
@@ -73,6 +74,9 @@ jobs:
         run: cargo install cargo-nextest --locked
 
       - run: cargo nextest run
+
+      # The renderer's WebAssembly module (renderer_wasm) must keep building.
+      - run: cargo build -p renderer_wasm --target wasm32-unknown-unknown --release
 
   security:
     runs-on: ubuntu-latest
