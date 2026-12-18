@@ -146,3 +146,195 @@ automatic results stay harmless. E is a nice extra once D2 exists.
 - Where sync maps live (user-data `library.db` vs the index).
 - Whether a sync map links to an audio file or to a recording MBID (one
   map reused by every copy of that recording).
+
+## Play along: accuracy and missed notes
+
+Play a track along with the score and the app tells you how you did:
+notes hit, missed, wrong, early or late. It works for the whole song or
+for the loop, each pass of the loop being one take.
+
+Two kinds of input feed the same matching and results:
+
+- **MIDI** (piano, keyboard): the notes played are known exactly.
+- **Audio** (guitar, bass, voice): a microphone or an audio interface;
+  the notes played have to be heard in the sound, see
+  [Audio input](#audio-input-guitar-bass-voice).
+
+### Already there
+
+- **The expected notes**: `buildHighway()` (`highway.ts`, game mode)
+  gives every note of a track in playback order, with repeats unrolled,
+  ties merged, start/end in score ms, pitch and written bar number. That
+  is the reference list to compare against.
+- **The clock**: `PlaybackClock` + `clockTime()` turn `performance.now()`
+  into score time, speed included. Web MIDI events carry a
+  `performance.now()` timestamp too, so a key press maps straight to a
+  score time.
+- **Loop range, speed, count-in, metronome** (`practice.ts`) and
+  **mute / solo** (mixer): mute the track you play, slow down, loop a
+  passage.
+- **Piano instrument panel and game mode falling bars**: places to show
+  the pressed keys and live hit / miss feedback.
+
+### How it could work (MIDI)
+
+1. **Input**: Web MIDI (`navigator.requestMIDIAccess()`), a device
+   picker, note-on / note-off with their timestamps. Sustain pedal and
+   other CCs ignored for scoring.
+2. **Matching**: each key press is paired with the nearest unmatched
+   expected note of the same pitch inside a time window (for example
+   ±80 ms "good", ±160 ms "ok", in real ms so slow practice is not
+   judged more loosely). Leftovers on the score side are **missed**,
+   leftovers on the played side are **wrong / extra** notes.
+3. **Latency**: the synth output is late (audio buffer), so players
+   tend to play late by a fixed amount. Show the median offset and keep
+   a calibration value (a setting, or "use the offset of the last
+   take").
+4. **Results**:
+   - summary: accuracy %, hit / missed / wrong counts, mean timing and
+     the early / late tendency;
+   - per bar: a red→green strip on the score bar or the timeline, click
+     to loop the worst bar;
+   - per note: missed notes coloured on the score (alphaTab note
+     styles); wrong notes cannot be drawn there, list them per bar;
+   - loop: one line per pass (pass 1 72 %, pass 2 85 %…), works with
+     the speed trainer.
+5. **Live feedback** (optional): pressed keys on the piano panel in
+   another colour, hit / miss flash on the game mode bars.
+
+### Points to watch
+
+| Point                       | Notes                                                                                                                                                                                                                                        |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Browser support             | Chrome / Edge: yes (permission prompt, secure context: `localhost` is fine, `http://<LAN IP>` is not). Firefox: yes since 108 but gated by a site-permission add-on prompt, to check on localhost. Safari: no.                               |
+| Desktop app (Tauri)         | WebView2 (Windows) has Web MIDI; WebKitGTK (Linux) and WKWebView (macOS) do not. There, read MIDI in Rust with `midir` (MIT) and send events over a Tauri Channel with a timestamp. `midir` needs ALSA on Linux (Debian depends, Nix input). |
+| Two hands                   | Piano tracks often have two staves. `HighwayNote` has no staff yet: add it to allow "right hand only" / "left hand only" takes.                                                                                                              |
+| Chords and arpeggiated hits | Each note scored on its own; a chord counts as hit when all its notes are, with a small spread allowed.                                                                                                                                      |
+| Grace notes, trills, dead   | Grace notes lenient (no timing penalty), trills / tremolo: only the written note expected, dead notes skipped.                                                                                                                               |
+| Transpose                   | Check that `note.realValue` follows the view transpose; else add the offset.                                                                                                                                                                 |
+| Seek during a take          | Either restart the take or score only the range actually played.                                                                                                                                                                             |
+| Note length                 | Note-off vs written end (legato, held notes) is possible but noisy (pedal); a later option.                                                                                                                                                  |
+
+### Audio input: guitar, bass, voice
+
+The matching above only needs a list of **played events** (pitch, time,
+confidence). MIDI gives them exactly; from audio they are estimated. So
+the matcher and the results view are shared, only the event source
+changes.
+
+**Capture**: `getUserMedia` with `echoCancellation`, `noiseSuppression`
+and `autoGainControl` off (they damage music), analysed in an
+`AudioWorklet`. An audio interface (direct input) is best; a microphone
+works for voice and acoustic guitar.
+
+**Three levels, from easy to hard:**
+
+| Level                                                   | How                                                                                                                                                                                                                                                                                                                       | Reliability                                                                         |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| 1. One note at a time (voice, riffs, solos, bass lines) | Pitch tracking (YIN or McLeod) + onset detection (spectral flux). Rust `pitch-detection` (MIT/Apache) compiled to WASM, or a JS port.                                                                                                                                                                                     | Good.                                                                               |
+| 2. Chords (strummed, arpeggios left ringing)            | Free transcription of chords is unreliable, but here the expected notes are known: at each expected onset, look for each expected pitch's harmonics in a spectrum (constant-Q) just after the attack and compare with the neighbouring semitones. A score-informed check: "was this note heard?", not "what was played?". | Good for "missing note", rough for "which wrong note": extra notes shown as unsure. |
+| 3. Techniques                                           | Bends: pitch curve vs bend points. Slides, vibrato: pitch curve. Hammer-on / pull-off: no pick attack, use the pitch change. Harmonics: pitch an octave or more up. Palm mute, dead notes: onset only.                                                                                                                    | Medium; bends and slides are the useful ones.                                       |
+
+**Voice**:
+
+- one note at a time (level 1), judged in cents: within ±50 cents is
+  the right note, the cents off are shown; the median pitch of each note
+  ignores vibrato and scoops;
+- octave-tolerant by default (singing a part an octave lower or higher);
+- a live pitch line drawn over the expected notes helps more than a
+  score at the end;
+- **lyrics are not checked** (decided): the goal is to help the singer
+  hit the right notes, the singer knows the words. Checking them would
+  need speech recognition: Chrome's Web Speech API sends the audio to a
+  server, offline models (Whisper, Vosk) are heavy and weak on singing.
+  The lyrics stay shown as they are today.
+
+**Points to watch (audio):**
+
+| Point                    | Notes                                                                                                                                                                                                                                     |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Playback leaking in      | Guitar and bass use a line input (decided): no leak. Voice uses a microphone: the vocal track is muted during a take, and the other tracks can still leak from speakers and pull the pitch tracker; headphones recommended, not required. |
+| Tuning                   | Tabs are often at concert pitch while the player is tuned down, or with a capo. Detect a global offset (semitones + cents) at the start, or check with a tuner first.                                                                     |
+| Latency                  | Input latency (interface buffer + browser) adds to the output latency. One calibration: play on the clicks of a short test, keep the median offset.                                                                                       |
+| Bass                     | Low E is 41 Hz: a reliable pitch needs 50–100 ms of signal, so timing is coarser; use the harmonics.                                                                                                                                      |
+| Distortion               | Harmonics and intermodulation blur chords (level 2). A guitar plugged straight into the interface gives a clean signal; with a pedal or amp sim before the input, use its DI / clean out, else be more lenient.                           |
+| Desktop app (Tauri)      | `getUserMedia` in WebKitGTK has to be allowed by the app (permission handler), to check. Else capture in Rust with `cpal` (Apache-2.0) and analyse there, sending only events over a Channel, not the sound.                              |
+| Where the analysis lives | Rust compiled to WASM (preferred): runs in the browser `AudioWorklet` and natively in Tauri with the same code, fast enough for chords; adds a WASM build step to the frontend. JS is simpler to ship, slower for level 2.                |
+
+**By-product**: a **tuner** uses the same pitch tracking and is a cheap
+first step to test capture, latency and pitch accuracy on real
+instruments.
+
+### Cost
+
+- Frontend only in the browser: `midiInput.ts` (Web MIDI wrapper),
+  `accuracy.ts` (pure matching, vitest), a results view (bottom panel
+  tab like the mixer, or a dialog after the take), a device setting.
+  About the size of the mixer.
+- Desktop on Linux / macOS: a `midir` command in Tauri. Small, plus
+  packaging.
+- History (optional): takes per file + track + bar range in user-data
+  `library.db` (like licks), to see progress over days.
+- Audio level 1 (one note at a time) + tuner + voice pitch line: medium,
+  mostly the analysis and testing it on real recordings.
+- Audio level 2 (chords): large; tuning the thresholds on real guitars
+  (clean, distorted, acoustic) takes as long as the code.
+- Audio level 3 (techniques): medium, on top of level 1.
+
+### Order
+
+1. MIDI: exact input, proves the matcher, the results view and the
+   latency calibration.
+2. Tuner, then audio level 1: voice and single-note lines.
+3. Audio level 2, then level 3.
+
+### Later
+
+- **Wait mode**: playback stops at each note until the right keys are
+  pressed (learning a passage before timing it).
+- **Other MIDI instruments**: e-drums (GM percussion keys, per piece
+  accuracy), MIDI guitar pickups (one channel per string: string and
+  fret could be checked too).
+
+### Decided (2026-12-18)
+
+- **Input**: the user chooses the instrument they play (MIDI keyboard,
+  guitar / bass on a **line input**, voice with a **microphone**),
+  independent of the track.
+- **Any track can be played**: piano, guitar, vocal line, whatever has
+  pitched notes; the chosen input decides how notes are heard.
+- **Allowed octave shift is a setting**, mainly for a singer's range and
+  a keyboard smaller than the part (a 49- or 61-key keyboard).
+- **Difficulty levels** (timing windows, octave and pitch tolerance), so
+  that children can learn with it later; the easiest level can lean on
+  the wait mode (see Later).
+- **Voice setup**: warn, do not block. Recommend a microphone through an
+  audio interface (its mic input with preamp: a microphone straight into
+  a line input is too quiet) and headphones, so the backing does not
+  reach the microphone.
+- **Analysis**: **Rust compiled to WASM** is the preferred candidate, to
+  be confirmed (a prototype of audio level 1 + 2 would settle it).
+- **Packaging**: the WASM build has to work in the **Debian** package
+  (cargo-deb, frontend embedded) and the **Nix** package
+  (`nix/package.nix`).
+- **Chords are in scope** (audio level 2).
+- **Lyrics words are not checked**: voice is scored on pitch and timing
+  only.
+
+### Before deciding
+
+- **Results UI**: to be designed (summary, per bar, per note, loop
+  passes; panel tab, dialog after the take, or both; history kept or
+  not).
+- **Octave setting details**: a number of octaves allowed per note, or
+  one shift for the whole take (a singer singing the whole part an
+  octave lower); notes outside the keyboard folded into its range or
+  skipped.
+- **Levels**: how many, and what each one changes (timing windows,
+  octave, cents for voice, wrong notes counted or not).
+- **MIDI in the Linux / macOS desktop app** (`midir` in Tauri): to be
+  decided.
+- **WASM**: confirm after a prototype; the build step in the frontend
+  (`wasm-pack` or `wasm-bindgen-cli`), the `wasm32-unknown-unknown`
+  target and a pinned `wasm-bindgen` version in Nix and in the Debian
+  build.
