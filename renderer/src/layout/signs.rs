@@ -13,10 +13,10 @@ use crate::smufl::{Glyph, Point, SmuflFont};
 /// higher.
 pub(crate) fn top_line(clef: Clef) -> i32 {
     let base = match clef {
-        Clef::Bass | Clef::Bass8vb | Clef::Bass8va => 26, // A3
-        Clef::Alto => 32,                                 // G4
-        Clef::Tenor => 30,                                // E4
-        _ => 38,                                          // F5
+        clef if is_bass(clef) => 26, // A3
+        Clef::Alto => 32,            // G4
+        Clef::Tenor => 30,           // E4
+        _ => 38,                     // F5
     };
     base + 7 * i32::from(clef.octave_change())
 }
@@ -38,6 +38,10 @@ fn clef_glyph(clef: Clef, change: bool) -> (Glyph, f32) {
         (Clef::Bass, false) => (Glyph::FClef, 1.0),
         (Clef::Bass8vb, _) => (Glyph::FClef8vb, 1.0),
         (Clef::Bass8va, _) => (Glyph::FClef8va, 1.0),
+        (Clef::Treble15ma, _) => (Glyph::GClef15ma, 3.0),
+        (Clef::Treble15mb, _) => (Glyph::GClef15mb, 3.0),
+        (Clef::Bass15ma, _) => (Glyph::FClef15ma, 1.0),
+        (Clef::Bass15mb, _) => (Glyph::FClef15mb, 1.0),
         (Clef::Alto, false) => (Glyph::CClef, 2.0),
         (Clef::Tenor, false) => (Glyph::CClef, 1.0),
         (Clef::Percussion, _) => (Glyph::UnpitchedPercussionClef1, 2.0),
@@ -64,14 +68,21 @@ pub(crate) fn clef(
     glyph_width(font, glyph, 2.7)
 }
 
+fn is_bass(clef: Clef) -> bool {
+    matches!(
+        clef,
+        Clef::Bass | Clef::Bass8vb | Clef::Bass8va | Clef::Bass15mb | Clef::Bass15ma
+    )
+}
+
 /// Where a key's sharps and flats go (y), by clef.
 fn key_positions(clef: Clef, sharps: bool) -> [f32; 7] {
     let treble_sharps = [0.0, 1.5, -0.5, 1.0, 2.5, 0.5, 2.0];
     let treble_flats = [2.0, 0.5, 2.5, 1.0, 3.0, 1.5, 3.5];
     let shifted = |positions: [f32; 7], by: f32| positions.map(|y| y + by);
     match (clef, sharps) {
-        (Clef::Bass | Clef::Bass8vb | Clef::Bass8va, true) => shifted(treble_sharps, 1.0),
-        (Clef::Bass | Clef::Bass8vb | Clef::Bass8va, false) => shifted(treble_flats, 1.0),
+        (bass, true) if is_bass(bass) => shifted(treble_sharps, 1.0),
+        (bass, false) if is_bass(bass) => shifted(treble_flats, 1.0),
         (Clef::Alto, true) => shifted(treble_sharps, 0.5),
         (Clef::Alto, false) => shifted(treble_flats, 0.5),
         // Tenor sharps zigzag from below the staff's middle.
@@ -102,6 +113,42 @@ pub(crate) fn key(font: &SmuflFont, clef: Clef, fifths: i8, x: f32, items: &mut 
         });
     }
     count as f32 * step
+}
+
+/// A key change from `previous` to `fifths`: naturals cancelling the old
+/// key's sharps or flats the new one drops (all of them going to C or to
+/// the other kind), then the new key. Returns the width taken.
+pub(crate) fn key_change(
+    font: &SmuflFont,
+    clef: Clef,
+    previous: i8,
+    fifths: i8,
+    x: f32,
+    items: &mut Vec<Item>,
+) -> f32 {
+    let old = usize::from(previous.unsigned_abs()).min(7);
+    let new = usize::from(fifths.unsigned_abs()).min(7);
+    let same_kind = (previous > 0) == (fifths > 0) && fifths != 0;
+    let kept = if same_kind { new.min(old) } else { 0 };
+    if clef == Clef::Percussion || old <= kept {
+        return key(font, clef, fifths, x, items);
+    }
+    let step = glyph_width(font, Glyph::AccidentalNatural, 0.7) + 0.1;
+    let positions = key_positions(clef, previous > 0);
+    let mut cursor = x;
+    for y in &positions[kept..old] {
+        items.push(Item::Glyph {
+            glyph: Glyph::AccidentalNatural,
+            at: Point::new(cursor, *y),
+        });
+        cursor += step;
+    }
+    let width = key(font, clef, fifths, cursor + 0.4, items);
+    if width > 0.0 {
+        cursor + 0.4 + width - x
+    } else {
+        cursor - x
+    }
 }
 
 fn digit_glyphs(number: u8) -> Vec<Glyph> {
@@ -201,8 +248,29 @@ pub(crate) fn barline(
         BarlineStyle::LightHeavy => (&[thin, thick], defaults.thin_thick_barline_separation),
         BarlineStyle::HeavyLight => (&[thick, thin], defaults.thin_thick_barline_separation),
         BarlineStyle::HeavyHeavy => (&[thick, thick], defaults.thin_thick_barline_separation),
-        // Dotted, dashed, tick and short barlines are drawn plain for now.
-        _ => (&[thin], 0.0),
+        BarlineStyle::Regular => (&[thin], 0.0),
+        // Between the second and fourth lines.
+        BarlineStyle::Short => {
+            items.push(Item::Line {
+                from: Point::new(cursor + thin / 2.0, 1.0),
+                to: Point::new(cursor + thin / 2.0, 3.0),
+                thickness: thin,
+            });
+            return cursor + thin - x;
+        }
+        // The others as the font draws them, on the bottom line.
+        BarlineStyle::Dotted | BarlineStyle::Dashed | BarlineStyle::Tick => {
+            let glyph = match style {
+                BarlineStyle::Dotted => Glyph::BarlineDotted,
+                BarlineStyle::Dashed => Glyph::BarlineDashed,
+                _ => Glyph::BarlineTick,
+            };
+            items.push(Item::Glyph {
+                glyph,
+                at: Point::new(cursor, 4.0),
+            });
+            return cursor + glyph_width(font, glyph, thin) - x;
+        }
     };
     for (position, thickness) in lines.iter().enumerate() {
         if position > 0 {

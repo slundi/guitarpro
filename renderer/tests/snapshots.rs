@@ -53,3 +53,45 @@ fn repeats_musicxml() -> TestResult {
     insta::assert_snapshot!(render(&musicxml("45a-SimpleRepeat.xml")?, 8)?);
     Ok(())
 }
+
+#[test]
+fn ties_musicxml() -> TestResult {
+    insta::assert_snapshot!(render(&musicxml("33i-Ties-NotEnded.xml")?, 5)?);
+    Ok(())
+}
+
+#[test]
+fn grace_notes_musicxml() -> TestResult {
+    insta::assert_snapshot!(render(&musicxml("24a-GraceNotes.xml")?, 3)?);
+    Ok(())
+}
+
+#[test]
+fn tuplets_musicxml() -> TestResult {
+    insta::assert_snapshot!(render(&musicxml("23a-Tuples.xml")?, 2)?);
+    Ok(())
+}
+
+#[test]
+fn voices_gp5() -> TestResult {
+    insta::assert_snapshot!(render(&score("Voices.gp5")?, 3)?);
+    Ok(())
+}
+
+#[test]
+fn key_cancels_musicxml() -> TestResult {
+    insta::assert_snapshot!(render(&musicxml("13e-KeySignatures-Cancel.xml")?, 5)?);
+    Ok(())
+}
+
+#[test]
+fn barlines_musicxml() -> TestResult {
+    insta::assert_snapshot!(render(&musicxml("46a-Barlines.xml")?, 12)?);
+    Ok(())
+}
+
+#[test]
+fn clefs_gp7() -> TestResult {
+    insta::assert_snapshot!(render(&score("clefs.gp")?, 7)?);
+    Ok(())
+}

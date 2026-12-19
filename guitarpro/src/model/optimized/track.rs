@@ -45,14 +45,25 @@ pub enum Clef {
     Bass8vb,
     /// Bass clef with an 8 above.
     Bass8va,
+    /// Treble clef with a 15 above (two octaves).
+    Treble15ma,
+    /// Treble clef with a 15 below.
+    Treble15mb,
+    /// Bass clef with a 15 above.
+    Bass15ma,
+    /// Bass clef with a 15 below.
+    Bass15mb,
 }
 
 impl Clef {
-    /// Octave shift of the clef's 8 mark: `-1` below, `1` above, `0` none.
+    /// Octave shift of the clef's 8 or 15 mark: `-1` / `-2` below, `1` /
+    /// `2` above, `0` none.
     pub fn octave_change(self) -> i8 {
         match self {
+            Clef::Treble15mb | Clef::Bass15mb => -2,
             Clef::Treble8vb | Clef::Bass8vb => -1,
             Clef::Treble8va | Clef::Bass8va => 1,
+            Clef::Treble15ma | Clef::Bass15ma => 2,
             _ => 0,
         }
     }

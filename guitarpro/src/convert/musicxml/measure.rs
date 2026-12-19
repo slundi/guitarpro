@@ -3,7 +3,13 @@
 use crate::{
     convert::musicxml::{DIVISIONS, helpers, note},
     model::{
-        legacy::{headers::MeasureHeader, measure::Measure, song::Song, track::Track},
+        legacy::{
+            enums::{BarClef, MeasureClef},
+            headers::MeasureHeader,
+            measure::Measure,
+            song::Song,
+            track::Track,
+        },
         musicxml::{self, attributes::Clef},
     },
 };
@@ -23,6 +29,24 @@ pub(super) fn make_clef(sign: &str, line: Option<u8>, number: Option<u8>) -> Cle
         line,
         clef_octave_change: None,
     }
+}
+
+/// The MusicXML clef for a GP bar's clef (treble when the file has none).
+fn measure_clef(clef: Option<BarClef>) -> Clef {
+    let Some(clef) = clef else {
+        return make_clef("G", Some(2), None);
+    };
+    let mut made = match clef.sign {
+        MeasureClef::Treble => make_clef("G", Some(2), None),
+        MeasureClef::Bass => make_clef("F", Some(4), None),
+        MeasureClef::Tenor => make_clef("C", Some(4), None),
+        MeasureClef::Alto => make_clef("C", Some(3), None),
+        MeasureClef::Neutral => make_clef("percussion", None, None),
+    };
+    if clef.sign != MeasureClef::Neutral && clef.octaves != 0 {
+        made.clef_octave_change = Some(clef.octaves);
+    }
+    made
 }
 
 // ---------------------------------------------------------------------------
@@ -48,12 +72,7 @@ pub(super) fn build_measure(
 
     // --- Attributes (first measure only) ---
     if measure_idx == 0 {
-        let notation_clef = match measure.clef {
-            crate::model::legacy::enums::MeasureClef::Treble => make_clef("G", Some(2), None),
-            crate::model::legacy::enums::MeasureClef::Bass => make_clef("F", Some(4), None),
-            crate::model::legacy::enums::MeasureClef::Tenor => make_clef("C", Some(4), None),
-            crate::model::legacy::enums::MeasureClef::Alto => make_clef("C", Some(3), None),
-        };
+        let notation_clef = measure_clef(measure.clef);
 
         // GP strings: high→low (string 1 = highest). MusicXML line 1 = lowest.
         let string_count = track.strings.len();

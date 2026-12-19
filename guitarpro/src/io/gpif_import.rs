@@ -621,6 +621,18 @@ impl SongGpifOps for Song {
 
                 if let Some(bar) = bars_map.get(&bar_id) {
                     measure.simile_mark = bar.simile_mark.clone();
+                    measure.clef =
+                        bar.clef
+                            .as_deref()
+                            .and_then(MeasureClef::from_gpif)
+                            .map(|sign| BarClef {
+                                sign,
+                                octaves: bar
+                                    .ottavia
+                                    .as_deref()
+                                    .and_then(BarClef::octaves_from_gpif)
+                                    .unwrap_or(0),
+                            });
                     let voice_ids = parse_ids(&bar.voices);
                     measure.voices.clear();
 

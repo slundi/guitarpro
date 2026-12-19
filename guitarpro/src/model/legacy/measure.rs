@@ -18,7 +18,9 @@ pub struct Measure {
     pub time_signature: TimeSignature,
     pub track_index: usize,
     pub header_index: usize,
-    pub clef: MeasureClef,
+    /// The bar's clef (GP6–7 `<Clef>` and `<Ottavia>`); `None` when the
+    /// file gives none (GP3–5 have no clefs).
+    pub clef: Option<BarClef>,
     /// Max voice count is 2
     pub voices: Vec<Voice>,
     pub line_break: LineBreak,
@@ -42,7 +44,7 @@ impl Default for Measure {
             time_signature: TimeSignature::default(),
             track_index: 0,
             header_index: 0,
-            clef: MeasureClef::Treble,
+            clef: None,
             voices: Vec::with_capacity(2),
             line_break: LineBreak::None,
             simile_mark: None,

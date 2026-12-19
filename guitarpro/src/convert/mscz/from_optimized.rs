@@ -1891,6 +1891,10 @@ fn clef_name(clef: Clef) -> &'static str {
         Clef::Treble8va => "G8va",
         Clef::Bass8vb => "F8vb",
         Clef::Bass8va => "F8va",
+        Clef::Treble15ma => "G15ma",
+        Clef::Treble15mb => "G15mb",
+        Clef::Bass15ma => "F15ma",
+        Clef::Bass15mb => "F15mb",
     }
 }
 

@@ -5,8 +5,9 @@ status: [`docs/Roadmap-renderer.md`](../docs/Roadmap-renderer.md). The WebAssemb
 [`renderer_wasm`](../renderer_wasm).
 
 Phase 1 (done): one track's standard staff to SVG: `render_svg(&loaded_score, &font, &options)`.
-First voice only, fixed spacing, a fixed number of bars per line; no beams, ties or tab yet. From
-the command line: `score_tool render-svg -i song.gp5 -o song.svg`.
+All voices, beams, tuplets, grace notes, ties across bars and lines, key changes with cancelling
+naturals, every barline style; spacing by duration and a fixed number of bars per line. No slurs or
+tab yet. From the command line: `score_tool render-svg -i song.gp5 -o song.svg`.
 
 Phase 0 (done): SMuFL font access.
 
@@ -35,7 +36,8 @@ Bravura is © Steinberg Media Technologies GmbH, under the
 SVG snapshots (`insta`) of small files in `test/` live in `tests/snapshots/`. After an intended
 change, review them with `cargo insta review`, or accept them all with
 `INSTA_UPDATE=always cargo test -p renderer --test snapshots`. `tests/render.rs` also renders every
-Guitar Pro and MuseScore file in `test/`.
+Guitar Pro, MuseScore and MusicXML file in `test/`; `tests/notation.rs` checks beams, voices, ties,
+grace notes, tuplets, key cancels, barlines and Guitar Pro clefs on chosen files.
 
 ## Updating
 

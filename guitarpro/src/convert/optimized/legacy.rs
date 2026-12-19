@@ -9,8 +9,8 @@ use crate::model::{
     legacy::{
         beat::{Beat as LBeat, Voice as LVoice},
         enums::{
-            BeatStrokeDirection, Fingering as LFingering, HarmonicType, NoteType, Octave,
-            SlapEffect, SlideType, TupletBracket, VoiceDirection,
+            BarClef, BeatStrokeDirection, Fingering as LFingering, HarmonicType, MeasureClef,
+            NoteType, Octave, SlapEffect, SlideType, TupletBracket, VoiceDirection,
         },
         headers::MeasureHeader,
         key_signature::{
@@ -586,8 +586,14 @@ fn build_staves(song: &Song) -> (Vec<StaffDef>, Vec<Vec<StaffId>>) {
             track_staves.push(id);
         } else {
             let id = StaffId(staves.len() as u8);
+            // GP6–7 name each bar's clef; GP3–5 have none (treble).
+            let first_clef = track
+                .measures
+                .first()
+                .and_then(|measure| measure.clef)
+                .map_or(Clef::Treble, model_clef);
             staves.push(StaffDef {
-                clef: Clef::Treble,
+                clef: first_clef,
                 display: StaffDisplay::Notation,
             });
             track_staves.push(id);
@@ -625,8 +631,13 @@ fn build_tracks(
             for (mh_idx, header) in song.measure_headers.iter().enumerate() {
                 if let Some(legacy_measure) = legacy_track.measures.get(mh_idx) {
                     let measure_index = MeasureIndex(mh_idx as u16);
+                    let previous_clef = mh_idx
+                        .checked_sub(1)
+                        .and_then(|previous| legacy_track.measures.get(previous))
+                        .and_then(|measure| measure.clef);
                     let md = build_measure_data(
                         legacy_measure,
+                        previous_clef,
                         measure_index,
                         track_id,
                         header,
@@ -651,8 +662,28 @@ fn build_tracks(
         .collect()
 }
 
+/// The model's clef for a GP bar clef.
+fn model_clef(clef: BarClef) -> Clef {
+    match (clef.sign, clef.octaves) {
+        (MeasureClef::Treble, ..=-2) => Clef::Treble15mb,
+        (MeasureClef::Treble, -1) => Clef::Treble8vb,
+        (MeasureClef::Treble, 0) => Clef::Treble,
+        (MeasureClef::Treble, 1) => Clef::Treble8va,
+        (MeasureClef::Treble, _) => Clef::Treble15ma,
+        (MeasureClef::Bass, ..=-2) => Clef::Bass15mb,
+        (MeasureClef::Bass, -1) => Clef::Bass8vb,
+        (MeasureClef::Bass, 0) => Clef::Bass,
+        (MeasureClef::Bass, 1) => Clef::Bass8va,
+        (MeasureClef::Bass, _) => Clef::Bass15ma,
+        (MeasureClef::Tenor, _) => Clef::Tenor,
+        (MeasureClef::Alto, _) => Clef::Alto,
+        (MeasureClef::Neutral, _) => Clef::Percussion,
+    }
+}
+
 fn build_measure_data(
     legacy_measure: &LMeasure,
+    previous_clef: Option<BarClef>,
     measure_index: MeasureIndex,
     track_id: TrackId,
     _header: &MeasureHeader,
@@ -665,6 +696,12 @@ fn build_measure_data(
         let voice = build_voice(legacy_voice, vi as u8, DURATION_QUARTER_TIME, strings);
         voices.insert(vi as u8, voice);
     }
+    // GP6–7 bars all name their clef: kept on the first bar and on each
+    // change, so writing GP6–7 again restores every bar's.
+    let clef = legacy_measure
+        .clef
+        .filter(|clef| previous_clef.is_none_or(|previous| previous != *clef))
+        .map(model_clef);
     use crate::model::legacy::enums::from_line_break;
     MeasureData {
         measure_index,
@@ -674,7 +711,7 @@ fn build_measure_data(
         barline_right: None,
         gp_line_break: from_line_break(&legacy_measure.line_break),
         gp_simile_mark: legacy_measure.simile_mark.clone(),
-        clef: None,
+        clef,
     }
 }
 

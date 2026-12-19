@@ -463,6 +463,10 @@ fn read_clef(name: &str) -> Option<(Clef, bool)> {
         "G8va" => Clef::Treble8va,
         "F8vb" => Clef::Bass8vb,
         "F8va" => Clef::Bass8va,
+        "G15ma" => Clef::Treble15ma,
+        "G15mb" => Clef::Treble15mb,
+        "F15ma" => Clef::Bass15ma,
+        "F15mb" => Clef::Bass15mb,
         "G" => Clef::Treble,
         "F" => Clef::Bass,
         "C3" => Clef::Alto,
@@ -471,11 +475,7 @@ fn read_clef(name: &str) -> Option<(Clef, bool)> {
         "TAB" | "TAB4" | "TAB6" | "TAB_SERIF" => Clef::Tab,
         _ => {
             let nearest = match name {
-                "G15ma" => Clef::Treble8va,
                 "G1" => Clef::Treble,
-                "G15mb" => Clef::Treble8vb,
-                "F15ma" => Clef::Bass8va,
-                "F15mb" => Clef::Bass8vb,
                 "F_B" | "F_C" => Clef::Bass,
                 "C1" | "C2" => Clef::Alto,
                 "C5" => Clef::Tenor,

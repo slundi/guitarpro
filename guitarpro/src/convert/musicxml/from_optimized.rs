@@ -415,8 +415,12 @@ pub(crate) fn make_clef(clef: OptClef, number: Option<u8>) -> musicxml::attribut
         OptClef::Tenor => ("C", Some(4)),
         OptClef::Percussion => ("percussion", None),
         OptClef::Tab => ("TAB", None),
-        OptClef::Treble8vb | OptClef::Treble8va => ("G", Some(2)),
-        OptClef::Bass8vb | OptClef::Bass8va => ("F", Some(4)),
+        OptClef::Treble8vb | OptClef::Treble8va | OptClef::Treble15mb | OptClef::Treble15ma => {
+            ("G", Some(2))
+        }
+        OptClef::Bass8vb | OptClef::Bass8va | OptClef::Bass15mb | OptClef::Bass15ma => {
+            ("F", Some(4))
+        }
     };
     musicxml::attributes::Clef {
         number,

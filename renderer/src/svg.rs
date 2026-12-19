@@ -21,11 +21,17 @@ pub(crate) fn number(value: f32) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-/// SVG path data for an outline (y up) in the scene's y-down space.
+/// SVG path data for a glyph outline (y up) in the scene's y-down space.
 pub(crate) fn path_data(path: &Path) -> String {
+    path_data_with(path, -1.0)
+}
+
+/// SVG path data, each y multiplied by `y_sign` (1 for a scene shape,
+/// already y down).
+fn path_data_with(path: &Path, y_sign: f32) -> String {
     let mut data = String::new();
     let point = |data: &mut String, x: f32, y: f32| {
-        let _ = write!(data, "{} {}", number(x), number(-y));
+        let _ = write!(data, "{} {}", number(x), number(y * y_sign));
     };
     for command in path.commands() {
         if !data.is_empty() {
@@ -73,6 +79,14 @@ fn write_item(out: &mut String, item: &Item, indent: &str) {
             number(at.x),
             number(at.y)
         ),
+        Item::Scaled { glyph, at, scale } => writeln!(
+            out,
+            "{indent}<use href=\"#{ID_PREFIX}{}\" transform=\"translate({} {}) scale({})\"/>",
+            glyph.name(),
+            number(at.x),
+            number(at.y),
+            number(*scale)
+        ),
         Item::Line {
             from,
             to,
@@ -86,6 +100,9 @@ fn write_item(out: &mut String, item: &Item, indent: &str) {
             number(to.y),
             number(*thickness)
         ),
+        Item::Shape { path } => {
+            writeln!(out, "{indent}<path d=\"{}\"/>", path_data_with(path, 1.0))
+        }
     };
 }
 
@@ -104,8 +121,8 @@ pub(crate) fn write_svg(
                 .chain(system.bars.iter().flat_map(|bar| &bar.items))
         })
         .filter_map(|item| match item {
-            Item::Glyph { glyph, .. } => Some(*glyph),
-            Item::Line { .. } => None,
+            Item::Glyph { glyph, .. } | Item::Scaled { glyph, .. } => Some(*glyph),
+            Item::Line { .. } | Item::Shape { .. } => None,
         })
         .collect();
 

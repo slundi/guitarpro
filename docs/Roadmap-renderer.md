@@ -4,8 +4,9 @@ Goal: draw the standard staff and tab from the `guitarpro` optimized model,
 with a SMuFL music font, to SVG; usable from Rust and from the browser
 (WASM). Later: PDF, Typst, LaTeX and LilyPond output.
 
-Status (2026-12-18): phases 0 and 1 done. The open
-decisions at the end must be settled before the phase that needs them.
+Status (2026-12-19): phases 0 and 1 done; phase 1 also covers beams,
+tuplets, several voices, ties and grace notes on the standard staff. The
+open decisions at the end must be settled before the phase that needs them.
 
 ## Decisions taken
 
@@ -34,6 +35,17 @@ decisions at the end must be settled before the phase that needs them.
     them (`guitarpro::io::any::read_score_bytes`, format told by content).
     `guitarpro`'s zip codecs beyond deflate are behind its default
     `zip-all-codecs` feature, off in the WASM build (zstd is C code).
+12. **Key changes**: naturals cancel the dropped accidentals before the new
+    key (all of them when going to C or between sharps and flats).
+13. **Beam groups**: the file's beam marks first (`Beat::beams`), then the
+    Guitar Pro beam grouping of the time signature (`MeasureDef::gp_beams`,
+    eighths per group), then the time signature alone.
+14. **Ties** across bars and systems in phase 1; slurs come later.
+15. **Clefs**: `Clef` has `Treble15ma/15mb` and `Bass15ma/15mb`. Which clef
+    a Guitar Pro track shows: GP6–7 use the file's bar clefs and the
+    track's transpose octave; GP3–5 (no clef in the file) give fretted
+    MIDI programs 24–39 the tuning rule below; other formats give any
+    `Stringed` instrument in a plain clef the tuning rule.
 
 ## Crates
 
@@ -69,11 +81,16 @@ output, from `ScoreDefaults::scaling`.
 
 Gaps in the model are noted here as they are found:
 
-- The Guitar Pro import keeps no clef change (every `MeasureData::clef` is
-  `None` for `test/clefs.gp`), and gives guitar tracks a plain treble clef
-  at sounding pitch. Phase 1 shows a fretted instrument (`Stringed`) in a
-  plain treble or bass clef as written: lowest string below C3 → treble
-  8vb, below C2 → bass 8vb (a violin-like tuning stays in treble).
+- Fixed 2026-12-19: the GP6–7 import lost the bar clefs. GPIF
+  `<Clef>`/`<Ottavia>` are now read into the legacy `Measure::clef`
+  (`BarClef`), carried to `MeasureData::clef` (first bar and each change)
+  and written back. GP3–5 files have no clefs.
+- Guitar tracks come with a plain treble clef at sounding pitch. The
+  tuning rule (decision 15) shows them as written: lowest string below C3
+  → treble 8vb, below C2 → bass 8vb (a violin-like tuning stays in
+  treble). GP6–7 use the transpose octave instead (`-1` → 8vb).
+- MusicXML after-graces are attached by the import to the next beat, so
+  they are drawn before it.
 
 ## Linked notes (spanners) — the hard part
 
@@ -141,9 +158,32 @@ later. They are handled the same way:
      +25% a dot) or the beat's own width; seconds across the stem;
      accidentals in columns; stems 3.5 (longer for 32nd+) reaching the
      middle line; flags by anchor; systems stacked by their item boxes.
-   - Not yet: beams (every eighth is flagged), tuplet brackets, other
-     voices, ties, grace notes, cancelling naturals at a key change,
-     dashed/dotted/tick barline styles (drawn plain).
+   - Added 2026-12-19:
+     - All voices, laid out in shared onset columns. Two or more voices:
+       stems up for the first, down for the second; rests move out of the
+       other voices' way by whole spaces; identical chords share heads; a
+       lower voice within a second moves right by a head.
+     - Spacing by duration (log scale: 64th 1.3 … whole 4.5), at least as
+       wide as the column's content.
+     - Beams (decision 13): slope from the end notes, at most one space,
+       flat over a concave group; stems at least 2.75; secondary beams and
+       hooks. Stem direction from the beam's notes together.
+     - Tuplets: a group closes when its written sum fills the ratio; the
+       number alone over a beamed group, else a bracket; above or below by
+       stems.
+     - Grace notes: 60% size before the beat (after it for GP6–7 grace
+       beats that end a bar), slashed, beamed when several. GP3–5 grace
+       effects become a note on the grace fret.
+     - Ties (decision 14): matched by pitch on the next beat of the same
+       voice; split at a system break; open ties (rest, missing voice, end
+       of the range) drawn as a stub. Accidentals are decided bar-wide in
+       time order across voices.
+     - Key changes with cancelling naturals (decision 12), also at the
+       start of a system.
+     - Dotted, dashed, tick and short barlines.
+     - The clef rule (decision 15) and the 15ma/15mb clefs.
+   - Not yet: slurs, courtesy key/time/clef at a line end, beams across a
+     barline, nested tuplets, cross-staff notes.
    - Entry points: `score_tool render-svg -i FILE [--track-index N]
      [--bars-per-line N] [--first-bar N] [--bar-count N] [--scale PX]`, and
      the WASM `Font.renderSvg(fileBytes, track, barsPerLine)`.
@@ -152,12 +192,13 @@ later. They are handled the same way:
 3. **Spacing and breaking**: spacing by duration across all shown tracks,
    system breaking (greedy first, optimal later), justification, page and
    continuous layouts, break hints.
-4. **Beams, tuplets, several voices**: grouping by time signature, beam
-   slope, tuplet brackets, stem directions and note shifts for 2–4 voices.
-5. **Spanners**: ties and slurs across bars, systems and pages; hairpins;
+4. **Beams, tuplets, several voices**: the basics are in phase 1; left:
+   beams across a barline, nested tuplets, collisions between 3–4 voices.
+5. **Spanners**: slurs across bars, systems and pages (ties are in
+   phase 1), skyline collisions; hairpins;
    let ring, palm mute, vibrato and trill lines; volta brackets; ottava.
 6. **Guitar notation**: bends (curves and arrows on tab), slides, hammer-on
-   and pull-off, harmonics, dead notes, grace notes, tremolo picking,
+   and pull-off, harmonics, dead notes, grace notes on tab, tremolo picking,
    strums, chord names and diagrams, lyrics.
 7. **Web**: the WASM binding in the frontend, `data-*` ids on notes, beats
    and bars, hit-testing boxes; shown next to alphaTab behind a setting

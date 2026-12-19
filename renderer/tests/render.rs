@@ -22,8 +22,8 @@ fn glyphs(scene: &renderer::Scene) -> Vec<Glyph> {
                 .chain(system.bars.iter().flat_map(|bar| &bar.items))
         })
         .filter_map(|item| match item {
-            Item::Glyph { glyph, .. } => Some(*glyph),
-            Item::Line { .. } => None,
+            Item::Glyph { glyph, .. } | Item::Scaled { glyph, .. } => Some(*glyph),
+            Item::Line { .. } | Item::Shape { .. } => None,
         })
         .collect()
 }
@@ -225,7 +225,7 @@ fn repeats_barlines_and_measure_repeats() -> TestResult {
     Ok(())
 }
 
-/// Every Guitar Pro and MuseScore test file draws its first track without
+/// Every Guitar Pro, MuseScore and MusicXML test file draws its first track without
 /// a panic, and with numbers only.
 #[test]
 fn every_test_file_renders() -> TestResult {
@@ -238,11 +238,20 @@ fn every_test_file_renders() -> TestResult {
             .extension()
             .and_then(|extension| extension.to_str())
             .unwrap_or_default();
-        if !matches!(extension, "gp3" | "gp4" | "gp5" | "gpx" | "gp" | "mscz") {
-            continue;
-        }
-        let data = std::fs::read(&path)?;
-        let Ok((loaded, _)) = guitarpro::io::any::read_score_bytes(&data) else {
+        let read = match extension {
+            "gp3" | "gp4" | "gp5" | "gpx" | "gp" | "mscz" => {
+                let data = std::fs::read(&path)?;
+                guitarpro::io::any::read_score_bytes(&data)
+                    .ok()
+                    .map(|(loaded, _)| loaded)
+            }
+            "xml" => path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| musicxml(name).ok()),
+            _ => continue,
+        };
+        let Some(loaded) = read else {
             continue; // files the readers refuse are their own tests' business
         };
         if loaded.score.tracks.is_empty() || loaded.score.timeline.is_empty() {
@@ -256,7 +265,7 @@ fn every_test_file_renders() -> TestResult {
         );
         rendered += 1;
     }
-    assert!(rendered > 200, "only {rendered} files rendered");
+    assert!(rendered > 300, "only {rendered} files rendered");
     Ok(())
 }
 

@@ -1,48 +1,111 @@
 //! One beat: a rest, or a chord's noteheads with their accidentals, ledger
-//! lines, stem, flag and dots.
+//! lines and dots, and where its stem goes. Unbeamed stems (and flags) are
+//! drawn by [`draw_stem`]; beamed ones by the beams.
 
 use guitarpro::model::optimized::note::{NoteValue, Notehead, StemDirection};
 use guitarpro::model::optimized::track::Clef;
 
 use super::signs::{glyph_width, line_y};
-use crate::prepare::{PlannedBeat, ShownAccidental};
-use crate::scene::Item;
+use crate::prepare::{PlannedNote, ShownAccidental, flag_count};
+use crate::scene::{Item, glyph_item};
 use crate::smufl::{Anchor, Glyph, Point, SmuflFont};
 
-/// A laid-out beat: its items around its x, and how far they reach.
-pub(crate) struct BeatLayout {
-    pub items: Vec<Item>,
-    /// Room taken left of the beat's x (accidentals, a head left of a
-    /// down stem).
-    pub left: f32,
-    /// Room taken right of the beat's x (heads, dots, flag).
-    pub right: f32,
+/// The size of grace notes.
+pub(crate) const GRACE_SCALE: f32 = 0.6;
+
+/// What a chord is drawn from.
+pub(crate) struct ChordInput<'a> {
+    /// From the lowest.
+    pub notes: &'a [PlannedNote],
+    pub value: NoteValue,
+    pub dots: u8,
+    pub up: bool,
+    pub has_stem: bool,
+    pub clef: Clef,
+    pub scale: f32,
 }
 
-/// How many flags (or beams) a value has.
-fn flag_count(value: NoteValue) -> u8 {
-    match value {
-        NoteValue::Whole | NoteValue::Half | NoteValue::Quarter => 0,
-        NoteValue::Eighth => 1,
-        NoteValue::Sixteenth => 2,
-        NoteValue::ThirtySecond => 3,
-        NoteValue::SixtyFourth => 4,
-        NoteValue::HundredTwentyEighth | NoteValue::Other(_) => 5,
+/// Where a notehead is.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct HeadPlace {
+    pub left: f32,
+    pub right: f32,
+    pub y: f32,
+}
+
+/// Where a chord's stem goes.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct StemPlace {
+    /// Its centre line.
+    pub x: f32,
+    pub up: bool,
+    /// Its start, at the head farthest from its tip.
+    pub start: f32,
+    /// The head nearest its tip.
+    pub far: f32,
+    /// Its tip without a beam.
+    pub tip: f32,
+    pub flags: u8,
+    pub thickness: f32,
+    pub scale: f32,
+}
+
+/// A laid-out beat: its items around x = 0, and how far they reach.
+pub(crate) struct ChordLayout {
+    pub items: Vec<Item>,
+    /// Room taken left of x = 0 (accidentals, a head left of a down stem).
+    pub left: f32,
+    /// Room taken right of x = 0 (heads, dots, the stem).
+    pub right: f32,
+    /// One per note, in the notes' order.
+    pub heads: Vec<HeadPlace>,
+    pub stem: Option<StemPlace>,
+}
+
+impl ChordLayout {
+    pub(crate) fn shift_x(&mut self, dx: f32) {
+        for item in &mut self.items {
+            item.shift_x(dx);
+        }
+        for head in &mut self.heads {
+            head.left += dx;
+            head.right += dx;
+        }
+        if let Some(stem) = &mut self.stem {
+            stem.x += dx;
+        }
     }
 }
 
-/// Space a beat takes at fixed spacing (phase 1), before its own width.
-pub(crate) fn spacing(value: NoteValue, dots: u8) -> f32 {
-    let base = match value {
-        NoteValue::Whole => 4.5,
-        NoteValue::Half => 3.2,
-        NoteValue::Quarter => 2.4,
-        NoteValue::Eighth => 1.9,
-        NoteValue::Sixteenth => 1.6,
-        NoteValue::ThirtySecond => 1.4,
-        _ => 1.3,
-    };
-    base * (1.0 + 0.25 * f32::from(dots))
+/// Space a beat of `ticks` takes (fixed spacing by duration), at `quarter`
+/// ticks per quarter: 2.4 staff spaces a quarter, 3.2 a half, 4.5 a whole,
+/// 1.9 an eighth, 1.6 a 16th…, in between for dots and tuplets.
+pub(crate) fn spacing(ticks: u32, quarter: u32) -> f32 {
+    // (log2 of the length in quarters, space)
+    const POINTS: [(f32, f32); 7] = [
+        (-4.0, 1.3),
+        (-3.0, 1.4),
+        (-2.0, 1.6),
+        (-1.0, 1.9),
+        (0.0, 2.4),
+        (1.0, 3.2),
+        (2.0, 4.5),
+    ];
+    if ticks == 0 || quarter == 0 {
+        return POINTS[0].1;
+    }
+    let position = (ticks as f32 / quarter as f32).log2();
+    if position <= POINTS[0].0 {
+        return POINTS[0].1;
+    }
+    for pair in POINTS.windows(2) {
+        let ((from, low), (to, high)) = (pair[0], pair[1]);
+        if position <= to {
+            return low + (high - low) * (position - from) / (to - from);
+        }
+    }
+    // Longer than a whole: 1.3 more per doubling.
+    4.5 + 1.3 * (position - 2.0)
 }
 
 fn rest_glyph(value: NoteValue) -> (Glyph, f32) {
@@ -55,6 +118,20 @@ fn rest_glyph(value: NoteValue) -> (Glyph, f32) {
         NoteValue::ThirtySecond => (Glyph::Rest32nd, 2.0),
         NoteValue::SixtyFourth => (Glyph::Rest64th, 2.0),
         _ => (Glyph::Rest128th, 2.0),
+    }
+}
+
+/// How far a voice's rests move off the middle: up (−) for the first
+/// voice, down (+) for the second, none alone.
+pub(crate) fn rest_shift(value: NoteValue, voice_up: Option<bool>) -> f32 {
+    let distance = match value {
+        NoteValue::Whole | NoteValue::Half => 1.0,
+        _ => 1.5,
+    };
+    match voice_up {
+        Some(true) => -distance,
+        Some(false) => distance,
+        None => 0.0,
     }
 }
 
@@ -131,7 +208,7 @@ fn flag_glyph(count: u8, up: bool) -> Option<Glyph> {
     })
 }
 
-fn accidental_glyph(alter: i8) -> Glyph {
+pub(crate) fn accidental_glyph(alter: i8) -> Glyph {
     match alter {
         i8::MIN..=-2 => Glyph::AccidentalDoubleFlat,
         -1 => Glyph::AccidentalFlat,
@@ -143,9 +220,9 @@ fn accidental_glyph(alter: i8) -> Glyph {
 
 /// Where a glyph's origin goes so that its `anchor` lands on `target`
 /// (anchors are y up, the scene y down).
-fn origin_for(font: &SmuflFont, glyph: Glyph, anchor: Anchor, target: Point) -> Point {
+fn origin_for(font: &SmuflFont, glyph: Glyph, anchor: Anchor, target: Point, scale: f32) -> Point {
     let offset = font.anchor(glyph, anchor).unwrap_or_default();
-    Point::new(target.x - offset.x, target.y + offset.y)
+    Point::new(target.x - offset.x * scale, target.y + offset.y * scale)
 }
 
 /// Whether the stem goes up: as the model says, else away from the note
@@ -163,7 +240,7 @@ pub(crate) fn stem_up(stem: Option<StemDirection>, ys: &[f32]) -> bool {
 }
 
 /// Stem length from the outermost note, by flag count.
-fn stem_length(flags: u8) -> f32 {
+pub(crate) fn stem_length(flags: u8) -> f32 {
     match flags {
         0..=2 => 3.5,
         3 => 4.25,
@@ -172,36 +249,47 @@ fn stem_length(flags: u8) -> f32 {
     }
 }
 
-pub(crate) fn rest(font: &SmuflFont, value: NoteValue, dots: u8, x: f32) -> BeatLayout {
+/// A rest of `value`, moved down by `shift`.
+pub(crate) fn rest(font: &SmuflFont, value: NoteValue, dots: u8, shift: f32) -> ChordLayout {
     let (glyph, y) = rest_glyph(value);
     let width = glyph_width(font, glyph, 1.0);
     let mut items = vec![Item::Glyph {
         glyph,
-        at: Point::new(x, y),
+        at: Point::new(0.0, y + shift),
     }];
-    let right = width + add_dots(font, dots, x + width + 0.3, &[1.5], &mut items);
-    BeatLayout {
+    let right = width + add_dots(font, dots, width + 0.3, &[1.5 + shift], 1.0, &mut items);
+    ChordLayout {
         items,
         left: 0.0,
         right,
+        heads: Vec::new(),
+        stem: None,
     }
 }
 
 /// Dots right of `x` on each y; returns the room they take (with the gap).
-fn add_dots(font: &SmuflFont, dots: u8, x: f32, ys: &[f32], items: &mut Vec<Item>) -> f32 {
+fn add_dots(
+    font: &SmuflFont,
+    dots: u8,
+    x: f32,
+    ys: &[f32],
+    scale: f32,
+    items: &mut Vec<Item>,
+) -> f32 {
     if dots == 0 {
         return 0.0;
     }
-    let step = glyph_width(font, Glyph::AugmentationDot, 0.4) + 0.25;
+    let step = (glyph_width(font, Glyph::AugmentationDot, 0.4) + 0.25) * scale;
     for dot in 0..dots {
         for y in ys {
-            items.push(Item::Glyph {
-                glyph: Glyph::AugmentationDot,
-                at: Point::new(x + f32::from(dot) * step, *y),
-            });
+            items.push(glyph_item(
+                Glyph::AugmentationDot,
+                Point::new(x + f32::from(dot) * step, *y),
+                scale,
+            ));
         }
     }
-    0.3 + f32::from(dots) * step
+    0.3 * scale + f32::from(dots) * step
 }
 
 struct Head {
@@ -211,24 +299,26 @@ struct Head {
     accidental: Option<ShownAccidental>,
 }
 
-pub(crate) fn chord(font: &SmuflFont, beat: &PlannedBeat, clef: Clef, x: f32) -> BeatLayout {
+/// A chord's heads, accidentals, ledger lines and dots around x = 0, and
+/// where its stem goes (not drawn).
+pub(crate) fn chord(font: &SmuflFont, input: &ChordInput) -> ChordLayout {
+    let scale = input.scale;
     let defaults = font.engraving_defaults();
-    let mut heads: Vec<Head> = beat
+    let mut heads: Vec<Head> = input
         .notes
         .iter()
         .map(|note| Head {
-            glyph: head_glyph(note.head, beat.value),
-            y: line_y(clef, note.line),
-            x,
+            glyph: head_glyph(note.head, input.value),
+            y: line_y(input.clef, note.line),
+            x: 0.0,
             accidental: note.accidental,
         })
         .collect();
     let ys: Vec<f32> = heads.iter().map(|head| head.y).collect();
-    let up = stem_up(beat.stem, &ys);
-    let main_head = head_glyph(Notehead::Normal, beat.value).unwrap_or(Glyph::NoteheadBlack);
-    let head_width = glyph_width(font, main_head, 1.18);
-    let stem_thickness = defaults.stem_thickness;
-    let has_stem = beat.value != NoteValue::Whole && beat.stem != Some(StemDirection::None);
+    let up = input.up;
+    let main_head = head_glyph(Notehead::Normal, input.value).unwrap_or(Glyph::NoteheadBlack);
+    let head_width = glyph_width(font, main_head, 1.18) * scale;
+    let stem_thickness = defaults.stem_thickness * scale.max(0.75);
 
     // Seconds: the second head of a step goes to the other side of the stem.
     let shift = head_width - stem_thickness;
@@ -255,35 +345,33 @@ pub(crate) fn chord(font: &SmuflFont, beat: &PlannedBeat, clef: Clef, x: f32) ->
         }
     }
 
+    let width_of = |head: &Head| {
+        head.glyph
+            .map_or(head_width, |glyph| glyph_width(font, glyph, 1.18) * scale)
+    };
     let mut items = Vec::new();
-    let leftmost = heads.iter().map(|head| head.x).fold(x, f32::min);
+    let leftmost = heads.iter().map(|head| head.x).fold(0.0, f32::min);
     let rightmost = heads
         .iter()
-        .map(|head| {
-            head.x
-                + head
-                    .glyph
-                    .map_or(head_width, |glyph| glyph_width(font, glyph, head_width))
-        })
-        .fold(x + head_width, f32::max);
+        .map(|head| head.x + width_of(head))
+        .fold(head_width, f32::max);
 
-    ledger_lines(font, &ys, leftmost, rightmost, &mut items);
+    ledger_lines(font, &ys, leftmost, rightmost, scale, &mut items);
 
     for head in &heads {
         if let Some(glyph) = head.glyph {
-            items.push(Item::Glyph {
-                glyph,
-                at: Point::new(head.x, head.y),
-            });
+            items.push(glyph_item(glyph, Point::new(head.x, head.y), scale));
         }
     }
 
-    let accidentals_left = accidentals(font, &heads, leftmost, &mut items);
+    let accidentals_left = accidentals(font, &heads, leftmost, scale, &mut items);
 
-    let mut right = rightmost - x;
-    let flags = flag_count(beat.value);
-    if has_stem && !heads.is_empty() {
-        right = right.max(stem(font, &heads, up, flags, x, &mut items) - x);
+    let flags = flag_count(input.value);
+    let stem = (input.has_stem && !heads.is_empty())
+        .then(|| stem_place(font, &heads, up, flags, stem_thickness, scale));
+    let mut right = rightmost;
+    if let Some(stem) = &stem {
+        right = right.max(stem.x + stem.thickness / 2.0);
     }
 
     // One dot per head, in the space (a head on a line has its dot above).
@@ -293,19 +381,42 @@ pub(crate) fn chord(font: &SmuflFont, beat: &PlannedBeat, clef: Clef, x: f32) ->
         .collect();
     dot_ys.sort_by(f32::total_cmp);
     dot_ys.dedup();
-    let dots = add_dots(font, beat.dots, rightmost + 0.3, &dot_ys, &mut items);
+    let dots = add_dots(
+        font,
+        input.dots,
+        rightmost + 0.3 * scale,
+        &dot_ys,
+        scale,
+        &mut items,
+    );
 
-    BeatLayout {
+    ChordLayout {
         items,
-        left: (x - leftmost) + accidentals_left,
-        right: right.max(rightmost - x + dots),
+        left: -leftmost + accidentals_left,
+        right: right.max(rightmost + dots),
+        heads: heads
+            .iter()
+            .map(|head| HeadPlace {
+                left: head.x,
+                right: head.x + width_of(head),
+                y: head.y,
+            })
+            .collect(),
+        stem,
     }
 }
 
 /// Ledger lines above and below the staff, spanning the heads.
-fn ledger_lines(font: &SmuflFont, ys: &[f32], left: f32, right: f32, items: &mut Vec<Item>) {
+fn ledger_lines(
+    font: &SmuflFont,
+    ys: &[f32],
+    left: f32,
+    right: f32,
+    scale: f32,
+    items: &mut Vec<Item>,
+) {
     let defaults = font.engraving_defaults();
-    let extension = defaults.leger_line_extension;
+    let extension = defaults.leger_line_extension * scale;
     let highest = ys.iter().copied().fold(0.0_f32, f32::min);
     let lowest = ys.iter().copied().fold(4.0_f32, f32::max);
     let mut lines = Vec::new();
@@ -328,8 +439,6 @@ fn ledger_lines(font: &SmuflFont, ys: &[f32], left: f32, right: f32, items: &mut
     }
 }
 
-/// Accidentals left of the heads, from the top, each in the first column
-/// where it clears those already placed. Returns the room they take.
 /// A column of accidentals left of the heads: its right edge, its width
 /// and the vertical spans (top, bottom) used in it.
 struct Column {
@@ -338,8 +447,16 @@ struct Column {
     used: Vec<(f32, f32)>,
 }
 
-fn accidentals(font: &SmuflFont, heads: &[Head], leftmost: f32, items: &mut Vec<Item>) -> f32 {
-    const GAP: f32 = 0.2;
+/// Accidentals left of the heads, from the top, each in the first column
+/// where it clears those already placed. Returns the room they take.
+fn accidentals(
+    font: &SmuflFont,
+    heads: &[Head],
+    leftmost: f32,
+    scale: f32,
+    items: &mut Vec<Item>,
+) -> f32 {
+    let gap = 0.2 * scale;
     let mut columns: Vec<Column> = Vec::new();
     let mut room = 0.0_f32;
     for head in heads.iter().rev() {
@@ -354,14 +471,12 @@ fn accidentals(font: &SmuflFont, heads: &[Head], leftmost: f32, items: &mut Vec<
             glyphs.insert(0, Glyph::AccidentalBracketLeft);
             glyphs.push(Glyph::AccidentalBracketRight);
         }
-        let width: f32 = glyphs
-            .iter()
-            .map(|glyph| glyph_width(font, *glyph, 1.0))
-            .sum();
+        let glyph_size = |glyph: Glyph| glyph_width(font, glyph, 1.0) * scale;
+        let width: f32 = glyphs.iter().map(|glyph| glyph_size(*glyph)).sum();
         let main = font.bbox(accidental_glyph(shown.alter));
         let span = (
-            head.y - main.map_or(1.4, |bbox| bbox.north_east.y),
-            head.y - main.map_or(-1.4, |bbox| bbox.south_west.y),
+            head.y - main.map_or(1.4, |bbox| bbox.north_east.y) * scale,
+            head.y - main.map_or(-1.4, |bbox| bbox.south_west.y) * scale,
         );
         let fits = |used: &[(f32, f32)]| {
             used.iter()
@@ -375,7 +490,7 @@ fn accidentals(font: &SmuflFont, heads: &[Head], leftmost: f32, items: &mut Vec<
             None => {
                 let right = columns
                     .last()
-                    .map_or(leftmost - GAP, |last| last.right - last.width - 0.1);
+                    .map_or(leftmost - gap, |last| last.right - last.width - 0.1 * scale);
                 columns.push(Column {
                     right,
                     width,
@@ -389,27 +504,24 @@ fn accidentals(font: &SmuflFont, heads: &[Head], leftmost: f32, items: &mut Vec<
         let mut cursor = placed.right - width;
         room = room.max(leftmost - cursor);
         for glyph in glyphs {
-            items.push(Item::Glyph {
-                glyph,
-                at: Point::new(cursor, head.y),
-            });
-            cursor += glyph_width(font, glyph, 1.0);
+            items.push(glyph_item(glyph, Point::new(cursor, head.y), scale));
+            cursor += glyph_size(glyph);
         }
     }
     room
 }
 
-/// The stem (and flag) of a chord; returns the rightmost x it reaches.
-fn stem(
+/// Where a chord's stem goes: from its outer head's anchor to a tip
+/// `stem_length` past the head nearest it, reaching the middle line at
+/// full size.
+fn stem_place(
     font: &SmuflFont,
     heads: &[Head],
     up: bool,
     flags: u8,
-    x: f32,
-    items: &mut Vec<Item>,
-) -> f32 {
-    let defaults = font.engraving_defaults();
-    let thickness = defaults.stem_thickness;
+    thickness: f32,
+    scale: f32,
+) -> StemPlace {
     let head_glyph = heads
         .iter()
         .find_map(|head| head.glyph)
@@ -422,48 +534,89 @@ fn stem(
         .iter()
         .map(|head| head.y)
         .fold(f32::NEG_INFINITY, f32::max);
-    let length = stem_length(flags);
-    let (anchor, start_y, end_y) = if up {
+    let length = stem_length(flags) * scale;
+    let full_size = scale >= 1.0;
+    if up {
         let anchor = font
             .anchor(head_glyph, Anchor::StemUpSE)
             .unwrap_or(Point::new(1.18, 0.168));
-        (anchor, lowest - anchor.y, (highest - length).min(2.0))
+        let tip = highest - length;
+        StemPlace {
+            x: anchor.x * scale - thickness / 2.0,
+            up,
+            start: lowest - anchor.y * scale,
+            far: highest,
+            tip: if full_size { tip.min(2.0) } else { tip },
+            flags,
+            thickness,
+            scale,
+        }
     } else {
         let anchor = font
             .anchor(head_glyph, Anchor::StemDownNW)
             .unwrap_or(Point::new(0.0, -0.168));
-        (anchor, highest - anchor.y, (lowest + length).max(2.0))
-    };
-    // The stem's left edge: an up stem ends at the head's right side, a
-    // down stem starts at its left side.
-    let left = if up {
-        x + anchor.x - thickness
-    } else {
-        x + anchor.x
-    };
+        let tip = lowest + length;
+        StemPlace {
+            x: anchor.x * scale + thickness / 2.0,
+            up,
+            start: highest - anchor.y * scale,
+            far: lowest,
+            tip: if full_size { tip.max(2.0) } else { tip },
+            flags,
+            thickness,
+            scale,
+        }
+    }
+}
+
+/// Draws a stem to `tip`, with its flag when `flag`; returns the rightmost
+/// x it reaches.
+pub(crate) fn draw_stem(
+    font: &SmuflFont,
+    stem: &StemPlace,
+    tip: f32,
+    flag: bool,
+    items: &mut Vec<Item>,
+) -> f32 {
     items.push(Item::Line {
-        from: Point::new(left + thickness / 2.0, start_y),
-        to: Point::new(left + thickness / 2.0, end_y),
-        thickness,
+        from: Point::new(stem.x, stem.start),
+        to: Point::new(stem.x, tip),
+        thickness: stem.thickness,
     });
-    let mut reach = left + thickness;
-    if let Some(flag) = flag_glyph(flags, up) {
-        let (flag_anchor, target) = if up {
-            (Anchor::StemUpNW, Point::new(left, end_y))
+    let left = stem.x - stem.thickness / 2.0;
+    let mut reach = stem.x + stem.thickness / 2.0;
+    let glyph = if flag {
+        flag_glyph(stem.flags, stem.up)
+    } else {
+        None
+    };
+    if let Some(glyph) = glyph {
+        let anchor = if stem.up {
+            Anchor::StemUpNW
         } else {
-            (Anchor::StemDownSW, Point::new(left, end_y))
+            Anchor::StemDownSW
         };
-        let at = origin_for(font, flag, flag_anchor, target);
-        reach = reach.max(at.x + glyph_width(font, flag, 1.0));
-        items.push(Item::Glyph { glyph: flag, at });
+        let at = origin_for(font, glyph, anchor, Point::new(left, tip), stem.scale);
+        reach = reach.max(at.x + glyph_width(font, glyph, 1.0) * stem.scale);
+        items.push(glyph_item(glyph, at, stem.scale));
     }
     reach
+}
+
+/// The slash across a grace note's stem, near its tip.
+pub(crate) fn draw_slash(font: &SmuflFont, stem: &StemPlace, tip: f32, items: &mut Vec<Item>) {
+    let scale = stem.scale;
+    let toward_head = if stem.up { 1.0 } else { -1.0 };
+    items.push(Item::Line {
+        from: Point::new(stem.x - 0.6 * scale, tip + toward_head * 2.0 * scale),
+        to: Point::new(stem.x + 0.9 * scale, tip + toward_head * 0.7 * scale),
+        thickness: font.engraving_defaults().stem_thickness,
+    });
 }
 
 #[cfg(all(test, feature = "bravura"))]
 mod tests {
     use super::*;
-    use crate::prepare::PlannedNote;
 
     fn note(line: i32, alter: Option<i8>) -> PlannedNote {
         PlannedNote {
@@ -474,30 +627,50 @@ mod tests {
                 brackets: false,
             }),
             head: Notehead::Normal,
+            midi: 60,
+            tie_start: false,
+            tie_end: false,
         }
     }
 
-    fn beat(value: NoteValue, notes: Vec<PlannedNote>) -> PlannedBeat {
-        PlannedBeat {
+    fn input(notes: &[PlannedNote], value: NoteValue) -> ChordInput<'_> {
+        let ys: Vec<f32> = notes
+            .iter()
+            .map(|note| line_y(Clef::Treble, note.line))
+            .collect();
+        ChordInput {
+            notes,
             value,
             dots: 0,
-            notes,
-            stem: None,
+            up: stem_up(None, &ys),
+            has_stem: value != NoteValue::Whole,
+            clef: Clef::Treble,
+            scale: 1.0,
         }
     }
 
-    fn glyphs(layout: &BeatLayout) -> Vec<Glyph> {
+    /// The chord with its stem and flag drawn.
+    fn drawn(font: &SmuflFont, input: &ChordInput) -> ChordLayout {
+        let mut layout = chord(font, input);
+        if let Some(stem) = layout.stem {
+            let reach = draw_stem(font, &stem, stem.tip, true, &mut layout.items);
+            layout.right = layout.right.max(reach);
+        }
+        layout
+    }
+
+    fn glyphs(layout: &ChordLayout) -> Vec<Glyph> {
         layout
             .items
             .iter()
             .filter_map(|item| match item {
-                Item::Glyph { glyph, .. } => Some(*glyph),
-                Item::Line { .. } => None,
+                Item::Glyph { glyph, .. } | Item::Scaled { glyph, .. } => Some(*glyph),
+                _ => None,
             })
             .collect()
     }
 
-    fn lines(layout: &BeatLayout) -> usize {
+    fn lines(layout: &ChordLayout) -> usize {
         layout
             .items
             .iter()
@@ -518,15 +691,28 @@ mod tests {
     }
 
     #[test]
+    fn spacing_by_duration() {
+        assert!((spacing(960, 960) - 2.4).abs() < 0.001);
+        assert!((spacing(1920, 960) - 3.2).abs() < 0.001);
+        assert!((spacing(3840, 960) - 4.5).abs() < 0.001);
+        assert!((spacing(240, 960) - 1.6).abs() < 0.001);
+        // A dotted quarter between a quarter and a half; a triplet eighth
+        // between a 16th and an eighth.
+        let dotted = spacing(1440, 960);
+        assert!(dotted > 2.4 && dotted < 3.2);
+        let triplet = spacing(320, 960);
+        assert!(triplet > 1.6 && triplet < 1.9);
+        assert!(spacing(7680, 960) > 4.5);
+        assert_eq!(spacing(1, 960), 1.3);
+        assert_eq!(spacing(0, 960), 1.3);
+    }
+
+    #[test]
     fn eighth_note_with_sharp_below_the_staff() -> Result<(), crate::SmuflError> {
         let font = SmuflFont::bravura()?;
         // C4 in treble: one ledger line, stem up, a flag, a sharp.
-        let layout = chord(
-            &font,
-            &beat(NoteValue::Eighth, vec![note(28, Some(1))]),
-            Clef::Treble,
-            10.0,
-        );
+        let notes = [note(28, Some(1))];
+        let layout = drawn(&font, &input(&notes, NoteValue::Eighth));
         assert_eq!(
             glyphs(&layout),
             vec![
@@ -538,20 +724,19 @@ mod tests {
         assert_eq!(lines(&layout), 2); // ledger line + stem
         assert!(layout.left > 1.0, "{}", layout.left);
         assert!(layout.right > 1.18, "{}", layout.right);
+        assert_eq!(layout.heads.len(), 1);
+        assert_eq!(layout.heads[0].y, 5.0);
         Ok(())
     }
 
     #[test]
     fn whole_note_has_no_stem() -> Result<(), crate::SmuflError> {
         let font = SmuflFont::bravura()?;
-        let layout = chord(
-            &font,
-            &beat(NoteValue::Whole, vec![note(34, None)]),
-            Clef::Treble,
-            0.0,
-        );
+        let notes = [note(34, None)];
+        let layout = drawn(&font, &input(&notes, NoteValue::Whole));
         assert_eq!(glyphs(&layout), vec![Glyph::NoteheadWhole]);
         assert_eq!(lines(&layout), 0);
+        assert!(layout.stem.is_none());
         Ok(())
     }
 
@@ -559,32 +744,12 @@ mod tests {
     fn second_puts_a_head_across_the_stem() -> Result<(), crate::SmuflError> {
         let font = SmuflFont::bravura()?;
         // E4 + F4, stem up: F4 moves right.
-        let layout = chord(
-            &font,
-            &beat(NoteValue::Quarter, vec![note(30, None), note(31, None)]),
-            Clef::Treble,
-            0.0,
-        );
-        let xs: Vec<f32> = layout
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                Item::Glyph {
-                    glyph: Glyph::NoteheadBlack,
-                    at,
-                } => Some(at.x),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(xs.len(), 2);
-        assert!(xs[1] > xs[0]);
+        let notes = [note(30, None), note(31, None)];
+        let layout = chord(&font, &input(&notes, NoteValue::Quarter));
+        assert!(layout.heads[1].left > layout.heads[0].left);
         // A5 + B5, stem down: A5 moves left.
-        let layout = chord(
-            &font,
-            &beat(NoteValue::Quarter, vec![note(40, None), note(41, None)]),
-            Clef::Treble,
-            0.0,
-        );
+        let notes = [note(40, None), note(41, None)];
+        let layout = chord(&font, &input(&notes, NoteValue::Quarter));
         assert!(layout.left > 0.5, "{}", layout.left);
         Ok(())
     }
@@ -592,9 +757,9 @@ mod tests {
     #[test]
     fn accidentals_stack_in_columns() -> Result<(), crate::SmuflError> {
         let font = SmuflFont::bravura()?;
-        // C5, E5, G5 all sharp: too close for one column.
-        let notes = vec![note(35, Some(1)), note(37, Some(1)), note(39, Some(-1))];
-        let layout = chord(&font, &beat(NoteValue::Half, notes), Clef::Treble, 0.0);
+        // C5, E5, G5 all altered: too close for one column.
+        let notes = [note(35, Some(1)), note(37, Some(1)), note(39, Some(-1))];
+        let layout = chord(&font, &input(&notes, NoteValue::Half));
         let xs: Vec<f32> = layout
             .items
             .iter()
@@ -626,12 +791,8 @@ mod tests {
             parentheses: false,
             brackets: true,
         });
-        let layout = chord(
-            &font,
-            &beat(NoteValue::Quarter, vec![parenthesized, bracketed]),
-            Clef::Treble,
-            0.0,
-        );
+        let notes = [parenthesized, bracketed];
+        let layout = chord(&font, &input(&notes, NoteValue::Quarter));
         let found = glyphs(&layout);
         for glyph in [
             Glyph::AccidentalParensLeft,
@@ -662,9 +823,10 @@ mod tests {
             NoteValue::HundredTwentyEighth,
         ] {
             assert!(rest(&font, value, 0, 0.0).right > 0.0);
-            let mut dotted = beat(value, vec![note(33, None)]);
+            let notes = [note(33, None)];
+            let mut dotted = input(&notes, value);
             dotted.dots = 2;
-            let layout = chord(&font, &dotted, Clef::Treble, 0.0);
+            let layout = drawn(&font, &dotted);
             assert_eq!(
                 glyphs(&layout)
                     .iter()
@@ -672,8 +834,42 @@ mod tests {
                     .count(),
                 2
             );
-            assert!(spacing(value, 2) > spacing(value, 0));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn rests_move_by_voice() {
+        assert_eq!(rest_shift(NoteValue::Whole, Some(true)), -1.0);
+        assert_eq!(rest_shift(NoteValue::Quarter, Some(false)), 1.5);
+        assert_eq!(rest_shift(NoteValue::Quarter, None), 0.0);
+    }
+
+    #[test]
+    fn grace_size_chord_and_slash() -> Result<(), crate::SmuflError> {
+        let font = SmuflFont::bravura()?;
+        let notes = [note(28, Some(-1))];
+        let mut small = input(&notes, NoteValue::Eighth);
+        small.scale = GRACE_SCALE;
+        small.up = true;
+        let mut layout = chord(&font, &small);
+        let full = chord(&font, &input(&notes, NoteValue::Eighth));
+        assert!(layout.right < full.right);
+        assert!(layout.items.iter().any(|item| matches!(
+            item,
+            Item::Scaled {
+                glyph: Glyph::NoteheadBlack,
+                ..
+            }
+        )));
+        let Some(stem) = layout.stem else {
+            panic!("a grace eighth has a stem");
+        };
+        // A small stem doesn't stretch to the middle line.
+        assert!(stem.tip > 2.0, "{}", stem.tip);
+        draw_stem(&font, &stem, stem.tip, true, &mut layout.items);
+        draw_slash(&font, &stem, stem.tip, &mut layout.items);
+        assert!(glyphs(&layout).contains(&Glyph::Flag8thUp));
         Ok(())
     }
 

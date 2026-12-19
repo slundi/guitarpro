@@ -85,6 +85,33 @@ impl Path {
         self.commands.push(command);
     }
 
+    /// Moves every point by (`dx`, `dy`).
+    pub fn translate(&mut self, dx: f32, dy: f32) {
+        let shift = |point: &mut Point| {
+            point.x += dx;
+            point.y += dy;
+        };
+        for command in &mut self.commands {
+            match command {
+                PathCommand::MoveTo(to) | PathCommand::LineTo(to) => shift(to),
+                PathCommand::QuadTo { control, to } => {
+                    shift(control);
+                    shift(to);
+                }
+                PathCommand::CurveTo {
+                    control1,
+                    control2,
+                    to,
+                } => {
+                    shift(control1);
+                    shift(control2);
+                    shift(to);
+                }
+                PathCommand::Close => {}
+            }
+        }
+    }
+
     /// The box around the drawn shape (curves sampled, not their control
     /// points), or `None` for an empty path.
     pub fn bounds(&self) -> Option<BBox> {

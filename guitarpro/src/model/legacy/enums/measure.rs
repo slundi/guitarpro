@@ -23,15 +23,74 @@ pub(crate) fn from_triplet_feel(value: &TripletFeel) -> u8 {
     }
 }
 
-/// An enumeration of available clefs
-#[allow(dead_code)]
+/// A clef sign, as GP6–7 bars name it (`<Clef>`: `G2`, `F4`, `C4`, `C3`,
+/// `Neutral`).
 #[repr(u8)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MeasureClef {
     Treble,
     Bass,
     Tenor,
     Alto,
+    /// The percussion clef.
+    Neutral,
+}
+
+impl MeasureClef {
+    /// The clef from its GPIF name; `None` for one we don't know.
+    pub fn from_gpif(name: &str) -> Option<MeasureClef> {
+        Some(match name.trim() {
+            "G2" => MeasureClef::Treble,
+            "F4" => MeasureClef::Bass,
+            "C4" => MeasureClef::Tenor,
+            "C3" => MeasureClef::Alto,
+            "Neutral" => MeasureClef::Neutral,
+            _ => return None,
+        })
+    }
+
+    /// Its GPIF name.
+    pub fn gpif_name(self) -> &'static str {
+        match self {
+            MeasureClef::Treble => "G2",
+            MeasureClef::Bass => "F4",
+            MeasureClef::Tenor => "C4",
+            MeasureClef::Alto => "C3",
+            MeasureClef::Neutral => "Neutral",
+        }
+    }
+}
+
+/// A GP6–7 bar's clef: its sign and the octaves of its `<Ottavia>` mark
+/// (`8va` = 1, `15mb` = −2; 0 without one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BarClef {
+    pub sign: MeasureClef,
+    pub octaves: i8,
+}
+
+impl BarClef {
+    /// The octaves of an `<Ottavia>` value; `None` for one we don't know.
+    pub fn octaves_from_gpif(name: &str) -> Option<i8> {
+        Some(match name.trim() {
+            "8va" => 1,
+            "15ma" => 2,
+            "8vb" => -1,
+            "15mb" => -2,
+            _ => return None,
+        })
+    }
+
+    /// The `<Ottavia>` value for its octaves; `None` without a mark.
+    pub fn ottavia_gpif(self) -> Option<&'static str> {
+        match self.octaves {
+            1 => Some("8va"),
+            2 => Some("15ma"),
+            -1 => Some("8vb"),
+            -2 => Some("15mb"),
+            _ => None,
+        }
+    }
 }
 
 /// A line break directive: `NONE: no line break`, `BREAK: break line`, `Protect the line from breaking`.

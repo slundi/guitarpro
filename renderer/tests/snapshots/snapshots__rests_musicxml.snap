@@ -53,43 +53,43 @@ expression: "render(&musicxml(\"02a-Rests-Durations.xml\")?, 8)?"
   </g>
 </g>
 <g class="system" transform="translate(1 11.916)">
-  <line x1="0" y1="4" x2="46.347" y2="4" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="0" y1="3" x2="46.347" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="0" y1="2" x2="46.347" y2="2" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="0" y1="1" x2="46.347" y2="1" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="0" y1="0" x2="46.347" y2="0" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="4" x2="46.138" y2="4" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="3" x2="46.138" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="2" x2="46.138" y2="2" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="1" x2="46.138" y2="1" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="0" x2="46.138" y2="0" stroke="currentColor" stroke-width="0.13"/>
   <use href="#smufl-gClef" x="0.5" y="3"/>
   <use href="#smufl-timeSig3" x="4.034" y="1"/>
   <use href="#smufl-timeSig2" x="3.984" y="3"/>
   <g class="bar" data-bar="4">
     <use href="#smufl-restHalf" x="6.568" y="2"/>
     <use href="#smufl-augmentationDot" x="7.996" y="1.5"/>
-    <use href="#smufl-restQuarter" x="10.568" y="2"/>
-    <use href="#smufl-augmentationDot" x="11.948" y="1.5"/>
-    <use href="#smufl-rest8th" x="13.568" y="2"/>
-    <use href="#smufl-augmentationDot" x="14.856" y="1.5"/>
-    <use href="#smufl-rest16th" x="15.943" y="2"/>
-    <use href="#smufl-augmentationDot" x="17.523" y="1.5"/>
-    <use href="#smufl-rest32nd" x="18.573" y="2"/>
-    <use href="#smufl-augmentationDot" x="20.325" y="1.5"/>
-    <use href="#smufl-rest64th" x="21.375" y="2"/>
-    <use href="#smufl-augmentationDot" x="23.367" y="1.5"/>
-    <use href="#smufl-rest64th" x="24.417" y="2"/>
-    <use href="#smufl-augmentationDot" x="26.409" y="1.5"/>
-    <use href="#smufl-rest64th" x="27.459" y="2"/>
-    <use href="#smufl-augmentationDot" x="29.451" y="1.5"/>
-    <use href="#smufl-rest64th" x="30.501" y="2"/>
-    <use href="#smufl-augmentationDot" x="32.493" y="1.5"/>
-    <use href="#smufl-rest64th" x="33.543" y="2"/>
-    <use href="#smufl-augmentationDot" x="35.535" y="1.5"/>
-    <use href="#smufl-rest64th" x="36.585" y="2"/>
-    <use href="#smufl-augmentationDot" x="38.577" y="1.5"/>
-    <line x1="40.207" y1="0" x2="40.207" y2="4" stroke="currentColor" stroke-width="0.16"/>
+    <use href="#smufl-restQuarter" x="10.528" y="2"/>
+    <use href="#smufl-augmentationDot" x="11.908" y="1.5"/>
+    <use href="#smufl-rest8th" x="13.396" y="2"/>
+    <use href="#smufl-augmentationDot" x="14.684" y="1.5"/>
+    <use href="#smufl-rest16th" x="15.734" y="2"/>
+    <use href="#smufl-augmentationDot" x="17.314" y="1.5"/>
+    <use href="#smufl-rest32nd" x="18.364" y="2"/>
+    <use href="#smufl-augmentationDot" x="20.116" y="1.5"/>
+    <use href="#smufl-rest64th" x="21.166" y="2"/>
+    <use href="#smufl-augmentationDot" x="23.158" y="1.5"/>
+    <use href="#smufl-rest64th" x="24.208" y="2"/>
+    <use href="#smufl-augmentationDot" x="26.2" y="1.5"/>
+    <use href="#smufl-rest64th" x="27.25" y="2"/>
+    <use href="#smufl-augmentationDot" x="29.242" y="1.5"/>
+    <use href="#smufl-rest64th" x="30.292" y="2"/>
+    <use href="#smufl-augmentationDot" x="32.284" y="1.5"/>
+    <use href="#smufl-rest64th" x="33.334" y="2"/>
+    <use href="#smufl-augmentationDot" x="35.326" y="1.5"/>
+    <use href="#smufl-rest64th" x="36.376" y="2"/>
+    <use href="#smufl-augmentationDot" x="38.368" y="1.5"/>
+    <line x1="39.998" y1="0" x2="39.998" y2="4" stroke="currentColor" stroke-width="0.16"/>
   </g>
   <g class="bar" data-bar="5">
-    <use href="#smufl-restWhole" x="42.223" y="1"/>
-    <line x1="45.367" y1="0" x2="45.367" y2="4" stroke="currentColor" stroke-width="0.16"/>
-    <line x1="46.097" y1="0" x2="46.097" y2="4" stroke="currentColor" stroke-width="0.5"/>
+    <use href="#smufl-restWhole" x="42.014" y="1"/>
+    <line x1="45.158" y1="0" x2="45.158" y2="4" stroke="currentColor" stroke-width="0.16"/>
+    <line x1="45.888" y1="0" x2="45.888" y2="4" stroke="currentColor" stroke-width="0.5"/>
   </g>
 </g>
 </svg>

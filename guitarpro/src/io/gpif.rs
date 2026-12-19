@@ -391,6 +391,8 @@ pub struct Bar {
     pub voices: String,
     #[serde(rename = "Clef", default)]
     pub clef: Option<String>,
+    #[serde(rename = "Ottavia", default)]
+    pub ottavia: Option<String>,
     #[serde(rename = "SimileMark", default)]
     pub simile_mark: Option<String>,
 }

@@ -17,7 +17,7 @@ use crate::{
             chord::PitchClass,
             effects::{DEFAULT_VELOCITY, GraceEffect, HarmonicEffect},
             enums::{
-                BeatStatus, BeatStrokeDirection, DirectionSign, Fingering as LFingering,
+                BarClef, BeatStatus, BeatStrokeDirection, DirectionSign, Fingering as LFingering,
                 GraceEffectTransition, HarmonicType, LineBreak, MeasureClef, NoteType, Octave,
                 SlapEffect, SlideType, TupletBracket, VoiceDirection,
             },
@@ -46,7 +46,7 @@ use crate::{
             timeline::{
                 EndingSpan, JumpKind, MeasureDef, coda_branches, ending_spans, spans_numbers,
             },
-            track::Track,
+            track::{Clef, StaffDef, Track},
         },
     },
 };
@@ -788,7 +788,7 @@ fn build_tracks(
                 .filter(|strings: &Vec<(i8, i8)>| !strings.is_empty())
                 .unwrap_or_else(|| DEFAULT_GUITAR_STRINGS.to_vec());
 
-            let measures = build_legacy_measures(
+            let mut measures = build_legacy_measures(
                 opt_track,
                 &s.timeline,
                 &starts,
@@ -796,6 +796,7 @@ fn build_tracks(
                 percussion,
                 beat_lyric_lines,
             );
+            set_bar_clefs(&mut measures, opt_track, &s.staves);
 
             let get_track = |suffix: &str| -> Option<String> {
                 let key = format!("gp.track.{track_idx}.{suffix}");
@@ -926,6 +927,47 @@ fn pitch_to_string_fret(pitch: &Pitch, strings: &[(i8, i8)], taken: &[i8]) -> Op
     crate::convert::free_string_fret(pitch.midi(), strings, taken)
 }
 
+/// Gives every bar the clef in effect there, as GP6–7 write one per bar,
+/// when the track has clefs of its own (a clef on any of its bars): its
+/// first staff's, then each change. A track without leaves them unset.
+fn set_bar_clefs(measures: &mut [LMeasure], track: &Track, staves: &[StaffDef]) {
+    if track.measures.values().all(|data| data.clef.is_none()) {
+        return;
+    }
+    let mut current = track
+        .staves
+        .first()
+        .and_then(|staff| staves.get(usize::from(staff.0)))
+        .map_or(Clef::Treble, |staff| staff.clef);
+    for (index, measure) in measures.iter_mut().enumerate() {
+        if let Some(clef) = track
+            .measures
+            .get(&MeasureIndex(index as u16))
+            .and_then(|data| data.clef)
+        {
+            current = clef;
+        }
+        measure.clef = Some(bar_clef(current));
+    }
+}
+
+/// A GP bar clef for the model's clef (a tab clef reads as treble).
+fn bar_clef(clef: Clef) -> BarClef {
+    let sign = match clef {
+        Clef::Bass | Clef::Bass8vb | Clef::Bass8va | Clef::Bass15mb | Clef::Bass15ma => {
+            MeasureClef::Bass
+        }
+        Clef::Alto => MeasureClef::Alto,
+        Clef::Tenor => MeasureClef::Tenor,
+        Clef::Percussion => MeasureClef::Neutral,
+        _ => MeasureClef::Treble,
+    };
+    BarClef {
+        sign,
+        octaves: clef.octave_change(),
+    }
+}
+
 /// `lyric_lines`: the score's, for the syllables the beats are anchored to.
 fn build_legacy_measures(
     opt_track: &Track,
@@ -984,7 +1026,7 @@ fn build_legacy_measures(
                         beams: default_beams(ts.numerator),
                     })
                     .unwrap_or_default(),
-                clef: MeasureClef::Treble,
+                clef: None,
                 voices: Vec::new(),
                 line_break: LineBreak::None,
                 simile_mark: None,

@@ -226,9 +226,13 @@ fn build_staves(
 fn convert_clef(clef: &crate::model::musicxml::attributes::Clef) -> Clef {
     let octave = clef.clef_octave_change.unwrap_or(0);
     match clef.sign.as_str() {
+        "G" if octave <= -2 => Clef::Treble15mb,
+        "G" if octave >= 2 => Clef::Treble15ma,
         "G" if octave < 0 => Clef::Treble8vb,
         "G" if octave > 0 => Clef::Treble8va,
         "G" => Clef::Treble,
+        "F" if octave <= -2 => Clef::Bass15mb,
+        "F" if octave >= 2 => Clef::Bass15ma,
         "F" if octave < 0 => Clef::Bass8vb,
         "F" if octave > 0 => Clef::Bass8va,
         "F" => Clef::Bass,

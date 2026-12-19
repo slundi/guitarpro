@@ -1,18 +1,22 @@
 //! Laid-out elements, in staff spaces with y pointing down (SVG's way).
 //! Each system's origin is the left end of its staff's top line.
 
-use crate::smufl::{BBox, Glyph, Point, SmuflFont};
+use crate::smufl::{BBox, Glyph, Path, Point, SmuflFont};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     /// A glyph with its origin at `at`.
     Glyph { glyph: Glyph, at: Point },
+    /// A glyph drawn at `scale` (grace notes), its origin at `at`.
+    Scaled { glyph: Glyph, at: Point, scale: f32 },
     /// A straight line of `thickness`, butt ends.
     Line {
         from: Point,
         to: Point,
         thickness: f32,
     },
+    /// A filled outline (ties, beams), in the scene's y-down space.
+    Shape { path: Path },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -27,6 +31,8 @@ pub struct SystemScene {
     /// Where the system's origin is on the page.
     pub origin: Point,
     pub width: f32,
+    /// Where its first bar starts, after the clef, key and time signature.
+    pub music_start: f32,
     /// Staff lines, clef, key and time at the start.
     pub items: Vec<Item>,
     pub bars: Vec<BarScene>,
@@ -39,15 +45,35 @@ pub struct Scene {
     pub systems: Vec<SystemScene>,
 }
 
+/// A glyph at full size, or scaled.
+pub(crate) fn glyph_item(glyph: Glyph, at: Point, scale: f32) -> Item {
+    if (scale - 1.0).abs() < f32::EPSILON {
+        Item::Glyph { glyph, at }
+    } else {
+        Item::Scaled { glyph, at, scale }
+    }
+}
+
 impl Item {
     /// Moves the item right by `dx`.
     pub fn shift_x(&mut self, dx: f32) {
+        self.shift(dx, 0.0);
+    }
+
+    /// Moves the item by (`dx`, `dy`).
+    pub fn shift(&mut self, dx: f32, dy: f32) {
         match self {
-            Item::Glyph { at, .. } => at.x += dx,
+            Item::Glyph { at, .. } | Item::Scaled { at, .. } => {
+                at.x += dx;
+                at.y += dy;
+            }
             Item::Line { from, to, .. } => {
                 from.x += dx;
+                from.y += dy;
                 to.x += dx;
+                to.y += dy;
             }
+            Item::Shape { path } => path.translate(dx, dy),
         }
     }
 
@@ -55,17 +81,26 @@ impl Item {
     /// and y, `north_east` the largest. A glyph without a metadata box
     /// counts as its origin.
     pub fn bounds(&self, font: &SmuflFont) -> BBox {
-        match self {
-            Item::Glyph { glyph, at } => match font.bbox(*glyph) {
-                Some(bbox) => BBox {
-                    south_west: Point::new(at.x + bbox.south_west.x, at.y - bbox.north_east.y),
-                    north_east: Point::new(at.x + bbox.north_east.x, at.y - bbox.south_west.y),
-                },
-                None => BBox {
-                    south_west: *at,
-                    north_east: *at,
-                },
+        let point = |at: Point| BBox {
+            south_west: at,
+            north_east: at,
+        };
+        let glyph_box = |glyph: Glyph, at: Point, scale: f32| match font.bbox(glyph) {
+            Some(bbox) => BBox {
+                south_west: Point::new(
+                    at.x + bbox.south_west.x * scale,
+                    at.y - bbox.north_east.y * scale,
+                ),
+                north_east: Point::new(
+                    at.x + bbox.north_east.x * scale,
+                    at.y - bbox.south_west.y * scale,
+                ),
             },
+            None => point(at),
+        };
+        match self {
+            Item::Glyph { glyph, at } => glyph_box(*glyph, *at, 1.0),
+            Item::Scaled { glyph, at, scale } => glyph_box(*glyph, *at, *scale),
             Item::Line {
                 from,
                 to,
@@ -77,6 +112,7 @@ impl Item {
                     north_east: Point::new(from.x.max(to.x) + half, from.y.max(to.y) + half),
                 }
             }
+            Item::Shape { path } => path.bounds().unwrap_or_default(),
         }
     }
 }
@@ -94,5 +130,40 @@ impl SystemScene {
                     bottom.max(bounds.north_east.y),
                 )
             })
+    }
+}
+
+#[cfg(all(test, feature = "bravura"))]
+mod tests {
+    use super::*;
+    use crate::smufl::PathCommand;
+
+    #[test]
+    fn scaled_glyphs_and_shapes() -> Result<(), crate::SmuflError> {
+        let font = SmuflFont::bravura()?;
+        let at = Point::new(1.0, 2.0);
+        assert_eq!(
+            glyph_item(Glyph::NoteheadBlack, at, 1.0),
+            Item::Glyph {
+                glyph: Glyph::NoteheadBlack,
+                at
+            }
+        );
+        let mut small = glyph_item(Glyph::NoteheadBlack, at, 0.5);
+        let full = glyph_item(Glyph::NoteheadBlack, at, 1.0).bounds(&font);
+        assert!((small.bounds(&font).width() * 2.0 - full.width()).abs() < 0.01);
+        small.shift_x(1.0);
+        assert!(matches!(small, Item::Scaled { at, .. } if at.x == 2.0));
+
+        let mut path = Path::default();
+        path.push(PathCommand::MoveTo(Point::new(0.0, 0.0)));
+        path.push(PathCommand::LineTo(Point::new(2.0, 1.0)));
+        path.push(PathCommand::Close);
+        let mut shape = Item::Shape { path };
+        shape.shift_x(3.0);
+        let bounds = shape.bounds(&font);
+        assert_eq!(bounds.south_west, Point::new(3.0, 0.0));
+        assert_eq!(bounds.north_east, Point::new(5.0, 1.0));
+        Ok(())
     }
 }

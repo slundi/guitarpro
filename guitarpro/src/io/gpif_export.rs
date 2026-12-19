@@ -740,7 +740,8 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
     let num_measures = song.measure_headers.len();
 
     // (bar_id, voice_ids_string)
-    let mut bars: Vec<(i32, String)> = Vec::new();
+    // (bar id, voice ids, simile mark, clef)
+    let mut bars: Vec<(i32, String, Option<String>, Option<BarClef>)> = Vec::new();
     let mut voices_xml: Vec<String> = Vec::new();
     let mut beats_xml: Vec<String> = Vec::new();
     let mut notes_xml: Vec<String> = Vec::new();
@@ -808,14 +809,12 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
                 voice_ids.push(voice_id.to_string());
             }
 
-            if let Some(sm) = &measure.simile_mark {
-                bars.push((
-                    bar_id,
-                    format!("voices=\"{}\" simile=\"{}\"", voice_ids.join(" "), sm),
-                ));
-            } else {
-                bars.push((bar_id, voice_ids.join(" ")));
-            }
+            bars.push((
+                bar_id,
+                voice_ids.join(" "),
+                measure.simile_mark.clone(),
+                measure.clef,
+            ));
         }
     }
 
@@ -900,38 +899,19 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
 
     // Bars
     xml.push_str("<Bars>");
-    for (bar_id, meta) in &bars {
-        // meta is either "voice_ids_string" or "voices=... simile=..." (for simile marks)
-        if meta.starts_with("voices=") {
-            // parse out voices and simile
-            // format: voices="v1 v2" simile="X"
-            if let (Some(vi_start), Some(vi_end), Some(sm_start)) = (
-                meta.find("voices=\"").map(|p| p + 8),
-                meta.find("\" simile=\""),
-                meta.find("simile=\"").map(|p| p + 8),
-            ) {
-                let voices_str = &meta[vi_start..vi_end];
-                let simile_end = meta[sm_start..].find('"').map(|p| sm_start + p);
-                if let Some(se) = simile_end {
-                    let simile_val = &meta[sm_start..se];
-                    xml.push_str(&format!(
-                        "<Bar id=\"{bar_id}\"><Voices>{voices_str}</Voices><SimileMark>{simile_val}</SimileMark></Bar>"
-                    ));
-                } else {
-                    xml.push_str(&format!(
-                        "<Bar id=\"{bar_id}\"><Voices>{voices_str}</Voices></Bar>"
-                    ));
-                }
-            } else {
-                xml.push_str(&format!(
-                    "<Bar id=\"{bar_id}\"><Voices>{meta}</Voices></Bar>"
-                ));
+    for (bar_id, voices, simile, clef) in &bars {
+        xml.push_str(&format!("<Bar id=\"{bar_id}\">"));
+        if let Some(clef) = clef {
+            xml.push_str(&format!("<Clef>{}</Clef>", clef.sign.gpif_name()));
+            if let Some(ottavia) = clef.ottavia_gpif() {
+                xml.push_str(&format!("<Ottavia>{ottavia}</Ottavia>"));
             }
-        } else {
-            xml.push_str(&format!(
-                "<Bar id=\"{bar_id}\"><Voices>{meta}</Voices></Bar>"
-            ));
         }
+        xml.push_str(&format!("<Voices>{voices}</Voices>"));
+        if let Some(simile) = simile {
+            xml.push_str(&format!("<SimileMark>{simile}</SimileMark>"));
+        }
+        xml.push_str("</Bar>");
     }
     xml.push_str("</Bars>");
 
