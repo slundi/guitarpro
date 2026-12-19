@@ -122,6 +122,8 @@ mod tests {
             midi,
             tie_start,
             tie_end,
+            string: None,
+            fret: None,
         }
     }
 

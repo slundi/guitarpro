@@ -4,10 +4,17 @@ Score and tab renderer for the `guitarpro` optimized model, drawn with SMuFL mus
 status: [`docs/Roadmap-renderer.md`](../docs/Roadmap-renderer.md). The WebAssembly binding is
 [`renderer_wasm`](../renderer_wasm).
 
+Phase 2 (done): a track's standard staff and tab together, aligned on the same beats, joined by a
+bracket and shared barlines. `RenderOptions::staves` picks them (as the file says by default, or
+score, tab or both); the tab shows rhythm (`tab_rhythm`, stems `tab_stems` below, through or above
+it) when asked or when the score is hidden; `tab_line_spacing` sets its line distance. Fret numbers
+are SVG `<text>` in a sans-serif font; a tied-to note is hidden, or in parentheses at a line's start.
+
 Phase 1 (done): one track's standard staff to SVG: `render_svg(&loaded_score, &font, &options)`.
 All voices, beams, tuplets, grace notes, ties across bars and lines, key changes with cancelling
-naturals, every barline style; spacing by duration and a fixed number of bars per line. No slurs or
-tab yet. From the command line: `score_tool render-svg -i song.gp5 -o song.svg`.
+naturals, every barline style; spacing by duration and a fixed number of bars per line. No slurs
+yet. From the command line: `score_tool render-svg -i song.gp5 -o song.svg` (`--staves`,
+`--tab-rhythm`, `--tab-stems`, `--tab-spacing` for the tab).
 
 Phase 0 (done): SMuFL font access.
 
@@ -37,7 +44,8 @@ SVG snapshots (`insta`) of small files in `test/` live in `tests/snapshots/`. Af
 change, review them with `cargo insta review`, or accept them all with
 `INSTA_UPDATE=always cargo test -p renderer --test snapshots`. `tests/render.rs` also renders every
 Guitar Pro, MuseScore and MusicXML file in `test/`; `tests/notation.rs` checks beams, voices, ties,
-grace notes, tuplets, key cancels, barlines and Guitar Pro clefs on chosen files.
+grace notes, tuplets, key cancels, barlines and Guitar Pro clefs on chosen files; `tests/tab.rs`
+the staves shown, fret numbers, tied notes and the tab's rhythm.
 
 ## Updating
 
@@ -51,6 +59,7 @@ grace notes, tuplets, key cancels, barlines and Guitar Pro clefs on chosen files
 
 `just renderer-wasm` builds `renderer_wasm` for `wasm32-unknown-unknown` (the target is listed in
 `rust-toolchain.toml`; build through `nix develop`). It exports `Font` with `renderSvg(fileBytes,
-track, barsPerLine)`, the file read by content. The release module is about 4.5 MB: the embedded
+track, barsPerLine)`, the file read by content, and `renderSvgWith(fileBytes, settings)` with a
+`RenderSettings` (track, bars, scale, staves, tab rhythm, stems and line spacing). The release module is about 4.5 MB: the embedded
 font and metadata, and the score readers. It uses `guitarpro` without its default `zip-all-codecs`
 feature (deflate only), as zstd is C code.

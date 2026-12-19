@@ -5,7 +5,7 @@ use guitarpro::model::optimized::metadata::TimeSignature;
 use guitarpro::model::optimized::timeline::BarlineStyle;
 use guitarpro::model::optimized::track::Clef;
 
-use crate::scene::Item;
+use crate::scene::{Item, StaffKind, StaffPlace};
 use crate::smufl::{Glyph, Point, SmuflFont};
 
 /// The staff's top line as a diatonic number (octave × 7 + step), for the
@@ -159,11 +159,23 @@ fn digit_glyphs(number: u8) -> Vec<Glyph> {
         .collect()
 }
 
-/// A time signature: the numerator over the denominator, each centred.
+/// A time signature: the numerator over the denominator, each centred, on
+/// a five-line staff.
 pub(crate) fn time(font: &SmuflFont, time: TimeSignature, x: f32, items: &mut Vec<Item>) -> f32 {
+    time_at(font, time, x, 2.0, items)
+}
+
+/// A time signature centred on `middle` (y).
+pub(crate) fn time_at(
+    font: &SmuflFont,
+    time: TimeSignature,
+    x: f32,
+    middle: f32,
+    items: &mut Vec<Item>,
+) -> f32 {
     let rows = [
-        (digit_glyphs(time.numerator), 1.0),
-        (digit_glyphs(time.denominator), 3.0),
+        (digit_glyphs(time.numerator), middle - 1.0),
+        (digit_glyphs(time.denominator), middle + 1.0),
     ];
     let row_width = |glyphs: &[Glyph]| -> f32 {
         glyphs
@@ -188,54 +200,106 @@ pub(crate) fn time(font: &SmuflFont, time: TimeSignature, x: f32, items: &mut Ve
     width
 }
 
-fn vertical(x: f32, thickness: f32, items: &mut Vec<Item>) {
+/// The standard staff alone, for drawing a sign before the staves are
+/// placed.
+pub(crate) const SCORE_STAFF: StaffPlace = StaffPlace {
+    kind: StaffKind::Score,
+    top: 0.0,
+    lines: 5,
+    spacing: 1.0,
+};
+
+/// The top and bottom y the staves cover together.
+fn span(staves: &[StaffPlace]) -> (f32, f32) {
+    match (staves.first(), staves.last()) {
+        (Some(first), Some(last)) => (first.top, last.bottom()),
+        _ => (SCORE_STAFF.top, SCORE_STAFF.bottom()),
+    }
+}
+
+fn vertical(x: f32, thickness: f32, (top, bottom): (f32, f32), items: &mut Vec<Item>) {
     items.push(Item::Line {
-        from: Point::new(x + thickness / 2.0, 0.0),
-        to: Point::new(x + thickness / 2.0, 4.0),
+        from: Point::new(x + thickness / 2.0, top),
+        to: Point::new(x + thickness / 2.0, bottom),
         thickness,
     });
 }
 
-fn repeat_dots(font: &SmuflFont, x: f32, items: &mut Vec<Item>) -> f32 {
-    for y in [1.5, 2.5] {
-        items.push(Item::Glyph {
-            glyph: Glyph::RepeatDot,
-            at: Point::new(x, y),
-        });
+/// Where a staff's repeat dots go: the two spaces around its middle (the
+/// spaces beside the middle one when there is one).
+pub(crate) fn dot_ys(staff: &StaffPlace) -> [f32; 2] {
+    let spaces = i32::from(staff.lines.saturating_sub(1)).max(2);
+    let half = spaces / 2;
+    let [first, second] = if spaces % 2 == 1 {
+        [half - 1, half + 1]
+    } else {
+        [half - 1, half]
+    };
+    let y = |space: i32| staff.top + (space as f32 + 0.5) * staff.spacing;
+    [y(first), y(second)]
+}
+
+fn repeat_dots(font: &SmuflFont, x: f32, staves: &[StaffPlace], items: &mut Vec<Item>) -> f32 {
+    let staves = if staves.is_empty() {
+        std::slice::from_ref(&SCORE_STAFF)
+    } else {
+        staves
+    };
+    for staff in staves {
+        for y in dot_ys(staff) {
+            items.push(Item::Glyph {
+                glyph: Glyph::RepeatDot,
+                at: Point::new(x, y),
+            });
+        }
     }
     glyph_width(font, Glyph::RepeatDot, 0.4)
 }
 
-/// The barline that opens a repeat: thick, thin, dots.
-pub(crate) fn repeat_open(font: &SmuflFont, x: f32, items: &mut Vec<Item>) -> f32 {
+/// The barline that opens a repeat across `staves`: thick, thin, dots.
+pub(crate) fn repeat_open(
+    font: &SmuflFont,
+    x: f32,
+    staves: &[StaffPlace],
+    items: &mut Vec<Item>,
+) -> f32 {
     let defaults = font.engraving_defaults();
     let thick = defaults.thick_barline_thickness;
     let thin = defaults.thin_barline_thickness;
     let gap = defaults.thin_thick_barline_separation;
     let dot_gap = defaults.repeat_barline_dot_separation;
-    vertical(x, thick, items);
-    vertical(x + thick + gap, thin, items);
+    vertical(x, thick, span(staves), items);
+    vertical(x + thick + gap, thin, span(staves), items);
     let dots_x = x + thick + gap + thin + dot_gap;
-    dots_x + repeat_dots(font, dots_x, items) - x
+    dots_x + repeat_dots(font, dots_x, staves, items) - x
 }
 
-/// A bar's right barline of `style`; `repeat_close` puts dots before it
-/// and makes it thin-thick, `last` turns a plain one into a final one.
+/// A bar's right barline across `staves`, of `style`; `repeat_close` puts
+/// dots before it and makes it thin-thick, `last` turns a plain one into a
+/// final one. Short, dotted and dashed lines are drawn on each staff, a
+/// tick on the top one.
 pub(crate) fn barline(
     font: &SmuflFont,
     style: BarlineStyle,
     repeat_close: bool,
     last: bool,
     x: f32,
+    staves: &[StaffPlace],
     items: &mut Vec<Item>,
 ) -> f32 {
     let defaults = font.engraving_defaults();
     let thick = defaults.thick_barline_thickness;
     let thin = defaults.thin_barline_thickness;
+    let staves = if staves.is_empty() {
+        std::slice::from_ref(&SCORE_STAFF)
+    } else {
+        staves
+    };
     let mut cursor = x;
     let style = match style {
         _ if repeat_close => {
-            cursor += repeat_dots(font, cursor, items) + defaults.repeat_barline_dot_separation;
+            cursor +=
+                repeat_dots(font, cursor, staves, items) + defaults.repeat_barline_dot_separation;
             BarlineStyle::LightHeavy
         }
         BarlineStyle::Regular if last => BarlineStyle::LightHeavy,
@@ -249,26 +313,31 @@ pub(crate) fn barline(
         BarlineStyle::HeavyLight => (&[thick, thin], defaults.thin_thick_barline_separation),
         BarlineStyle::HeavyHeavy => (&[thick, thick], defaults.thin_thick_barline_separation),
         BarlineStyle::Regular => (&[thin], 0.0),
-        // Between the second and fourth lines.
+        // Between the second and the second-to-last lines.
         BarlineStyle::Short => {
-            items.push(Item::Line {
-                from: Point::new(cursor + thin / 2.0, 1.0),
-                to: Point::new(cursor + thin / 2.0, 3.0),
-                thickness: thin,
-            });
+            for staff in staves {
+                items.push(Item::Line {
+                    from: Point::new(cursor + thin / 2.0, staff.top + staff.spacing),
+                    to: Point::new(cursor + thin / 2.0, staff.bottom() - staff.spacing),
+                    thickness: thin,
+                });
+            }
             return cursor + thin - x;
         }
-        // The others as the font draws them, on the bottom line.
         BarlineStyle::Dotted | BarlineStyle::Dashed | BarlineStyle::Tick => {
             let glyph = match style {
                 BarlineStyle::Dotted => Glyph::BarlineDotted,
                 BarlineStyle::Dashed => Glyph::BarlineDashed,
                 _ => Glyph::BarlineTick,
             };
-            items.push(Item::Glyph {
-                glyph,
-                at: Point::new(cursor, 4.0),
-            });
+            let staves = if style == BarlineStyle::Tick {
+                &staves[..1]
+            } else {
+                staves
+            };
+            for staff in staves {
+                broken_barline(glyph, cursor, thin, staff, items);
+            }
             return cursor + glyph_width(font, glyph, thin) - x;
         }
     };
@@ -276,10 +345,50 @@ pub(crate) fn barline(
         if position > 0 {
             cursor += separation;
         }
-        vertical(cursor, *thickness, items);
+        vertical(cursor, *thickness, span(staves), items);
         cursor += thickness;
     }
     cursor - x
+}
+
+/// A dotted, dashed or tick barline on one staff: the font's glyph (on the
+/// bottom line) on a five-line staff, else a dot in each space, a dash in
+/// each space, or a short line through the top line.
+fn broken_barline(glyph: Glyph, x: f32, thin: f32, staff: &StaffPlace, items: &mut Vec<Item>) {
+    if staff.kind == StaffKind::Score {
+        items.push(Item::Glyph {
+            glyph,
+            at: Point::new(x, staff.bottom()),
+        });
+        return;
+    }
+    let spaces = staff.lines.saturating_sub(1);
+    let line_x = x + thin / 2.0;
+    match glyph {
+        Glyph::BarlineDotted => {
+            for space in 0..spaces {
+                items.push(Item::Glyph {
+                    glyph: Glyph::RepeatDot,
+                    at: Point::new(x, staff.top + (f32::from(space) + 0.5) * staff.spacing),
+                });
+            }
+        }
+        Glyph::BarlineDashed => {
+            for space in 0..spaces {
+                let top = staff.top + f32::from(space) * staff.spacing;
+                items.push(Item::Line {
+                    from: Point::new(line_x, top + staff.spacing * 0.25),
+                    to: Point::new(line_x, top + staff.spacing * 0.75),
+                    thickness: thin,
+                });
+            }
+        }
+        _ => items.push(Item::Line {
+            from: Point::new(line_x, staff.top - 0.5),
+            to: Point::new(line_x, staff.top + 0.5),
+            thickness: thin,
+        }),
+    }
 }
 
 #[cfg(all(test, feature = "bravura"))]
@@ -343,19 +452,51 @@ mod tests {
     fn barline_styles() -> Result<(), crate::SmuflError> {
         let font = SmuflFont::bravura()?;
         let mut items = Vec::new();
-        let plain = barline(&font, BarlineStyle::Regular, false, false, 0.0, &mut items);
+        let plain = barline(
+            &font,
+            BarlineStyle::Regular,
+            false,
+            false,
+            0.0,
+            &[],
+            &mut items,
+        );
         assert_eq!(items.len(), 1);
         items.clear();
-        let last = barline(&font, BarlineStyle::Regular, false, true, 0.0, &mut items);
+        let last = barline(
+            &font,
+            BarlineStyle::Regular,
+            false,
+            true,
+            0.0,
+            &[],
+            &mut items,
+        );
         assert_eq!(items.len(), 2);
         assert!(last > plain);
         items.clear();
-        barline(&font, BarlineStyle::Dotted, true, false, 0.0, &mut items);
+        barline(
+            &font,
+            BarlineStyle::Dotted,
+            true,
+            false,
+            0.0,
+            &[],
+            &mut items,
+        );
         // Two dots, then thin and thick lines.
         assert_eq!(items.len(), 4);
         items.clear();
         assert_eq!(
-            barline(&font, BarlineStyle::None, false, false, 0.0, &mut items),
+            barline(
+                &font,
+                BarlineStyle::None,
+                false,
+                false,
+                0.0,
+                &[],
+                &mut items
+            ),
             0.0
         );
         for style in [
@@ -364,10 +505,10 @@ mod tests {
             BarlineStyle::HeavyLight,
             BarlineStyle::HeavyHeavy,
         ] {
-            assert!(barline(&font, style, false, false, 0.0, &mut items) > 0.0);
+            assert!(barline(&font, style, false, false, 0.0, &[], &mut items) > 0.0);
         }
         items.clear();
-        let open = repeat_open(&font, 0.0, &mut items);
+        let open = repeat_open(&font, 0.0, &[], &mut items);
         assert_eq!(items.len(), 4);
         assert!(open > 1.0);
         let mut clefs = Vec::new();
@@ -384,6 +525,104 @@ mod tests {
         ] {
             assert!(clef(&font, each, change, 0.0, &mut clefs) > 1.0);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn barlines_across_a_score_and_a_tab() -> Result<(), crate::SmuflError> {
+        let font = SmuflFont::bravura()?;
+        let tab = StaffPlace {
+            kind: StaffKind::Tab,
+            top: 8.0,
+            lines: 6,
+            spacing: 1.5,
+        };
+        let staves = [SCORE_STAFF, tab];
+        // Repeat dots in the spaces beside the middle: 1.5 and 2.5 on the
+        // score, the second and fourth spaces on the tab.
+        assert_eq!(dot_ys(&SCORE_STAFF), [1.5, 2.5]);
+        assert_eq!(dot_ys(&tab), [10.25, 13.25]);
+        let mut items = Vec::new();
+        barline(
+            &font,
+            BarlineStyle::Regular,
+            false,
+            false,
+            0.0,
+            &staves,
+            &mut items,
+        );
+        assert!(matches!(items[0], Item::Line { from, to, .. } if from.y == 0.0 && to.y == 15.5));
+        items.clear();
+        repeat_open(&font, 0.0, &staves, &mut items);
+        let dots = items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    Item::Glyph {
+                        glyph: Glyph::RepeatDot,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(dots, 4);
+        // Short: one line per staff.
+        items.clear();
+        barline(
+            &font,
+            BarlineStyle::Short,
+            false,
+            false,
+            0.0,
+            &staves,
+            &mut items,
+        );
+        assert_eq!(items.len(), 2);
+        // Dotted: the glyph on the score, a dot per space on the tab.
+        items.clear();
+        barline(
+            &font,
+            BarlineStyle::Dotted,
+            false,
+            false,
+            0.0,
+            &staves,
+            &mut items,
+        );
+        assert_eq!(items.len(), 1 + 5);
+        // Dashed: a dash per space on the tab.
+        items.clear();
+        barline(
+            &font,
+            BarlineStyle::Dashed,
+            false,
+            false,
+            0.0,
+            &[tab],
+            &mut items,
+        );
+        assert_eq!(items.len(), 5);
+        // Tick: on the top staff only.
+        items.clear();
+        barline(
+            &font,
+            BarlineStyle::Tick,
+            false,
+            false,
+            0.0,
+            &[tab, SCORE_STAFF],
+            &mut items,
+        );
+        assert!(matches!(items[..], [Item::Line { from, .. }] if from.y == 7.5));
+        // A four-line tab: the top and bottom spaces.
+        let four = StaffPlace {
+            lines: 4,
+            top: 0.0,
+            ..tab
+        };
+        assert_eq!(dot_ys(&four), [0.75, 3.75]);
         Ok(())
     }
 }

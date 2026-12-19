@@ -214,6 +214,8 @@ mod tests {
                     midi: 71,
                     tie_start: false,
                     tie_end: false,
+                    string: None,
+                    fret: None,
                 }]
             },
             stem: None,

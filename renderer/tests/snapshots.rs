@@ -4,7 +4,8 @@
 
 mod common;
 
-use common::{TestResult, musicxml, render, score};
+use common::{TestResult, musicxml, render, render_with, score};
+use renderer::{RenderOptions, StaffChoice, TabStems};
 
 #[test]
 fn key_signatures_and_accidentals_gp5() -> TestResult {
@@ -93,5 +94,40 @@ fn barlines_musicxml() -> TestResult {
 #[test]
 fn clefs_gp7() -> TestResult {
     insta::assert_snapshot!(render(&score("clefs.gp")?, 7)?);
+    Ok(())
+}
+
+#[test]
+fn score_and_tab_gpx() -> TestResult {
+    let options = RenderOptions {
+        bar_count: Some(2),
+        bars_per_system: 1,
+        ..RenderOptions::default()
+    };
+    insta::assert_snapshot!(render_with(&score("tuplets2.gpx")?, &options)?);
+    Ok(())
+}
+
+#[test]
+fn tab_with_rhythm_gp3() -> TestResult {
+    let options = RenderOptions {
+        bar_count: Some(6),
+        staves: StaffChoice::Tab,
+        ..RenderOptions::default()
+    };
+    insta::assert_snapshot!(render_with(&score("Duration.gp3")?, &options)?);
+    Ok(())
+}
+
+#[test]
+fn bass_tab_stems_through_gp5() -> TestResult {
+    let options = RenderOptions {
+        track: 3,
+        bar_count: Some(2),
+        staves: StaffChoice::Tab,
+        tab_stems: TabStems::Through,
+        ..RenderOptions::default()
+    };
+    insta::assert_snapshot!(render_with(&score("Demo v5.gp5")?, &options)?);
     Ok(())
 }

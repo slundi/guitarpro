@@ -1,4 +1,6 @@
 //! Test scores from the repository's `test/` folder.
+// Each test crate uses only some of these helpers.
+#![allow(dead_code)]
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -6,7 +8,7 @@ use std::path::PathBuf;
 use guitarpro::convert::optimized::score_partwise_to_loaded_score;
 use guitarpro::model::musicxml::ScorePartwise;
 use guitarpro::model::optimized::LoadedScore;
-use renderer::{RenderOptions, SmuflFont, render_svg};
+use renderer::{RenderOptions, SmuflFont, StaffChoice, render_svg};
 
 pub type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -37,12 +39,19 @@ pub fn musicxml(name: &str) -> TestResult<LoadedScore> {
     Ok(score_partwise_to_loaded_score(&partwise))
 }
 
-/// The first `bars` bars of the first track, four a line.
+/// The first `bars` bars of the first track's standard staff, four a
+/// line.
 pub fn render(score: &LoadedScore, bars: u16) -> TestResult<String> {
     let font = SmuflFont::bravura()?;
     let options = RenderOptions {
         bar_count: Some(bars),
+        staves: StaffChoice::Score,
         ..RenderOptions::default()
     };
     Ok(render_svg(score, &font, &options)?)
+}
+
+/// The SVG of `options`.
+pub fn render_with(score: &LoadedScore, options: &RenderOptions) -> TestResult<String> {
+    Ok(render_svg(score, &SmuflFont::bravura()?, options)?)
 }

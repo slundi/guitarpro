@@ -83,6 +83,8 @@ mod tests {
                 midi: 60,
                 tie_start: false,
                 tie_end: false,
+                string: None,
+                fret: None,
             }],
             value,
             slash,

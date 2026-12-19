@@ -96,10 +96,55 @@ pub(crate) fn draw_beams(font: &SmuflFont, stems: &[StemPlace], items: &mut Vec<
     for (stem, tip) in stems.iter().zip(&tips) {
         draw_stem(font, stem, *tip, false, items);
     }
+    draw_levels(font, stems, levels, &|x| at(base, x), items);
+    tips
+}
 
+/// Draws the stems of a group (all on one side) to `tip`, and flat beams
+/// joining them (the tab's rhythm). Fewer than two stems: plain stems.
+pub(crate) fn draw_flat_beams(
+    font: &SmuflFont,
+    stems: &[StemPlace],
+    tip: f32,
+    items: &mut Vec<Item>,
+) {
+    if stems.len() < 2 {
+        for stem in stems {
+            draw_stem(font, stem, tip, true, items);
+        }
+        return;
+    }
+    for stem in stems {
+        draw_stem(font, stem, tip, false, items);
+    }
+    let levels = stems
+        .iter()
+        .map(|stem| stem.flags)
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    draw_levels(font, stems, levels, &|_| tip, items);
+}
+
+/// The beams of a group: each level's runs, a hook for a lone stem; the
+/// first level's outer edge on `at(x)`.
+fn draw_levels(
+    font: &SmuflFont,
+    stems: &[StemPlace],
+    levels: u8,
+    at: &dyn Fn(f32) -> f32,
+    items: &mut Vec<Item>,
+) {
+    let Some(first) = stems.first() else {
+        return;
+    };
+    let defaults = font.engraving_defaults();
+    let scale = first.scale;
+    let thickness = defaults.beam_thickness * scale;
+    let step = thickness + defaults.beam_spacing * scale;
     // Beam edges: from the left edge of a stem to the right edge of another.
     let half = first.thickness / 2.0;
-    let toward_heads = -toward_tips;
+    let toward_heads = if first.up { 1.0 } else { -1.0 };
     for level in 1..=levels {
         let offset = f32::from(level - 1) * step * toward_heads;
         let mut index = 0;
@@ -127,13 +172,12 @@ pub(crate) fn draw_beams(font: &SmuflFont, stems: &[StemPlace], items: &mut Vec<
                 }
             };
             items.push(band(
-                Point::new(from_x, at(base, from_x) + offset),
-                Point::new(to_x, at(base, to_x) + offset),
+                Point::new(from_x, at(from_x) + offset),
+                Point::new(to_x, at(to_x) + offset),
                 thickness * toward_heads,
             ));
         }
     }
-    tips
 }
 
 /// What a beat of a tuplet covers.

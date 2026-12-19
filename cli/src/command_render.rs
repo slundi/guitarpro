@@ -4,12 +4,13 @@ use anyhow::Context;
 use bpaf::Bpaf;
 
 use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
-use renderer::{RenderOptions, SmuflFont, render_svg};
+use renderer::{
+    RenderOptions, SmuflFont, StaffChoice, TAB_LINE_SPACING_RANGE, TabRhythm, TabStems, render_svg,
+};
 
 use crate::loader::load_song_and_score;
 
-/// Draw a track's standard staff as SVG with the Bravura font (renderer
-/// phase 1: first voice only, no beams, ties or tab yet)
+/// Draw a track (standard staff and/or tab) as SVG with the Bravura font
 #[derive(Bpaf, Debug)]
 #[bpaf(command("render-svg"))]
 pub struct RenderSvgArgs {
@@ -40,6 +41,22 @@ pub struct RenderSvgArgs {
     /// Pixels per staff space
     #[bpaf(long, argument("PX"), fallback(8.0))]
     pub scale: f32,
+
+    /// Staves shown: file (as the file says), score, tab or both
+    #[bpaf(long, argument("STAVES"), fallback(StaffChoice::FromFile))]
+    pub staves: StaffChoice,
+
+    /// Rhythm on the tab: auto (when the score is hidden), always or never
+    #[bpaf(long("tab-rhythm"), argument("WHEN"), fallback(TabRhythm::Auto))]
+    pub tab_rhythm: TabRhythm,
+
+    /// Where the tab's stems go: below, through or above
+    #[bpaf(long("tab-stems"), argument("WHERE"), fallback(TabStems::Below))]
+    pub tab_stems: TabStems,
+
+    /// Distance between the tab's lines, in staff spaces (1 to 3)
+    #[bpaf(long("tab-spacing"), argument("SPACES"), fallback(1.5))]
+    pub tab_spacing: f32,
 }
 
 pub fn run(args: &RenderSvgArgs) -> anyhow::Result<()> {
@@ -70,12 +87,19 @@ fn options(args: &RenderSvgArgs) -> anyhow::Result<RenderOptions> {
     if !(args.scale.is_finite() && args.scale > 0.0) {
         anyhow::bail!("--scale must be a positive number");
     }
+    if !TAB_LINE_SPACING_RANGE.contains(&args.tab_spacing) {
+        anyhow::bail!("--tab-spacing must be from 1 to 3");
+    }
     Ok(RenderOptions {
         track: args.track_index,
         bars_per_system: args.bars_per_line,
         first_bar: args.first_bar - 1,
         bar_count: args.bar_count,
         staff_space_px: args.scale,
+        staves: args.staves,
+        tab_rhythm: args.tab_rhythm,
+        tab_stems: args.tab_stems,
+        tab_line_spacing: args.tab_spacing,
     })
 }
 
@@ -100,6 +124,10 @@ mod tests {
             first_bar: 1,
             bar_count: Some(4),
             scale: 8.0,
+            staves: StaffChoice::FromFile,
+            tab_rhythm: TabRhythm::Auto,
+            tab_stems: TabStems::Below,
+            tab_spacing: 1.5,
         }
     }
 
@@ -125,6 +153,9 @@ mod tests {
         assert!(options(&bad).is_err());
         let mut bad = args("x.gp5", None);
         bad.scale = -1.0;
+        assert!(options(&bad).is_err());
+        let mut bad = args("x.gp5", None);
+        bad.tab_spacing = 5.0;
         assert!(options(&bad).is_err());
         let good = options(&args("x.gp5", None)).ok();
         assert_eq!(good.map(|options| options.first_bar), Some(0));

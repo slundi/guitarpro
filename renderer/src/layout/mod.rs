@@ -1,23 +1,29 @@
-//! A staff plan → a scene: a fixed number of bars per system, the beats of
-//! every voice in columns by onset at fixed spacing by duration, beams,
-//! tuplets, grace notes and ties; systems stacked without overlapping.
+//! A staff plan → a scene: a fixed number of bars per system; per system
+//! the standard staff and/or the tab, sharing their beat columns (every
+//! voice by onset, spacing by duration) and barlines; beams, tuplets, grace
+//! notes and ties; fret numbers and the tab's rhythm; systems stacked
+//! without overlapping.
 
 mod beams;
 mod chord;
 mod grace;
 mod signs;
+mod tab;
 mod ties;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use guitarpro::model::optimized::note::{NoteValue, StemDirection};
+use guitarpro::model::optimized::timeline::BarlineStyle;
 use guitarpro::model::optimized::track::MeasureRepeatKind;
 
 use self::beams::{TupletSpan, draw_beams, draw_tuplet};
 use self::chord::{ChordInput, ChordLayout, StemPlace, draw_stem, rest_shift, stem_up};
+use self::tab::{LineGap, RhythmBeat, TabGeometry};
 use self::ties::{PlacedHead, draw_ties, tie_above};
+use crate::options::RenderOptions;
 use crate::prepare::{BarContent, NoteRef, PlannedBar, PlannedBeat, PlannedVoice, StaffPlan};
-use crate::scene::{BarScene, Item, Scene, SystemScene};
+use crate::scene::{BarScene, Item, Scene, StaffPlace, SystemScene};
 use crate::smufl::{Glyph, Point, SmuflFont};
 
 /// Space around the music, in staff spaces.
@@ -38,11 +44,32 @@ const CHANGE_MARGIN: f32 = 0.6;
 const MIN_BAR_WIDTH: f32 = 5.0;
 /// Space between grace notes and their beat.
 const GRACE_GAP: f32 = 0.3;
+/// Room left of the staves for the bracket joining a score and its tab.
+const BRACKET_ROOM: f32 = 1.0;
+/// The least distance from the standard staff's bottom line to the tab's
+/// top line.
+const STAFF_DISTANCE: f32 = 3.0;
+/// The least space between the standard staff's lowest item and the tab's
+/// highest.
+const STAFF_ITEM_GAP: f32 = 1.0;
 
-pub(crate) fn layout(plan: &StaffPlan, font: &SmuflFont, bars_per_system: u16) -> Scene {
-    let per_system = usize::from(bars_per_system.max(1));
+pub(crate) fn layout(plan: &StaffPlan, font: &SmuflFont, options: &RenderOptions) -> Scene {
+    let per_system = usize::from(options.bars_per_system.max(1));
+    let setup = Setup {
+        font,
+        score: plan.score,
+        tab: plan.tab.as_ref().map(|tab| TabGeometry::new(tab, options)),
+        hidden_ties: plan
+            .ties
+            .iter()
+            .filter_map(|tie| {
+                tie.end
+                    .filter(|end| end.bar / per_system == tie.start.bar / per_system)
+            })
+            .collect(),
+    };
     let mut heads: HashMap<NoteRef, PlacedHead> = HashMap::new();
-    let mut systems: Vec<SystemScene> = plan
+    let (mut systems, pieces): (Vec<SystemScene>, Vec<SystemPieces>) = plan
         .bars
         .chunks(per_system)
         .enumerate()
@@ -51,10 +78,13 @@ pub(crate) fn layout(plan: &StaffPlan, font: &SmuflFont, bars_per_system: u16) -
                 system,
                 first_bar: system * per_system,
             };
-            layout_system(bars, place, font, &mut heads)
+            layout_system(bars, place, &setup, &mut heads)
         })
-        .collect();
+        .unzip();
     draw_ties(font, &plan.ties, &heads, &mut systems, per_system);
+    for (system, pieces) in systems.iter_mut().zip(pieces) {
+        place_staves(&setup, system, pieces);
+    }
 
     let mut scene = Scene::default();
     let mut cursor_y = PAGE_MARGIN;
@@ -69,6 +99,16 @@ pub(crate) fn layout(plan: &StaffPlan, font: &SmuflFont, bars_per_system: u16) -
     scene
 }
 
+/// What every system is drawn with.
+struct Setup<'a> {
+    font: &'a SmuflFont,
+    /// The standard staff is drawn.
+    score: bool,
+    tab: Option<TabGeometry>,
+    /// Tied-to notes whose tie starts in the same system: not on the tab.
+    hidden_ties: HashSet<NoteRef>,
+}
+
 /// Which system is laid out, and the plan index of its first bar.
 #[derive(Copy, Clone)]
 struct SystemPlace {
@@ -76,35 +116,103 @@ struct SystemPlace {
     first_bar: usize,
 }
 
+/// A barline, drawn once the staves are placed.
+#[derive(Copy, Clone, Debug)]
+enum BarlineKind {
+    RepeatOpen,
+    Right {
+        style: BarlineStyle,
+        repeat_close: bool,
+        last: bool,
+    },
+}
+
+#[derive(Copy, Clone, Debug)]
+struct PendingBarline {
+    /// The bar, in its system, and where in its items the barline goes.
+    bar: usize,
+    index: usize,
+    x: f32,
+    kind: BarlineKind,
+}
+
+/// What a system draws on its tab, the tab's top string at y = 0.
+#[derive(Default)]
+struct TabLayer {
+    items: Vec<Item>,
+    bars: Vec<Vec<Item>>,
+    gaps: Vec<LineGap>,
+}
+
+/// A system's parts that wait until its staves are placed.
+struct SystemPieces {
+    staff_left: f32,
+    tab: TabLayer,
+    barlines: Vec<PendingBarline>,
+}
+
 fn layout_system(
     bars: &[PlannedBar],
     place: SystemPlace,
-    font: &SmuflFont,
+    setup: &Setup,
     heads: &mut HashMap<NoteRef, PlacedHead>,
-) -> SystemScene {
+) -> (SystemScene, SystemPieces) {
+    let font = setup.font;
     let mut system = SystemScene::default();
-    let Some(first) = bars.first() else {
-        return system;
-    };
-    let mut x = CLEF_MARGIN;
-    x += signs::clef(font, first.clef, false, x, &mut system.items) + SIGN_GAP;
-    let key = if first.key_changed {
-        signs::key_change(
-            font,
-            first.clef,
-            first.previous_key,
-            first.key_fifths,
-            x,
-            &mut system.items,
-        )
+    let staff_left = if setup.score && setup.tab.is_some() {
+        BRACKET_ROOM
     } else {
-        signs::key(font, first.clef, first.key_fifths, x, &mut system.items)
+        0.0
     };
-    if key > 0.0 {
-        x += key + SIGN_GAP;
+    let mut pieces = SystemPieces {
+        staff_left,
+        tab: TabLayer::default(),
+        barlines: Vec::new(),
+    };
+    let Some(first) = bars.first() else {
+        return (system, pieces);
+    };
+    let mut x = staff_left + CLEF_MARGIN;
+    let mut clef_width: f32 = 0.0;
+    if setup.score {
+        clef_width = signs::clef(font, first.clef, false, x, &mut system.items);
+    }
+    if let Some(geometry) = &setup.tab {
+        clef_width = clef_width.max(tab::clef(font, geometry, x, &mut pieces.tab.items));
+    }
+    x += clef_width + SIGN_GAP;
+    if setup.score {
+        let key = if first.key_changed {
+            signs::key_change(
+                font,
+                first.clef,
+                first.previous_key,
+                first.key_fifths,
+                x,
+                &mut system.items,
+            )
+        } else {
+            signs::key(font, first.clef, first.key_fifths, x, &mut system.items)
+        };
+        if key > 0.0 {
+            x += key + SIGN_GAP;
+        }
     }
     if first.time_changed {
-        x += signs::time(font, first.time, x, &mut system.items) + SIGN_GAP;
+        let mut width: f32 = 0.0;
+        if setup.score {
+            width = signs::time(font, first.time, x, &mut system.items);
+        }
+        if let Some(geometry) = &setup.tab {
+            width = width.max(tab::time(
+                font,
+                geometry,
+                first.time,
+                x,
+                &mut pieces.tab.items,
+            ));
+        }
+        x += width + SIGN_GAP;
     }
     system.music_start = x;
 
@@ -113,39 +221,176 @@ fn layout_system(
             index: bar.index,
             items: Vec::new(),
         };
+        let mut tab_items = Vec::new();
         let context = BarContext {
             font,
+            setup,
             bar,
             position: place.first_bar + offset,
             system: place.system,
+            offset,
         };
-        x = layout_bar(&context, offset == 0, x, &mut scene.items, heads);
+        let mut out = BarOutput {
+            score: &mut scene.items,
+            tab: &mut tab_items,
+            gaps: &mut pieces.tab.gaps,
+            barlines: &mut pieces.barlines,
+        };
+        x = layout_bar(&context, offset == 0, x, &mut out, heads);
         system.bars.push(scene);
+        pieces.tab.bars.push(tab_items);
     }
 
-    let thickness = font.engraving_defaults().staff_line_thickness;
-    for line in 0..5 {
-        let y = line as f32;
-        system.items.insert(
-            0,
-            Item::Line {
-                from: Point::new(0.0, y),
-                to: Point::new(x, y),
-                thickness,
-            },
-        );
+    if setup.score {
+        let thickness = font.engraving_defaults().staff_line_thickness;
+        for line in 0..5 {
+            let y = line as f32;
+            system.items.insert(
+                0,
+                Item::Line {
+                    from: Point::new(staff_left, y),
+                    to: Point::new(x, y),
+                    thickness,
+                },
+            );
+        }
     }
     system.width = x;
-    system
+    (system, pieces)
 }
 
-/// A bar being laid out: the font, the bar, its index in the plan, and its
-/// system.
+/// Puts the tab under the standard staff (clear of its lowest item), draws
+/// the tab's lines, the bracket and the barlines across the staves.
+fn place_staves(setup: &Setup, system: &mut SystemScene, pieces: SystemPieces) {
+    let font = setup.font;
+    let mut staves: Vec<StaffPlace> = Vec::new();
+    if setup.score {
+        staves.push(signs::SCORE_STAFF);
+    }
+    if let Some(geometry) = &setup.tab {
+        let SystemPieces { tab: layer, .. } = &pieces;
+        let top = if setup.score {
+            let (_, score_bottom) = system.vertical_extent(font);
+            let (tab_top, _) = vertical_span(
+                font,
+                &layer
+                    .items
+                    .iter()
+                    .chain(layer.bars.iter().flatten())
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            );
+            (4.0 + STAFF_DISTANCE).max(score_bottom + STAFF_ITEM_GAP - tab_top.min(0.0))
+        } else {
+            0.0
+        };
+        tab::string_lines(
+            font,
+            geometry,
+            (pieces.staff_left, system.width),
+            &layer.gaps,
+            top,
+            &mut system.items,
+        );
+        for item in &layer.items {
+            let mut item = item.clone();
+            item.shift(0.0, top);
+            system.items.push(item);
+        }
+        for (scene, items) in system.bars.iter_mut().zip(&layer.bars) {
+            for item in items {
+                let mut item = item.clone();
+                item.shift(0.0, top);
+                scene.items.push(item);
+            }
+        }
+        staves.push(geometry.place(top));
+    }
+    if let (true, Some(first), Some(last)) = (staves.len() > 1, staves.first(), staves.last()) {
+        bracket(
+            font,
+            pieces.staff_left,
+            first.top,
+            last.bottom(),
+            &mut system.items,
+        );
+    }
+    for pending in pieces.barlines.iter().rev() {
+        let Some(scene) = system.bars.get_mut(pending.bar) else {
+            continue;
+        };
+        let mut drawn = Vec::new();
+        match pending.kind {
+            BarlineKind::RepeatOpen => {
+                signs::repeat_open(font, pending.x, &staves, &mut drawn);
+            }
+            BarlineKind::Right {
+                style,
+                repeat_close,
+                last,
+            } => {
+                signs::barline(
+                    font,
+                    style,
+                    repeat_close,
+                    last,
+                    pending.x,
+                    &staves,
+                    &mut drawn,
+                );
+            }
+        }
+        let index = pending.index.min(scene.items.len());
+        scene.items.splice(index..index, drawn);
+    }
+    system.staves = staves;
+}
+
+/// The bracket joining the staves from `top` to `bottom`, left of `left`
+/// where a thin line joins them.
+fn bracket(font: &SmuflFont, left: f32, top: f32, bottom: f32, items: &mut Vec<Item>) {
+    let defaults = font.engraving_defaults();
+    let thickness = defaults.bracket_thickness;
+    let x = left - BRACKET_ROOM;
+    items.push(Item::Line {
+        from: Point::new(x + thickness / 2.0, top),
+        to: Point::new(x + thickness / 2.0, bottom),
+        thickness,
+    });
+    items.push(Item::Glyph {
+        glyph: Glyph::BracketTop,
+        at: Point::new(x, top),
+    });
+    items.push(Item::Glyph {
+        glyph: Glyph::BracketBottom,
+        at: Point::new(x, bottom),
+    });
+    let thin = defaults.thin_barline_thickness;
+    items.push(Item::Line {
+        from: Point::new(left + thin / 2.0, top),
+        to: Point::new(left + thin / 2.0, bottom),
+        thickness: thin,
+    });
+}
+
+/// A bar being laid out: the font, the setup, the bar, its index in the
+/// plan and in its system, and its system.
 struct BarContext<'a> {
     font: &'a SmuflFont,
+    setup: &'a Setup<'a>,
     bar: &'a PlannedBar,
     position: usize,
     system: usize,
+    offset: usize,
+}
+
+/// Where a bar draws: its standard-staff items, its tab items (top string
+/// at y = 0), the tab's line gaps and the barlines to draw.
+struct BarOutput<'a> {
+    score: &'a mut Vec<Item>,
+    tab: &'a mut Vec<Item>,
+    gaps: &'a mut Vec<LineGap>,
+    barlines: &'a mut Vec<PendingBarline>,
 }
 
 /// Lays a bar out from `x` (just after the previous barline, or the
@@ -154,47 +399,71 @@ fn layout_bar(
     context: &BarContext,
     opens_system: bool,
     start: f32,
-    items: &mut Vec<Item>,
+    out: &mut BarOutput,
     heads: &mut HashMap<NoteRef, PlacedHead>,
 ) -> f32 {
-    let (font, bar) = (context.font, context.bar);
+    let (font, bar, setup) = (context.font, context.bar, context.setup);
     let mut x = start;
     if !opens_system {
-        if bar.clef_changed {
-            x += signs::clef(font, bar.clef, true, x + CHANGE_MARGIN, items)
+        if bar.clef_changed && setup.score {
+            x += signs::clef(font, bar.clef, true, x + CHANGE_MARGIN, out.score)
                 + CHANGE_MARGIN
                 + SIGN_GAP;
         }
-        if bar.key_changed {
+        if bar.key_changed && setup.score {
             let key = signs::key_change(
                 font,
                 bar.clef,
                 bar.previous_key,
                 bar.key_fifths,
                 x + CHANGE_MARGIN,
-                items,
+                out.score,
             );
             if key > 0.0 {
                 x += key + CHANGE_MARGIN + SIGN_GAP;
             }
         }
         if bar.time_changed {
-            x += signs::time(font, bar.time, x + CHANGE_MARGIN, items) + CHANGE_MARGIN + SIGN_GAP;
+            let mut width: f32 = 0.0;
+            if setup.score {
+                width = signs::time(font, bar.time, x + CHANGE_MARGIN, out.score);
+            }
+            if let Some(geometry) = &setup.tab {
+                width = width.max(tab::time(
+                    font,
+                    geometry,
+                    bar.time,
+                    x + CHANGE_MARGIN,
+                    out.tab,
+                ));
+            }
+            x += width + CHANGE_MARGIN + SIGN_GAP;
         }
     }
     if bar.repeat_open {
-        x += signs::repeat_open(font, x, items);
+        out.barlines.push(PendingBarline {
+            bar: context.offset,
+            index: out.score.len(),
+            x,
+            kind: BarlineKind::RepeatOpen,
+        });
+        x += signs::repeat_open(font, x, &[], &mut Vec::new());
     }
     let content_start = x;
     x += if opens_system { 0.0 } else { BAR_PADDING };
 
     match &bar.content {
         BarContent::Voices(voices) => {
-            x = layout_voices(context, voices, content_start, x, items, heads);
+            x = layout_voices(context, voices, content_start, x, out, heads);
         }
         BarContent::Rest => {
             let end = content_start + MIN_BAR_WIDTH;
-            centred(font, Glyph::RestWhole, 1.0, content_start, end, items);
+            if setup.score {
+                centred(font, Glyph::RestWhole, 1.0, content_start, end, out.score);
+            }
+            if let Some(geometry) = setup.tab.as_ref().filter(|geometry| geometry.rhythm) {
+                tab_whole_rest(font, geometry, content_start, end, out.tab);
+            }
             x = end;
         }
         BarContent::Repeat(kind) => {
@@ -205,18 +474,50 @@ fn layout_bar(
                 MeasureRepeatKind::Slash => Glyph::RepeatBarSlash,
             };
             let end = content_start + MIN_BAR_WIDTH;
-            centred(font, glyph, 2.0, content_start, end, items);
+            if setup.score {
+                centred(font, glyph, 2.0, content_start, end, out.score);
+            }
+            if let Some(geometry) = &setup.tab {
+                centred(font, glyph, geometry.middle(), content_start, end, out.tab);
+            }
             x = end;
         }
     }
+    out.barlines.push(PendingBarline {
+        bar: context.offset,
+        index: out.score.len(),
+        x,
+        kind: BarlineKind::Right {
+            style: bar.right_barline,
+            repeat_close: bar.repeat_close,
+            last: bar.last,
+        },
+    });
     x + signs::barline(
         font,
         bar.right_barline,
         bar.repeat_close,
         bar.last,
         x,
-        items,
+        &[],
+        &mut Vec::new(),
     )
+}
+
+/// A whole-bar rest on the tab, centred between `start` and `end`.
+fn tab_whole_rest(
+    font: &SmuflFont,
+    geometry: &TabGeometry,
+    start: f32,
+    end: f32,
+    items: &mut Vec<Item>,
+) {
+    let rest = tab::rest(font, geometry, NoteValue::Whole, 0);
+    let shift = (start + end - rest.right) / 2.0;
+    for mut item in rest.items {
+        item.shift_x(shift);
+        items.push(item);
+    }
 }
 
 fn explicit_up(stem: Option<StemDirection>) -> Option<bool> {
@@ -434,6 +735,92 @@ fn separate_voices(font: &SmuflFont, voices: &[PlannedVoice], entries: &mut [Ent
     }
 }
 
+/// A chord layout with nothing in it (a beat not drawn on the standard
+/// staff).
+fn empty_layout() -> ChordLayout {
+    ChordLayout {
+        items: Vec::new(),
+        left: 0.0,
+        right: 0.0,
+        heads: Vec::new(),
+        stem: None,
+    }
+}
+
+/// The tab's part of a column: its fret numbers, and the rhythm voice's
+/// rest when it has one there.
+struct TabCell {
+    numbers: Vec<tab::Number>,
+    /// The rhythm voice's beat in this column and its own numbers (for a
+    /// stem through the staff).
+    rhythm: Option<(usize, Vec<tab::Number>)>,
+    rest: Option<ChordLayout>,
+}
+
+/// The fret numbers of a column's beats: tied-to notes hidden, or in
+/// parentheses when their tie starts in an earlier system (or before the
+/// drawn bars).
+fn tab_cell(
+    context: &BarContext,
+    geometry: &TabGeometry,
+    voices: &[PlannedVoice],
+    members: &[(usize, usize)],
+) -> TabCell {
+    let frets_of = |voice_index: usize, beat_index: usize| -> Vec<(u8, u8, bool)> {
+        let Some(beat) = voices
+            .get(voice_index)
+            .and_then(|voice| voice.beats.get(beat_index))
+        else {
+            return Vec::new();
+        };
+        beat.notes
+            .iter()
+            .enumerate()
+            .filter_map(|(note_index, note)| {
+                let (string, fret) = (note.string?, note.fret?);
+                if !note.tie_end {
+                    return Some((string, fret, false));
+                }
+                let note_ref = NoteRef {
+                    bar: context.position,
+                    voice: voice_index,
+                    beat: beat_index,
+                    note: note_index,
+                };
+                (!context.setup.hidden_ties.contains(&note_ref)).then_some((string, fret, true))
+            })
+            .collect()
+    };
+    let numbers = tab::numbers(
+        members
+            .iter()
+            .flat_map(|(voice_index, beat_index)| frets_of(*voice_index, *beat_index)),
+    );
+    let rhythm_member = geometry
+        .rhythm
+        .then(|| members.iter().find(|(voice_index, _)| *voice_index == 0))
+        .flatten();
+    let rhythm = rhythm_member.map(|(voice_index, beat_index)| {
+        (
+            *beat_index,
+            tab::numbers(frets_of(*voice_index, *beat_index)),
+        )
+    });
+    let rest = rhythm_member
+        .and_then(|(voice_index, beat_index)| {
+            voices
+                .get(*voice_index)
+                .and_then(|voice| voice.beats.get(*beat_index))
+        })
+        .filter(|beat| beat.notes.is_empty())
+        .map(|beat| tab::rest(context.font, geometry, beat.value, beat.dots));
+    TabCell {
+        numbers,
+        rhythm,
+        rest,
+    }
+}
+
 /// The voices of a bar in columns by onset from `x`; returns the x where
 /// the barline goes.
 fn layout_voices(
@@ -441,10 +828,10 @@ fn layout_voices(
     voices: &[PlannedVoice],
     content_start: f32,
     start: f32,
-    items: &mut Vec<Item>,
+    out: &mut BarOutput,
     heads: &mut HashMap<NoteRef, PlacedHead>,
 ) -> f32 {
-    let (font, bar) = (context.font, context.bar);
+    let (font, bar, setup) = (context.font, context.bar, context.setup);
     let directions: Vec<Vec<bool>> = voices
         .iter()
         .map(|voice| stem_directions(voice, bar))
@@ -477,10 +864,14 @@ fn layout_voices(
         }
     }
 
+    // A fret number's centre, from a column's x: a notehead's middle.
+    let number_centre = signs::glyph_width(font, Glyph::NoteheadBlack, 1.18) / 2.0;
     let mut placed: Vec<Vec<Option<PlacedBeat>>> = voices
         .iter()
         .map(|voice| vec![None; voice.beats.len()])
         .collect();
+    let mut rhythm: Vec<Option<RhythmBeat>> =
+        vec![None; voices.first().map_or(0, |voice| voice.beats.len())];
     let onsets: Vec<u32> = columns.keys().copied().collect();
     let mut x = start;
     for (column, (onset, members)) in columns.iter().enumerate() {
@@ -493,26 +884,62 @@ fn layout_voices(
                 Some(Entry {
                     voice: *voice_index,
                     beat: *beat_index,
-                    layout: layout_beat(
-                        context,
-                        voice,
-                        beat,
-                        up,
-                        beamed[*voice_index][*beat_index],
-                    ),
+                    layout: if setup.score {
+                        layout_beat(context, voice, beat, up, beamed[*voice_index][*beat_index])
+                    } else {
+                        empty_layout()
+                    },
                 })
             })
             .collect();
         separate_voices(font, voices, &mut entries);
-        let left = entries
+        let mut left = entries
             .iter()
             .map(|entry| entry.layout.left)
             .fold(0.0_f32, f32::max);
-        let right = entries
+        let mut right = entries
             .iter()
             .map(|entry| entry.layout.right)
             .fold(0.0_f32, f32::max);
+        let cell = setup
+            .tab
+            .as_ref()
+            .map(|geometry| (geometry, tab_cell(context, geometry, voices, members)));
+        if let Some((geometry, cell)) = &cell {
+            let half = tab::numbers_half_width(geometry, &cell.numbers);
+            left = left.max(half - number_centre);
+            right = right.max(number_centre + half);
+            if let Some(rest) = &cell.rest {
+                left = left.max(rest.right / 2.0 - number_centre);
+                right = right.max(number_centre + rest.right / 2.0);
+            }
+        }
         x += left;
+        if let Some((geometry, cell)) = cell {
+            let centre = x + number_centre;
+            tab::draw_numbers(geometry, &cell.numbers, centre, out.tab, out.gaps);
+            if let Some(rest) = cell.rest {
+                for mut item in rest.items {
+                    item.shift_x(centre - rest.right / 2.0);
+                    out.tab.push(item);
+                }
+            }
+            if let Some((beat_index, own)) = cell.rhythm
+                && let Some(beat) = voices.first().and_then(|voice| voice.beats.get(beat_index))
+                && let Some(slot) = rhythm.get_mut(beat_index)
+            {
+                *slot = Some(RhythmBeat {
+                    stem: if beat.notes.is_empty() {
+                        None
+                    } else {
+                        tab::stem(font, geometry, beat.value, centre, &own)
+                    },
+                    dots: beat.dots,
+                    left: centre - number_centre,
+                    right: centre + number_centre,
+                });
+            }
+        }
         for mut entry in entries {
             entry.layout.shift_x(x);
             let voice = &voices[entry.voice];
@@ -556,7 +983,7 @@ fn layout_voices(
                     bottom,
                 },
             });
-            items.append(&mut entry.layout.items);
+            out.score.append(&mut entry.layout.items);
         }
         let next = onsets.get(column + 1).copied().unwrap_or(bar_end);
         x += chord::spacing(next.saturating_sub(*onset), bar.quarter).max(right + 0.4);
@@ -564,9 +991,27 @@ fn layout_voices(
     x += BAR_END_PADDING;
     x = x.max(content_start + MIN_BAR_WIDTH);
 
+    if let Some(geometry) = setup.tab.as_ref().filter(|geometry| geometry.rhythm)
+        && let Some(voice) = voices.first()
+    {
+        if voice.whole_rest {
+            tab_whole_rest(font, geometry, content_start, x, out.tab);
+        } else {
+            let tuplets: Vec<(u8, Vec<usize>)> = voice
+                .tuplets
+                .iter()
+                .map(|tuplet| (tuplet.actual, tuplet.beats.clone()))
+                .collect();
+            tab::draw_rhythm(font, geometry, &rhythm, &voice.beams, &tuplets, out.tab);
+        }
+    }
+    if !setup.score {
+        return x;
+    }
+
     for voice in voices.iter().filter(|voice| voice.whole_rest) {
         let y = 1.0 + rest_shift(NoteValue::Whole, voice.stem_up);
-        centred(font, Glyph::RestWhole, y, content_start, x, items);
+        centred(font, Glyph::RestWhole, y, content_start, x, out.score);
     }
 
     for (voice_index, voice) in voices.iter().enumerate() {
@@ -576,7 +1021,7 @@ fn layout_voices(
                 .filter_map(|index| placed[voice_index].get(*index).copied().flatten())
                 .filter_map(|beat| beat.stem)
                 .collect();
-            let tips = draw_beams(font, &stems, items);
+            let tips = draw_beams(font, &stems, out.score);
             let mut tip = tips.iter();
             for index in group {
                 let Some(Some(beat)) = placed[voice_index].get_mut(*index) else {
@@ -607,7 +1052,7 @@ fn layout_voices(
                 .stem_up
                 .unwrap_or_else(|| stems.iter().filter(|up| **up).count() * 2 >= stems.len());
             let bracket = !voice.beams.contains(&tuplet.beats);
-            draw_tuplet(font, tuplet.actual, &spans, above, bracket, items);
+            draw_tuplet(font, tuplet.actual, &spans, above, bracket, out.score);
         }
     }
     x

@@ -23,7 +23,7 @@ fn glyphs(scene: &renderer::Scene) -> Vec<Glyph> {
         })
         .filter_map(|item| match item {
             Item::Glyph { glyph, .. } | Item::Scaled { glyph, .. } => Some(*glyph),
-            Item::Line { .. } | Item::Shape { .. } => None,
+            Item::Line { .. } | Item::Shape { .. } | Item::Text { .. } => None,
         })
         .collect()
 }

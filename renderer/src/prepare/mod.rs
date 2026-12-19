@@ -1,9 +1,10 @@
-//! Model → what one staff shows: per bar, the clef, key and time in effect,
+//! Model → what a track shows: per bar, the clef, key and time in effect,
 //! the barlines, and every voice's beats with their grace notes, beam and
-//! tuplet groups and the accidentals each note shows; across bars, the
-//! ties.
+//! tuplet groups, the accidentals each note shows and its string and fret;
+//! across bars, the ties; which staves are drawn.
 
 mod groups;
+mod staves;
 mod ties;
 
 use std::collections::HashMap;
@@ -15,19 +16,26 @@ use guitarpro::model::optimized::note::{
     AccidentalDisplay, Note, NoteValue, Notehead, Pitch, PitchStep, StemDirection,
 };
 use guitarpro::model::optimized::timeline::{BarlineStyle, JumpKind, MeasureDef};
-use guitarpro::model::optimized::track::{Clef, MeasureData, MeasureRepeatKind, Track};
+use guitarpro::model::optimized::track::{
+    Clef, MeasureData, MeasureRepeatKind, StaffDisplay, Track,
+};
 
 pub(crate) use groups::flag_count;
+pub(crate) use staves::TabPlan;
 pub(crate) use ties::{NoteRef, PlannedTie};
 
 use crate::options::{RenderError, RenderOptions};
 
-/// One staff, ready to lay out.
+/// A track's staves, ready to lay out.
 #[derive(Debug, PartialEq)]
 pub(crate) struct StaffPlan {
     pub bars: Vec<PlannedBar>,
     /// Ties between notes of `bars`, maybe in different bars.
     pub ties: Vec<PlannedTie>,
+    /// The standard staff is drawn.
+    pub score: bool,
+    /// The tab, when drawn (under the standard staff).
+    pub tab: Option<TabPlan>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -133,6 +141,9 @@ pub(crate) struct PlannedNote {
     /// Tied to the next note / from the one before.
     pub tie_start: bool,
     pub tie_end: bool,
+    /// Its string (1 = the highest) and fret on the tab.
+    pub string: Option<u8>,
+    pub fret: Option<u8>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -241,15 +252,25 @@ pub(crate) fn plan_staff(score: &Score, options: &RenderOptions) -> Result<Staff
         });
     }
     let ties = ties::match_ties(&bars);
-    Ok(StaffPlan { bars, ties })
+    let (shows_score, tab) = staves::shown_staves(score, options.track, track, options);
+    Ok(StaffPlan {
+        bars,
+        ties,
+        score: shows_score,
+        tab,
+    })
 }
 
-/// The clef of the track's first staff.
+/// The clef of the track's first standard staff, else of its first staff.
 fn staff_clef(score: &Score, track: &Track) -> Clef {
-    track
+    let defs: Vec<_> = track
         .staves
-        .first()
-        .and_then(|staff| score.staves.get(usize::from(staff.0)))
+        .iter()
+        .filter_map(|staff| score.staves.get(usize::from(staff.0)))
+        .collect();
+    defs.iter()
+        .find(|staff| staff.display != StaffDisplay::Tab && staff.clef != Clef::Tab)
+        .or(defs.first())
         .map_or(Clef::Treble, |staff| staff.clef)
 }
 
@@ -386,6 +407,8 @@ struct RawPitch {
     head: Notehead,
     tie_start: bool,
     tie_end: bool,
+    string: Option<u8>,
+    fret: Option<u8>,
 }
 
 struct RawGrace {
@@ -573,6 +596,8 @@ fn raw_pitch(note: &Note, ties: bool) -> Option<RawPitch> {
         head: note.notehead.unwrap_or(Notehead::Normal),
         tie_start: ties && note.tie.is_some_and(|tie| tie.starts_tie()),
         tie_end: ties && note.tie.is_some_and(|tie| tie.ends_tie()),
+        string: note.string,
+        fret: note.fret,
     })
 }
 
@@ -650,6 +675,8 @@ fn fret_grace(beat: &Beat, flats: bool) -> Option<RawGrace> {
                 },
                 tie_start: false,
                 tie_end: false,
+                string: note.string,
+                fret: u8::try_from(grace.fret).ok(),
             })
         })
         .collect();
@@ -758,6 +785,8 @@ fn plan_note(raw: &RawPitch, key_fifths: i8, alters: &mut HashMap<i32, i8>) -> P
         midi: pitch.midi(),
         tie_start: raw.tie_start,
         tie_end: raw.tie_end,
+        string: raw.string,
+        fret: raw.fret,
     }
 }
 

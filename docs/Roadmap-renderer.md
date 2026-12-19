@@ -4,7 +4,7 @@ Goal: draw the standard staff and tab from the `guitarpro` optimized model,
 with a SMuFL music font, to SVG; usable from Rust and from the browser
 (WASM). Later: PDF, Typst, LaTeX and LilyPond output.
 
-Status (2026-12-19): phases 0 and 1 done; phase 1 also covers beams,
+Status (2026-12-19): phases 0, 1 and 2 done; phase 1 also covers beams,
 tuplets, several voices, ties and grace notes on the standard staff. The
 open decisions at the end must be settled before the phase that needs them.
 
@@ -46,6 +46,26 @@ open decisions at the end must be settled before the phase that needs them.
     track's transpose octave; GP3–5 (no clef in the file) give fretted
     MIDI programs 24–39 the tuning rule below; other formats give any
     `Stringed` instrument in a plain clef the tuning rule.
+16. **Rhythm on tab**: a render option, `Auto` (default: stems, beams and
+    flags under the tab only when the standard staff is hidden), `Always`
+    or `Never`. Later a web setting too.
+17. **Tied notes on tab**: not drawn, except at the start of a system,
+    where the tied fret is shown in parentheses.
+18. **Shown staves**: the file's `StaffDisplay` by default; a render
+    option overrides it (score, tab or both). A track that is not fretted
+    never gets a tab. The file's display includes Guitar Pro 3–5's
+    "notation" and "tablature" track flags (`gp.track.{i}.settings_flags`);
+    their "show rhythm" flag is not used.
+19. **Fret numbers**: SVG `<text>` in a sans-serif font (as Guitar Pro,
+    MuseScore and alphaTab), widths estimated (digits 0.556 em); the string
+    lines are broken around them. Later PDF export needs a font for them.
+20. **Tab line spacing**: a render option, 1.5 staff spaces by default
+    (1 to 3).
+21. **Tab stems** (when the tab shows rhythm): a render option, `Below`
+    (default: under the bottom line, flat beams below), `Through` (from the
+    lowest fret number down past the staff) or `Above`. Half notes have a
+    shorter stem, whole notes none; rests are drawn on the tab; with
+    several voices, the first voice's rhythm only.
 
 ## Crates
 
@@ -121,8 +141,8 @@ later. They are handled the same way:
 5. **Collisions**: a skyline (highest point per x) of the notes under the
    spanner; the control points are raised to clear it. A simple version
    first.
-6. **Tab**: a tied note is hidden or put in parentheses (open decision 8);
-   at the start of a new system the tied fret is shown in parentheses.
+6. **Tab**: a tied note is hidden (decision 17); at the start of a new
+   system the tied fret is shown in parentheses.
 7. **Repeats**: a tie or slur into a volta ending, or back over a repeat
    barline, is drawn as an open spanner on each side.
 
@@ -187,8 +207,33 @@ later. They are handled the same way:
    - Entry points: `score_tool render-svg -i FILE [--track-index N]
      [--bars-per-line N] [--first-bar N] [--bar-count N] [--scale PX]`, and
      the WASM `Font.renderSvg(fileBytes, track, barsPerLine)`.
-2. **Tab + score together**: tab clef, fret numbers on strings, both staves
-   of a track aligned on the same beats, bracket and shared barlines.
+2. **Tab + score together** — done 2026-12-19: tab clef, fret numbers on
+   strings, both staves of a track aligned on the same beats, bracket and
+   shared barlines.
+   - `RenderOptions`: `staves` (`FromFile`, `Score`, `Tab`, `Both`),
+     `tab_rhythm`, `tab_stems`, `tab_line_spacing` (decisions 16–21).
+   - Tab: one line per string (string 1 on top), the TAB clef sized to the
+     staff (`4stringTabClef` up to 4 strings, else `6stringTabClef`), the
+     time signature (no key, no clef changes). Under the standard staff at
+     least 3 spaces below it and 1 space clear of its lowest item.
+   - Each column's width is the wider of the score's and the tab's; a fret
+     number is centred on the notehead's middle. Two voices on one string
+     at the same time: the first voice's number.
+   - Barlines go through both staves; repeat dots in each; dotted, dashed
+     and short barlines on each staff, a tick on the top one. A bracket and
+     a thin line join the staves at the system start.
+   - Measure-repeat signs on both staves; a whole-bar rest on the tab when
+     it shows rhythm.
+   - Tied-to notes: hidden when the tie starts in the same system, else
+     `(fret)` (decision 17).
+   - Not yet: grace notes, dead notes, harmonics and other techniques on the
+     tab (phase 6).
+   - Entry points: `score_tool render-svg … [--staves file|score|tab|both]
+     [--tab-rhythm auto|always|never] [--tab-stems below|through|above]
+     [--tab-spacing SPACES]`; WASM `RenderSettings` (`setStaves`,
+     `setTabRhythm`, `setTabStems`, `setTabLineSpacing`, `setTrack`,
+     `setBarsPerLine`, `setBars`, `setScale`) with
+     `Font.renderSvgWith(fileBytes, settings)`.
 3. **Spacing and breaking**: spacing by duration across all shown tracks,
    system breaking (greedy first, optimal later), justification, page and
    continuous layouts, break hints.
@@ -246,10 +291,12 @@ later. They are handled the same way:
    (proposed), or one single horizontal line, or both.
 5. **Text** (lyrics, chord names, tempo, markers): SVG `<text>` first
    (proposed) or shaped outlines (`harfrust`) for exact widths and PDF.
-6. **Rhythm on tab**: stems under the tab only when the standard staff is
-   hidden (proposed), always, or never.
+   Tab fret numbers already use SVG `<text>` (decision 19).
+6. ~~Rhythm on tab~~: settled, a render option, `Auto` by default
+   (decision 16).
 7. ~~Snapshot tests~~: settled, `insta` (decision 10).
-8. **Tied notes on tab**: hidden (proposed) or in parentheses.
+8. ~~Tied notes on tab~~: settled, hidden, in parentheses at a system
+   start (decision 17).
 9. ~~WASM input~~: settled, file bytes (decision 11).
 10. ~~Crate names~~: settled, `renderer` / `renderer_wasm` (decision 8).
 11. **Page size default**: A4 or Letter when `PageLayout` is missing.

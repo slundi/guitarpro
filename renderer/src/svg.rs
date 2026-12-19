@@ -70,6 +70,20 @@ fn path_data_with(path: &Path, y_sign: f32) -> String {
     data
 }
 
+/// Text with XML's special characters escaped.
+fn escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
 fn write_item(out: &mut String, item: &Item, indent: &str) {
     let _ = match item {
         Item::Glyph { glyph, at } => writeln!(
@@ -103,6 +117,14 @@ fn write_item(out: &mut String, item: &Item, indent: &str) {
         Item::Shape { path } => {
             writeln!(out, "{indent}<path d=\"{}\"/>", path_data_with(path, 1.0))
         }
+        Item::Text { text, at, size } => writeln!(
+            out,
+            "{indent}<text x=\"{}\" y=\"{}\" font-size=\"{}\" font-family=\"sans-serif\" text-anchor=\"middle\">{}</text>",
+            number(at.x),
+            number(at.y),
+            number(*size),
+            escape(text)
+        ),
     };
 }
 
@@ -122,7 +144,7 @@ pub(crate) fn write_svg(
         })
         .filter_map(|item| match item {
             Item::Glyph { glyph, .. } | Item::Scaled { glyph, .. } => Some(*glyph),
-            Item::Line { .. } | Item::Shape { .. } => None,
+            Item::Line { .. } | Item::Shape { .. } | Item::Text { .. } => None,
         })
         .collect();
 

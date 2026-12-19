@@ -1,5 +1,5 @@
 //! Laid-out elements, in staff spaces with y pointing down (SVG's way).
-//! Each system's origin is the left end of its staff's top line.
+//! Each system's origin is the left end of its first staff's top line.
 
 use crate::smufl::{BBox, Glyph, Path, Point, SmuflFont};
 
@@ -17,6 +17,9 @@ pub enum Item {
     },
     /// A filled outline (ties, beams), in the scene's y-down space.
     Shape { path: Path },
+    /// Text (tab fret numbers) in a sans-serif font, centred on `at`, which
+    /// is on its baseline; `size` is the font size.
+    Text { text: String, at: Point, size: f32 },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -26,6 +29,31 @@ pub struct BarScene {
     pub items: Vec<Item>,
 }
 
+/// What a staff shows.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum StaffKind {
+    Score,
+    Tab,
+}
+
+/// A staff of a system: where its lines are.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct StaffPlace {
+    pub kind: StaffKind,
+    /// Its top line's y in the system.
+    pub top: f32,
+    pub lines: u8,
+    /// Distance between its lines.
+    pub spacing: f32,
+}
+
+impl StaffPlace {
+    /// Its bottom line's y in the system.
+    pub fn bottom(&self) -> f32 {
+        self.top + f32::from(self.lines.saturating_sub(1)) * self.spacing
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SystemScene {
     /// Where the system's origin is on the page.
@@ -33,7 +61,9 @@ pub struct SystemScene {
     pub width: f32,
     /// Where its first bar starts, after the clef, key and time signature.
     pub music_start: f32,
-    /// Staff lines, clef, key and time at the start.
+    /// Its staves from the top (a standard staff above a tab).
+    pub staves: Vec<StaffPlace>,
+    /// Staff lines, bracket, clef, key and time at the start.
     pub items: Vec<Item>,
     pub bars: Vec<BarScene>,
 }
@@ -74,6 +104,10 @@ impl Item {
                 to.y += dy;
             }
             Item::Shape { path } => path.translate(dx, dy),
+            Item::Text { at, .. } => {
+                at.x += dx;
+                at.y += dy;
+            }
         }
     }
 
@@ -113,18 +147,47 @@ impl Item {
                 }
             }
             Item::Shape { path } => path.bounds().unwrap_or_default(),
+            Item::Text { text, at, size } => {
+                let half = text_width(text, *size) / 2.0;
+                BBox {
+                    south_west: Point::new(at.x - half, at.y - TEXT_CAP_HEIGHT * size),
+                    north_east: Point::new(at.x + half, at.y),
+                }
+            }
         }
     }
 }
 
+/// The height of a digit in a sans-serif font, per unit of font size.
+pub(crate) const TEXT_CAP_HEIGHT: f32 = 0.72;
+
+/// The width of `text` in a sans-serif font of `size`, estimated: digits
+/// are 0.556 of the size in most such fonts (Arial, Helvetica, DejaVu Sans
+/// within a few percent), parentheses 0.333.
+pub(crate) fn text_width(text: &str, size: f32) -> f32 {
+    text.chars()
+        .map(|character| match character {
+            '0'..='9' => 0.556,
+            '(' | ')' => 0.333,
+            _ => 0.6,
+        })
+        .sum::<f32>()
+        * size
+}
+
 impl SystemScene {
-    /// The highest and lowest y any of its items reaches (the staff at least).
+    /// The highest and lowest y any of its items reaches (its staves at
+    /// least).
     pub fn vertical_extent(&self, font: &SmuflFont) -> (f32, f32) {
+        let staves = (
+            self.staves.first().map_or(0.0, |staff| staff.top),
+            self.staves.last().map_or(4.0, StaffPlace::bottom),
+        );
         self.items
             .iter()
             .chain(self.bars.iter().flat_map(|bar| &bar.items))
             .map(|item| item.bounds(font))
-            .fold((0.0_f32, 4.0_f32), |(top, bottom), bounds| {
+            .fold(staves, |(top, bottom), bounds| {
                 (
                     top.min(bounds.south_west.y),
                     bottom.max(bounds.north_east.y),
