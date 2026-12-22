@@ -35,7 +35,8 @@ Arenas are plain `Vec<T>` indexed by `id.0 as usize`. No `SlotMap` in serialized
 Two file types:
 
 - `.msor` — canonical score (`FileHeader` + `Score`)
-- `.msorlayout` — user display hints (`FileHeader` + `LayoutFile`)
+- `.msorlayout` — user display hints (`LayoutFile`, Postcard; header magic `MSOL`,
+  version 1; `LayoutFile::to_bytes` / `from_bytes`)
 
 ---
 

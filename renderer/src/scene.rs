@@ -68,11 +68,24 @@ pub struct SystemScene {
     pub bars: Vec<BarScene>,
 }
 
+/// A page (the whole drawing in a continuous layout).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Scene {
+pub struct Page {
     pub width: f32,
     pub height: f32,
+    /// Its systems, by index in [`Scene::systems`].
+    pub systems: std::ops::Range<usize>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Scene {
+    /// One page in a continuous layout.
+    pub pages: Vec<Page>,
+    /// Every system, its origin on its page.
     pub systems: Vec<SystemScene>,
+    /// Millimetres per staff space on pages; `None` in a continuous layout
+    /// (sized in pixels).
+    pub millimetres_per_space: Option<f32>,
 }
 
 /// A glyph at full size, or scaled.

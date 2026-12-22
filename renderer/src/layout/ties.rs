@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use crate::prepare::{NoteRef, PlannedTie};
-use crate::scene::{Item, SystemScene};
+use crate::scene::Item;
 use crate::smufl::{Path, PathCommand, Point, SmuflFont};
 
 /// Where a drawn notehead is, and which side its tie curves to.
@@ -77,16 +77,22 @@ pub(crate) fn tie_shape(font: &SmuflFont, start: f32, end: f32, y: f32, above: b
     Item::Shape { path }
 }
 
-/// Draws every tie into the bars of `systems` (`per_system` bars each).
+/// A system's width and where its music starts (after the clef and key).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct SystemFrame {
+    pub width: f32,
+    pub music_start: f32,
+}
+
+/// Draws every tie of a track; `place` puts each piece into a bar, by its
+/// position in the plan.
 pub(crate) fn draw_ties(
     font: &SmuflFont,
     ties: &[PlannedTie],
     heads: &HashMap<NoteRef, PlacedHead>,
-    systems: &mut [SystemScene],
-    per_system: usize,
+    systems: &[SystemFrame],
+    place: &mut dyn FnMut(usize, Item),
 ) {
-    // (plan bar, tie item), put into the bars once all are drawn.
-    let mut drawn: Vec<(usize, Item)> = Vec::new();
     for tie in ties {
         let Some(start) = heads.get(&tie.start) else {
             continue;
@@ -101,7 +107,6 @@ pub(crate) fn draw_ties(
         let end = tie
             .end
             .and_then(|end| heads.get(&end).map(|head| (end, head)));
-        let mut place = |bar: usize, item: Item| drawn.push((bar, item));
         match end {
             Some((_, head)) if head.system == start.system => {
                 let item = tie_shape(font, from, head.left - HEAD_GAP, start_y, start.above);
@@ -143,21 +148,11 @@ pub(crate) fn draw_ties(
             }
         }
     }
-    let per_system = per_system.max(1);
-    for (bar, item) in drawn {
-        if let Some(scene) = systems
-            .get_mut(bar / per_system)
-            .and_then(|system| system.bars.get_mut(bar % per_system))
-        {
-            scene.items.push(item);
-        }
-    }
 }
 
 #[cfg(all(test, feature = "bravura"))]
 mod tests {
     use super::*;
-    use crate::scene::BarScene;
 
     #[test]
     fn tie_sides() {
@@ -191,20 +186,6 @@ mod tests {
         Ok(())
     }
 
-    fn system(width: f32, bars: usize) -> SystemScene {
-        SystemScene {
-            width,
-            music_start: 5.0,
-            bars: (0..bars)
-                .map(|index| BarScene {
-                    index: index as u16,
-                    items: Vec::new(),
-                })
-                .collect(),
-            ..SystemScene::default()
-        }
-    }
-
     fn note(bar: usize, beat: usize) -> NoteRef {
         NoteRef {
             bar,
@@ -227,7 +208,11 @@ mod tests {
     #[test]
     fn ties_split_at_a_system_break() -> Result<(), crate::SmuflError> {
         let font = SmuflFont::bravura()?;
-        let mut systems = vec![system(20.0, 2), system(20.0, 2)];
+        let frame = SystemFrame {
+            width: 20.0,
+            music_start: 5.0,
+        };
+        let systems = [frame, frame];
         let heads: HashMap<NoteRef, PlacedHead> = [
             (note(0, 0), head(0, 6.0)),
             (note(0, 1), head(0, 9.0)),
@@ -261,17 +246,20 @@ mod tests {
                 end: None,
             },
         ];
-        draw_ties(&font, &ties, &heads, &mut systems, 2);
-        let counts: Vec<usize> = systems
-            .iter()
-            .flat_map(|system| system.bars.iter().map(|bar| bar.items.len()))
-            .collect();
+        // Items per plan bar.
+        let mut bars: Vec<Vec<Item>> = vec![Vec::new(); 4];
+        draw_ties(&font, &ties, &heads, &systems, &mut |bar, item| {
+            if let Some(items) = bars.get_mut(bar) {
+                items.push(item);
+            }
+        });
+        let counts: Vec<usize> = bars.iter().map(Vec::len).collect();
         assert_eq!(counts, vec![2, 1, 1, 1]);
         // The second half starts after the next system's clef and key.
-        let bounds = systems[1].bars[0].items[0].bounds(&font);
+        let bounds = bars[2][0].bounds(&font);
         assert!((bounds.south_west.x - 5.3).abs() < 0.01, "{bounds:?}");
         // The first half runs to its system's end.
-        let bounds = systems[0].bars[1].items[0].bounds(&font);
+        let bounds = bars[1][0].bounds(&font);
         assert!(bounds.north_east.x > 19.0, "{bounds:?}");
         Ok(())
     }

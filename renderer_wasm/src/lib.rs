@@ -5,7 +5,10 @@
 //! a thin wrapper around a plain function, so the logic is tested natively.
 
 use guitarpro::io::any::read_score_bytes;
-use renderer::{Glyph, OptionParseError, RenderOptions, SmuflFont, TAB_LINE_SPACING_RANGE};
+use guitarpro::model::optimized::display::{DisplayHintKind, LayoutFile};
+use renderer::{
+    Glyph, LayoutMode, OptionParseError, RenderOptions, SmuflFont, TAB_LINE_SPACING_RANGE,
+};
 use wasm_bindgen::prelude::*;
 
 /// A SMuFL music font.
@@ -46,7 +49,7 @@ impl Font {
     }
 
     /// Draws a track of a score file (.gp3/.gp4/.gp5/.gpx/.gp/.mscz, told
-    /// by its content) as an SVG document: the staves the file gives,
+    /// by its content) as one SVG document: the staves the file gives,
     /// `barsPerLine` bars on each line, 8 px a staff space.
     #[wasm_bindgen(js_name = renderSvg)]
     pub fn render_svg(
@@ -55,33 +58,47 @@ impl Font {
         track: usize,
         bars_per_line: u16,
     ) -> Result<String, JsError> {
-        let options = RenderOptions {
-            track,
-            bars_per_system: bars_per_line,
-            ..RenderOptions::default()
+        let settings = RenderSettings {
+            options: RenderOptions {
+                tracks: vec![track],
+                bars_per_system: Some(bars_per_line.max(1)),
+                layout: LayoutMode::Continuous { width: None },
+                ..RenderOptions::default()
+            },
+            ..RenderSettings::default()
         };
-        render_file(&self.inner, file, &options).map_err(|message| JsError::new(&message))
+        render_file(&self.inner, file, &settings)
+            .map(|documents| documents.concat())
+            .map_err(|message| JsError::new(&message))
     }
 
-    /// Draws a score file as an SVG document with `settings`.
+    /// Draws a score file with `settings`: an array of SVG documents, one
+    /// per page (one in a continuous layout).
     #[wasm_bindgen(js_name = renderSvgWith)]
     pub fn render_svg_with(
         &self,
         file: &[u8],
         settings: &RenderSettings,
-    ) -> Result<String, JsError> {
-        render_file(&self.inner, file, &settings.options).map_err(|message| JsError::new(&message))
+    ) -> Result<Vec<String>, JsError> {
+        render_file(&self.inner, file, settings).map_err(|message| JsError::new(&message))
     }
 }
 
-/// What [`Font::render_svg_with`] draws: the track, the bars, the staves and
-/// the tab's look. Starts as the defaults: the first track, four bars a
-/// line, the staves the file gives, rhythm on the tab only without the
+/// What [`Font::render_svg_with`] draws: the tracks, the bars, the layout,
+/// the staves and the tab's look, and the system and page breaks. Starts as
+/// the defaults: the first track, A4 pages (or the file's), lines broken
+/// by width, the staves the file gives, rhythm on the tab only without the
 /// standard staff, stems below it, its lines 1.5 staff spaces apart.
 #[wasm_bindgen]
 #[derive(Default)]
 pub struct RenderSettings {
     options: RenderOptions,
+    /// The continuous layout's width, in pixels.
+    width_px: Option<f32>,
+    /// A layout file's hints, then the breaks set here.
+    layout: Option<LayoutFile>,
+    system_breaks: Vec<u16>,
+    page_breaks: Vec<u16>,
 }
 
 #[wasm_bindgen]
@@ -91,15 +108,24 @@ impl RenderSettings {
         RenderSettings::default()
     }
 
-    /// The track, by 0-based index.
+    /// One track, by 0-based index.
     #[wasm_bindgen(js_name = setTrack)]
     pub fn set_track(&mut self, track: usize) {
-        self.options.track = track;
+        self.options.tracks = vec![track];
     }
 
+    /// The tracks, by 0-based index, from the top of each system.
+    #[wasm_bindgen(js_name = setTracks)]
+    pub fn set_tracks(&mut self, tracks: Vec<u32>) {
+        self.options.tracks = tracks.into_iter().map(|track| track as usize).collect();
+    }
+
+    /// A fixed number of bars on each line (at least 1); none: as many as
+    /// fit (or every bar on one line in a continuous layout without a
+    /// width).
     #[wasm_bindgen(js_name = setBarsPerLine)]
-    pub fn set_bars_per_line(&mut self, bars: u16) {
-        self.options.bars_per_system = bars.max(1);
+    pub fn set_bars_per_line(&mut self, bars: Option<u16>) {
+        self.options.bars_per_system = bars.map(|bars| bars.max(1));
     }
 
     /// The first bar drawn (0-based), and how many (none: to the end).
@@ -109,10 +135,70 @@ impl RenderSettings {
         self.options.bar_count = count;
     }
 
-    /// Pixels per staff space.
+    /// Pixels per staff space (continuous layout).
     #[wasm_bindgen(js_name = setScale)]
     pub fn set_scale(&mut self, pixels: f32) -> Result<(), JsError> {
         self.scale(pixels).map_err(|message| JsError::new(&message))
+    }
+
+    /// `pages` or `continuous`.
+    #[wasm_bindgen(js_name = setLayout)]
+    pub fn set_layout(&mut self, layout: &str) -> Result<(), JsError> {
+        self.options.layout = layout.parse().map_err(js_error)?;
+        Ok(())
+    }
+
+    /// The continuous layout's width in pixels, its lines wrapped to it;
+    /// none: every bar on one line.
+    #[wasm_bindgen(js_name = setWidth)]
+    pub fn set_width(&mut self, pixels: Option<f32>) -> Result<(), JsError> {
+        self.width(pixels).map_err(|message| JsError::new(&message))
+    }
+
+    /// `a4`, `letter` or `WIDTHxHEIGHT` in millimetres; none: the file's,
+    /// else A4.
+    #[wasm_bindgen(js_name = setPageSize)]
+    pub fn set_page_size(&mut self, size: Option<String>) -> Result<(), JsError> {
+        self.options.page = size
+            .map(|size| size.parse())
+            .transpose()
+            .map_err(js_error)?;
+        Ok(())
+    }
+
+    /// Millimetres per staff space on pages; none: the file's, else 1.75.
+    #[wasm_bindgen(js_name = setStaffSpaceMm)]
+    pub fn set_staff_space_mm(&mut self, millimetres: Option<f32>) -> Result<(), JsError> {
+        self.staff_space_mm(millimetres)
+            .map_err(|message| JsError::new(&message))
+    }
+
+    /// New lines at these bars (0-based), with the layout file's.
+    #[wasm_bindgen(js_name = setSystemBreaks)]
+    pub fn set_system_breaks(&mut self, bars: Vec<u16>) {
+        self.system_breaks = bars;
+    }
+
+    /// New pages at these bars (0-based), with the layout file's.
+    #[wasm_bindgen(js_name = setPageBreaks)]
+    pub fn set_page_breaks(&mut self, bars: Vec<u16>) {
+        self.page_breaks = bars;
+    }
+
+    /// A `.msorlayout` file's bytes (its system and page breaks); none to
+    /// forget it.
+    #[wasm_bindgen(js_name = setLayoutFile)]
+    pub fn set_layout_file(&mut self, bytes: Option<Vec<u8>>) -> Result<(), JsError> {
+        self.layout_file(bytes.as_deref())
+            .map_err(|message| JsError::new(&message))
+    }
+
+    /// A `.msorlayout` file of the layout file's hints and the breaks set
+    /// here.
+    #[wasm_bindgen(js_name = layoutFileBytes)]
+    pub fn layout_file_bytes(&self) -> Result<Vec<u8>, JsError> {
+        self.layout_bytes()
+            .map_err(|message| JsError::new(&message))
     }
 
     /// `file`, `score`, `tab` or `both`.
@@ -144,12 +230,29 @@ impl RenderSettings {
     }
 }
 
+fn positive(value: Option<f32>, what: &str) -> Result<Option<f32>, String> {
+    match value {
+        Some(number) if !(number.is_finite() && number > 0.0) => Err(format!(
+            "the {what} must be a positive number, not {number}"
+        )),
+        _ => Ok(value),
+    }
+}
+
 impl RenderSettings {
     fn scale(&mut self, pixels: f32) -> Result<(), String> {
-        if !(pixels.is_finite() && pixels > 0.0) {
-            return Err(format!("the scale must be a positive number, not {pixels}"));
-        }
+        positive(Some(pixels), "scale")?;
         self.options.staff_space_px = pixels;
+        Ok(())
+    }
+
+    fn width(&mut self, pixels: Option<f32>) -> Result<(), String> {
+        self.width_px = positive(pixels, "width")?;
+        Ok(())
+    }
+
+    fn staff_space_mm(&mut self, millimetres: Option<f32>) -> Result<(), String> {
+        self.options.staff_space_mm = positive(millimetres, "staff space")?;
         Ok(())
     }
 
@@ -162,16 +265,67 @@ impl RenderSettings {
         self.options.tab_line_spacing = spaces;
         Ok(())
     }
+
+    fn layout_file(&mut self, bytes: Option<&[u8]>) -> Result<(), String> {
+        self.layout = bytes
+            .map(LayoutFile::from_bytes)
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    fn layout_bytes(&self) -> Result<Vec<u8>, String> {
+        self.hints()
+            .unwrap_or_else(|| LayoutFile::new(0, Vec::new()))
+            .to_bytes()
+            .map_err(|error| error.to_string())
+    }
+
+    /// The options to render with: the continuous width in staff spaces.
+    fn options(&self) -> RenderOptions {
+        let mut options = self.options.clone();
+        if let LayoutMode::Continuous { .. } = options.layout {
+            options.layout = LayoutMode::Continuous {
+                width: self.width_px.map(|pixels| pixels / options.staff_space_px),
+            };
+        }
+        options
+    }
+
+    /// The layout file's hints and the breaks set here; `None` without any.
+    fn hints(&self) -> Option<LayoutFile> {
+        if self.layout.is_none() && self.system_breaks.is_empty() && self.page_breaks.is_empty() {
+            return None;
+        }
+        let mut layout = self
+            .layout
+            .clone()
+            .unwrap_or_else(|| LayoutFile::new(0, Vec::new()));
+        for bar in &self.system_breaks {
+            layout.add_break(*bar, DisplayHintKind::SystemBreak);
+        }
+        for bar in &self.page_breaks {
+            layout.add_break(*bar, DisplayHintKind::PageBreak);
+        }
+        Some(layout)
+    }
 }
 
 fn js_error(error: OptionParseError) -> JsError {
     JsError::new(&error.to_string())
 }
 
-/// [`Font::render_svg`], with errors as text.
-fn render_file(font: &SmuflFont, file: &[u8], options: &RenderOptions) -> Result<String, String> {
-    let (loaded, _format) = read_score_bytes(file).map_err(|error| error.to_string())?;
-    renderer::render_svg(&loaded, font, options).map_err(|error| error.to_string())
+/// Reads a score file and draws it with `settings`, errors as text.
+fn render_file(
+    font: &SmuflFont,
+    file: &[u8],
+    settings: &RenderSettings,
+) -> Result<Vec<String>, String> {
+    let (mut loaded, _format) = read_score_bytes(file).map_err(|error| error.to_string())?;
+    if let Some(layout) = settings.hints() {
+        loaded.layout = Some(layout);
+    }
+    renderer::render_svg(&loaded, font, &settings.options()).map_err(|error| error.to_string())
 }
 
 /// The codepoint of the glyph with this SMuFL name.
@@ -237,24 +391,25 @@ mod tests {
         Ok(())
     }
 
+    fn keysig() -> Result<Vec<u8>, String> {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/keysig.gp5");
+        std::fs::read(path).map_err(|error| error.to_string())
+    }
+
     #[test]
     fn renders_a_score_file() -> Result<(), String> {
         let font = load_bravura()?;
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/keysig.gp5");
-        let file = std::fs::read(path).map_err(|error| error.to_string())?;
-        let options = RenderOptions {
-            bar_count: Some(2),
-            ..RenderOptions::default()
-        };
-        let svg = render_file(&font.inner, &file, &options)?;
-        assert!(svg.starts_with("<svg") && svg.contains("data-bar=\"1\""));
+        let file = keysig()?;
+        let mut settings = RenderSettings::new();
+        settings.set_bars(0, Some(2));
+        let pages = render_file(&font.inner, &file, &settings)?;
+        assert_eq!(pages.len(), 1);
+        assert!(pages[0].starts_with("<svg") && pages[0].contains("data-bar=\"1\""));
+        assert!(pages[0].contains("width=\"210mm\""));
 
-        assert!(render_file(&font.inner, b"not a score", &options).is_err());
-        let no_track = RenderOptions {
-            track: 9,
-            ..RenderOptions::default()
-        };
-        let error = render_file(&font.inner, &file, &no_track)
+        assert!(render_file(&font.inner, b"not a score", &settings).is_err());
+        settings.set_track(9);
+        let error = render_file(&font.inner, &file, &settings)
             .err()
             .unwrap_or_default();
         assert!(error.contains("no track 9"), "{error}");
@@ -264,20 +419,20 @@ mod tests {
     #[test]
     fn settings_choose_staves_and_tab() -> Result<(), String> {
         let font = load_bravura()?;
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/keysig.gp5");
-        let file = std::fs::read(path).map_err(|error| error.to_string())?;
+        let file = keysig()?;
         let mut settings = RenderSettings::new();
-        settings.set_track(0);
-        settings.set_bars_per_line(0);
+        settings.set_tracks(vec![0]);
+        settings.set_bars_per_line(Some(0));
         settings.set_bars(1, Some(2));
         settings.scale(10.0)?;
         settings.tab_line_spacing(2.0)?;
         assert!(settings.set_staves("tab").is_ok());
         assert!(settings.set_tab_rhythm("always").is_ok());
         assert!(settings.set_tab_stems("above").is_ok());
-        assert_eq!(settings.options.bars_per_system, 1);
+        assert!(settings.set_layout("continuous").is_ok());
+        assert_eq!(settings.options.bars_per_system, Some(1));
         assert_eq!(settings.options.tab_stems, renderer::TabStems::Above);
-        let svg = render_file(&font.inner, &file, &settings.options)?;
+        let svg = render_file(&font.inner, &file, &settings)?.concat();
         assert!(svg.contains("<text") && !svg.contains("smufl-gClef\""));
 
         assert!(settings.scale(0.0).is_err());
@@ -285,6 +440,62 @@ mod tests {
         assert!(settings.tab_line_spacing(0.5).is_err());
         assert_eq!(settings.options.staff_space_px, 10.0);
         assert_eq!(settings.options.tab_line_spacing, 2.0);
+        Ok(())
+    }
+
+    #[test]
+    fn settings_choose_the_layout() -> Result<(), String> {
+        let mut settings = RenderSettings::new();
+        settings.scale(10.0)?;
+        settings.width(Some(800.0))?;
+        // Pages ignore the width; a continuous layout gets it in spaces.
+        assert_eq!(settings.options().layout, LayoutMode::Pages);
+        assert!(settings.set_layout("continuous").is_ok());
+        assert_eq!(
+            settings.options().layout,
+            LayoutMode::Continuous { width: Some(80.0) }
+        );
+        settings.width(None)?;
+        assert_eq!(
+            settings.options().layout,
+            LayoutMode::Continuous { width: None }
+        );
+        assert!(settings.width(Some(-1.0)).is_err());
+        assert!(settings.set_page_size(Some("letter".to_string())).is_ok());
+        assert_eq!(settings.options.page, Some(renderer::PageSize::LETTER));
+        assert!(settings.set_page_size(None).is_ok());
+        assert_eq!(settings.options.page, None);
+        settings.staff_space_mm(Some(2.0))?;
+        assert_eq!(settings.options.staff_space_mm, Some(2.0));
+        assert!(settings.staff_space_mm(Some(0.0)).is_err());
+        settings.set_bars_per_line(None);
+        assert_eq!(settings.options.bars_per_system, None);
+        Ok(())
+    }
+
+    #[test]
+    fn settings_carry_breaks() -> Result<(), String> {
+        let font = load_bravura()?;
+        let file = keysig()?;
+        let mut settings = RenderSettings::new();
+        assert_eq!(settings.hints(), None);
+        settings.set_system_breaks(vec![2]);
+        settings.set_page_breaks(vec![4]);
+        let bytes = settings.layout_bytes()?;
+        let layout = LayoutFile::from_bytes(&bytes).map_err(|error| error.to_string())?;
+        assert_eq!(layout.hints.len(), 2);
+
+        // A page break on pages: bars 0–3, then from bar 4.
+        settings.set_system_breaks(Vec::new());
+        settings.set_page_breaks(Vec::new());
+        settings.layout_file(Some(&bytes))?;
+        let pages = render_file(&font.inner, &file, &settings)?;
+        assert_eq!(pages.len(), 2);
+        assert!(!pages[0].contains("data-bar=\"4\""));
+        assert!(pages[1].contains("data-bar=\"4\""));
+        assert!(settings.layout_file(Some(b"junk")).is_err());
+        settings.layout_file(None)?;
+        assert_eq!(settings.hints(), None);
         Ok(())
     }
 

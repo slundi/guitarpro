@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use guitarpro::convert::optimized::score_partwise_to_loaded_score;
 use guitarpro::model::musicxml::ScorePartwise;
 use guitarpro::model::optimized::LoadedScore;
-use renderer::{RenderOptions, SmuflFont, StaffChoice, render_svg};
+use renderer::{LayoutMode, RenderOptions, SmuflFont, StaffChoice, render_svg};
 
 pub type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -39,19 +39,28 @@ pub fn musicxml(name: &str) -> TestResult<LoadedScore> {
     Ok(score_partwise_to_loaded_score(&partwise))
 }
 
+/// The options the phase 1–2 tests were written for: four bars a line,
+/// one continuous drawing (no justification).
+pub fn base() -> RenderOptions {
+    RenderOptions {
+        bars_per_system: Some(4),
+        layout: LayoutMode::Continuous { width: None },
+        ..RenderOptions::default()
+    }
+}
+
 /// The first `bars` bars of the first track's standard staff, four a
 /// line.
 pub fn render(score: &LoadedScore, bars: u16) -> TestResult<String> {
-    let font = SmuflFont::bravura()?;
     let options = RenderOptions {
         bar_count: Some(bars),
         staves: StaffChoice::Score,
-        ..RenderOptions::default()
+        ..base()
     };
-    Ok(render_svg(score, &font, &options)?)
+    render_with(score, &options)
 }
 
-/// The SVG of `options`.
+/// The SVG of `options`, its pages one after the other.
 pub fn render_with(score: &LoadedScore, options: &RenderOptions) -> TestResult<String> {
-    Ok(render_svg(score, &SmuflFont::bravura()?, options)?)
+    Ok(render_svg(score, &SmuflFont::bravura()?, options)?.concat())
 }

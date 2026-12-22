@@ -33,8 +33,8 @@ fn reports_a_missing_track_or_bar() -> TestResult {
     let loaded = score("keysig.gp5")?;
     let font = SmuflFont::bravura()?;
     let no_track = RenderOptions {
-        track: 5,
-        ..RenderOptions::default()
+        tracks: vec![5],
+        ..common::base()
     };
     assert!(matches!(
         render_svg(&loaded, &font, &no_track),
@@ -42,7 +42,7 @@ fn reports_a_missing_track_or_bar() -> TestResult {
     ));
     let no_bar = RenderOptions {
         first_bar: 500,
-        ..RenderOptions::default()
+        ..common::base()
     };
     let error = render_svg(&loaded, &font, &no_bar).err();
     assert!(matches!(error, Some(RenderError::NoBar { first: 500, .. })));
@@ -55,10 +55,10 @@ fn bars_per_system_and_bar_range() -> TestResult {
     let loaded = score("keysig.gp5")?;
     let font = SmuflFont::bravura()?;
     let options = RenderOptions {
-        bars_per_system: 3,
+        bars_per_system: Some(3),
         first_bar: 2,
         bar_count: Some(7),
-        ..RenderOptions::default()
+        ..common::base()
     };
     let scene = layout_scene(&loaded, &font, &options)?;
     let counts: Vec<usize> = scene
@@ -79,12 +79,12 @@ fn bars_per_system_and_bar_range() -> TestResult {
         .iter()
         .map(|system| system.width)
         .fold(0.0, f32::max);
-    assert!(scene.width > widest);
+    assert!(scene.pages[0].width > widest);
     // Zero bars a line still draws, one a line.
     let one_each = RenderOptions {
-        bars_per_system: 0,
+        bars_per_system: Some(0),
         bar_count: Some(2),
-        ..RenderOptions::default()
+        ..common::base()
     };
     assert_eq!(layout_scene(&loaded, &font, &one_each)?.systems.len(), 2);
     Ok(())
@@ -95,7 +95,7 @@ fn fretted_instruments_show_written_pitch() -> TestResult {
     let font = SmuflFont::bravura()?;
     let options = RenderOptions {
         bar_count: Some(1),
-        ..RenderOptions::default()
+        ..common::base()
     };
     let with_lowest = |octave: u8, step: PitchStep| -> TestResult<Vec<Glyph>> {
         let mut loaded = score("keysig.gp5")?;
@@ -135,11 +135,7 @@ fn fretted_instruments_show_written_pitch() -> TestResult {
 #[test]
 fn clef_changes_and_signs() -> TestResult {
     let font = SmuflFont::bravura()?;
-    let scene = layout_scene(
-        &musicxml("12a-Clefs.xml")?,
-        &font,
-        &RenderOptions::default(),
-    )?;
+    let scene = layout_scene(&musicxml("12a-Clefs.xml")?, &font, &common::base())?;
     let found = glyphs(&scene);
     for glyph in [
         Glyph::CClefChange,
@@ -153,7 +149,7 @@ fn clef_changes_and_signs() -> TestResult {
     let keys = glyphs(&layout_scene(
         &musicxml("13a-KeySignatures.xml")?,
         &font,
-        &RenderOptions::default(),
+        &common::base(),
     )?);
     assert!(
         keys.iter()
@@ -167,11 +163,7 @@ fn clef_changes_and_signs() -> TestResult {
 #[test]
 fn repeats_barlines_and_measure_repeats() -> TestResult {
     let font = SmuflFont::bravura()?;
-    let scene = layout_scene(
-        &musicxml("45a-SimpleRepeat.xml")?,
-        &font,
-        &RenderOptions::default(),
-    )?;
+    let scene = layout_scene(&musicxml("45a-SimpleRepeat.xml")?, &font, &common::base())?;
     assert!(glyphs(&scene).contains(&Glyph::RepeatDot));
 
     let mut loaded = score("keysig.gp5")?;
@@ -202,7 +194,7 @@ fn repeats_barlines_and_measure_repeats() -> TestResult {
     }
     let options = RenderOptions {
         bar_count: Some(8),
-        ..RenderOptions::default()
+        ..common::base()
     };
     let scene = layout_scene(&loaded, &font, &options)?;
     let found = glyphs(&scene);
@@ -225,7 +217,7 @@ fn repeats_barlines_and_measure_repeats() -> TestResult {
     Ok(())
 }
 
-/// Every Guitar Pro, MuseScore and MusicXML test file draws its first track without
+/// Every Guitar Pro, MuseScore and MusicXML test file draws all its tracks on pages without
 /// a panic, and with numbers only.
 #[test]
 fn every_test_file_renders() -> TestResult {
@@ -257,7 +249,38 @@ fn every_test_file_renders() -> TestResult {
         if loaded.score.tracks.is_empty() || loaded.score.timeline.is_empty() {
             continue;
         }
-        let svg = render_svg(&loaded, &font, &RenderOptions::default())?;
+        // Every track, on A4 pages.
+        let options = RenderOptions {
+            tracks: (0..loaded.score.tracks.len()).collect(),
+            ..RenderOptions::default()
+        };
+        let scene = layout_scene(&loaded, &font, &options)?;
+        for page in &scene.pages {
+            let systems = &scene.systems[page.systems.clone()];
+            for system in systems {
+                // A system of several bars stays inside the margins; one
+                // bar may be wider than the line.
+                if system.bars.len() > 1 {
+                    assert!(
+                        system.origin.x + system.width <= page.width + 0.01,
+                        "{}: a system overflows the page",
+                        path.display()
+                    );
+                }
+            }
+            // A page of several systems keeps them above its bottom.
+            if systems.len() > 1
+                && let Some(last) = systems.last()
+            {
+                let (_, bottom) = last.vertical_extent(&font);
+                assert!(
+                    last.origin.y + bottom <= page.height + 0.01,
+                    "{}: a system goes past the page",
+                    path.display()
+                );
+            }
+        }
+        let svg = render_svg(&loaded, &font, &options)?.concat();
         assert!(
             !svg.contains("NaN") && !svg.contains("inf"),
             "{}",

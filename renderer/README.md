@@ -4,6 +4,16 @@ Score and tab renderer for the `guitarpro` optimized model, drawn with SMuFL mus
 status: [`docs/Roadmap-renderer.md`](../docs/Roadmap-renderer.md). The WebAssembly binding is
 [`renderer_wasm`](../renderer_wasm).
 
+Phase 3 (done): spacing and breaking. `RenderOptions::layout` is `Pages` (the default: the page of
+`page`, else the file's, else A4; a staff space of `staff_space_mm`, else the file's scaling, else
+1.75 mm) or `Continuous { width }` (lines wrapped to `width` staff spaces, or every bar on one line
+without one). Systems take as many bars as fit and are justified: each beat column's duration space
+is stretched by one factor, never below its content; the last line only when it is at least 30%
+full. `bars_per_system: Some(n)` fixes the count instead. The score's `LayoutFile` system and page
+breaks are followed (`LoadedScore::layout`). `tracks` draws several tracks in each system, sharing
+their beat columns, barlines per track and a line joining every staff at the start. `render_svg`
+gives one SVG per page (sized in millimetres), one in a continuous layout (sized in pixels).
+
 Phase 2 (done): a track's standard staff and tab together, aligned on the same beats, joined by a
 bracket and shared barlines. `RenderOptions::staves` picks them (as the file says by default, or
 score, tab or both); the tab shows rhythm (`tab_rhythm`, stems `tab_stems` below, through or above
@@ -12,8 +22,10 @@ are SVG `<text>` in a sans-serif font; a tied-to note is hidden, or in parenthes
 
 Phase 1 (done): one track's standard staff to SVG: `render_svg(&loaded_score, &font, &options)`.
 All voices, beams, tuplets, grace notes, ties across bars and lines, key changes with cancelling
-naturals, every barline style; spacing by duration and a fixed number of bars per line. No slurs
-yet. From the command line: `score_tool render-svg -i song.gp5 -o song.svg` (`--staves`,
+naturals, every barline style; spacing by duration. No slurs
+yet. From the command line: `score_tool render-svg -i song.gp5 -o song.svg` (`--track-index`,
+`--layout`, `--width`, `--page`, `--staff-space`, `--bars-per-line`, `--system-break`,
+`--page-break`, `--layout-file`, `--write-layout`; `--staves`,
 `--tab-rhythm`, `--tab-stems`, `--tab-spacing` for the tab).
 
 Phase 0 (done): SMuFL font access.
@@ -45,7 +57,8 @@ change, review them with `cargo insta review`, or accept them all with
 `INSTA_UPDATE=always cargo test -p renderer --test snapshots`. `tests/render.rs` also renders every
 Guitar Pro, MuseScore and MusicXML file in `test/`; `tests/notation.rs` checks beams, voices, ties,
 grace notes, tuplets, key cancels, barlines and Guitar Pro clefs on chosen files; `tests/tab.rs`
-the staves shown, fret numbers, tied notes and the tab's rhythm.
+the staves shown, fret numbers, tied notes and the tab's rhythm; `tests/layout.rs` breaking,
+justification, pages, continuous layouts, layout-file breaks and several tracks.
 
 ## Updating
 
@@ -59,7 +72,10 @@ the staves shown, fret numbers, tied notes and the tab's rhythm.
 
 `just renderer-wasm` builds `renderer_wasm` for `wasm32-unknown-unknown` (the target is listed in
 `rust-toolchain.toml`; build through `nix develop`). It exports `Font` with `renderSvg(fileBytes,
-track, barsPerLine)`, the file read by content, and `renderSvgWith(fileBytes, settings)` with a
-`RenderSettings` (track, bars, scale, staves, tab rhythm, stems and line spacing). The release module is about 4.5 MB: the embedded
-font and metadata, and the score readers. It uses `guitarpro` without its default `zip-all-codecs`
-feature (deflate only), as zstd is C code.
+track, barsPerLine)` (one SVG, a fixed number of bars per line), the file read by content, and
+`renderSvgWith(fileBytes, settings)`, an array of SVGs (one per page), with a `RenderSettings`:
+tracks, bars, layout (`pages` or `continuous`), width, page size, staff space, scale, system and
+page breaks (and a `.msorlayout` file's, `setLayoutFile`; `layoutFileBytes` saves them), staves,
+tab rhythm, stems and line spacing. The release module is about 4.8 MB: the embedded font and
+metadata, and the score readers. It uses `guitarpro` without its default `zip-all-codecs` feature
+(deflate only), as zstd is C code.

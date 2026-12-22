@@ -5,7 +5,8 @@
 mod common;
 
 use common::{TestResult, musicxml, render, render_with, score};
-use renderer::{RenderOptions, StaffChoice, TabStems};
+use guitarpro::model::optimized::display::{DisplayHintKind, LayoutFile};
+use renderer::{LayoutMode, PageSize, RenderOptions, StaffChoice, TabStems};
 
 #[test]
 fn key_signatures_and_accidentals_gp5() -> TestResult {
@@ -101,8 +102,8 @@ fn clefs_gp7() -> TestResult {
 fn score_and_tab_gpx() -> TestResult {
     let options = RenderOptions {
         bar_count: Some(2),
-        bars_per_system: 1,
-        ..RenderOptions::default()
+        bars_per_system: Some(1),
+        ..common::base()
     };
     insta::assert_snapshot!(render_with(&score("tuplets2.gpx")?, &options)?);
     Ok(())
@@ -113,7 +114,7 @@ fn tab_with_rhythm_gp3() -> TestResult {
     let options = RenderOptions {
         bar_count: Some(6),
         staves: StaffChoice::Tab,
-        ..RenderOptions::default()
+        ..common::base()
     };
     insta::assert_snapshot!(render_with(&score("Duration.gp3")?, &options)?);
     Ok(())
@@ -122,12 +123,42 @@ fn tab_with_rhythm_gp3() -> TestResult {
 #[test]
 fn bass_tab_stems_through_gp5() -> TestResult {
     let options = RenderOptions {
-        track: 3,
+        tracks: vec![3],
         bar_count: Some(2),
         staves: StaffChoice::Tab,
         tab_stems: TabStems::Through,
-        ..RenderOptions::default()
+        ..common::base()
     };
     insta::assert_snapshot!(render_with(&score("Demo v5.gp5")?, &options)?);
+    Ok(())
+}
+
+#[test]
+fn three_tracks_wrapped_gp5() -> TestResult {
+    let options = RenderOptions {
+        tracks: vec![0, 1, 3],
+        bar_count: Some(4),
+        bars_per_system: None,
+        layout: LayoutMode::Continuous { width: Some(90.0) },
+        ..common::base()
+    };
+    insta::assert_snapshot!(render_with(&score("Demo v5.gp5")?, &options)?);
+    Ok(())
+}
+
+#[test]
+fn small_pages_with_breaks_gp5() -> TestResult {
+    let mut loaded = score("keysig.gp5")?;
+    let mut layout = LayoutFile::new(0, Vec::new());
+    layout.add_break(1, DisplayHintKind::SystemBreak);
+    layout.add_break(3, DisplayHintKind::PageBreak);
+    loaded.layout = Some(layout);
+    let options = RenderOptions {
+        bar_count: Some(4),
+        staves: StaffChoice::Score,
+        page: Some(PageSize::new(120.0, 60.0)),
+        ..RenderOptions::default()
+    };
+    insta::assert_snapshot!(render_with(&loaded, &options)?);
     Ok(())
 }

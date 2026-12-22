@@ -10,15 +10,6 @@ pub struct Scaling {
     pub tenths: f64,
 }
 
-/// Size of a page in tenths.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct PageSize {
-    #[serde(rename = "page-height")]
-    pub page_height: f64,
-    #[serde(rename = "page-width")]
-    pub page_width: f64,
-}
-
 /// Margins for a page side. `type` is `"both"`, `"even"`, or `"odd"`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PageMargins {
@@ -34,11 +25,14 @@ pub struct PageMargins {
     pub bottom_margin: f64,
 }
 
-/// Page layout: size and margins.
+/// Page layout: size (in tenths) and margins. The two sizes are plain
+/// fields: a flattened optional struct is not read by quick-xml.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PageLayout {
-    #[serde(flatten)]
-    pub size: Option<PageSize>,
+    #[serde(rename = "page-height", skip_serializing_if = "Option::is_none")]
+    pub page_height: Option<f64>,
+    #[serde(rename = "page-width", skip_serializing_if = "Option::is_none")]
+    pub page_width: Option<f64>,
     #[serde(rename = "page-margins", default)]
     pub page_margins: Vec<PageMargins>,
 }

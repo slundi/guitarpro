@@ -529,8 +529,8 @@ pub fn build_defaults(src: &ScorePartwise) -> Option<ScoreDefaults> {
         use crate::model::optimized::display::PageLayout;
         let margins = pl.page_margins.first();
         PageLayout {
-            width_mm: pl.size.as_ref().map(|s| s.page_width).unwrap_or(0.0) as f32,
-            height_mm: pl.size.as_ref().map(|s| s.page_height).unwrap_or(0.0) as f32,
+            width_mm: pl.page_width.unwrap_or(0.0) as f32,
+            height_mm: pl.page_height.unwrap_or(0.0) as f32,
             margin_top: margins.map(|m| m.top_margin).unwrap_or(0.0) as f32,
             margin_bottom: margins.map(|m| m.bottom_margin).unwrap_or(0.0) as f32,
             margin_left: margins.map(|m| m.left_margin).unwrap_or(0.0) as f32,

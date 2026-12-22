@@ -4,7 +4,7 @@ Goal: draw the standard staff and tab from the `guitarpro` optimized model,
 with a SMuFL music font, to SVG; usable from Rust and from the browser
 (WASM). Later: PDF, Typst, LaTeX and LilyPond output.
 
-Status (2026-12-19): phases 0, 1 and 2 done; phase 1 also covers beams,
+Status (2026-12-22): phases 0 to 3 done; phase 1 also covers beams,
 tuplets, several voices, ties and grace notes on the standard staff. The
 open decisions at the end must be settled before the phase that needs them.
 
@@ -66,6 +66,38 @@ open decisions at the end must be settled before the phase that needs them.
     lowest fret number down past the staff) or `Above`. Half notes have a
     shorter stem, whole notes none; rests are drawn on the tab; with
     several voices, the first voice's rhythm only.
+22. **Continuous layout** (open decision 4): both. `Continuous { width:
+    Some(w) }` wraps and justifies systems to the viewer's width, no pages;
+    `width: None` puts every bar on one system.
+23. **Page size** (open decision 11): A4 when neither the options nor the
+    file give one; margins as Guitar Pro's (top 15 mm, others 10 mm).
+    Pages are the default layout.
+24. **Staff size**: a render option (mm per staff space), else the file's
+    scaling, else 1.75 mm (a 7 mm staff).
+25. **Several tracks** in a system from phase 3: `RenderOptions::tracks`
+    (the first track when empty). Their beat columns are shared (every
+    voice of every track, by onset); barlines run through each track's own
+    staves (score + tab), a thin line joins every staff at the system's
+    start, each score + tab pair keeps its bracket.
+26. **Break hints** come only from `LayoutFile` (`SystemBreak`,
+    `PageBreak`, before the hint's bar; a track's own hint counts when the
+    track is shown). Each format's breaks (GP5 line breaks, MusicXML
+    `<print new-system/new-page>`, GP6–7 `ScoreSystemsLayout`) will be
+    turned into layout-file hints at import, so the renderer stays
+    format-free. A one-line continuous layout has no breaks.
+27. **`.msorlayout`**: `LayoutFile` as Postcard, magic `MSOL`, version 1,
+    a checksum of the song file's bytes (XXH3-64, low 32 bits; 0 = any).
+    The CLI reads (`--layout-file`) and writes (`--write-layout`) it and
+    has `--system-break` / `--page-break`; WASM has the same.
+28. **Output**: one SVG per page, sized in millimetres (the CLI writes
+    `name-1.svg`, `name-2.svg`…); a continuous layout is one SVG sized in
+    pixels.
+29. **Justification**: every system but the last fills the line; the last
+    only when its natural width is at least 30% of it. A fixed
+    `bars_per_system` (an option, `None` by default = by width) is
+    justified too.
+30. **Vertical placement**: systems top-aligned with a fixed gap on pages
+    (no vertical justification yet).
 
 ## Crates
 
@@ -82,8 +114,8 @@ open decisions at the end must be settled before the phase that needs them.
   note/beat/bar boxes for hit-testing.
 - `cli` — a `render-svg` subcommand, to test without the browser.
 
-All layout is in **staff spaces** (`f32`); millimetres or pixels only at
-output, from `ScoreDefaults::scaling`.
+All layout is in **staff spaces** (`f32`); millimetres (pages) or pixels
+(continuous) only at output.
 
 ## What the renderer reads from the model
 
@@ -93,9 +125,10 @@ output, from `ScoreDefaults::scaling`.
   clef changes; `MeasureData::voices` → `Beat` → `Note`. `Note` holds both
   pitch and `(string, fret)`, so the score and the tab come from the same
   notes.
-- `ScoreDefaults`: `page_layout`, `scaling`, `music_font`, `lyric_font`.
-- `LayoutFile` hints: `SystemBreak`, `PageBreak`, `StaffSpacing`,
-  `HideStaff`. `MeasureData::gp_line_break` (GP5 line breaks).
+- `ScoreDefaults`: `page_layout` and `scaling` (phase 3), later
+  `music_font`, `lyric_font`.
+- `LayoutFile` hints (`LoadedScore::layout`): `SystemBreak`, `PageBreak`
+  (phase 3), later `StaffSpacing`, `HideStaff`.
 - Effects are point events on beats (`BeatEvent`, `EffectEvent`), state by
   backward scan; `prepare` turns them into ranges once.
 
@@ -111,6 +144,16 @@ Gaps in the model are noted here as they are found:
   treble). GP6–7 use the transpose octave instead (`-1` → 8vb).
 - MusicXML after-graces are attached by the import to the next beat, so
   they are drawn before it.
+- Fixed 2026-12-22: the MusicXML import lost the page size (a flattened
+  optional struct that quick-xml left empty); `<page-width>` and
+  `<page-height>` now reach `PageLayout`. Its values are tenths (as the
+  `Scaling` doc says), despite the `_mm` field names: the renderer
+  converts them with the file's scaling, and ignores a page it can't
+  convert.
+- Not used yet: the GP3–5 page setup (`gp.page.*` misc), GP5
+  `MeasureData::gp_line_break`, MusicXML `<print new-system/new-page>`
+  (dropped by the import), GP6–7 `ScoreSystemsLayout` (not imported).
+  Later, as layout-file hints and a file page (decision 26).
 
 ## Linked notes (spanners) — the hard part
 
@@ -234,9 +277,44 @@ later. They are handled the same way:
      `setTabRhythm`, `setTabStems`, `setTabLineSpacing`, `setTrack`,
      `setBarsPerLine`, `setBars`, `setScale`) with
      `Font.renderSvgWith(fileBytes, settings)`.
-3. **Spacing and breaking**: spacing by duration across all shown tracks,
-   system breaking (greedy first, optimal later), justification, page and
-   continuous layouts, break hints.
+3. **Spacing and breaking** — done 2026-12-22: spacing by duration across
+   all shown tracks, greedy system breaking, justification, page and
+   continuous layouts, layout-file break hints (decisions 22–30).
+   - `RenderOptions`: `tracks`, `bars_per_system: Option<u16>`, `layout`
+     (`Pages` / `Continuous { width }`), `page` (`PageSize`: `A4`,
+     `LETTER`, any size, Guitar Pro margins), `staff_space_mm`.
+     `render_svg` returns one SVG per page; `Scene` has `pages` (each a
+     range of its flat `systems`) and `millimetres_per_space`.
+   - Breaking: each bar is measured twice (opening a system, with the
+     clef, key and time before it and tied tab notes in parentheses; and
+     inside one); a system takes bars while they fit the line, and a hint
+     starts a new one. Optimal breaking later.
+   - Justification by springs: each beat column has a fixed part (content
+     left of the beat), a duration space (stretched) and a minimum (its
+     content right of the beat); a bar with no beats is one column of the
+     narrowest bar width. One stretch factor per system, found by
+     bisection; the system is then laid out again with it. A system wider
+     than the line (one huge bar) is left as is.
+   - Several tracks: a bar's prefix (clef changes, key, time) takes the
+     widest of each sign across tracks; every track's beats go in the
+     shared onset columns; a track without notes in a bar shows its
+     whole-bar rest or repeat sign across the shared width. Tracks are
+     stacked at least 6 spaces apart (bottom line to top line) and 1.5
+     clear of the items above; systems with several tracks at least 8.
+   - Pages: systems from the top margin, a new page when the next one
+     would pass the bottom margin, or at a page break.
+   - Entry points: `score_tool render-svg … [--track-index 0,2|all]
+     [--layout pages|continuous] [--width PX] [--page a4|letter|WxH]
+     [--staff-space MM] [--bars-per-line N] [--system-break 5,9]
+     [--page-break 17] [--layout-file F] [--write-layout F]` (bars from 1;
+     pages as `name-1.svg`…); WASM `RenderSettings` `setTracks`,
+     `setLayout`, `setWidth`, `setPageSize`, `setStaffSpaceMm`,
+     `setSystemBreaks`, `setPageBreaks` (bars from 0), `setLayoutFile`,
+     `layoutFileBytes`; `renderSvgWith` returns an array of SVGs.
+   - Not yet: optimal (total-fit) breaking, vertical justification,
+     squeezing a system narrower than its natural width, track names and
+     page headers (text: open decision 5), a format's own breaks (decision
+     26).
 4. **Beams, tuplets, several voices**: the basics are in phase 1; left:
    beams across a barline, nested tuplets, collisions between 3–4 voices.
 5. **Spanners**: slurs across bars, systems and pages (ties are in
@@ -255,8 +333,9 @@ later. They are handled the same way:
 ## Testing
 
 - Snapshot SVGs for small handmade scores, one feature each.
-- Render every file in `test/`: no panic, no NaN, everything inside the
-  page.
+- Render every file in `test/` (every track, on A4 pages): no panic, no
+  NaN, every system of several bars inside the margins, every page's
+  systems above its bottom.
 - Spanner unit tests: tie across a bar, a system, a page; open tie; slur
   `EndStart`; tie into a volta.
 - Visual checks with the headless Firefox harness (SVG → screenshot).
@@ -270,7 +349,7 @@ later. They are handled the same way:
   GitHub/Forgejo workflow.
 - `guitarpro` passes `cargo check --target wasm32-unknown-unknown`
   (2026-12-18).
-- The release module is about 4.5 MB with the file readers (2.2 MB before
+- The release module is about 4.8 MB with the file readers (2.2 MB before
   them), mostly Bravura (889 KB) and its metadata (533 KB). Later:
   `wasm-opt`, or a font cut down to the glyphs used.
 - `zip` brings `bzip2`, `zstd` (C code) and `lzma-rust2` by default:
@@ -287,8 +366,8 @@ later. They are handled the same way:
    `ScoreDefaults::music_font` or a user setting pick another font (Leland,
    Petaluma), and where would its files come from?
 3. ~~Glyphs in SVG~~: settled, paths in `<defs>` (decision 9).
-4. **Continuous layout**: systems wrapped to the viewer width, no pages
-   (proposed), or one single horizontal line, or both.
+4. ~~Continuous layout~~: settled, both: wrapped to a width, or one line
+   (decision 22).
 5. **Text** (lyrics, chord names, tempo, markers): SVG `<text>` first
    (proposed) or shaped outlines (`harfrust`) for exact widths and PDF.
    Tab fret numbers already use SVG `<text>` (decision 19).
@@ -299,4 +378,4 @@ later. They are handled the same way:
    start (decision 17).
 9. ~~WASM input~~: settled, file bytes (decision 11).
 10. ~~Crate names~~: settled, `renderer` / `renderer_wasm` (decision 8).
-11. **Page size default**: A4 or Letter when `PageLayout` is missing.
+11. ~~Page size default~~: settled, A4 (decision 23).

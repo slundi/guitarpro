@@ -1,8 +1,12 @@
-//! A staff plan → a scene: a fixed number of bars per system; per system
-//! the standard staff and/or the tab, sharing their beat columns (every
-//! voice by onset, spacing by duration) and barlines; beams, tuplets, grace
-//! notes and ties; fret numbers and the tab's rhythm; systems stacked
-//! without overlapping.
+//! Staff plans → a scene. Bars are measured and broken into systems
+//! (greedily by width, at the layout file's breaks, or a fixed number per
+//! system), then justified: every beat column's duration space is
+//! stretched by one factor, never below its content (springs). A system
+//! stacks the shown tracks, each a standard staff and/or a tab; all of
+//! them share the beat columns (every voice of every track, by onset) and
+//! the barlines run through each track's own staves. Beams, tuplets, grace
+//! notes and ties; fret numbers and the tab's rhythm. Systems go on pages,
+//! or one under the other.
 
 mod beams;
 mod chord;
@@ -11,7 +15,8 @@ mod signs;
 mod tab;
 mod ties;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 
 use guitarpro::model::optimized::note::{NoteValue, StemDirection};
 use guitarpro::model::optimized::timeline::BarlineStyle;
@@ -20,13 +25,15 @@ use guitarpro::model::optimized::track::MeasureRepeatKind;
 use self::beams::{TupletSpan, draw_beams, draw_tuplet};
 use self::chord::{ChordInput, ChordLayout, StemPlace, draw_stem, rest_shift, stem_up};
 use self::tab::{LineGap, RhythmBeat, TabGeometry};
-use self::ties::{PlacedHead, draw_ties, tie_above};
+use self::ties::{PlacedHead, SystemFrame, draw_ties, tie_above};
 use crate::options::RenderOptions;
-use crate::prepare::{BarContent, NoteRef, PlannedBar, PlannedBeat, PlannedVoice, StaffPlan};
-use crate::scene::{BarScene, Item, Scene, StaffPlace, SystemScene};
+use crate::prepare::{
+    BarContent, BreakKind, NoteRef, PlannedBar, PlannedBeat, PlannedVoice, StaffPlan,
+};
+use crate::scene::{BarScene, Item, Page, Scene, StaffPlace, SystemScene};
 use crate::smufl::{Glyph, Point, SmuflFont};
 
-/// Space around the music, in staff spaces.
+/// Space around the music in a continuous layout, in staff spaces.
 const PAGE_MARGIN: f32 = 1.0;
 /// Space between one system's lowest item and the next one's highest.
 const SYSTEM_GAP: f32 = 2.5;
@@ -52,68 +59,452 @@ const STAFF_DISTANCE: f32 = 3.0;
 /// The least space between the standard staff's lowest item and the tab's
 /// highest.
 const STAFF_ITEM_GAP: f32 = 1.0;
+/// The least distance from a track's bottom line to the next track's top
+/// line.
+const TRACK_DISTANCE: f32 = 6.0;
+/// The least space between a track's lowest item and the next track's
+/// highest.
+const TRACK_ITEM_GAP: f32 = 1.5;
+/// The least distance from a system's bottom line to the next one's top
+/// line when they hold several tracks (farther than tracks in a system).
+const SYSTEM_DISTANCE: f32 = TRACK_DISTANCE + 2.0;
+/// The last system is stretched to the full width when its natural width
+/// is at least this share of it.
+const LAST_SYSTEM_FILL: f32 = 0.3;
+/// The most a system's duration spaces are stretched.
+const MAX_STRETCH: f32 = 1024.0;
 
-pub(crate) fn layout(plan: &StaffPlan, font: &SmuflFont, options: &RenderOptions) -> Scene {
-    let per_system = usize::from(options.bars_per_system.max(1));
-    let setup = Setup {
-        font,
-        score: plan.score,
-        tab: plan.tab.as_ref().map(|tab| TabGeometry::new(tab, options)),
-        hidden_ties: plan
-            .ties
-            .iter()
-            .filter_map(|tie| {
-                tie.end
-                    .filter(|end| end.bar / per_system == tie.start.bar / per_system)
-            })
-            .collect(),
-    };
-    let mut heads: HashMap<NoteRef, PlacedHead> = HashMap::new();
-    let (mut systems, pieces): (Vec<SystemScene>, Vec<SystemPieces>) = plan
-        .bars
-        .chunks(per_system)
-        .enumerate()
-        .map(|(system, bars)| {
-            let place = SystemPlace {
-                system,
-                first_bar: system * per_system,
-            };
-            layout_system(bars, place, &setup, &mut heads)
+/// Where the systems go.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) enum Frame {
+    Pages(PageFrame),
+    /// No pages, systems wrapped to this width (margins included).
+    Wrapped(f32),
+    /// No pages, every bar on one system (unless a fixed number per
+    /// system is asked).
+    Line,
+}
+
+/// A page and its margins, in staff spaces.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct PageFrame {
+    pub width: f32,
+    pub height: f32,
+    pub top: f32,
+    pub bottom: f32,
+    pub left: f32,
+    pub right: f32,
+    /// Millimetres per staff space.
+    pub millimetres: f32,
+}
+
+impl Frame {
+    /// The width systems are broken and justified to.
+    fn line_width(&self) -> Option<f32> {
+        match self {
+            Frame::Pages(page) => Some(page.width - page.left - page.right),
+            Frame::Wrapped(width) => Some(width - 2.0 * PAGE_MARGIN),
+            Frame::Line => None,
+        }
+    }
+}
+
+pub(crate) fn layout(
+    plans: &[StaffPlan],
+    font: &SmuflFont,
+    options: &RenderOptions,
+    frame: &Frame,
+    breaks: &BTreeMap<usize, BreakKind>,
+) -> Scene {
+    let setup = Setup::new(font, plans, options);
+    let bar_count = plans.first().map_or(0, |plan| plan.bars.len());
+    let systems = break_systems(
+        &setup,
+        plans,
+        frame,
+        options.bars_per_system,
+        breaks,
+        bar_count,
+    );
+    let line_width = frame.line_width();
+    let mut heads: Vec<HashMap<NoteRef, PlacedHead>> = vec![HashMap::new(); plans.len()];
+    let last = systems.len().saturating_sub(1);
+    let mut drafts: Vec<SystemDraft> = Vec::with_capacity(systems.len());
+    for (index, planned) in systems.iter().enumerate() {
+        let mut springs = Vec::new();
+        let mut draft = layout_system(&setup, plans, planned, index, 1.0, &mut heads, &mut springs);
+        if let Some(target) = line_width {
+            let natural = draft.width;
+            if natural < target && (index < last || natural >= LAST_SYSTEM_FILL * target) {
+                let stretch = stretch_for(&springs, natural, target);
+                draft = layout_system(
+                    &setup,
+                    plans,
+                    planned,
+                    index,
+                    stretch,
+                    &mut heads,
+                    &mut Vec::new(),
+                );
+            }
+        }
+        drafts.push(draft);
+    }
+
+    let frames: Vec<SystemFrame> = drafts
+        .iter()
+        .map(|draft| SystemFrame {
+            width: draft.width,
+            music_start: draft.music_start,
         })
-        .unzip();
-    draw_ties(font, &plan.ties, &heads, &mut systems, per_system);
-    for (system, pieces) in systems.iter_mut().zip(pieces) {
-        place_staves(&setup, system, pieces);
+        .collect();
+    // Each plan bar's system and place in it.
+    let mut places: Vec<(usize, usize)> = vec![(0, 0); bar_count];
+    for (system, planned) in systems.iter().enumerate() {
+        for (offset, position) in planned.bars.clone().enumerate() {
+            if let Some(slot) = places.get_mut(position) {
+                *slot = (system, offset);
+            }
+        }
+    }
+    for (track, plan) in plans.iter().enumerate() {
+        let Some(track_heads) = heads.get(track) else {
+            continue;
+        };
+        draw_ties(font, &plan.ties, track_heads, &frames, &mut |bar, item| {
+            if let Some((system, offset)) = places.get(bar)
+                && let Some(track_bar) = drafts
+                    .get_mut(*system)
+                    .and_then(|draft| draft.tracks.get_mut(track))
+                    .and_then(|layer| layer.bars.get_mut(*offset))
+            {
+                track_bar.score.push(item);
+            }
+        });
     }
 
-    let mut scene = Scene::default();
-    let mut cursor_y = PAGE_MARGIN;
-    for mut system in systems {
-        let (top, bottom) = system.vertical_extent(font);
-        system.origin = Point::new(PAGE_MARGIN, cursor_y - top);
-        cursor_y = system.origin.y + bottom + SYSTEM_GAP;
-        scene.width = scene.width.max(system.width + 2.0 * PAGE_MARGIN);
-        scene.systems.push(system);
+    let scenes: Vec<SystemScene> = drafts
+        .into_iter()
+        .map(|draft| place_system(&setup, draft))
+        .collect();
+    let new_pages: Vec<bool> = systems.iter().map(|planned| planned.new_page).collect();
+    arrange(font, frame, scenes, &new_pages, plans.len() > 1)
+}
+
+/// Systems one under the other: each below the previous one's lowest item
+/// by [`SYSTEM_GAP`], and with several tracks its top line at least
+/// [`SYSTEM_DISTANCE`] below the previous one's bottom line.
+struct Stack {
+    /// The highest the next system's items may go.
+    cursor: f32,
+    /// The previous system's bottom line.
+    line: Option<f32>,
+    several: bool,
+}
+
+impl Stack {
+    fn new(top: f32, several: bool) -> Self {
+        Stack {
+            cursor: top,
+            line: None,
+            several,
+        }
     }
-    scene.height = cursor_y - SYSTEM_GAP + PAGE_MARGIN;
+
+    /// The origin y of `system`, whose items start at `top`.
+    fn origin_y(&self, system: &SystemScene, top: f32) -> f32 {
+        let y = self.cursor - top;
+        match (self.several, self.line, system.staves.first()) {
+            (true, Some(line), Some(first)) => y.max(line + SYSTEM_DISTANCE - first.top),
+            _ => y,
+        }
+    }
+
+    /// Puts `system` at `y`, its items reaching `bottom` below its origin.
+    fn place(&mut self, system: &mut SystemScene, x: f32, y: f32, bottom: f32) {
+        system.origin = Point::new(x, y);
+        self.cursor = y + bottom + SYSTEM_GAP;
+        self.line = system.staves.last().map(|staff| y + staff.bottom());
+    }
+}
+
+/// The systems on pages, or one under the other.
+fn arrange(
+    font: &SmuflFont,
+    frame: &Frame,
+    systems: Vec<SystemScene>,
+    new_pages: &[bool],
+    several: bool,
+) -> Scene {
+    let mut scene = Scene::default();
+    match frame {
+        Frame::Pages(page) => {
+            scene.millimetres_per_space = Some(page.millimetres);
+            let limit = page.height - page.bottom;
+            let mut stack = Stack::new(page.top, several);
+            let mut first = 0;
+            for (index, mut system) in systems.into_iter().enumerate() {
+                let (top, bottom) = system.vertical_extent(font);
+                let new_page = new_pages.get(index).copied().unwrap_or(false);
+                let mut y = stack.origin_y(&system, top);
+                if index > first && (new_page || y + bottom > limit) {
+                    scene.pages.push(Page {
+                        width: page.width,
+                        height: page.height,
+                        systems: first..index,
+                    });
+                    first = index;
+                    stack = Stack::new(page.top, several);
+                    y = stack.origin_y(&system, top);
+                }
+                stack.place(&mut system, page.left, y, bottom);
+                scene.systems.push(system);
+            }
+            scene.pages.push(Page {
+                width: page.width,
+                height: page.height,
+                systems: first..scene.systems.len(),
+            });
+        }
+        Frame::Wrapped(_) | Frame::Line => {
+            let mut width: f32 = match frame {
+                Frame::Wrapped(width) => *width,
+                _ => 0.0,
+            };
+            let mut stack = Stack::new(PAGE_MARGIN, several);
+            for mut system in systems {
+                let (top, bottom) = system.vertical_extent(font);
+                let y = stack.origin_y(&system, top);
+                stack.place(&mut system, PAGE_MARGIN, y, bottom);
+                width = width.max(system.width + 2.0 * PAGE_MARGIN);
+                scene.systems.push(system);
+            }
+            scene.pages.push(Page {
+                width,
+                height: stack.cursor - SYSTEM_GAP + PAGE_MARGIN,
+                systems: 0..scene.systems.len(),
+            });
+        }
+    }
     scene
+}
+
+/// A system to lay out: its bars (positions in the plans), and whether it
+/// starts a new page.
+#[derive(Clone, Debug, PartialEq)]
+struct SystemPlan {
+    bars: Range<usize>,
+    new_page: bool,
+}
+
+/// The systems: a fixed number of bars each (restarting at a break hint),
+/// every bar on one line, or as many bars as fit the line width (breaking
+/// at the hints too).
+fn break_systems(
+    setup: &Setup,
+    plans: &[StaffPlan],
+    frame: &Frame,
+    fixed: Option<u16>,
+    breaks: &BTreeMap<usize, BreakKind>,
+    bar_count: usize,
+) -> Vec<SystemPlan> {
+    let pages = matches!(frame, Frame::Pages(_));
+    let mut systems = Vec::new();
+    let mut push = |bars: Range<usize>| {
+        let new_page = pages && breaks.get(&bars.start) == Some(&BreakKind::Page);
+        systems.push(SystemPlan { bars, new_page });
+    };
+    match (fixed, frame.line_width()) {
+        (None, None) => push(0..bar_count),
+        (Some(per), _) => {
+            let per = usize::from(per.max(1));
+            let mut start = 0;
+            for position in 1..bar_count {
+                if position - start >= per || breaks.contains_key(&position) {
+                    push(start..position);
+                    start = position;
+                }
+            }
+            push(start..bar_count);
+        }
+        (None, Some(line)) => {
+            let opener = |position: usize| {
+                start_width(setup, plans, position) + measure_bar(setup, plans, position, true)
+            };
+            let mut start = 0;
+            let mut width = opener(0);
+            for position in 1..bar_count {
+                let more = measure_bar(setup, plans, position, false);
+                if breaks.contains_key(&position) || width + more > line {
+                    push(start..position);
+                    start = position;
+                    width = opener(position);
+                } else {
+                    width += more;
+                }
+            }
+            push(start..bar_count);
+        }
+    }
+    systems
+}
+
+/// The width of the signs opening a system at `position` (with the space
+/// before them): where its music starts.
+fn start_width(setup: &Setup, plans: &[StaffPlan], position: usize) -> f32 {
+    let mut layers: Vec<TrackLayer> = plans.iter().map(|_| TrackLayer::default()).collect();
+    start_signs(setup, plans, position, &mut layers)
+}
+
+/// The natural width of the bar at `position`, opening a system or not.
+fn measure_bar(setup: &Setup, plans: &[StaffPlan], position: usize, opens: bool) -> f32 {
+    let context = BarContext {
+        font: setup.font,
+        setup,
+        plans,
+        position,
+        system: 0,
+        system_start: if opens { position } else { 0 },
+        stretch: 1.0,
+    };
+    let mut bars: Vec<TrackBar> = plans.iter().map(|_| TrackBar::default()).collect();
+    let mut gaps: Vec<Vec<LineGap>> = vec![Vec::new(); plans.len()];
+    let mut heads: Vec<HashMap<NoteRef, PlacedHead>> = vec![HashMap::new(); plans.len()];
+    let mut springs = BarSprings::default();
+    layout_bar(
+        &context,
+        opens,
+        0.0,
+        &mut BarOutput {
+            bars: &mut bars,
+            gaps: &mut gaps,
+            heads: &mut heads,
+            springs: &mut springs,
+        },
+    )
+}
+
+/// A beat column's horizontal room: `fixed` (its content left of the beat)
+/// plus its duration space `ideal` (times the stretch), at least `min`.
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Spring {
+    fixed: f32,
+    ideal: f32,
+    min: f32,
+}
+
+/// A bar's content width as a function of the stretch: `lead` before its
+/// columns, `tail` after them, at least `floor`.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct BarSprings {
+    lead: f32,
+    columns: Vec<Spring>,
+    tail: f32,
+    floor: f32,
+}
+
+impl BarSprings {
+    /// A bar with no beat (whole-bar rests, repeat signs): stretches as
+    /// one column of [`MIN_BAR_WIDTH`].
+    fn whole_bar() -> Self {
+        BarSprings {
+            lead: 0.0,
+            columns: vec![Spring {
+                fixed: 0.0,
+                ideal: MIN_BAR_WIDTH,
+                min: MIN_BAR_WIDTH,
+            }],
+            tail: 0.0,
+            floor: 0.0,
+        }
+    }
+
+    fn width(&self, stretch: f32) -> f32 {
+        let columns: f32 = self
+            .columns
+            .iter()
+            .map(|spring| spring.fixed + (spring.ideal * stretch).max(spring.min))
+            .sum();
+        (self.lead + columns + self.tail).max(self.floor)
+    }
+}
+
+/// The stretch that makes a system of `natural` width (at stretch 1) as
+/// wide as `target`: 1 when it already is, [`MAX_STRETCH`] at most.
+fn stretch_for(springs: &[BarSprings], natural: f32, target: f32) -> f32 {
+    let base: f32 = springs.iter().map(|bar| bar.width(1.0)).sum();
+    let width = |stretch: f32| -> f32 {
+        natural - base + springs.iter().map(|bar| bar.width(stretch)).sum::<f32>()
+    };
+    if width(1.0) >= target {
+        return 1.0;
+    }
+    let mut high = 2.0;
+    while width(high) < target {
+        if high >= MAX_STRETCH {
+            return MAX_STRETCH;
+        }
+        high *= 2.0;
+    }
+    let mut low = 1.0;
+    for _ in 0..50 {
+        let middle = (low + high) / 2.0;
+        if width(middle) < target {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    high
+}
+
+/// A track as every system draws it.
+struct TrackSetup {
+    /// The standard staff is drawn.
+    score: bool,
+    tab: Option<TabGeometry>,
+    /// Each tied-to note's tie start (to hide it on the tab when both are
+    /// in the same system).
+    tie_starts: HashMap<NoteRef, NoteRef>,
 }
 
 /// What every system is drawn with.
 struct Setup<'a> {
     font: &'a SmuflFont,
-    /// The standard staff is drawn.
-    score: bool,
-    tab: Option<TabGeometry>,
-    /// Tied-to notes whose tie starts in the same system: not on the tab.
-    hidden_ties: HashSet<NoteRef>,
+    tracks: Vec<TrackSetup>,
+    /// Where the staves start (after the bracket's room when a track shows
+    /// a score and its tab).
+    staff_left: f32,
 }
 
-/// Which system is laid out, and the plan index of its first bar.
-#[derive(Copy, Clone)]
-struct SystemPlace {
-    system: usize,
-    first_bar: usize,
+impl<'a> Setup<'a> {
+    fn new(font: &'a SmuflFont, plans: &[StaffPlan], options: &RenderOptions) -> Self {
+        let tracks: Vec<TrackSetup> = plans
+            .iter()
+            .map(|plan| TrackSetup {
+                score: plan.score,
+                tab: plan.tab.as_ref().map(|tab| TabGeometry::new(tab, options)),
+                tie_starts: plan
+                    .ties
+                    .iter()
+                    .filter_map(|tie| tie.end.map(|end| (end, tie.start)))
+                    .collect(),
+            })
+            .collect();
+        let staff_left = if tracks
+            .iter()
+            .any(|track| track.score && track.tab.is_some())
+        {
+            BRACKET_ROOM
+        } else {
+            0.0
+        };
+        Setup {
+            font,
+            tracks,
+            staff_left,
+        }
+    }
 }
 
 /// A barline, drawn once the staves are placed.
@@ -129,228 +520,365 @@ enum BarlineKind {
 
 #[derive(Copy, Clone, Debug)]
 struct PendingBarline {
-    /// The bar, in its system, and where in its items the barline goes.
-    bar: usize,
+    /// Where in the bar's standard-staff items the barline goes.
     index: usize,
     x: f32,
     kind: BarlineKind,
 }
 
-/// What a system draws on its tab, the tab's top string at y = 0.
+/// What a bar draws for one track: on its standard staff (y = 0 its top
+/// line), on its tab (top string at y = 0), and its barlines to draw.
 #[derive(Default)]
-struct TabLayer {
-    items: Vec<Item>,
-    bars: Vec<Vec<Item>>,
-    gaps: Vec<LineGap>,
-}
-
-/// A system's parts that wait until its staves are placed.
-struct SystemPieces {
-    staff_left: f32,
-    tab: TabLayer,
+struct TrackBar {
+    score: Vec<Item>,
+    tab: Vec<Item>,
     barlines: Vec<PendingBarline>,
 }
 
-fn layout_system(
-    bars: &[PlannedBar],
-    place: SystemPlace,
+/// What a system draws for one track before the staves are placed.
+#[derive(Default)]
+struct TrackLayer {
+    /// Staff lines, clef, key and time at the start (standard staff).
+    items: Vec<Item>,
+    /// The tab's clef and time at the start.
+    tab_items: Vec<Item>,
+    gaps: Vec<LineGap>,
+    bars: Vec<TrackBar>,
+}
+
+/// A laid-out system before its tracks are stacked.
+struct SystemDraft {
+    width: f32,
+    music_start: f32,
+    /// Its bars' indices in the score.
+    indices: Vec<u16>,
+    tracks: Vec<TrackLayer>,
+}
+
+/// The signs opening a system at `position` on each track: clef (and the
+/// TAB clef), key, time signature when it changes; returns where the
+/// music starts.
+fn start_signs(
     setup: &Setup,
-    heads: &mut HashMap<NoteRef, PlacedHead>,
-) -> (SystemScene, SystemPieces) {
+    plans: &[StaffPlan],
+    position: usize,
+    layers: &mut [TrackLayer],
+) -> f32 {
     let font = setup.font;
-    let mut system = SystemScene::default();
-    let staff_left = if setup.score && setup.tab.is_some() {
-        BRACKET_ROOM
-    } else {
-        0.0
-    };
-    let mut pieces = SystemPieces {
-        staff_left,
-        tab: TabLayer::default(),
-        barlines: Vec::new(),
-    };
-    let Some(first) = bars.first() else {
-        return (system, pieces);
-    };
-    let mut x = staff_left + CLEF_MARGIN;
+    let mut x = setup.staff_left + CLEF_MARGIN;
     let mut clef_width: f32 = 0.0;
-    if setup.score {
-        clef_width = signs::clef(font, first.clef, false, x, &mut system.items);
-    }
-    if let Some(geometry) = &setup.tab {
-        clef_width = clef_width.max(tab::clef(font, geometry, x, &mut pieces.tab.items));
+    for ((track, plan), layer) in setup.tracks.iter().zip(plans).zip(layers.iter_mut()) {
+        let Some(bar) = plan.bars.get(position) else {
+            continue;
+        };
+        if track.score {
+            clef_width = clef_width.max(signs::clef(font, bar.clef, false, x, &mut layer.items));
+        }
+        if let Some(geometry) = &track.tab {
+            clef_width = clef_width.max(tab::clef(font, geometry, x, &mut layer.tab_items));
+        }
     }
     x += clef_width + SIGN_GAP;
-    if setup.score {
-        let key = if first.key_changed {
+    let mut key_width: f32 = 0.0;
+    for ((track, plan), layer) in setup.tracks.iter().zip(plans).zip(layers.iter_mut()) {
+        let Some(bar) = plan.bars.get(position).filter(|_| track.score) else {
+            continue;
+        };
+        let width = if bar.key_changed {
             signs::key_change(
                 font,
-                first.clef,
-                first.previous_key,
-                first.key_fifths,
+                bar.clef,
+                bar.previous_key,
+                bar.key_fifths,
                 x,
-                &mut system.items,
+                &mut layer.items,
             )
         } else {
-            signs::key(font, first.clef, first.key_fifths, x, &mut system.items)
+            signs::key(font, bar.clef, bar.key_fifths, x, &mut layer.items)
         };
-        if key > 0.0 {
-            x += key + SIGN_GAP;
-        }
+        key_width = key_width.max(width);
     }
-    if first.time_changed {
+    if key_width > 0.0 {
+        x += key_width + SIGN_GAP;
+    }
+    let time_changed = plans
+        .first()
+        .and_then(|plan| plan.bars.get(position))
+        .filter(|bar| bar.time_changed)
+        .map(|bar| bar.time);
+    if let Some(time) = time_changed {
         let mut width: f32 = 0.0;
-        if setup.score {
-            width = signs::time(font, first.time, x, &mut system.items);
-        }
-        if let Some(geometry) = &setup.tab {
-            width = width.max(tab::time(
-                font,
-                geometry,
-                first.time,
-                x,
-                &mut pieces.tab.items,
-            ));
+        for (track, layer) in setup.tracks.iter().zip(layers.iter_mut()) {
+            if track.score {
+                width = width.max(signs::time(font, time, x, &mut layer.items));
+            }
+            if let Some(geometry) = &track.tab {
+                width = width.max(tab::time(font, geometry, time, x, &mut layer.tab_items));
+            }
         }
         x += width + SIGN_GAP;
     }
-    system.music_start = x;
+    x
+}
 
-    for (offset, bar) in bars.iter().enumerate() {
-        let mut scene = BarScene {
-            index: bar.index,
-            items: Vec::new(),
-        };
-        let mut tab_items = Vec::new();
+fn layout_system(
+    setup: &Setup,
+    plans: &[StaffPlan],
+    planned: &SystemPlan,
+    system: usize,
+    stretch: f32,
+    heads: &mut [HashMap<NoteRef, PlacedHead>],
+    springs: &mut Vec<BarSprings>,
+) -> SystemDraft {
+    let font = setup.font;
+    let mut layers: Vec<TrackLayer> = plans.iter().map(|_| TrackLayer::default()).collect();
+    let first = planned.bars.start;
+    let mut x = start_signs(setup, plans, first, &mut layers);
+    let music_start = x;
+    let mut gaps: Vec<Vec<LineGap>> = vec![Vec::new(); plans.len()];
+    let mut indices = Vec::with_capacity(planned.bars.len());
+    for position in planned.bars.clone() {
         let context = BarContext {
             font,
             setup,
-            bar,
-            position: place.first_bar + offset,
-            system: place.system,
-            offset,
+            plans,
+            position,
+            system,
+            system_start: first,
+            stretch,
         };
-        let mut out = BarOutput {
-            score: &mut scene.items,
-            tab: &mut tab_items,
-            gaps: &mut pieces.tab.gaps,
-            barlines: &mut pieces.barlines,
-        };
-        x = layout_bar(&context, offset == 0, x, &mut out, heads);
-        system.bars.push(scene);
-        pieces.tab.bars.push(tab_items);
+        let mut bars: Vec<TrackBar> = plans.iter().map(|_| TrackBar::default()).collect();
+        let mut bar_springs = BarSprings::default();
+        x = layout_bar(
+            &context,
+            position == first,
+            x,
+            &mut BarOutput {
+                bars: &mut bars,
+                gaps: &mut gaps,
+                heads,
+                springs: &mut bar_springs,
+            },
+        );
+        springs.push(bar_springs);
+        for (layer, bar) in layers.iter_mut().zip(bars) {
+            layer.bars.push(bar);
+        }
+        if let Some(bar) = plans.first().and_then(|plan| plan.bars.get(position)) {
+            indices.push(bar.index);
+        }
     }
 
-    if setup.score {
-        let thickness = font.engraving_defaults().staff_line_thickness;
+    let thickness = font.engraving_defaults().staff_line_thickness;
+    for ((track, layer), track_gaps) in setup.tracks.iter().zip(layers.iter_mut()).zip(gaps) {
+        layer.gaps = track_gaps;
+        if !track.score {
+            continue;
+        }
         for line in 0..5 {
             let y = line as f32;
-            system.items.insert(
+            layer.items.insert(
                 0,
                 Item::Line {
-                    from: Point::new(staff_left, y),
+                    from: Point::new(setup.staff_left, y),
                     to: Point::new(x, y),
                     thickness,
                 },
             );
         }
     }
-    system.width = x;
-    (system, pieces)
+    SystemDraft {
+        width: x,
+        music_start,
+        indices,
+        tracks: layers,
+    }
 }
 
-/// Puts the tab under the standard staff (clear of its lowest item), draws
-/// the tab's lines, the bracket and the barlines across the staves.
-fn place_staves(setup: &Setup, system: &mut SystemScene, pieces: SystemPieces) {
+/// The highest and lowest y of some items, and of `staves` (top line,
+/// bottom line) when given.
+fn items_extent<'a>(
+    font: &SmuflFont,
+    items: impl IntoIterator<Item = &'a Item>,
+    staves: (f32, f32),
+) -> (f32, f32) {
+    items
+        .into_iter()
+        .map(|item| item.bounds(font))
+        .fold(staves, |(top, bottom), bounds| {
+            (
+                top.min(bounds.south_west.y),
+                bottom.max(bounds.north_east.y),
+            )
+        })
+}
+
+/// Stacks a system's tracks: in each, the tab under the standard staff
+/// (clear of its lowest item), its lines, bracket and barlines; each track
+/// under the one before (clear of its lowest item); a line joining every
+/// staff at the system's start.
+fn place_system(setup: &Setup, draft: SystemDraft) -> SystemScene {
     let font = setup.font;
-    let mut staves: Vec<StaffPlace> = Vec::new();
-    if setup.score {
-        staves.push(signs::SCORE_STAFF);
-    }
-    if let Some(geometry) = &setup.tab {
-        let SystemPieces { tab: layer, .. } = &pieces;
-        let top = if setup.score {
-            let (_, score_bottom) = system.vertical_extent(font);
-            let (tab_top, _) = vertical_span(
+    let mut system = SystemScene {
+        width: draft.width,
+        music_start: draft.music_start,
+        bars: draft
+            .indices
+            .iter()
+            .map(|index| BarScene {
+                index: *index,
+                items: Vec::new(),
+            })
+            .collect(),
+        ..SystemScene::default()
+    };
+    // The previous track's bottom line and lowest item.
+    let mut previous: Option<(f32, f32)> = None;
+    for (track, layer) in setup.tracks.iter().zip(draft.tracks) {
+        let TrackLayer {
+            mut items,
+            tab_items,
+            gaps,
+            bars,
+        } = layer;
+        let mut bar_scores: Vec<Vec<Item>> = Vec::with_capacity(bars.len());
+        let mut bar_tabs: Vec<Vec<Item>> = Vec::with_capacity(bars.len());
+        let mut barlines: Vec<Vec<PendingBarline>> = Vec::with_capacity(bars.len());
+        for bar in bars {
+            bar_scores.push(bar.score);
+            bar_tabs.push(bar.tab);
+            barlines.push(bar.barlines);
+        }
+        let mut staves: Vec<StaffPlace> = Vec::new();
+        if track.score {
+            staves.push(signs::SCORE_STAFF);
+        }
+        if let Some(geometry) = &track.tab {
+            let top = if track.score {
+                let (_, score_bottom) = items_extent(
+                    font,
+                    items.iter().chain(bar_scores.iter().flatten()),
+                    (0.0, 4.0),
+                );
+                let (tab_top, _) = items_extent(
+                    font,
+                    tab_items.iter().chain(bar_tabs.iter().flatten()),
+                    (f32::INFINITY, f32::NEG_INFINITY),
+                );
+                (4.0 + STAFF_DISTANCE).max(score_bottom + STAFF_ITEM_GAP - tab_top.min(0.0))
+            } else {
+                0.0
+            };
+            tab::string_lines(
                 font,
-                &layer
-                    .items
-                    .iter()
-                    .chain(layer.bars.iter().flatten())
-                    .cloned()
-                    .collect::<Vec<_>>(),
+                geometry,
+                (setup.staff_left, draft.width),
+                &gaps,
+                top,
+                &mut items,
             );
-            (4.0 + STAFF_DISTANCE).max(score_bottom + STAFF_ITEM_GAP - tab_top.min(0.0))
-        } else {
-            0.0
-        };
-        tab::string_lines(
-            font,
-            geometry,
-            (pieces.staff_left, system.width),
-            &layer.gaps,
-            top,
-            &mut system.items,
-        );
-        for item in &layer.items {
-            let mut item = item.clone();
-            item.shift(0.0, top);
-            system.items.push(item);
-        }
-        for (scene, items) in system.bars.iter_mut().zip(&layer.bars) {
-            for item in items {
-                let mut item = item.clone();
+            for mut item in tab_items {
                 item.shift(0.0, top);
-                scene.items.push(item);
+                items.push(item);
             }
+            for item in bar_tabs.iter_mut().flatten() {
+                item.shift(0.0, top);
+            }
+            staves.push(geometry.place(top));
         }
-        staves.push(geometry.place(top));
-    }
-    if let (true, Some(first), Some(last)) = (staves.len() > 1, staves.first(), staves.last()) {
-        bracket(
-            font,
-            pieces.staff_left,
-            first.top,
-            last.bottom(),
-            &mut system.items,
-        );
-    }
-    for pending in pieces.barlines.iter().rev() {
-        let Some(scene) = system.bars.get_mut(pending.bar) else {
+        let (Some(first_staff), Some(last_staff)) = (staves.first(), staves.last()) else {
             continue;
         };
-        let mut drawn = Vec::new();
-        match pending.kind {
-            BarlineKind::RepeatOpen => {
-                signs::repeat_open(font, pending.x, &staves, &mut drawn);
-            }
-            BarlineKind::Right {
-                style,
-                repeat_close,
-                last,
-            } => {
-                signs::barline(
+        let offset = match previous {
+            None => 0.0,
+            Some((bottom_line, lowest)) => {
+                let (own_top, _) = items_extent(
                     font,
-                    style,
-                    repeat_close,
-                    last,
-                    pending.x,
-                    &staves,
-                    &mut drawn,
+                    items
+                        .iter()
+                        .chain(bar_scores.iter().flatten())
+                        .chain(bar_tabs.iter().flatten()),
+                    (first_staff.top, last_staff.bottom()),
                 );
+                (bottom_line + TRACK_DISTANCE).max(lowest + TRACK_ITEM_GAP - own_top)
+            }
+        };
+        if offset != 0.0 {
+            for item in items
+                .iter_mut()
+                .chain(bar_scores.iter_mut().flatten())
+                .chain(bar_tabs.iter_mut().flatten())
+            {
+                item.shift(0.0, offset);
+            }
+            for staff in &mut staves {
+                staff.top += offset;
             }
         }
-        let index = pending.index.min(scene.items.len());
-        scene.items.splice(index..index, drawn);
+        if let (true, Some(first), Some(last)) = (staves.len() > 1, staves.first(), staves.last()) {
+            bracket(font, setup.staff_left, first.top, last.bottom(), &mut items);
+        }
+        for (score, pending) in bar_scores.iter_mut().zip(&barlines) {
+            for barline in pending.iter().rev() {
+                let mut drawn = Vec::new();
+                match barline.kind {
+                    BarlineKind::RepeatOpen => {
+                        signs::repeat_open(font, barline.x, &staves, &mut drawn);
+                    }
+                    BarlineKind::Right {
+                        style,
+                        repeat_close,
+                        last,
+                    } => {
+                        signs::barline(
+                            font,
+                            style,
+                            repeat_close,
+                            last,
+                            barline.x,
+                            &staves,
+                            &mut drawn,
+                        );
+                    }
+                }
+                let index = barline.index.min(score.len());
+                score.splice(index..index, drawn);
+            }
+        }
+        let (_, lowest) = items_extent(
+            font,
+            items
+                .iter()
+                .chain(bar_scores.iter().flatten())
+                .chain(bar_tabs.iter().flatten()),
+            (
+                staves.first().map_or(0.0, |staff| staff.top),
+                staves.last().map_or(0.0, StaffPlace::bottom),
+            ),
+        );
+        previous = Some((staves.last().map_or(0.0, StaffPlace::bottom), lowest));
+        system.items.append(&mut items);
+        for ((scene, score), tab) in system.bars.iter_mut().zip(bar_scores).zip(bar_tabs) {
+            scene.items.extend(score);
+            scene.items.extend(tab);
+        }
+        system.staves.append(&mut staves);
     }
-    system.staves = staves;
+    if let (true, Some(first), Some(last)) = (
+        system.staves.len() > 1,
+        system.staves.first(),
+        system.staves.last(),
+    ) {
+        let (top, bottom) = (first.top, last.bottom());
+        system_line(font, setup.staff_left, top, bottom, &mut system.items);
+    }
+    system
 }
 
-/// The bracket joining the staves from `top` to `bottom`, left of `left`
-/// where a thin line joins them.
+/// The bracket joining a score and its tab from `top` to `bottom`, left
+/// of `left`.
 fn bracket(font: &SmuflFont, left: f32, top: f32, bottom: f32, items: &mut Vec<Item>) {
-    let defaults = font.engraving_defaults();
-    let thickness = defaults.bracket_thickness;
+    let thickness = font.engraving_defaults().bracket_thickness;
     let x = left - BRACKET_ROOM;
     items.push(Item::Line {
         from: Point::new(x + thickness / 2.0, top),
@@ -365,7 +893,11 @@ fn bracket(font: &SmuflFont, left: f32, top: f32, bottom: f32, items: &mut Vec<I
         glyph: Glyph::BracketBottom,
         at: Point::new(x, bottom),
     });
-    let thin = defaults.thin_barline_thickness;
+}
+
+/// The thin line joining every staff of a system at its start.
+fn system_line(font: &SmuflFont, left: f32, top: f32, bottom: f32, items: &mut Vec<Item>) {
+    let thin = font.engraving_defaults().thin_barline_thickness;
     items.push(Item::Line {
         from: Point::new(left + thin / 2.0, top),
         to: Point::new(left + thin / 2.0, bottom),
@@ -373,135 +905,202 @@ fn bracket(font: &SmuflFont, left: f32, top: f32, bottom: f32, items: &mut Vec<I
     });
 }
 
-/// A bar being laid out: the font, the setup, the bar, its index in the
-/// plan and in its system, and its system.
+/// A bar being laid out: the font, the setup, the tracks' plans, the bar's
+/// position in them, its system and where that system starts, and the
+/// system's stretch.
 struct BarContext<'a> {
     font: &'a SmuflFont,
     setup: &'a Setup<'a>,
-    bar: &'a PlannedBar,
+    plans: &'a [StaffPlan],
     position: usize,
     system: usize,
-    offset: usize,
+    /// The plan position of the system's first bar.
+    system_start: usize,
+    stretch: f32,
 }
 
-/// Where a bar draws: its standard-staff items, its tab items (top string
-/// at y = 0), the tab's line gaps and the barlines to draw.
+impl BarContext<'_> {
+    /// The bar in a track's plan.
+    fn bar(&self, track: usize) -> Option<&PlannedBar> {
+        self.plans
+            .get(track)
+            .and_then(|plan| plan.bars.get(self.position))
+    }
+}
+
+/// Where a bar draws, per track: its items, the tab's line gaps, the
+/// placed noteheads; and its springs.
 struct BarOutput<'a> {
-    score: &'a mut Vec<Item>,
-    tab: &'a mut Vec<Item>,
-    gaps: &'a mut Vec<LineGap>,
-    barlines: &'a mut Vec<PendingBarline>,
+    bars: &'a mut [TrackBar],
+    gaps: &'a mut [Vec<LineGap>],
+    heads: &'a mut [HashMap<NoteRef, PlacedHead>],
+    springs: &'a mut BarSprings,
 }
 
-/// Lays a bar out from `x` (just after the previous barline, or the
-/// system's start signs); returns the x after its right barline.
-fn layout_bar(
-    context: &BarContext,
-    opens_system: bool,
-    start: f32,
-    out: &mut BarOutput,
-    heads: &mut HashMap<NoteRef, PlacedHead>,
-) -> f32 {
-    let (font, bar, setup) = (context.font, context.bar, context.setup);
+/// Lays a bar out on every track from `x` (just after the previous
+/// barline, or the system's start signs); returns the x after its right
+/// barline.
+fn layout_bar(context: &BarContext, opens_system: bool, start: f32, out: &mut BarOutput) -> f32 {
+    let (font, setup) = (context.font, context.setup);
+    let Some(shared) = context.bar(0) else {
+        return start;
+    };
     let mut x = start;
     if !opens_system {
-        if bar.clef_changed && setup.score {
-            x += signs::clef(font, bar.clef, true, x + CHANGE_MARGIN, out.score)
-                + CHANGE_MARGIN
-                + SIGN_GAP;
-        }
-        if bar.key_changed && setup.score {
-            let key = signs::key_change(
-                font,
-                bar.clef,
-                bar.previous_key,
-                bar.key_fifths,
-                x + CHANGE_MARGIN,
-                out.score,
-            );
-            if key > 0.0 {
-                x += key + CHANGE_MARGIN + SIGN_GAP;
-            }
-        }
-        if bar.time_changed {
-            let mut width: f32 = 0.0;
-            if setup.score {
-                width = signs::time(font, bar.time, x + CHANGE_MARGIN, out.score);
-            }
-            if let Some(geometry) = &setup.tab {
-                width = width.max(tab::time(
+        let mut clef_width: Option<f32> = None;
+        for (index, track) in setup.tracks.iter().enumerate() {
+            let (Some(bar), Some(track_bar)) = (context.bar(index), out.bars.get_mut(index)) else {
+                continue;
+            };
+            if bar.clef_changed && track.score {
+                let width = signs::clef(
                     font,
-                    geometry,
-                    bar.time,
+                    bar.clef,
+                    true,
                     x + CHANGE_MARGIN,
-                    out.tab,
-                ));
+                    &mut track_bar.score,
+                );
+                clef_width = Some(clef_width.unwrap_or(0.0).max(width));
+            }
+        }
+        if let Some(width) = clef_width {
+            x += width + CHANGE_MARGIN + SIGN_GAP;
+        }
+        if shared.key_changed {
+            let mut key_width: f32 = 0.0;
+            for (index, track) in setup.tracks.iter().enumerate() {
+                let (Some(bar), Some(track_bar)) = (context.bar(index), out.bars.get_mut(index))
+                else {
+                    continue;
+                };
+                if track.score {
+                    key_width = key_width.max(signs::key_change(
+                        font,
+                        bar.clef,
+                        bar.previous_key,
+                        bar.key_fifths,
+                        x + CHANGE_MARGIN,
+                        &mut track_bar.score,
+                    ));
+                }
+            }
+            if key_width > 0.0 {
+                x += key_width + CHANGE_MARGIN + SIGN_GAP;
+            }
+        }
+        if shared.time_changed {
+            let mut width: f32 = 0.0;
+            for (track, track_bar) in setup.tracks.iter().zip(out.bars.iter_mut()) {
+                if track.score {
+                    width = width.max(signs::time(
+                        font,
+                        shared.time,
+                        x + CHANGE_MARGIN,
+                        &mut track_bar.score,
+                    ));
+                }
+                if let Some(geometry) = &track.tab {
+                    width = width.max(tab::time(
+                        font,
+                        geometry,
+                        shared.time,
+                        x + CHANGE_MARGIN,
+                        &mut track_bar.tab,
+                    ));
+                }
             }
             x += width + CHANGE_MARGIN + SIGN_GAP;
         }
     }
-    if bar.repeat_open {
-        out.barlines.push(PendingBarline {
-            bar: context.offset,
-            index: out.score.len(),
-            x,
-            kind: BarlineKind::RepeatOpen,
-        });
+    if shared.repeat_open {
+        for track_bar in out.bars.iter_mut() {
+            track_bar.barlines.push(PendingBarline {
+                index: track_bar.score.len(),
+                x,
+                kind: BarlineKind::RepeatOpen,
+            });
+        }
         x += signs::repeat_open(font, x, &[], &mut Vec::new());
     }
     let content_start = x;
     x += if opens_system { 0.0 } else { BAR_PADDING };
 
-    match &bar.content {
-        BarContent::Voices(voices) => {
-            x = layout_voices(context, voices, content_start, x, out, heads);
-        }
-        BarContent::Rest => {
-            let end = content_start + MIN_BAR_WIDTH;
-            if setup.score {
-                centred(font, Glyph::RestWhole, 1.0, content_start, end, out.score);
-            }
-            if let Some(geometry) = setup.tab.as_ref().filter(|geometry| geometry.rhythm) {
-                tab_whole_rest(font, geometry, content_start, end, out.tab);
-            }
-            x = end;
-        }
-        BarContent::Repeat(kind) => {
-            let glyph = match kind {
-                MeasureRepeatKind::Single => Glyph::Repeat1Bar,
-                MeasureRepeatKind::Double => Glyph::Repeat2Bars,
-                MeasureRepeatKind::Fourth => Glyph::Repeat4Bars,
-                MeasureRepeatKind::Slash => Glyph::RepeatBarSlash,
-            };
-            let end = content_start + MIN_BAR_WIDTH;
-            if setup.score {
-                centred(font, glyph, 2.0, content_start, end, out.score);
-            }
-            if let Some(geometry) = &setup.tab {
-                centred(font, glyph, geometry.middle(), content_start, end, out.tab);
-            }
-            x = end;
-        }
-    }
-    out.barlines.push(PendingBarline {
-        bar: context.offset,
-        index: out.score.len(),
-        x,
-        kind: BarlineKind::Right {
-            style: bar.right_barline,
-            repeat_close: bar.repeat_close,
-            last: bar.last,
-        },
+    let has_voices = (0..setup.tracks.len()).any(|track| {
+        context
+            .bar(track)
+            .is_some_and(|bar| matches!(bar.content, BarContent::Voices(_)))
     });
-    x + signs::barline(
-        font,
-        bar.right_barline,
-        bar.repeat_close,
-        bar.last,
-        x,
-        &[],
-        &mut Vec::new(),
-    )
+    if has_voices {
+        x = layout_columns(context, content_start, x, out);
+    } else {
+        *out.springs = BarSprings::whole_bar();
+        x = content_start + out.springs.width(context.stretch);
+    }
+
+    let mut barline_width: f32 = 0.0;
+    for (index, track) in setup.tracks.iter().enumerate() {
+        let (Some(bar), Some(track_bar)) = (context.bar(index), out.bars.get_mut(index)) else {
+            continue;
+        };
+        match &bar.content {
+            BarContent::Voices(_) => {}
+            BarContent::Rest => {
+                if track.score {
+                    centred(
+                        font,
+                        Glyph::RestWhole,
+                        1.0,
+                        content_start,
+                        x,
+                        &mut track_bar.score,
+                    );
+                }
+                if let Some(geometry) = track.tab.as_ref().filter(|geometry| geometry.rhythm) {
+                    tab_whole_rest(font, geometry, content_start, x, &mut track_bar.tab);
+                }
+            }
+            BarContent::Repeat(kind) => {
+                let glyph = match kind {
+                    MeasureRepeatKind::Single => Glyph::Repeat1Bar,
+                    MeasureRepeatKind::Double => Glyph::Repeat2Bars,
+                    MeasureRepeatKind::Fourth => Glyph::Repeat4Bars,
+                    MeasureRepeatKind::Slash => Glyph::RepeatBarSlash,
+                };
+                if track.score {
+                    centred(font, glyph, 2.0, content_start, x, &mut track_bar.score);
+                }
+                if let Some(geometry) = &track.tab {
+                    centred(
+                        font,
+                        glyph,
+                        geometry.middle(),
+                        content_start,
+                        x,
+                        &mut track_bar.tab,
+                    );
+                }
+            }
+        }
+        track_bar.barlines.push(PendingBarline {
+            index: track_bar.score.len(),
+            x,
+            kind: BarlineKind::Right {
+                style: bar.right_barline,
+                repeat_close: bar.repeat_close,
+                last: bar.last,
+            },
+        });
+        barline_width = barline_width.max(signs::barline(
+            font,
+            bar.right_barline,
+            bar.repeat_close,
+            bar.last,
+            x,
+            &[],
+            &mut Vec::new(),
+        ));
+    }
+    x + barline_width
 }
 
 /// A whole-bar rest on the tab, centred between `start` and `end`.
@@ -584,14 +1183,14 @@ struct Entry {
 /// Lays out one beat around x = 0: rest or chord, its own stem when not
 /// beamed, its grace notes.
 fn layout_beat(
-    context: &BarContext,
+    font: &SmuflFont,
+    bar: &PlannedBar,
     voice: &PlannedVoice,
     beat: &PlannedBeat,
     up: bool,
     beamed: bool,
 ) -> ChordLayout {
-    let font = context.font;
-    let clef = context.bar.clef;
+    let clef = bar.clef;
     let mut layout = if beat.notes.is_empty() {
         chord::rest(
             font,
@@ -757,11 +1356,12 @@ struct TabCell {
     rest: Option<ChordLayout>,
 }
 
-/// The fret numbers of a column's beats: tied-to notes hidden, or in
-/// parentheses when their tie starts in an earlier system (or before the
-/// drawn bars).
+/// The fret numbers of a track's beats in a column: tied-to notes hidden
+/// when their tie starts in the same system, else in parentheses (also
+/// when it starts before the drawn bars).
 fn tab_cell(
     context: &BarContext,
+    track: &TrackSetup,
     geometry: &TabGeometry,
     voices: &[PlannedVoice],
     members: &[(usize, usize)],
@@ -787,7 +1387,11 @@ fn tab_cell(
                     beat: beat_index,
                     note: note_index,
                 };
-                (!context.setup.hidden_ties.contains(&note_ref)).then_some((string, fret, true))
+                let hidden = track
+                    .tie_starts
+                    .get(&note_ref)
+                    .is_some_and(|start| start.bar >= context.system_start);
+                (!hidden).then_some((string, fret, true))
             })
             .collect()
     };
@@ -821,207 +1425,334 @@ fn tab_cell(
     }
 }
 
-/// The voices of a bar in columns by onset from `x`; returns the x where
-/// the barline goes.
-fn layout_voices(
+/// A track's beats in a bar, by onset column, while they're laid out.
+struct TrackColumns<'a> {
+    track: usize,
+    bar: &'a PlannedBar,
+    voices: &'a [PlannedVoice],
+    directions: Vec<Vec<bool>>,
+    beamed: Vec<Vec<bool>>,
+    columns: BTreeMap<u32, Vec<(usize, usize)>>,
+    placed: Vec<Vec<Option<PlacedBeat>>>,
+    rhythm: Vec<Option<RhythmBeat>>,
+}
+
+impl<'a> TrackColumns<'a> {
+    fn new(track: usize, bar: &'a PlannedBar, voices: &'a [PlannedVoice]) -> Self {
+        let mut columns: BTreeMap<u32, Vec<(usize, usize)>> = BTreeMap::new();
+        for (voice_index, voice) in voices.iter().enumerate() {
+            if voice.whole_rest {
+                continue;
+            }
+            for (beat_index, beat) in voice.beats.iter().enumerate() {
+                columns
+                    .entry(beat.onset)
+                    .or_default()
+                    .push((voice_index, beat_index));
+            }
+        }
+        TrackColumns {
+            track,
+            bar,
+            voices,
+            directions: voices
+                .iter()
+                .map(|voice| stem_directions(voice, bar))
+                .collect(),
+            beamed: voices
+                .iter()
+                .map(|voice| {
+                    let mut flags = vec![false; voice.beats.len()];
+                    for index in voice.beams.iter().flatten() {
+                        if let Some(flag) = flags.get_mut(*index) {
+                            *flag = true;
+                        }
+                    }
+                    flags
+                })
+                .collect(),
+            columns,
+            placed: voices
+                .iter()
+                .map(|voice| vec![None; voice.beats.len()])
+                .collect(),
+            rhythm: vec![None; voices.first().map_or(0, |voice| voice.beats.len())],
+        }
+    }
+
+    /// Where its last beat ends, at least the bar's length.
+    fn end(&self) -> u32 {
+        self.voices
+            .iter()
+            .filter(|voice| !voice.whole_rest)
+            .flat_map(|voice| &voice.beats)
+            .map(|beat| beat.onset + beat.ticks)
+            .fold(self.bar.length, u32::max)
+    }
+}
+
+/// The voices of every track of a bar in shared columns by onset from `x`;
+/// returns the x where the barline goes.
+fn layout_columns(
     context: &BarContext,
-    voices: &[PlannedVoice],
     content_start: f32,
     start: f32,
     out: &mut BarOutput,
-    heads: &mut HashMap<NoteRef, PlacedHead>,
 ) -> f32 {
-    let (font, bar, setup) = (context.font, context.bar, context.setup);
-    let directions: Vec<Vec<bool>> = voices
-        .iter()
-        .map(|voice| stem_directions(voice, bar))
-        .collect();
-    let beamed: Vec<Vec<bool>> = voices
-        .iter()
-        .map(|voice| {
-            let mut flags = vec![false; voice.beats.len()];
-            for index in voice.beams.iter().flatten() {
-                if let Some(flag) = flags.get_mut(*index) {
-                    *flag = true;
-                }
-            }
-            flags
-        })
-        .collect();
-
-    let mut columns: BTreeMap<u32, Vec<(usize, usize)>> = BTreeMap::new();
-    let mut bar_end = bar.length;
-    for (voice_index, voice) in voices.iter().enumerate() {
-        if voice.whole_rest {
+    let (font, setup) = (context.font, context.setup);
+    let mut parts: Vec<TrackColumns> = Vec::new();
+    for index in 0..setup.tracks.len() {
+        let Some(bar) = context.bar(index) else {
             continue;
-        }
-        for (beat_index, beat) in voice.beats.iter().enumerate() {
-            columns
-                .entry(beat.onset)
-                .or_default()
-                .push((voice_index, beat_index));
-            bar_end = bar_end.max(beat.onset + beat.ticks);
+        };
+        if let BarContent::Voices(voices) = &bar.content {
+            parts.push(TrackColumns::new(index, bar, voices));
         }
     }
+    let quarter = context.bar(0).map_or(960, |bar| bar.quarter);
+    let bar_end = parts
+        .iter()
+        .map(TrackColumns::end)
+        .chain((0..setup.tracks.len()).filter_map(|track| context.bar(track).map(|bar| bar.length)))
+        .max()
+        .unwrap_or(0);
+    let onsets: Vec<u32> = parts
+        .iter()
+        .flat_map(|part| part.columns.keys().copied())
+        .collect::<BTreeSet<u32>>()
+        .into_iter()
+        .collect();
 
     // A fret number's centre, from a column's x: a notehead's middle.
     let number_centre = signs::glyph_width(font, Glyph::NoteheadBlack, 1.18) / 2.0;
-    let mut placed: Vec<Vec<Option<PlacedBeat>>> = voices
-        .iter()
-        .map(|voice| vec![None; voice.beats.len()])
-        .collect();
-    let mut rhythm: Vec<Option<RhythmBeat>> =
-        vec![None; voices.first().map_or(0, |voice| voice.beats.len())];
-    let onsets: Vec<u32> = columns.keys().copied().collect();
+    out.springs.lead = start - content_start;
     let mut x = start;
-    for (column, (onset, members)) in columns.iter().enumerate() {
-        let mut entries: Vec<Entry> = members
-            .iter()
-            .filter_map(|(voice_index, beat_index)| {
-                let voice = voices.get(*voice_index)?;
-                let beat = voice.beats.get(*beat_index)?;
-                let up = directions[*voice_index][*beat_index];
-                Some(Entry {
-                    voice: *voice_index,
-                    beat: *beat_index,
-                    layout: if setup.score {
-                        layout_beat(context, voice, beat, up, beamed[*voice_index][*beat_index])
-                    } else {
-                        empty_layout()
-                    },
+    for (column, onset) in onsets.iter().enumerate() {
+        let mut left: f32 = 0.0;
+        let mut right: f32 = 0.0;
+        let mut cells: Vec<(Vec<Entry>, Option<TabCell>)> = Vec::with_capacity(parts.len());
+        for part in &parts {
+            let Some(track) = setup.tracks.get(part.track) else {
+                cells.push((Vec::new(), None));
+                continue;
+            };
+            let Some(members) = part.columns.get(onset) else {
+                cells.push((Vec::new(), None));
+                continue;
+            };
+            let mut entries: Vec<Entry> = members
+                .iter()
+                .filter_map(|(voice_index, beat_index)| {
+                    let voice = part.voices.get(*voice_index)?;
+                    let beat = voice.beats.get(*beat_index)?;
+                    let up = part.directions[*voice_index][*beat_index];
+                    Some(Entry {
+                        voice: *voice_index,
+                        beat: *beat_index,
+                        layout: if track.score {
+                            layout_beat(
+                                font,
+                                part.bar,
+                                voice,
+                                beat,
+                                up,
+                                part.beamed[*voice_index][*beat_index],
+                            )
+                        } else {
+                            empty_layout()
+                        },
+                    })
                 })
-            })
-            .collect();
-        separate_voices(font, voices, &mut entries);
-        let mut left = entries
-            .iter()
-            .map(|entry| entry.layout.left)
-            .fold(0.0_f32, f32::max);
-        let mut right = entries
-            .iter()
-            .map(|entry| entry.layout.right)
-            .fold(0.0_f32, f32::max);
-        let cell = setup
-            .tab
-            .as_ref()
-            .map(|geometry| (geometry, tab_cell(context, geometry, voices, members)));
-        if let Some((geometry, cell)) = &cell {
-            let half = tab::numbers_half_width(geometry, &cell.numbers);
-            left = left.max(half - number_centre);
-            right = right.max(number_centre + half);
-            if let Some(rest) = &cell.rest {
-                left = left.max(rest.right / 2.0 - number_centre);
-                right = right.max(number_centre + rest.right / 2.0);
-            }
-        }
-        x += left;
-        if let Some((geometry, cell)) = cell {
-            let centre = x + number_centre;
-            tab::draw_numbers(geometry, &cell.numbers, centre, out.tab, out.gaps);
-            if let Some(rest) = cell.rest {
-                for mut item in rest.items {
-                    item.shift_x(centre - rest.right / 2.0);
-                    out.tab.push(item);
+                .collect();
+            separate_voices(font, part.voices, &mut entries);
+            left = entries
+                .iter()
+                .map(|entry| entry.layout.left)
+                .fold(left, f32::max);
+            right = entries
+                .iter()
+                .map(|entry| entry.layout.right)
+                .fold(right, f32::max);
+            let cell = track
+                .tab
+                .as_ref()
+                .map(|geometry| tab_cell(context, track, geometry, part.voices, members));
+            if let (Some(geometry), Some(cell)) = (&track.tab, &cell) {
+                let half = tab::numbers_half_width(geometry, &cell.numbers);
+                left = left.max(half - number_centre);
+                right = right.max(number_centre + half);
+                if let Some(rest) = &cell.rest {
+                    left = left.max(rest.right / 2.0 - number_centre);
+                    right = right.max(number_centre + rest.right / 2.0);
                 }
             }
-            if let Some((beat_index, own)) = cell.rhythm
-                && let Some(beat) = voices.first().and_then(|voice| voice.beats.get(beat_index))
-                && let Some(slot) = rhythm.get_mut(beat_index)
-            {
-                *slot = Some(RhythmBeat {
-                    stem: if beat.notes.is_empty() {
-                        None
-                    } else {
-                        tab::stem(font, geometry, beat.value, centre, &own)
-                    },
-                    dots: beat.dots,
-                    left: centre - number_centre,
-                    right: centre + number_centre,
-                });
-            }
+            cells.push((entries, cell));
         }
-        for mut entry in entries {
-            entry.layout.shift_x(x);
-            let voice = &voices[entry.voice];
-            let up = directions[entry.voice][entry.beat];
-            let count = entry.layout.heads.len();
-            for (note, head) in entry.layout.heads.iter().enumerate() {
-                heads.insert(
-                    NoteRef {
-                        bar: context.position,
-                        voice: entry.voice,
-                        beat: entry.beat,
-                        note,
-                    },
-                    PlacedHead {
-                        system: context.system,
-                        left: head.left,
-                        right: head.right,
-                        y: head.y,
-                        above: tie_above(note, count, up, voice.stem_up),
-                    },
-                );
+        x += left;
+        for (part, (entries, cell)) in parts.iter_mut().zip(cells) {
+            let (Some(track), Some(track_bar), Some(gaps), Some(heads)) = (
+                setup.tracks.get(part.track),
+                out.bars.get_mut(part.track),
+                out.gaps.get_mut(part.track),
+                out.heads.get_mut(part.track),
+            ) else {
+                continue;
+            };
+            if let (Some(geometry), Some(cell)) = (&track.tab, cell) {
+                let centre = x + number_centre;
+                tab::draw_numbers(geometry, &cell.numbers, centre, &mut track_bar.tab, gaps);
+                if let Some(rest) = cell.rest {
+                    for mut item in rest.items {
+                        item.shift_x(centre - rest.right / 2.0);
+                        track_bar.tab.push(item);
+                    }
+                }
+                if let Some((beat_index, own)) = cell.rhythm
+                    && let Some(beat) = part
+                        .voices
+                        .first()
+                        .and_then(|voice| voice.beats.get(beat_index))
+                    && let Some(slot) = part.rhythm.get_mut(beat_index)
+                {
+                    *slot = Some(RhythmBeat {
+                        stem: if beat.notes.is_empty() {
+                            None
+                        } else {
+                            tab::stem(font, geometry, beat.value, centre, &own)
+                        },
+                        dots: beat.dots,
+                        left: centre - number_centre,
+                        right: centre + number_centre,
+                    });
+                }
             }
-            let (top, bottom) = vertical_span(font, &entry.layout.items);
-            let first_head = entry.layout.heads.first().map_or(x, |head| head.left);
-            placed[entry.voice][entry.beat] = Some(PlacedBeat {
-                stem: entry.layout.stem,
-                span: TupletSpan {
-                    left: entry
-                        .layout
-                        .heads
-                        .iter()
-                        .map(|head| head.left)
-                        .fold(first_head, f32::min),
-                    right: entry
-                        .layout
-                        .heads
-                        .iter()
-                        .map(|head| head.right)
-                        .fold(x + 1.0, f32::max),
-                    top,
-                    bottom,
-                },
-            });
-            out.score.append(&mut entry.layout.items);
+            for mut entry in entries {
+                entry.layout.shift_x(x);
+                let voice = &part.voices[entry.voice];
+                let up = part.directions[entry.voice][entry.beat];
+                let count = entry.layout.heads.len();
+                for (note, head) in entry.layout.heads.iter().enumerate() {
+                    heads.insert(
+                        NoteRef {
+                            bar: context.position,
+                            voice: entry.voice,
+                            beat: entry.beat,
+                            note,
+                        },
+                        PlacedHead {
+                            system: context.system,
+                            left: head.left,
+                            right: head.right,
+                            y: head.y,
+                            above: tie_above(note, count, up, voice.stem_up),
+                        },
+                    );
+                }
+                let (top, bottom) = vertical_span(font, &entry.layout.items);
+                let first_head = entry.layout.heads.first().map_or(x, |head| head.left);
+                part.placed[entry.voice][entry.beat] = Some(PlacedBeat {
+                    stem: entry.layout.stem,
+                    span: TupletSpan {
+                        left: entry
+                            .layout
+                            .heads
+                            .iter()
+                            .map(|head| head.left)
+                            .fold(first_head, f32::min),
+                        right: entry
+                            .layout
+                            .heads
+                            .iter()
+                            .map(|head| head.right)
+                            .fold(x + 1.0, f32::max),
+                        top,
+                        bottom,
+                    },
+                });
+                track_bar.score.append(&mut entry.layout.items);
+            }
         }
         let next = onsets.get(column + 1).copied().unwrap_or(bar_end);
-        x += chord::spacing(next.saturating_sub(*onset), bar.quarter).max(right + 0.4);
+        let spring = Spring {
+            fixed: left,
+            ideal: chord::spacing(next.saturating_sub(*onset), quarter),
+            min: right + 0.4,
+        };
+        out.springs.columns.push(spring);
+        x += (spring.ideal * context.stretch).max(spring.min);
     }
     x += BAR_END_PADDING;
+    out.springs.tail = BAR_END_PADDING;
+    out.springs.floor = MIN_BAR_WIDTH;
     x = x.max(content_start + MIN_BAR_WIDTH);
 
-    if let Some(geometry) = setup.tab.as_ref().filter(|geometry| geometry.rhythm)
-        && let Some(voice) = voices.first()
+    for part in &parts {
+        let (Some(track), Some(track_bar)) =
+            (setup.tracks.get(part.track), out.bars.get_mut(part.track))
+        else {
+            continue;
+        };
+        draw_track_groups(font, track, part, content_start, x, track_bar);
+    }
+    x
+}
+
+/// A track's bar-wide drawing once its columns are placed: the tab's
+/// rhythm, whole-bar rests of single voices, beams and tuplets.
+fn draw_track_groups(
+    font: &SmuflFont,
+    track: &TrackSetup,
+    part: &TrackColumns,
+    content_start: f32,
+    end: f32,
+    out: &mut TrackBar,
+) {
+    if let Some(geometry) = track.tab.as_ref().filter(|geometry| geometry.rhythm)
+        && let Some(voice) = part.voices.first()
     {
         if voice.whole_rest {
-            tab_whole_rest(font, geometry, content_start, x, out.tab);
+            tab_whole_rest(font, geometry, content_start, end, &mut out.tab);
         } else {
             let tuplets: Vec<(u8, Vec<usize>)> = voice
                 .tuplets
                 .iter()
                 .map(|tuplet| (tuplet.actual, tuplet.beats.clone()))
                 .collect();
-            tab::draw_rhythm(font, geometry, &rhythm, &voice.beams, &tuplets, out.tab);
+            tab::draw_rhythm(
+                font,
+                geometry,
+                &part.rhythm,
+                &voice.beams,
+                &tuplets,
+                &mut out.tab,
+            );
         }
     }
-    if !setup.score {
-        return x;
+    if !track.score {
+        return;
     }
 
-    for voice in voices.iter().filter(|voice| voice.whole_rest) {
+    for voice in part.voices.iter().filter(|voice| voice.whole_rest) {
         let y = 1.0 + rest_shift(NoteValue::Whole, voice.stem_up);
-        centred(font, Glyph::RestWhole, y, content_start, x, out.score);
+        centred(
+            font,
+            Glyph::RestWhole,
+            y,
+            content_start,
+            end,
+            &mut out.score,
+        );
     }
 
-    for (voice_index, voice) in voices.iter().enumerate() {
+    let mut placed = part.placed.clone();
+    for (voice_index, voice) in part.voices.iter().enumerate() {
         for group in &voice.beams {
             let stems: Vec<StemPlace> = group
                 .iter()
                 .filter_map(|index| placed[voice_index].get(*index).copied().flatten())
                 .filter_map(|beat| beat.stem)
                 .collect();
-            let tips = draw_beams(font, &stems, out.score);
+            let tips = draw_beams(font, &stems, &mut out.score);
             let mut tip = tips.iter();
             for index in group {
                 let Some(Some(beat)) = placed[voice_index].get_mut(*index) else {
@@ -1052,23 +1783,14 @@ fn layout_voices(
                 .stem_up
                 .unwrap_or_else(|| stems.iter().filter(|up| **up).count() * 2 >= stems.len());
             let bracket = !voice.beams.contains(&tuplet.beats);
-            draw_tuplet(font, tuplet.actual, &spans, above, bracket, out.score);
+            draw_tuplet(font, tuplet.actual, &spans, above, bracket, &mut out.score);
         }
     }
-    x
 }
 
 /// The highest and lowest y of some items.
 fn vertical_span(font: &SmuflFont, items: &[Item]) -> (f32, f32) {
-    items.iter().map(|item| item.bounds(font)).fold(
-        (f32::INFINITY, f32::NEG_INFINITY),
-        |(top, bottom), bounds| {
-            (
-                top.min(bounds.south_west.y),
-                bottom.max(bounds.north_east.y),
-            )
-        },
-    )
+    items_extent(font, items, (f32::INFINITY, f32::NEG_INFINITY))
 }
 
 fn centred(font: &SmuflFont, glyph: Glyph, y: f32, start: f32, end: f32, items: &mut Vec<Item>) {
@@ -1077,4 +1799,74 @@ fn centred(font: &SmuflFont, glyph: Glyph, y: f32, start: f32, end: f32, items: 
         glyph,
         at: Point::new((start + end - width) / 2.0, y),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spring(fixed: f32, ideal: f32, min: f32) -> Spring {
+        Spring { fixed, ideal, min }
+    }
+
+    #[test]
+    fn springs_stretch_their_ideal_space() {
+        let bar = BarSprings {
+            lead: 1.0,
+            columns: vec![spring(0.5, 2.0, 1.0), spring(0.0, 1.0, 3.0)],
+            tail: 0.5,
+            floor: 5.0,
+        };
+        // 1 + (0.5 + 2) + 3 + 0.5: the second column keeps its content.
+        assert_eq!(bar.width(1.0), 7.0);
+        // Doubled: 1 + (0.5 + 4) + 3 + 0.5.
+        assert_eq!(bar.width(2.0), 9.0);
+        let narrow = BarSprings {
+            floor: 5.0,
+            ..BarSprings::default()
+        };
+        assert_eq!(narrow.width(3.0), 5.0);
+        assert_eq!(BarSprings::whole_bar().width(1.0), MIN_BAR_WIDTH);
+        assert_eq!(BarSprings::whole_bar().width(2.0), 2.0 * MIN_BAR_WIDTH);
+    }
+
+    #[test]
+    fn stretch_reaches_the_target_width() {
+        let bars = vec![
+            BarSprings {
+                columns: vec![spring(0.0, 2.0, 1.0), spring(0.0, 2.0, 1.0)],
+                ..BarSprings::default()
+            },
+            BarSprings::whole_bar(),
+        ];
+        // Natural: 4 spaces of columns + 5 of rest bar + 3 of signs.
+        let natural = 3.0 + bars.iter().map(|bar| bar.width(1.0)).sum::<f32>();
+        assert_eq!(natural, 12.0);
+        let stretch = stretch_for(&bars, natural, 21.0);
+        // 3 + 4k + 5k = 21.
+        assert!((stretch - 2.0).abs() < 0.001, "{stretch}");
+        assert_eq!(stretch_for(&bars, natural, 10.0), 1.0);
+        // Nothing to stretch: the most there is.
+        let rigid = vec![BarSprings {
+            floor: 2.0,
+            ..BarSprings::default()
+        }];
+        assert_eq!(stretch_for(&rigid, 2.0, 50.0), MAX_STRETCH);
+    }
+
+    #[test]
+    fn frames_give_their_line_width() {
+        let page = PageFrame {
+            width: 100.0,
+            height: 150.0,
+            top: 8.0,
+            bottom: 5.0,
+            left: 6.0,
+            right: 4.0,
+            millimetres: 2.0,
+        };
+        assert_eq!(Frame::Pages(page).line_width(), Some(90.0));
+        assert_eq!(Frame::Wrapped(50.0).line_width(), Some(48.0));
+        assert_eq!(Frame::Line.line_width(), None);
+    }
 }

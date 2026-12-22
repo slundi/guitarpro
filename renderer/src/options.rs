@@ -41,19 +41,118 @@ pub enum TabStems {
     Above,
 }
 
+/// How the systems are arranged.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub enum LayoutMode {
+    /// Pages of a fixed size ([`RenderOptions::page`]), for print: one SVG
+    /// each.
+    #[default]
+    Pages,
+    /// No pages: systems wrapped to `width` staff spaces (margins
+    /// included), or every bar on one system when `width` is `None`.
+    Continuous { width: Option<f32> },
+}
+
+/// A page's size and margins, in millimetres.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct PageSize {
+    pub width_mm: f32,
+    pub height_mm: f32,
+    pub margin_top: f32,
+    pub margin_bottom: f32,
+    pub margin_left: f32,
+    pub margin_right: f32,
+}
+
+/// Guitar Pro's default margins (top 15 mm, the others 10 mm).
+const MARGINS: (f32, f32, f32, f32) = (15.0, 10.0, 10.0, 10.0);
+
+impl PageSize {
+    /// A page of `width_mm` × `height_mm` with Guitar Pro's default
+    /// margins.
+    pub const fn new(width_mm: f32, height_mm: f32) -> Self {
+        PageSize {
+            width_mm,
+            height_mm,
+            margin_top: MARGINS.0,
+            margin_bottom: MARGINS.1,
+            margin_left: MARGINS.2,
+            margin_right: MARGINS.3,
+        }
+    }
+
+    /// 210 × 297 mm, the default when the file gives no page.
+    pub const A4: PageSize = PageSize::new(210.0, 297.0);
+    /// 8.5 × 11 in.
+    pub const LETTER: PageSize = PageSize::new(215.9, 279.4);
+
+    /// The width between the margins.
+    pub fn content_width(&self) -> f32 {
+        self.width_mm - self.margin_left - self.margin_right
+    }
+
+    /// The height between the margins.
+    pub fn content_height(&self) -> f32 {
+        self.height_mm - self.margin_top - self.margin_bottom
+    }
+}
+
+impl PageSize {
+    /// A file's page, whose values are in tenths of a staff space (as
+    /// MusicXML gives them), through the file's scaling; `None` without a
+    /// usable scaling or when no room is left between the margins.
+    pub fn from_file(
+        page: &guitarpro::model::optimized::display::PageLayout,
+        scaling: &guitarpro::model::optimized::display::Scaling,
+    ) -> Option<Self> {
+        let factor = scaling.millimeters / scaling.tenths;
+        if !(factor.is_finite() && factor > 0.0) {
+            return None;
+        }
+        let size = PageSize {
+            width_mm: page.width_mm * factor,
+            height_mm: page.height_mm * factor,
+            margin_top: page.margin_top * factor,
+            margin_bottom: page.margin_bottom * factor,
+            margin_left: page.margin_left * factor,
+            margin_right: page.margin_right * factor,
+        };
+        size.has_room().then_some(size)
+    }
+
+    /// Whether some room is left between the margins.
+    pub fn has_room(&self) -> bool {
+        let (width, height) = (self.content_width(), self.content_height());
+        width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0
+    }
+}
+
+/// The staff space when neither the options nor the file give one: a 7 mm
+/// staff.
+pub const DEFAULT_STAFF_SPACE_MM: f32 = 1.75;
+
 /// What [`render_svg`](crate::render_svg) draws.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderOptions {
-    /// The track, by 0-based index in the score.
-    pub track: usize,
-    /// Bars on each line (no real line breaking yet).
-    pub bars_per_system: u16,
+    /// The tracks, by 0-based index in the score, from the top of each
+    /// system (empty: the first track).
+    pub tracks: Vec<usize>,
+    /// A fixed number of bars on each system; `None` breaks systems by
+    /// their width (pages, or a continuous layout with a width).
+    pub bars_per_system: Option<u16>,
+    pub layout: LayoutMode,
+    /// The page size for [`LayoutMode::Pages`]; `None`: the file's, else
+    /// [`PageSize::A4`].
+    pub page: Option<PageSize>,
+    /// Millimetres per staff space on pages; `None`: the file's scaling,
+    /// else [`DEFAULT_STAFF_SPACE_MM`].
+    pub staff_space_mm: Option<f32>,
     /// The first bar drawn, 0-based.
     pub first_bar: u16,
     /// How many bars to draw from `first_bar`; `None` = to the end.
     pub bar_count: Option<u16>,
-    /// Pixels per staff space, for the SVG's `width` and `height` (its
-    /// `viewBox` is in staff spaces).
+    /// Pixels per staff space, for a continuous SVG's `width` and `height`
+    /// (its `viewBox` is in staff spaces; pages are sized in millimetres).
     pub staff_space_px: f32,
     pub staves: StaffChoice,
     pub tab_rhythm: TabRhythm,
@@ -70,8 +169,11 @@ pub const TAB_LINE_SPACING_RANGE: std::ops::RangeInclusive<f32> = 1.0..=3.0;
 impl Default for RenderOptions {
     fn default() -> Self {
         RenderOptions {
-            track: 0,
-            bars_per_system: 4,
+            tracks: vec![0],
+            bars_per_system: None,
+            layout: LayoutMode::default(),
+            page: None,
+            staff_space_mm: None,
             first_bar: 0,
             bar_count: None,
             staff_space_px: 8.0,
@@ -90,6 +192,8 @@ pub enum RenderError {
     NoTrack { index: usize, count: usize },
     #[error("there is no bar {first}: the score has {count}")]
     NoBar { first: u16, count: usize },
+    #[error("the page leaves no room for music ({width} × {height} mm between its margins)")]
+    PageTooSmall { width: f32, height: f32 },
     #[error(transparent)]
     Font(#[from] SmuflError),
 }
@@ -167,9 +271,103 @@ impl FromStr for TabStems {
     }
 }
 
+impl FromStr for LayoutMode {
+    type Err = OptionParseError;
+
+    /// `pages` or `continuous` (without a width).
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        parse_name(
+            value,
+            &[
+                ("pages", LayoutMode::Pages),
+                ("continuous", LayoutMode::Continuous { width: None }),
+            ],
+            "pages, continuous",
+        )
+    }
+}
+
+impl FromStr for PageSize {
+    type Err = OptionParseError;
+
+    /// `a4`, `letter`, or `WIDTHxHEIGHT` in millimetres (`210x297`).
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        const EXPECTED: &str = "a4, letter, WIDTHxHEIGHT (mm)";
+        let wanted = value.trim().to_ascii_lowercase();
+        match wanted.as_str() {
+            "a4" => return Ok(PageSize::A4),
+            "letter" => return Ok(PageSize::LETTER),
+            _ => {}
+        }
+        let error = || OptionParseError {
+            value: value.to_string(),
+            expected: EXPECTED,
+        };
+        let (width, height) = wanted.split_once('x').ok_or_else(error)?;
+        let parse = |text: &str| {
+            text.trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0)
+        };
+        match (parse(width), parse(height)) {
+            (Some(width), Some(height)) => Ok(PageSize::new(width, height)),
+            _ => Err(error()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layouts_and_pages_parse() {
+        assert_eq!("Pages".parse(), Ok(LayoutMode::Pages));
+        assert_eq!(
+            "continuous".parse(),
+            Ok(LayoutMode::Continuous { width: None })
+        );
+        assert!("scroll".parse::<LayoutMode>().is_err());
+        assert_eq!(LayoutMode::default(), LayoutMode::Pages);
+        assert_eq!("A4".parse(), Ok(PageSize::A4));
+        assert_eq!("letter".parse(), Ok(PageSize::LETTER));
+        assert_eq!("100x200".parse(), Ok(PageSize::new(100.0, 200.0)));
+        for bad in ["100", "0x200", "ax200", "100x-1"] {
+            assert!(bad.parse::<PageSize>().is_err(), "{bad}");
+        }
+        assert_eq!(PageSize::A4.content_width(), 190.0);
+        assert_eq!(PageSize::A4.content_height(), 272.0);
+        // Tenths: 40 tenths are 7 mm here.
+        let file = guitarpro::model::optimized::display::PageLayout {
+            width_mm: 1200.0,
+            height_mm: 1600.0,
+            margin_top: 80.0,
+            margin_bottom: 80.0,
+            margin_left: 40.0,
+            margin_right: 40.0,
+        };
+        let scaling = guitarpro::model::optimized::display::Scaling {
+            millimeters: 7.0,
+            tenths: 40.0,
+        };
+        let page = PageSize::from_file(&file, &scaling);
+        assert_eq!(
+            page.map(|page| (page.width_mm, page.content_width(), page.margin_top)),
+            Some((210.0, 196.0, 14.0))
+        );
+        let no_scaling = guitarpro::model::optimized::display::Scaling {
+            millimeters: 7.0,
+            tenths: 0.0,
+        };
+        assert_eq!(PageSize::from_file(&file, &no_scaling), None);
+        let no_size = guitarpro::model::optimized::display::PageLayout {
+            width_mm: 0.0,
+            height_mm: 0.0,
+            ..file
+        };
+        assert_eq!(PageSize::from_file(&no_size, &scaling), None);
+    }
 
     #[test]
     fn names_parse() {

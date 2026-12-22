@@ -7,9 +7,11 @@ mod groups;
 mod staves;
 mod ties;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
+use guitarpro::model::optimized::LoadedScore;
 use guitarpro::model::optimized::beat::{BeamKind, Beat, Voice};
+use guitarpro::model::optimized::display::DisplayHintKind;
 use guitarpro::model::optimized::global::{InstrumentKind, Score};
 use guitarpro::model::optimized::metadata::TimeSignature;
 use guitarpro::model::optimized::note::{
@@ -179,15 +181,94 @@ pub(crate) fn key_alter(fifths: i8, step: i32) -> i8 {
     }
 }
 
-/// The plan for the track and bars in `options`.
-pub(crate) fn plan_staff(score: &Score, options: &RenderOptions) -> Result<StaffPlan, RenderError> {
-    let track = score
-        .tracks
-        .get(options.track)
-        .ok_or(RenderError::NoTrack {
-            index: options.track,
-            count: score.tracks.len(),
-        })?;
+/// The shown tracks' indices: the options' in order, each once; the first
+/// track when they name none.
+pub(crate) fn shown_tracks(
+    score: &Score,
+    options: &RenderOptions,
+) -> Result<Vec<usize>, RenderError> {
+    let mut tracks: Vec<usize> = Vec::new();
+    for index in &options.tracks {
+        if *index >= score.tracks.len() {
+            return Err(RenderError::NoTrack {
+                index: *index,
+                count: score.tracks.len(),
+            });
+        }
+        if !tracks.contains(index) {
+            tracks.push(*index);
+        }
+    }
+    if tracks.is_empty() {
+        if score.tracks.is_empty() {
+            return Err(RenderError::NoTrack { index: 0, count: 0 });
+        }
+        tracks.push(0);
+    }
+    Ok(tracks)
+}
+
+/// Where a break hint starts a new system or page.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BreakKind {
+    System,
+    Page,
+}
+
+/// The layout file's system and page breaks, by position in the drawn bars
+/// (a break before the first one is left out): score-wide hints, and
+/// those of a shown track. A page break wins over a system break.
+pub(crate) fn break_hints(
+    loaded: &LoadedScore,
+    tracks: &[usize],
+    bars: &[PlannedBar],
+) -> BTreeMap<usize, BreakKind> {
+    let mut breaks = BTreeMap::new();
+    let Some(layout) = &loaded.layout else {
+        return breaks;
+    };
+    let positions: HashMap<u16, usize> = bars
+        .iter()
+        .enumerate()
+        .map(|(position, bar)| (bar.index, position))
+        .collect();
+    for hint in &layout.hints {
+        let kind = match hint.kind {
+            DisplayHintKind::SystemBreak => BreakKind::System,
+            DisplayHintKind::PageBreak => BreakKind::Page,
+            _ => continue,
+        };
+        if hint
+            .track_id
+            .is_some_and(|track| !tracks.contains(&usize::from(track.0)))
+        {
+            continue;
+        }
+        let Some(position) = positions
+            .get(&hint.measure_index.0)
+            .copied()
+            .filter(|position| *position > 0)
+        else {
+            continue;
+        };
+        let slot = breaks.entry(position).or_insert(kind);
+        if kind == BreakKind::Page {
+            *slot = BreakKind::Page;
+        }
+    }
+    breaks
+}
+
+/// The plan for one track and the bars in `options`.
+pub(crate) fn plan_staff(
+    score: &Score,
+    track_index: usize,
+    options: &RenderOptions,
+) -> Result<StaffPlan, RenderError> {
+    let track = score.tracks.get(track_index).ok_or(RenderError::NoTrack {
+        index: track_index,
+        count: score.tracks.len(),
+    })?;
     let bar_total = score.timeline.len();
     let first = usize::from(options.first_bar);
     if first >= bar_total {
@@ -200,7 +281,7 @@ pub(crate) fn plan_staff(score: &Score, options: &RenderOptions) -> Result<Staff
         (first + usize::from(count)).min(bar_total)
     });
 
-    let rule = clef_rule(score, options.track, track);
+    let rule = clef_rule(score, track_index, track);
     let mut clef = rule.apply(staff_clef(score, track));
     let mut key_fifths = 0;
     let mut time = DEFAULT_TIME;
@@ -252,7 +333,7 @@ pub(crate) fn plan_staff(score: &Score, options: &RenderOptions) -> Result<Staff
         });
     }
     let ties = ties::match_ties(&bars);
-    let (shows_score, tab) = staves::shown_staves(score, options.track, track, options);
+    let (shows_score, tab) = staves::shown_staves(score, track_index, track, options);
     Ok(StaffPlan {
         bars,
         ties,

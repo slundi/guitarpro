@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use crate::scene::{Item, Scene};
+use crate::scene::{Item, Scene, SystemScene};
 use crate::smufl::{Glyph, Path, PathCommand, SmuflError, SmuflFont};
 
 /// Ids of glyph definitions: `smufl-` and the SMuFL name.
@@ -128,13 +128,43 @@ fn write_item(out: &mut String, item: &Item, indent: &str) {
     };
 }
 
+/// One SVG document per page of the scene: a page in millimetres when the
+/// scene has them, else (a continuous layout) in pixels, `staff_space_px`
+/// a staff space.
 pub(crate) fn write_svg(
     scene: &Scene,
     font: &SmuflFont,
     staff_space_px: f32,
+) -> Result<Vec<String>, SmuflError> {
+    scene
+        .pages
+        .iter()
+        .map(|page| {
+            let systems = scene.systems.get(page.systems.clone()).unwrap_or_default();
+            let (width, height) = match scene.millimetres_per_space {
+                Some(millimetres) => (
+                    format!("{}mm", number(page.width * millimetres)),
+                    format!("{}mm", number(page.height * millimetres)),
+                ),
+                None => (
+                    number(page.width * staff_space_px),
+                    number(page.height * staff_space_px),
+                ),
+            };
+            write_page(systems, font, (page.width, page.height), (&width, &height))
+        })
+        .collect()
+}
+
+/// An SVG document of `systems`, its `viewBox` `size` staff spaces, its
+/// `width` and `height` as given (with their unit).
+fn write_page(
+    systems: &[SystemScene],
+    font: &SmuflFont,
+    size: (f32, f32),
+    (width, height): (&str, &str),
 ) -> Result<String, SmuflError> {
-    let used: BTreeSet<Glyph> = scene
-        .systems
+    let used: BTreeSet<Glyph> = systems
         .iter()
         .flat_map(|system| {
             system
@@ -151,11 +181,9 @@ pub(crate) fn write_svg(
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\" width=\"{}\" height=\"{}\" fill=\"currentColor\">",
-        number(scene.width * staff_space_px),
-        number(scene.height * staff_space_px),
-        width = number(scene.width),
-        height = number(scene.height),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" width=\"{width}\" height=\"{height}\" fill=\"currentColor\">",
+        number(size.0),
+        number(size.1),
     );
     out.push_str("<defs>\n");
     for glyph in used {
@@ -167,7 +195,7 @@ pub(crate) fn write_svg(
         );
     }
     out.push_str("</defs>\n");
-    for system in &scene.systems {
+    for system in systems {
         let _ = writeln!(
             out,
             "<g class=\"system\" transform=\"translate({} {})\">",

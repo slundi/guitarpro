@@ -17,7 +17,7 @@ fn scene(loaded: &LoadedScore, options: &RenderOptions) -> TestResult<Scene> {
 fn options(bars: u16) -> RenderOptions {
     RenderOptions {
         bar_count: Some(bars),
-        ..RenderOptions::default()
+        ..common::base()
     }
 }
 
@@ -183,7 +183,7 @@ fn guitar_pro_5_track_flags() -> TestResult {
     let drums = scene(
         &score("001_Funky_Guy.gp5")?,
         &RenderOptions {
-            track: 1,
+            tracks: vec![1],
             staves: StaffChoice::Both,
             ..options(2)
         },
@@ -199,14 +199,14 @@ fn tied_notes_on_tab() -> TestResult {
     let one_line = scene(
         &loaded,
         &RenderOptions {
-            bars_per_system: 2,
+            bars_per_system: Some(2),
             ..options(2)
         },
     )?;
     let two_lines = scene(
         &loaded,
         &RenderOptions {
-            bars_per_system: 1,
+            bars_per_system: Some(1),
             ..options(2)
         },
     )?;
@@ -323,7 +323,7 @@ fn other_string_counts_and_spacing() -> TestResult {
     let scene_bass = scene(
         &bass,
         &RenderOptions {
-            track: 3,
+            tracks: vec![3],
             tab_line_spacing: 2.0,
             ..options(2)
         },

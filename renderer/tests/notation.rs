@@ -46,10 +46,7 @@ fn shapes(items: &[Item]) -> usize {
 
 #[test]
 fn eighths_and_sixteenths_are_beamed() -> TestResult {
-    let scene = scene(
-        &score("beams-stems-ledger-lines.gp5")?,
-        &RenderOptions::default(),
-    )?;
+    let scene = scene(&score("beams-stems-ledger-lines.gp5")?, &common::base())?;
     // 12/8 in four groups of eighth, two sixteenths, eighth: no flag left.
     assert_eq!(count(&scene, Glyph::Flag8thUp), 0);
     assert_eq!(count(&scene, Glyph::Flag16thUp), 0);
@@ -61,7 +58,7 @@ fn eighths_and_sixteenths_are_beamed() -> TestResult {
 #[test]
 fn two_voices_share_columns() -> TestResult {
     let loaded = score("Voices.gp5")?;
-    let scene = scene(&loaded, &RenderOptions::default())?;
+    let scene = scene(&loaded, &common::base())?;
     let bar = &scene.systems[0].bars[0].items;
     // Four quarters and three dotted notes: seven heads.
     let heads = bar
@@ -110,18 +107,12 @@ fn two_voices_share_columns() -> TestResult {
 #[test]
 fn ties_within_across_and_open() -> TestResult {
     // A whole note tied over the barline.
-    let tied = scene(
-        &musicxml("33b-Spanners-Tie.xml")?,
-        &RenderOptions::default(),
-    )?;
+    let tied = scene(&musicxml("33b-Spanners-Tie.xml")?, &common::base())?;
     assert_eq!(shapes(&tied.systems[0].bars[0].items), 1);
     // In SVG: a filled path of its own, not a glyph.
     assert!(render(&musicxml("33b-Spanners-Tie.xml")?, 2)?.contains("    <path d=\"M "));
     // Ties not ended, and one over the line break (four bars a line).
-    let open = scene(
-        &musicxml("33i-Ties-NotEnded.xml")?,
-        &RenderOptions::default(),
-    )?;
+    let open = scene(&musicxml("33i-Ties-NotEnded.xml")?, &common::base())?;
     let first: usize = open.systems[0]
         .bars
         .iter()
@@ -144,7 +135,7 @@ fn ties_within_across_and_open() -> TestResult {
 
 #[test]
 fn grace_notes_are_small_and_slashed() -> TestResult {
-    let scene = scene(&musicxml("24a-GraceNotes.xml")?, &RenderOptions::default())?;
+    let scene = scene(&musicxml("24a-GraceNotes.xml")?, &common::base())?;
     let small = items(&scene)
         .filter(|item| matches!(item, Item::Scaled { glyph: Glyph::NoteheadBlack, scale, .. } if *scale < 1.0))
         .count();
@@ -161,12 +152,12 @@ fn grace_notes_are_small_and_slashed() -> TestResult {
 }
 
 fn scene_of(name: &str) -> TestResult<Scene> {
-    scene(&score(name)?, &RenderOptions::default())
+    scene(&score(name)?, &common::base())
 }
 
 #[test]
 fn tuplets_show_their_number() -> TestResult {
-    let scene = scene(&musicxml("23a-Tuples.xml")?, &RenderOptions::default())?;
+    let scene = scene(&musicxml("23a-Tuples.xml")?, &common::base())?;
     for glyph in [
         Glyph::Tuplet3,
         Glyph::Tuplet4,
@@ -182,10 +173,7 @@ fn tuplets_show_their_number() -> TestResult {
 
 #[test]
 fn key_changes_cancel_with_naturals() -> TestResult {
-    let scene = scene(
-        &musicxml("13e-KeySignatures-Cancel.xml")?,
-        &RenderOptions::default(),
-    )?;
+    let scene = scene(&musicxml("13e-KeySignatures-Cancel.xml")?, &common::base())?;
     // 3 sharps → 5 flats: 3 naturals; → 3 flats: 2; → 2 sharps: 3;
     // → 2 flats: 2; and the C♮ notes of the first and fourth bars.
     assert_eq!(count(&scene, Glyph::AccidentalNatural), 12);
@@ -194,7 +182,7 @@ fn key_changes_cancel_with_naturals() -> TestResult {
 
 #[test]
 fn barline_styles_from_the_font() -> TestResult {
-    let scene = scene(&musicxml("46a-Barlines.xml")?, &RenderOptions::default())?;
+    let scene = scene(&musicxml("46a-Barlines.xml")?, &common::base())?;
     for glyph in [
         Glyph::BarlineDotted,
         Glyph::BarlineDashed,

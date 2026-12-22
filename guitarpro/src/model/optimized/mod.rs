@@ -18,7 +18,7 @@ use crate::model::optimized::{
     global::{MeasureIndex, Score, TrackId},
 };
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
 pub struct FileHeader {
     pub magic: [u8; 4], // b"MSOR" "Music Score Optimized Representation"
     pub version: u16,   // version for future migrations
