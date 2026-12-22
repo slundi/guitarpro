@@ -7,10 +7,11 @@
 
 use guitarpro::model::optimized::note::NoteValue;
 
-use super::beams::{TupletSpan, draw_flat_beams, draw_tuplet};
+use super::beams::{TupletSpan, draw_flat_beams, draw_tuplets};
 use super::chord::{self, StemPlace, draw_stem};
 use super::signs::{self, glyph_width};
 use crate::options::{RenderOptions, TAB_LINE_SPACING_RANGE, TabStems};
+use crate::prepare::PlannedTuplet;
 use crate::prepare::{TabPlan, flag_count};
 use crate::scene::{Item, StaffKind, StaffPlace, TEXT_CAP_HEIGHT, glyph_item, text_width};
 use crate::smufl::{Glyph, Point, SmuflFont};
@@ -296,7 +297,7 @@ pub(crate) fn draw_rhythm(
     geometry: &TabGeometry,
     beats: &[Option<RhythmBeat>],
     beams: &[Vec<usize>],
-    tuplets: &[(u8, Vec<usize>)],
+    tuplets: &[PlannedTuplet],
     items: &mut Vec<Item>,
 ) {
     let mut beamed = vec![false; beats.len()];
@@ -339,11 +340,10 @@ pub(crate) fn draw_rhythm(
             });
         }
     }
-    for (number, members) in tuplets {
-        let spans: Vec<TupletSpan> = members
-            .iter()
-            .filter_map(|index| beats.get(*index).copied().flatten())
-            .map(|beat| {
+    let mut spans: Vec<Option<TupletSpan>> = beats
+        .iter()
+        .map(|beat| {
+            beat.map(|beat| {
                 let (top, bottom) = beat
                     .stem
                     .map_or((geometry.middle() - 1.0, geometry.middle() + 1.0), |stem| {
@@ -356,11 +356,10 @@ pub(crate) fn draw_rhythm(
                     bottom,
                 }
             })
-            .collect();
-        let bracket = !beams.contains(members);
-        let above = geometry.stems == TabStems::Above;
-        draw_tuplet(font, *number, &spans, above, bracket, items);
-    }
+        })
+        .collect();
+    let above = geometry.stems == TabStems::Above;
+    draw_tuplets(font, tuplets, beams, &mut spans, &|_| above, items);
 }
 
 #[cfg(all(test, feature = "bravura"))]
@@ -521,7 +520,7 @@ mod tests {
             &tab,
             &beats,
             &[vec![0, 1, 2]],
-            &[(3, vec![0, 1, 2])],
+            &[PlannedTuplet::plain(3, 2, vec![0, 1, 2])],
             &mut items,
         );
         let flags = items

@@ -950,6 +950,7 @@ mod tests {
             gp_tremolo_bar: None,
             gp_chord: None,
             staff_texts: Vec::new(),
+            tuplet_marks: Vec::new(),
         }
     }
 

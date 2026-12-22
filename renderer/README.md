@@ -4,6 +4,12 @@ Score and tab renderer for the `guitarpro` optimized model, drawn with SMuFL mus
 status: [`docs/Roadmap-renderer.md`](../docs/Roadmap-renderer.md). The WebAssembly binding is
 [`renderer_wasm`](../renderer_wasm).
 
+Phase 4 (done): beams across a barline as the file marks them (one beam within a system, split
+at a system break, running to its end and on from the next one's music start); nested tuplets from
+`Beat::tuplet_marks`, the innermost nearest the notes, with their bracket and number ("3", "3:2" or
+none) as the file says; three or four voices, a later voice with stems on the same side moved
+right of the earlier one, and its rests further out.
+
 Phase 3 (done): spacing and breaking. `RenderOptions::layout` is `Pages` (the default: the page of
 `page`, else the file's, else A4; a staff space of `staff_space_mm`, else the file's scaling, else
 1.75 mm) or `Continuous { width }` (lines wrapped to `width` staff spaces, or every bar on one line
@@ -58,7 +64,8 @@ change, review them with `cargo insta review`, or accept them all with
 Guitar Pro, MuseScore and MusicXML file in `test/`; `tests/notation.rs` checks beams, voices, ties,
 grace notes, tuplets, key cancels, barlines and Guitar Pro clefs on chosen files; `tests/tab.rs`
 the staves shown, fret numbers, tied notes and the tab's rhythm; `tests/layout.rs` breaking,
-justification, pages, continuous layouts, layout-file breaks and several tracks.
+justification, pages, continuous layouts, layout-file breaks and several tracks; `tests/groups.rs`
+beams across barlines, nested tuplets and three or four voices.
 
 ## Updating
 

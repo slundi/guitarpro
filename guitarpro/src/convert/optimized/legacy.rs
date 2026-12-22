@@ -921,6 +921,7 @@ fn build_beat(legacy_beat: &LBeat, measure_start: i64, strings: &[(i8, i8)]) -> 
             }
         }),
         staff_texts: Vec::new(),
+        tuplet_marks: Vec::new(),
         beam_group: None,
         tuplet: None,
         beams: Vec::new(),

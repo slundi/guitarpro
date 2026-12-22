@@ -1,10 +1,10 @@
 //! Which beats are beamed together, and which form a tuplet.
 
-use guitarpro::model::optimized::beat::BeamKind;
+use guitarpro::model::optimized::beat::{BeamKind, TupletMarkKind, TupletNumberShown};
 use guitarpro::model::optimized::metadata::TimeSignature;
 use guitarpro::model::optimized::note::NoteValue;
 
-use super::PlannedBeat;
+use super::{BarContent, PlannedBar, PlannedBeat, PlannedTuplet, PlannedVoice};
 
 /// How many flags (or beams) a value has.
 pub(crate) fn flag_count(value: NoteValue) -> u8 {
@@ -74,38 +74,65 @@ fn beamable(beat: &PlannedBeat) -> bool {
     flag_count(beat.value) > 0 && !beat.notes.is_empty()
 }
 
-/// The beam groups of a voice's beats (two or more each): as the file
-/// marks them when it does, else runs of beamable beats within one of the
-/// meter's groups (`bounds`).
-pub(super) fn beam_groups(beats: &[PlannedBeat], bounds: &[u32]) -> Vec<Vec<usize>> {
-    let mut groups: Vec<Vec<usize>> = Vec::new();
+/// A voice's beam groups in a bar, and whether its first and last run on
+/// across the barlines (file marks only).
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct BeamGroups {
+    /// Beats beamed together, by index: two or more, or one whose beam
+    /// crosses a barline.
+    pub groups: Vec<Vec<usize>>,
+    /// The first group goes on from the bar before: its first beat (the
+    /// voice's first) continues or ends a beam none began here.
+    pub from_previous: bool,
+    /// The last group goes on into the next bar: its last beat (the
+    /// voice's last) begins or continues a beam none ended.
+    pub to_next: bool,
+}
+
+/// The beam groups of a voice's beats: as the file marks them when it
+/// does, else runs of beamable beats within one of the meter's groups
+/// (`bounds`).
+pub(super) fn beam_groups(beats: &[PlannedBeat], bounds: &[u32]) -> BeamGroups {
+    let mut result = BeamGroups::default();
     let mut current: Vec<usize> = Vec::new();
-    let mut flush = |current: &mut Vec<usize>| {
-        if current.len() > 1 {
-            groups.push(std::mem::take(current));
+    // The current group goes on from the bar before.
+    let mut continued = false;
+    let mut flush = |current: &mut Vec<usize>, continued: &mut bool| {
+        if current.len() > 1 || (*continued && !current.is_empty()) {
+            result.groups.push(std::mem::take(current));
         } else {
             current.clear();
         }
+        *continued = false;
     };
     let marked = beats.iter().any(|beat| beat.beam.is_some());
     let mut current_group = usize::MAX;
     for (index, beat) in beats.iter().enumerate() {
         if !beamable(beat) {
-            flush(&mut current);
+            flush(&mut current, &mut continued);
             continue;
         }
         if marked {
             match beat.beam {
                 Some(BeamKind::Begin) => {
-                    flush(&mut current);
+                    flush(&mut current, &mut continued);
                     current.push(index);
                 }
                 Some(BeamKind::Continue) if !current.is_empty() => current.push(index),
                 Some(BeamKind::End) if !current.is_empty() => {
                     current.push(index);
-                    flush(&mut current);
+                    flush(&mut current, &mut continued);
                 }
-                _ => flush(&mut current),
+                // The voice's first beat, in a beam begun in the bar before.
+                Some(kind @ (BeamKind::Continue | BeamKind::End)) if index == 0 => {
+                    current.push(index);
+                    continued = true;
+                    result.from_previous = true;
+                    if kind == BeamKind::End {
+                        flush(&mut current, &mut continued);
+                    }
+                }
+                _ => flush(&mut current, &mut continued),
             }
         } else {
             let group = bounds
@@ -113,21 +140,133 @@ pub(super) fn beam_groups(beats: &[PlannedBeat], bounds: &[u32]) -> Vec<Vec<usiz
                 .position(|bound| beat.onset < *bound)
                 .unwrap_or(bounds.len());
             if group != current_group {
-                flush(&mut current);
+                flush(&mut current, &mut continued);
                 current_group = group;
             }
             current.push(index);
         }
     }
-    flush(&mut current);
-    groups
+    // A beam left open on the voice's last beat goes on in the next bar.
+    let open = marked
+        && current.last() == Some(&beats.len().saturating_sub(1))
+        && matches!(
+            beats.last().and_then(|beat| beat.beam),
+            Some(BeamKind::Begin | BeamKind::Continue)
+        );
+    if open {
+        result.to_next = true;
+        continued = true;
+    }
+    flush(&mut current, &mut continued);
+    result
+}
+
+/// Keeps a beam across a barline only where both bars agree: a voice's
+/// last group going on, and the next bar's voice of the same id taking it
+/// up. A group left alone keeps its beats (one alone gets its flag).
+pub(super) fn link_beams(bars: &mut [PlannedBar]) {
+    let ids = |wanted: fn(&PlannedVoice) -> bool| -> Vec<Vec<u8>> {
+        bars.iter()
+            .map(|bar| match &bar.content {
+                BarContent::Voices(voices) => voices
+                    .iter()
+                    .filter(|voice| wanted(voice))
+                    .map(|voice| voice.id)
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .collect()
+    };
+    let to_next = ids(|voice| voice.beam_to_next);
+    let from_previous = ids(|voice| voice.beam_from_previous);
+    for (position, bar) in bars.iter_mut().enumerate() {
+        let BarContent::Voices(voices) = &mut bar.content else {
+            continue;
+        };
+        for voice in voices {
+            voice.beam_to_next &= from_previous
+                .get(position + 1)
+                .is_some_and(|next| next.contains(&voice.id));
+            voice.beam_from_previous &= position
+                .checked_sub(1)
+                .and_then(|previous| to_next.get(previous))
+                .is_some_and(|previous| previous.contains(&voice.id));
+        }
+    }
+}
+
+/// The tuplets of a voice's beats: as the file marks them when any beat
+/// has marks ([`marked_tuplets`]), else inferred from the ratios
+/// ([`inferred_tuplets`]).
+pub(super) fn tuplet_groups(beats: &[PlannedBeat]) -> Vec<PlannedTuplet> {
+    if beats.iter().any(|beat| !beat.tuplet_marks.is_empty()) {
+        marked_tuplets(beats)
+    } else {
+        inferred_tuplets(beats)
+    }
+}
+
+impl PlannedTuplet {
+    /// A tuplet with no marks: its number, a bracket unless beamed alone.
+    pub(crate) fn plain(actual: u8, normal: u8, beats: Vec<usize>) -> Self {
+        Self {
+            actual,
+            normal,
+            beats,
+            depth: 0,
+            bracket: None,
+            number: TupletNumberShown::Actual,
+        }
+    }
+}
+
+/// The tuplets the file marks: each from its start mark's beat to the stop
+/// mark of the same level, nested by the order they open. One left open
+/// ends with the bar; a stop with no start is left out.
+fn marked_tuplets(beats: &[PlannedBeat]) -> Vec<PlannedTuplet> {
+    let mut open: Vec<(u8, PlannedTuplet)> = Vec::new();
+    let mut done: Vec<PlannedTuplet> = Vec::new();
+    for (index, beat) in beats.iter().enumerate() {
+        for mark in beat
+            .tuplet_marks
+            .iter()
+            .filter(|mark| mark.kind == TupletMarkKind::Start)
+        {
+            let depth = u8::try_from(open.len()).unwrap_or(u8::MAX);
+            open.push((
+                mark.level,
+                PlannedTuplet {
+                    actual: mark.actual,
+                    normal: mark.normal,
+                    beats: Vec::new(),
+                    depth,
+                    bracket: mark.bracket,
+                    number: mark.number,
+                },
+            ));
+        }
+        for (_, tuplet) in &mut open {
+            tuplet.beats.push(index);
+        }
+        for mark in beat
+            .tuplet_marks
+            .iter()
+            .filter(|mark| mark.kind == TupletMarkKind::Stop)
+        {
+            if let Some(position) = open.iter().rposition(|(level, _)| *level == mark.level) {
+                done.push(open.remove(position).1);
+            }
+        }
+    }
+    done.extend(open.into_iter().map(|(_, tuplet)| tuplet));
+    done
 }
 
 /// Runs of beats in the same tuplet, each closed once its written length
 /// is `actual` times a plain note value no shorter than its shortest
 /// beat (three eighths for an eighth triplet, a quarter and an eighth
 /// too).
-pub(super) fn tuplet_groups(beats: &[PlannedBeat]) -> Vec<super::PlannedTuplet> {
+fn inferred_tuplets(beats: &[PlannedBeat]) -> Vec<PlannedTuplet> {
     let mut groups = Vec::new();
     let mut current: Vec<usize> = Vec::new();
     let mut ratio: Option<(u8, u8)> = None;
@@ -135,18 +274,19 @@ pub(super) fn tuplet_groups(beats: &[PlannedBeat]) -> Vec<super::PlannedTuplet> 
     let mut shortest = u32::MAX;
     for (index, beat) in beats.iter().enumerate() {
         if beat.tuplet != ratio || beat.tuplet.is_none() {
-            if let (Some((actual, _)), false) = (ratio, current.is_empty()) {
-                groups.push(super::PlannedTuplet {
+            if let (Some((actual, normal)), false) = (ratio, current.is_empty()) {
+                groups.push(PlannedTuplet::plain(
                     actual,
-                    beats: std::mem::take(&mut current),
-                });
+                    normal,
+                    std::mem::take(&mut current),
+                ));
             }
             current.clear();
             written = 0;
             shortest = u32::MAX;
             ratio = beat.tuplet;
         }
-        let Some((actual, _)) = beat.tuplet else {
+        let Some((actual, normal)) = beat.tuplet else {
             continue;
         };
         current.push(index);
@@ -158,19 +298,17 @@ pub(super) fn tuplet_groups(beats: &[PlannedBeat]) -> Vec<super::PlannedTuplet> 
             && unit >= shortest
             && power_of_two_multiple(unit, shortest);
         if complete {
-            groups.push(super::PlannedTuplet {
+            groups.push(PlannedTuplet::plain(
                 actual,
-                beats: std::mem::take(&mut current),
-            });
+                normal,
+                std::mem::take(&mut current),
+            ));
             written = 0;
             shortest = u32::MAX;
         }
     }
-    if let (Some((actual, _)), false) = (ratio, current.is_empty()) {
-        groups.push(super::PlannedTuplet {
-            actual,
-            beats: current,
-        });
+    if let (Some((actual, normal)), false) = (ratio, current.is_empty()) {
+        groups.push(PlannedTuplet::plain(actual, normal, current));
     }
     groups
 }
@@ -220,6 +358,7 @@ mod tests {
             },
             stem: None,
             beam: None,
+            tuplet_marks: Vec::new(),
             graces: Vec::new(),
         }
     }
@@ -270,16 +409,16 @@ mod tests {
     fn beams_by_meter_and_rests() {
         let bounds = meter_bounds(time(4, 4), None, QUARTER, 3840);
         assert_eq!(
-            beam_groups(&eighths(8), &bounds),
+            beam_groups(&eighths(8), &bounds).groups,
             vec![vec![0, 1], vec![2, 3], vec![4, 5], vec![6, 7]]
         );
         // A rest breaks a group; a lone eighth keeps its flag.
         let mut beats = eighths(4);
         beats[1].notes.clear();
-        assert_eq!(beam_groups(&beats, &bounds), vec![vec![2, 3]]);
+        assert_eq!(beam_groups(&beats, &bounds).groups, vec![vec![2, 3]]);
         let six = meter_bounds(time(6, 8), None, QUARTER, 2880);
         assert_eq!(
-            beam_groups(&eighths(6), &six),
+            beam_groups(&eighths(6), &six).groups,
             vec![vec![0, 1, 2], vec![3, 4, 5]]
         );
         // Quarters take no beam.
@@ -287,7 +426,7 @@ mod tests {
             beat(0, NoteValue::Quarter, false),
             beat(960, NoteValue::Quarter, false),
         ];
-        assert!(beam_groups(&quarters, &bounds).is_empty());
+        assert!(beam_groups(&quarters, &bounds).groups.is_empty());
     }
 
     #[test]
@@ -297,9 +436,40 @@ mod tests {
         beats[0].beam = Some(BeamKind::Begin);
         beats[1].beam = Some(BeamKind::Continue);
         beats[2].beam = Some(BeamKind::End);
-        assert_eq!(beam_groups(&beats, &bounds), vec![vec![0, 1, 2]]);
+        assert_eq!(beam_groups(&beats, &bounds).groups, vec![vec![0, 1, 2]]);
         beats[3].beam = Some(BeamKind::Continue);
-        assert_eq!(beam_groups(&beats, &bounds), vec![vec![0, 1, 2]]);
+        assert_eq!(beam_groups(&beats, &bounds).groups, vec![vec![0, 1, 2]]);
+    }
+
+    #[test]
+    fn beams_across_barlines() {
+        let bounds = meter_bounds(time(4, 4), None, QUARTER, 3840);
+        // Ends a beam from the bar before, then begins one into the next.
+        let mut beats = eighths(4);
+        beats[0].beam = Some(BeamKind::End);
+        beats[1].beam = Some(BeamKind::Begin);
+        beats[2].beam = Some(BeamKind::End);
+        beats[3].beam = Some(BeamKind::Begin);
+        let groups = beam_groups(&beats, &bounds);
+        assert_eq!(groups.groups, vec![vec![0], vec![1, 2], vec![3]]);
+        assert!(groups.from_previous && groups.to_next);
+        // One beam through the whole bar, both ways.
+        let mut beats = eighths(3);
+        for beat in &mut beats {
+            beat.beam = Some(BeamKind::Continue);
+        }
+        let groups = beam_groups(&beats, &bounds);
+        assert_eq!(groups.groups, vec![vec![0, 1, 2]]);
+        assert!(groups.from_previous && groups.to_next);
+        // A continue after a rest is no carry; a lone begin before a rest
+        // is no beam.
+        let mut beats = eighths(4);
+        beats[0].notes.clear();
+        beats[1].beam = Some(BeamKind::Continue);
+        beats[2].beam = Some(BeamKind::Begin);
+        beats[3].notes.clear();
+        let groups = beam_groups(&beats, &bounds);
+        assert_eq!(groups, BeamGroups::default());
     }
 
     #[test]

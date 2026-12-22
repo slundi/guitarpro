@@ -10,7 +10,7 @@ mod ties;
 use std::collections::{BTreeMap, HashMap};
 
 use guitarpro::model::optimized::LoadedScore;
-use guitarpro::model::optimized::beat::{BeamKind, Beat, Voice};
+use guitarpro::model::optimized::beat::{BeamKind, Beat, TupletMark, TupletNumberShown, Voice};
 use guitarpro::model::optimized::display::DisplayHintKind;
 use guitarpro::model::optimized::global::{InstrumentKind, Score};
 use guitarpro::model::optimized::metadata::TimeSignature;
@@ -87,17 +87,30 @@ pub(crate) struct PlannedVoice {
     /// One rest or nothing: a whole-bar rest, the beats not drawn.
     pub whole_rest: bool,
     pub beats: Vec<PlannedBeat>,
-    /// Beats beamed together, by index, two or more each.
+    /// Beats beamed together, by index: two or more each, or one whose
+    /// beam crosses a barline.
     pub beams: Vec<Vec<usize>>,
+    /// Its first beam group goes on from the same voice's last in the bar
+    /// before, and its last into the next bar's first (both bars agree).
+    pub beam_from_previous: bool,
+    pub beam_to_next: bool,
     pub tuplets: Vec<PlannedTuplet>,
 }
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct PlannedTuplet {
-    /// The number shown (3 for a triplet).
+    /// Its own ratio (3:2 for a triplet; 5:4 inside a 3:2, not 15:8).
     pub actual: u8,
+    pub normal: u8,
     /// Its beats, by index, in order.
     pub beats: Vec<usize>,
+    /// How many tuplets hold it (0: none); the deepest are drawn nearest
+    /// the notes.
+    pub depth: u8,
+    /// A bracket or not, as the file says; `None`: unless its beats are
+    /// beamed together, alone.
+    pub bracket: Option<bool>,
+    pub number: TupletNumberShown,
 }
 
 #[derive(Debug, PartialEq)]
@@ -117,6 +130,8 @@ pub(crate) struct PlannedBeat {
     pub stem: Option<StemDirection>,
     /// The file's level-1 beam mark.
     pub beam: Option<BeamKind>,
+    /// The file's tuplet starts and stops on it.
+    pub tuplet_marks: Vec<TupletMark>,
     /// Grace notes before (or after) it, in order.
     pub graces: Vec<PlannedGrace>,
 }
@@ -332,6 +347,7 @@ pub(crate) fn plan_staff(
             length,
         });
     }
+    groups::link_beams(&mut bars);
     let ties = ties::match_ties(&bars);
     let (shows_score, tab) = staves::shown_staves(score, track_index, track, options);
     Ok(StaffPlan {
@@ -552,6 +568,8 @@ fn bar_content(
             whole_rest: whole_rest(beats),
             beats: beats.iter().map(|raw| empty_beat(raw, quarter)).collect(),
             beams: Vec::new(),
+            beam_from_previous: false,
+            beam_to_next: false,
             tuplets: Vec::new(),
         })
         .collect();
@@ -583,7 +601,10 @@ fn bar_content(
     }
 
     for voice in &mut voices {
-        voice.beams = groups::beam_groups(&voice.beats, bounds);
+        let beams = groups::beam_groups(&voice.beats, bounds);
+        voice.beams = beams.groups;
+        voice.beam_from_previous = beams.from_previous;
+        voice.beam_to_next = beams.to_next;
         voice.tuplets = groups::tuplet_groups(&voice.beats);
     }
     BarContent::Voices(voices)
@@ -610,6 +631,7 @@ fn empty_beat(raw: &RawBeat, quarter: u32) -> PlannedBeat {
             .iter()
             .find(|beam| beam.level == 1)
             .map(|beam| beam.kind),
+        tuplet_marks: raw.beat.tuplet_marks.clone(),
         graces: raw
             .graces
             .iter()

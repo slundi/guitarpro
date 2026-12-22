@@ -46,7 +46,10 @@ pub struct MeasureIndex(pub u16); // max 65535 measures; Ord needed for BTreeMap
 /// 4: a beat's lyrics are a list of anchors (`Beat::lyrics`, was the single
 /// `lyric`), and lyric lines have a `number`, `raw_text` and `start`; a
 /// self-describing save of 3 or older still loads (see `Beat::lyrics`).
-pub const SCORE_FORMAT_VERSION: u32 = 4;
+///
+/// 5: beats have `tuplet_marks` (nested tuplets and how they show); a
+/// self-describing save of 4 or older loads them empty.
+pub const SCORE_FORMAT_VERSION: u32 = 5;
 
 #[derive(Serialize, Debug)]
 pub struct Score {

@@ -1554,6 +1554,7 @@ fn convert_beat(
         gp_tremolo_bar: None,
         gp_chord: None,
         staff_texts: Vec::new(),
+        tuplet_marks: Vec::new(),
     };
     if fermata {
         set_fermata(&mut out);

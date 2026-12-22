@@ -227,6 +227,7 @@ barre.gpx: OK
 basic-bend.gp: OK
 basic-bend.gp5: OK
 basic-bend.gpx: OK
+beams-across-barlines.xml: SKIP
 beams-stems-ledger-lines.gp: OK
 beams-stems-ledger-lines.gp5: OK
 beams-stems-ledger-lines.gpx: OK

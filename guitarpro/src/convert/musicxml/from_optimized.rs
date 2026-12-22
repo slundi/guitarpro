@@ -20,7 +20,7 @@ use crate::model::{
     musicxml,
     optimized::{
         LoadedScore,
-        beat::{Beat, Duration, Tuplet, Voice},
+        beat::{Beat, Duration, Tuplet, TupletMark, TupletMarkKind, TupletNumberShown, Voice},
         global::{Instrument, Score},
         metadata::Metadata,
         note::{NoteValue, Pitch as OptPitch, PitchStep, TieType},
@@ -489,7 +489,7 @@ fn emit_voice(voice: &Voice, voice_num: &str, out: &mut Vec<musicxml::measure::M
         total_ticks += divisions;
 
         if beat.is_staff_rest() {
-            out.push(MusicData::Note(make_note(
+            let mut rest = make_note(
                 None,
                 false,
                 false,
@@ -497,23 +497,32 @@ fn emit_voice(voice: &Voice, voice_num: &str, out: &mut Vec<musicxml::measure::M
                 &beat.duration,
                 None,
                 voice_num,
-            )));
+            );
+            rest.notations = tuplet_notations(&beat.tuplet_marks);
+            out.push(MusicData::Note(rest));
             continue;
         }
 
-        for (note_idx, note) in beat.notes.iter().enumerate() {
+        let mut first = true;
+        for note in &beat.notes {
             let Some(pitch) = note.pitch else {
                 continue;
             };
-            out.push(MusicData::Note(make_note(
+            let mut written = make_note(
                 Some(pitch),
                 false,
-                note_idx > 0, // chord flag on all but the first note
+                !first, // chord flag on all but the first note
                 divisions,
                 &beat.duration,
                 note.tie,
                 voice_num,
-            )));
+            );
+            // The beat's tuplet brackets go on its first note.
+            if first {
+                written.notations = tuplet_notations(&beat.tuplet_marks);
+            }
+            first = false;
+            out.push(MusicData::Note(written));
         }
     }
 
@@ -678,6 +687,68 @@ fn note_value_to_type(value: NoteValue) -> musicxml::note::NoteTypeValue {
         NoteValue::HundredTwentyEighth => T::N128th,
         NoteValue::Other(_) => T::Quarter,
     }
+}
+
+/// A beat's tuplet marks as `<tuplet>` notations, each with its own ratio
+/// printed (`<tuplet-actual>`/`<tuplet-normal>`), so nesting survives.
+fn tuplet_notations(marks: &[TupletMark]) -> Vec<musicxml::note::Notations> {
+    use musicxml::note::{Notations, TupletNumber, TupletPortion};
+    if marks.is_empty() {
+        return Vec::new();
+    }
+    let portion = |value: u8| {
+        Some(TupletPortion {
+            tuplet_number: Some(TupletNumber {
+                font_size: None,
+                value,
+            }),
+            tuplet_type: None,
+            tuplet_dots: Vec::new(),
+        })
+    };
+    let tuplets = marks
+        .iter()
+        .map(|mark| {
+            let start = mark.kind == TupletMarkKind::Start;
+            musicxml::note::Tuplet {
+                tuplet_type: if start { "start" } else { "stop" }.to_string(),
+                number: Some(mark.level),
+                bracket: mark
+                    .bracket
+                    .filter(|_| start)
+                    .map(|bracket| if bracket { "yes" } else { "no" }.to_string()),
+                show_number: match mark.number {
+                    TupletNumberShown::Actual => None,
+                    TupletNumberShown::Both => Some("both".to_string()),
+                    TupletNumberShown::None => Some("none".to_string()),
+                }
+                .filter(|_| start),
+                show_type: None,
+                placement: None,
+                tuplet_actual: if start { portion(mark.actual) } else { None },
+                tuplet_normal: if start { portion(mark.normal) } else { None },
+            }
+        })
+        .collect();
+    vec![Notations {
+        print_object: None,
+        footnote: None,
+        level: None,
+        tied: Vec::new(),
+        slurs: Vec::new(),
+        tuplets,
+        glissandos: Vec::new(),
+        slides: Vec::new(),
+        ornaments: None,
+        technical: None,
+        articulations: Vec::new(),
+        dynamics: Vec::new(),
+        fermatas: Vec::new(),
+        arpeggiate: None,
+        non_arpeggiate: None,
+        accidental_marks: Vec::new(),
+        other_notations: Vec::new(),
+    }]
 }
 
 fn build_time_modification(duration: &Duration) -> Option<musicxml::note::TimeModification> {

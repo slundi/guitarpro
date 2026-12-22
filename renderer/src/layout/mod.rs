@@ -22,13 +22,13 @@ use guitarpro::model::optimized::note::{NoteValue, StemDirection};
 use guitarpro::model::optimized::timeline::BarlineStyle;
 use guitarpro::model::optimized::track::MeasureRepeatKind;
 
-use self::beams::{TupletSpan, draw_beams, draw_tuplet};
+use self::beams::{BeamReach, TupletSpan, draw_beams, draw_beams_reaching, draw_tuplets};
 use self::chord::{ChordInput, ChordLayout, StemPlace, draw_stem, rest_shift, stem_up};
 use self::tab::{LineGap, RhythmBeat, TabGeometry};
 use self::ties::{PlacedHead, SystemFrame, draw_ties, tie_above};
 use crate::options::RenderOptions;
 use crate::prepare::{
-    BarContent, BreakKind, NoteRef, PlannedBar, PlannedBeat, PlannedVoice, StaffPlan,
+    BarContent, BreakKind, NoteRef, PlannedBar, PlannedBeat, PlannedTuplet, PlannedVoice, StaffPlan,
 };
 use crate::scene::{BarScene, Item, Page, Scene, StaffPlace, SystemScene};
 use crate::smufl::{Glyph, Point, SmuflFont};
@@ -151,6 +151,10 @@ pub(crate) fn layout(
         drafts.push(draft);
     }
 
+    for track in 0..plans.len() {
+        draw_cross_beams(font, &mut drafts, track);
+    }
+
     let frames: Vec<SystemFrame> = drafts
         .iter()
         .map(|draft| SystemFrame {
@@ -189,6 +193,86 @@ pub(crate) fn layout(
         .collect();
     let new_pages: Vec<bool> = systems.iter().map(|planned| planned.new_page).collect();
     arrange(font, frame, scenes, &new_pages, plans.len() > 1)
+}
+
+/// A run of a beam across barlines within one system.
+struct BeamSegment {
+    system: usize,
+    /// The bar (in the system) it starts in, which draws it.
+    bar: usize,
+    stems: Vec<StemPlace>,
+    /// It comes from the system before / goes on to the next.
+    from_left: bool,
+    to_right: bool,
+}
+
+/// Beams across barlines, once every system is laid out: the pieces the
+/// bars left (`TrackBar::beam_parts`) joined in score order, by voice.
+/// One beam within a system; split by a system break, it runs to the
+/// system's end and on from the next system's music start, each piece
+/// sloped on its own.
+fn draw_cross_beams(font: &SmuflFont, drafts: &mut [SystemDraft], track: usize) {
+    let mut open: BTreeMap<u8, Vec<BeamSegment>> = BTreeMap::new();
+    let mut finished: Vec<BeamSegment> = Vec::new();
+    for (system, draft) in drafts.iter_mut().enumerate() {
+        let Some(layer) = draft.tracks.get_mut(track) else {
+            continue;
+        };
+        for (bar, track_bar) in layer.bars.iter_mut().enumerate() {
+            for part in std::mem::take(&mut track_bar.beam_parts) {
+                let mut segments = match open.remove(&part.voice) {
+                    Some(segments) if part.head => segments,
+                    Some(segments) => {
+                        finished.extend(segments);
+                        Vec::new()
+                    }
+                    None => Vec::new(),
+                };
+                match segments.last_mut() {
+                    Some(segment) if segment.system == system => segment.stems.extend(part.stems),
+                    Some(segment) => {
+                        segment.to_right = true;
+                        segments.push(BeamSegment {
+                            system,
+                            bar,
+                            stems: part.stems,
+                            from_left: true,
+                            to_right: false,
+                        });
+                    }
+                    None => segments.push(BeamSegment {
+                        system,
+                        bar,
+                        stems: part.stems,
+                        from_left: false,
+                        to_right: false,
+                    }),
+                }
+                if part.tail {
+                    open.insert(part.voice, segments);
+                } else {
+                    finished.extend(segments);
+                }
+            }
+        }
+    }
+    finished.extend(open.into_values().flatten());
+    for segment in finished {
+        let Some(draft) = drafts.get_mut(segment.system) else {
+            continue;
+        };
+        let reach = BeamReach {
+            left: segment.from_left.then_some(draft.music_start),
+            right: segment.to_right.then_some(draft.width),
+        };
+        if let Some(track_bar) = draft
+            .tracks
+            .get_mut(track)
+            .and_then(|layer| layer.bars.get_mut(segment.bar))
+        {
+            draw_beams_reaching(font, &segment.stems, reach, &mut track_bar.score);
+        }
+    }
 }
 
 /// Systems one under the other: each below the previous one's lowest item
@@ -533,6 +617,18 @@ struct TrackBar {
     score: Vec<Item>,
     tab: Vec<Item>,
     barlines: Vec<PendingBarline>,
+    /// Pieces of beams across its barlines, drawn once every system is
+    /// laid out ([`draw_cross_beams`]).
+    beam_parts: Vec<BeamPart>,
+}
+
+/// A bar's piece of a beam across a barline: its voice, the stems.
+struct BeamPart {
+    voice: u8,
+    /// It goes on from the bar before, and into the next one.
+    head: bool,
+    tail: bool,
+    stems: Vec<StemPlace>,
 }
 
 /// What a system draws for one track before the staves are placed.
@@ -1127,9 +1223,54 @@ fn explicit_up(stem: Option<StemDirection>) -> Option<bool> {
     }
 }
 
+/// The stem direction of a beam across the barline after the bar at
+/// `position`, the same in both bars: its first beat's, else the voice's
+/// in either bar, else away from the note farthest from the middle line
+/// in both bars' groups.
+fn cross_beam_up(plan: &StaffPlan, position: usize, voice_id: u8) -> Option<bool> {
+    let voice_in = |position: usize| -> Option<(&PlannedBar, &PlannedVoice)> {
+        let bar = plan.bars.get(position)?;
+        let BarContent::Voices(voices) = &bar.content else {
+            return None;
+        };
+        Some((bar, voices.iter().find(|voice| voice.id == voice_id)?))
+    };
+    let (tail_bar, tail) = voice_in(position)?;
+    let (head_bar, head) = voice_in(position + 1)?;
+    let tail_group = tail.beams.last()?;
+    let head_group = head.beams.first()?;
+    let ys = |bar: &PlannedBar, voice: &PlannedVoice, group: &[usize]| -> Vec<f32> {
+        group
+            .iter()
+            .filter_map(|index| voice.beats.get(*index))
+            .flat_map(|beat| {
+                beat.notes
+                    .iter()
+                    .map(|note| signs::line_y(bar.clef, note.line))
+            })
+            .collect()
+    };
+    let mut all = ys(tail_bar, tail, tail_group);
+    all.extend(ys(head_bar, head, head_group));
+    let first = tail_group.first().and_then(|index| tail.beats.get(*index));
+    Some(
+        first
+            .and_then(|beat| explicit_up(beat.stem))
+            .or(tail.stem_up)
+            .or(head.stem_up)
+            .unwrap_or_else(|| stem_up(None, &all)),
+    )
+}
+
 /// Each beat's stem direction: the model's, else the voice's when the bar
-/// has several, else by its notes (a beam group's together).
-fn stem_directions(voice: &PlannedVoice, bar: &PlannedBar) -> Vec<bool> {
+/// has several, else by its notes (a beam group's together; one across a
+/// barline as [`cross_beam_up`] says, from the track's `plan`).
+fn stem_directions(
+    voice: &PlannedVoice,
+    bar: &PlannedBar,
+    plan: Option<&StaffPlan>,
+    position: usize,
+) -> Vec<bool> {
     let ys = |beat: &PlannedBeat| -> Vec<f32> {
         beat.notes
             .iter()
@@ -1145,18 +1286,32 @@ fn stem_directions(voice: &PlannedVoice, bar: &PlannedBar) -> Vec<bool> {
                 .unwrap_or_else(|| stem_up(None, &ys(beat)))
         })
         .collect();
-    for group in &voice.beams {
+    let groups = voice.beams.len();
+    for (group_index, group) in voice.beams.iter().enumerate() {
         let Some(first) = group.first().and_then(|index| voice.beats.get(*index)) else {
             continue;
         };
+        let joint = plan.and_then(|plan| {
+            if group_index + 1 == groups && voice.beam_to_next {
+                cross_beam_up(plan, position, voice.id)
+            } else if group_index == 0 && voice.beam_from_previous {
+                position
+                    .checked_sub(1)
+                    .and_then(|previous| cross_beam_up(plan, previous, voice.id))
+            } else {
+                None
+            }
+        });
         let all: Vec<f32> = group
             .iter()
             .filter_map(|index| voice.beats.get(*index))
             .flat_map(ys)
             .collect();
-        let up = explicit_up(first.stem)
-            .or(voice.stem_up)
-            .unwrap_or_else(|| stem_up(None, &all));
+        let up = joint.unwrap_or_else(|| {
+            explicit_up(first.stem)
+                .or(voice.stem_up)
+                .unwrap_or_else(|| stem_up(None, &all))
+        });
         for index in group {
             if let Some(slot) = ups.get_mut(*index) {
                 *slot = up;
@@ -1240,97 +1395,175 @@ fn layout_beat(
     layout
 }
 
-/// Keeps the voices of a column apart: a rest moves (by whole spaces) past
-/// the other voices' notes on its side; two chords clash when the lower
-/// voice's top head is within a second of the upper voice's bottom one,
-/// and the lower voice moves right by a head, unless both have the same
-/// heads, which they share.
+/// Gap between the heads of two voices with stems on the same side.
+const SAME_SIDE_GAP: f32 = 0.2;
+
+/// Whether two beats of a column have the same heads, which they share:
+/// the same lines and heads, and black, half or whole alike.
+fn same_heads(first: &PlannedBeat, second: &PlannedBeat) -> bool {
+    let class = |value: NoteValue| match value {
+        NoteValue::Whole => 0,
+        NoteValue::Half => 1,
+        _ => 2,
+    };
+    class(first.value) == class(second.value)
+        && first.dots == second.dots
+        && first.notes.len() == second.notes.len()
+        && first
+            .notes
+            .iter()
+            .zip(&second.notes)
+            .all(|(one, other)| one.line == other.line && one.head == other.head)
+}
+
+/// Moves a laid-out beat right by `distance`, its extents with it.
+fn move_right(layout: &mut ChordLayout, distance: f32) {
+    layout.shift_x(distance);
+    layout.left -= distance;
+    layout.right += distance;
+}
+
+/// Keeps the voices of a column apart.
+///
+/// - A rest moves (by whole spaces) past the other voices' notes on its
+///   side and past the rests of earlier voices there: a third voice's rest
+///   goes further out than the first's.
+/// - Two voices with stems on the same side: the later one moves right of
+///   the earlier one's heads (and stem) by a gap, unless both have the
+///   same heads, which they share.
+/// - The stems-down voices then move right of a stems-up voice they clash
+///   with (a down voice's top head within a second of the up voice's
+///   bottom one, or above it) by its head, unless both have the same
+///   heads.
 fn separate_voices(font: &SmuflFont, voices: &[PlannedVoice], entries: &mut [Entry]) {
     let side = |entry: &Entry| voices.get(entry.voice).and_then(|voice| voice.stem_up);
-    let head_ys: Vec<f32> = entries
-        .iter()
-        .flat_map(|entry| entry.layout.heads.iter().map(|head| head.y))
-        .collect();
-    for entry in entries.iter_mut() {
-        let Some(up) = side(entry) else {
-            continue;
-        };
-        if !entry.layout.heads.is_empty() || head_ys.is_empty() {
-            continue;
-        }
-        let (top, bottom) = vertical_span(font, &entry.layout.items);
-        let overlap = if up {
-            let highest = head_ys.iter().copied().fold(f32::INFINITY, f32::min);
-            bottom - (highest - 0.5)
-        } else {
-            let lowest = head_ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            (lowest + 0.5) - top
-        };
-        if overlap > 0.0 {
-            let distance = overlap.ceil() * if up { -1.0 } else { 1.0 };
-            for item in &mut entry.layout.items {
-                item.shift(0.0, distance);
-            }
-        }
-    }
-
-    let Some(upper) = entries
-        .iter()
-        .position(|entry| side(entry) == Some(true) && !entry.layout.heads.is_empty())
-    else {
-        return;
-    };
-    let Some(lower) = entries
-        .iter()
-        .position(|entry| side(entry) == Some(false) && !entry.layout.heads.is_empty())
-    else {
-        return;
-    };
     let beat_of = |entry: &Entry| {
         voices
             .get(entry.voice)
             .and_then(|voice| voice.beats.get(entry.beat))
     };
-    let same_heads =
-        match (beat_of(&entries[upper]), beat_of(&entries[lower])) {
-            (Some(high), Some(low)) => {
-                let class = |value: NoteValue| match value {
-                    NoteValue::Whole => 0,
-                    NoteValue::Half => 1,
-                    _ => 2,
-                };
-                class(high.value) == class(low.value)
-                    && high.dots == low.dots
-                    && high.notes.len() == low.notes.len()
-                    && high.notes.iter().zip(&low.notes).all(|(first, second)| {
-                        first.line == second.line && first.head == second.head
-                    })
-            }
-            _ => false,
+    let shared = |one: &Entry, other: &Entry| match (beat_of(one), beat_of(other)) {
+        (Some(first), Some(second)) => same_heads(first, second),
+        _ => false,
+    };
+    let head_ys: Vec<f32> = entries
+        .iter()
+        .flat_map(|entry| entry.layout.heads.iter().map(|head| head.y))
+        .collect();
+    let highest = head_ys.iter().copied().fold(f32::INFINITY, f32::min);
+    let lowest = head_ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    // The rests placed so far: the top of those above, the bottom of those
+    // below.
+    let mut rests_top = f32::INFINITY;
+    let mut rests_bottom = f32::NEG_INFINITY;
+    for entry in entries.iter_mut() {
+        let Some(up) = side(entry) else {
+            continue;
         };
-    if same_heads {
-        return;
+        if !entry.layout.heads.is_empty() {
+            continue;
+        }
+        let (top, bottom) = vertical_span(font, &entry.layout.items);
+        let overlap = if up {
+            bottom - (highest - 0.5).min(rests_top)
+        } else {
+            (lowest + 0.5).max(rests_bottom) - top
+        };
+        let distance = if overlap > 0.0 && overlap.is_finite() {
+            overlap.ceil() * if up { -1.0 } else { 1.0 }
+        } else {
+            0.0
+        };
+        for item in &mut entry.layout.items {
+            item.shift(0.0, distance);
+        }
+        if up {
+            rests_top = rests_top.min(top + distance);
+        } else {
+            rests_bottom = rests_bottom.max(bottom + distance);
+        }
     }
-    let upper_heads = &entries[upper].layout.heads;
-    let upper_bottom = upper_heads
-        .iter()
-        .map(|head| head.y)
-        .fold(f32::NEG_INFINITY, f32::max);
-    let width = upper_heads
-        .iter()
-        .map(|head| head.right - head.left)
-        .fold(0.0_f32, f32::max);
-    let lower_top = entries[lower]
-        .layout
-        .heads
-        .iter()
-        .map(|head| head.y)
-        .fold(f32::INFINITY, f32::min);
-    if lower_top <= upper_bottom + 0.51 {
-        let layout = &mut entries[lower].layout;
-        layout.shift_x(width);
-        layout.left -= width;
-        layout.right += width;
+
+    // Each chord's distance from the column, by entry.
+    let mut offsets = vec![0.0_f32; entries.len()];
+    let with_heads = |entries: &[Entry], up: bool| -> Vec<usize> {
+        (0..entries.len())
+            .filter(|index| {
+                side(&entries[*index]) == Some(up) && !entries[*index].layout.heads.is_empty()
+            })
+            .collect()
+    };
+    for up in [true, false] {
+        let members = with_heads(entries, up);
+        let mut placed: Vec<usize> = Vec::new();
+        for index in members {
+            let distance = if let Some(twin) = placed
+                .iter()
+                .find(|other| shared(&entries[**other], &entries[index]))
+            {
+                offsets[*twin]
+            } else if placed.is_empty() {
+                0.0
+            } else {
+                let reach = placed
+                    .iter()
+                    .flat_map(|other| {
+                        let layout = &entries[*other].layout;
+                        layout
+                            .heads
+                            .iter()
+                            .map(|head| head.right)
+                            .chain(layout.stem.map(|stem| stem.x + stem.thickness / 2.0))
+                    })
+                    .fold(f32::NEG_INFINITY, f32::max);
+                let start = entries[index]
+                    .layout
+                    .heads
+                    .iter()
+                    .map(|head| head.left)
+                    .fold(f32::INFINITY, f32::min);
+                (reach + SAME_SIDE_GAP - start).max(0.0)
+            };
+            if distance > 0.0 {
+                move_right(&mut entries[index].layout, distance);
+            }
+            offsets[index] = distance;
+            placed.push(index);
+        }
+    }
+
+    let ups = with_heads(entries, true);
+    let downs = with_heads(entries, false);
+    let mut shift: f32 = 0.0;
+    for up in &ups {
+        let heads = &entries[*up].layout.heads;
+        let bottom = heads
+            .iter()
+            .map(|head| head.y)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let width = heads
+            .iter()
+            .map(|head| head.right - head.left)
+            .fold(0.0_f32, f32::max);
+        for down in &downs {
+            if shared(&entries[*up], &entries[*down]) {
+                continue;
+            }
+            let top = entries[*down]
+                .layout
+                .heads
+                .iter()
+                .map(|head| head.y)
+                .fold(f32::INFINITY, f32::min);
+            if top <= bottom + 0.51 {
+                shift = shift.max(offsets[*up] + width - offsets[*down]);
+            }
+        }
+    }
+    if shift > 0.0 {
+        for down in downs {
+            move_right(&mut entries[down].layout, shift);
+        }
     }
 }
 
@@ -1438,7 +1671,13 @@ struct TrackColumns<'a> {
 }
 
 impl<'a> TrackColumns<'a> {
-    fn new(track: usize, bar: &'a PlannedBar, voices: &'a [PlannedVoice]) -> Self {
+    fn new(
+        track: usize,
+        bar: &'a PlannedBar,
+        voices: &'a [PlannedVoice],
+        plan: Option<&StaffPlan>,
+        position: usize,
+    ) -> Self {
         let mut columns: BTreeMap<u32, Vec<(usize, usize)>> = BTreeMap::new();
         for (voice_index, voice) in voices.iter().enumerate() {
             if voice.whole_rest {
@@ -1457,7 +1696,7 @@ impl<'a> TrackColumns<'a> {
             voices,
             directions: voices
                 .iter()
-                .map(|voice| stem_directions(voice, bar))
+                .map(|voice| stem_directions(voice, bar, plan, position))
                 .collect(),
             beamed: voices
                 .iter()
@@ -1506,7 +1745,13 @@ fn layout_columns(
             continue;
         };
         if let BarContent::Voices(voices) = &bar.content {
-            parts.push(TrackColumns::new(index, bar, voices));
+            parts.push(TrackColumns::new(
+                index,
+                bar,
+                voices,
+                context.plans.get(index),
+                context.position,
+            ));
         }
     }
     let quarter = context.bar(0).map_or(960, |bar| bar.quarter);
@@ -1713,17 +1958,12 @@ fn draw_track_groups(
         if voice.whole_rest {
             tab_whole_rest(font, geometry, content_start, end, &mut out.tab);
         } else {
-            let tuplets: Vec<(u8, Vec<usize>)> = voice
-                .tuplets
-                .iter()
-                .map(|tuplet| (tuplet.actual, tuplet.beats.clone()))
-                .collect();
             tab::draw_rhythm(
                 font,
                 geometry,
                 &part.rhythm,
                 &voice.beams,
-                &tuplets,
+                &voice.tuplets,
                 &mut out.tab,
             );
         }
@@ -1732,8 +1972,22 @@ fn draw_track_groups(
         return;
     }
 
+    // Whole-bar rests; a later voice's goes further out (two spaces) than
+    // an earlier one's on its side.
+    let (mut above, mut below) = (0.0_f32, 0.0_f32);
     for voice in part.voices.iter().filter(|voice| voice.whole_rest) {
-        let y = 1.0 + rest_shift(NoteValue::Whole, voice.stem_up);
+        let further = match voice.stem_up {
+            Some(true) => {
+                above -= 2.0;
+                above + 2.0
+            }
+            Some(false) => {
+                below += 2.0;
+                below - 2.0
+            }
+            None => 0.0,
+        };
+        let y = 1.0 + rest_shift(NoteValue::Whole, voice.stem_up) + further;
         centred(
             font,
             Glyph::RestWhole,
@@ -1746,12 +2000,24 @@ fn draw_track_groups(
 
     let mut placed = part.placed.clone();
     for (voice_index, voice) in part.voices.iter().enumerate() {
-        for group in &voice.beams {
+        let groups = voice.beams.len();
+        for (group_index, group) in voice.beams.iter().enumerate() {
             let stems: Vec<StemPlace> = group
                 .iter()
                 .filter_map(|index| placed[voice_index].get(*index).copied().flatten())
                 .filter_map(|beat| beat.stem)
                 .collect();
+            let head = group_index == 0 && voice.beam_from_previous;
+            let tail = group_index + 1 == groups && voice.beam_to_next;
+            if head || tail {
+                out.beam_parts.push(BeamPart {
+                    voice: voice.id,
+                    head,
+                    tail,
+                    stems,
+                });
+                continue;
+            }
             let tips = draw_beams(font, &stems, &mut out.score);
             let mut tip = tips.iter();
             for index in group {
@@ -1766,25 +2032,30 @@ fn draw_track_groups(
                 }
             }
         }
-        for tuplet in &voice.tuplets {
-            let spans: Vec<TupletSpan> = tuplet
-                .beats
-                .iter()
-                .filter_map(|index| placed[voice_index].get(*index).copied().flatten())
-                .map(|beat| beat.span)
-                .collect();
-            let stems: Vec<bool> = tuplet
-                .beats
-                .iter()
-                .filter_map(|index| placed[voice_index].get(*index).copied().flatten())
-                .filter_map(|beat| beat.stem.map(|stem| stem.up))
-                .collect();
-            let above = voice
-                .stem_up
-                .unwrap_or_else(|| stems.iter().filter(|up| **up).count() * 2 >= stems.len());
-            let bracket = !voice.beams.contains(&tuplet.beats);
-            draw_tuplet(font, tuplet.actual, &spans, above, bracket, &mut out.score);
-        }
+        let mut spans: Vec<Option<TupletSpan>> = placed[voice_index]
+            .iter()
+            .map(|beat| beat.map(|beat| beat.span))
+            .collect();
+        let stems = &placed[voice_index];
+        let above = |tuplet: &PlannedTuplet| {
+            voice.stem_up.unwrap_or_else(|| {
+                let ups: Vec<bool> = tuplet
+                    .beats
+                    .iter()
+                    .filter_map(|index| stems.get(*index).copied().flatten())
+                    .filter_map(|beat| beat.stem.map(|stem| stem.up))
+                    .collect();
+                ups.iter().filter(|up| **up).count() * 2 >= ups.len()
+            })
+        };
+        draw_tuplets(
+            font,
+            &voice.tuplets,
+            &voice.beams,
+            &mut spans,
+            &above,
+            &mut out.score,
+        );
     }
 }
 

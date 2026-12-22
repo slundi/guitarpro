@@ -4,7 +4,7 @@ Goal: draw the standard staff and tab from the `guitarpro` optimized model,
 with a SMuFL music font, to SVG; usable from Rust and from the browser
 (WASM). Later: PDF, Typst, LaTeX and LilyPond output.
 
-Status (2026-12-22): phases 0 to 3 done; phase 1 also covers beams,
+Status (2026-12-22): phases 0 to 4 done; phase 1 also covers beams,
 tuplets, several voices, ties and grace notes on the standard staff. The
 open decisions at the end must be settled before the phase that needs them.
 
@@ -98,6 +98,29 @@ open decisions at the end must be settled before the phase that needs them.
     justified too.
 30. **Vertical placement**: systems top-aligned with a fixed gap on pages
     (no vertical justification yet).
+31. **Beams across a barline** come from the file's beam marks only
+    (MusicXML; Guitar Pro and MuseScore imports have none): one beam
+    through the barline within a system; split by a system break like a
+    tie, running to the system's end and on from the next one's music
+    start, each piece sloped on its own.
+32. **Nested tuplets**: `Beat::tuplet_marks` (`TupletMark { level, kind:
+    Start | Stop, actual, normal, bracket, number }`, like `Beat::beams`);
+    `Duration::tuplet` stays the combined ratio (timing). The MusicXML
+    import fills them (an unprinted inner ratio is the combined one
+    divided by the tuplets around it) and the export writes them back.
+    The renderer draws one bracket per tuplet, the innermost nearest the
+    notes; with no marks it infers tuplets from the ratios as before.
+    `SCORE_FORMAT_VERSION` 5.
+33. **Tuplet display**: as the marks say: a bracket or not (else: unless
+    the tuplet is beamed alone), the number as "3", "3:2" or none (a
+    bracket with no number runs unbroken).
+34. **Three or four voices**: stems up for the first and third voices of
+    a bar, down for the others. Two voices with stems on one side in a
+    column: the later one moves right of the earlier one's heads and stem,
+    unless both have the same heads (shared). The stems-down voices then
+    move right of a stems-up voice they clash with. A later voice's rest
+    (or whole-bar rest) goes further out than an earlier one's on its
+    side.
 
 ## Crates
 
@@ -129,6 +152,8 @@ All layout is in **staff spaces** (`f32`); millimetres (pages) or pixels
   `music_font`, `lyric_font`.
 - `LayoutFile` hints (`LoadedScore::layout`): `SystemBreak`, `PageBreak`
   (phase 3), later `StaffSpacing`, `HideStaff`.
+- `Beat::beams` (level-1 marks, across barlines too) and
+  `Beat::tuplet_marks` (phase 4).
 - Effects are point events on beats (`BeatEvent`, `EffectEvent`), state by
   backward scan; `prepare` turns them into ranges once.
 
@@ -315,8 +340,27 @@ later. They are handled the same way:
      squeezing a system narrower than its natural width, track names and
      page headers (text: open decision 5), a format's own breaks (decision
      26).
-4. **Beams, tuplets, several voices**: the basics are in phase 1; left:
-   beams across a barline, nested tuplets, collisions between 3–4 voices.
+4. **Beams, tuplets, several voices** — done 2026-12-22 (decisions
+   31–34; the basics are in phase 1).
+   - Beams across a barline: a voice's first beat continuing (or ending)
+     a beam none began in its bar, or its last beat beginning (or
+     continuing) one none ended, goes on in the next or previous bar
+     when that bar's voice of the same id agrees; else each bar keeps its
+     own (a lone eighth gets its flag). Both bars' notes decide the stem
+     direction. The bars leave their pieces' stems; once every system is
+     laid out they are joined in score order and drawn.
+   - Nested tuplets: grouped from the marks (start to stop of the same
+     level, nested by the order they open; one left open ends with the
+     bar); each widens its beats' extents so the one holding it goes
+     further out. On the tab's rhythm too.
+   - Voices: see decision 34. Crossing voices (a third voice below the
+     second) make a wide column, as in the file `multivoices.gp`.
+   - Fixture: `test/beams-across-barlines.xml` (handmade: no test file
+     had a beam across a barline).
+   - Not yet: beams across barlines on the tab's rhythm (each bar keeps
+     its part), a tuplet across a barline, a tuplet number clear of a
+     beam across a barline, MusicXML tuplet placement (above/below) and
+     `show-type`, cross-staff beams.
 5. **Spanners**: slurs across bars, systems and pages (ties are in
    phase 1), skyline collisions; hairpins;
    let ring, palm mute, vibrato and trill lines; volta brackets; ottava.
@@ -338,6 +382,8 @@ later. They are handled the same way:
   systems above its bottom.
 - Spanner unit tests: tie across a bar, a system, a page; open tie; slur
   `EndStart`; tie into a volta.
+- `tests/groups.rs`: beams across a barline and a system break, nested
+  tuplets and their display, three and four voices.
 - Visual checks with the headless Firefox harness (SVG → screenshot).
 - Benchmark: time to render the largest test files, page and continuous.
 

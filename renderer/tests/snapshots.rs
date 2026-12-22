@@ -162,3 +162,24 @@ fn small_pages_with_breaks_gp5() -> TestResult {
     insta::assert_snapshot!(render_with(&loaded, &options)?);
     Ok(())
 }
+
+#[test]
+fn beams_across_barlines_musicxml() -> TestResult {
+    let mut loaded = musicxml("beams-across-barlines.xml")?;
+    let mut layout = LayoutFile::new(0, Vec::new());
+    layout.add_break(3, DisplayHintKind::SystemBreak);
+    loaded.layout = Some(layout);
+    let options = RenderOptions {
+        bars_per_system: None,
+        layout: LayoutMode::Continuous { width: Some(60.0) },
+        ..common::base()
+    };
+    insta::assert_snapshot!(render_with(&loaded, &options)?);
+    Ok(())
+}
+
+#[test]
+fn nested_tuplets_musicxml() -> TestResult {
+    insta::assert_snapshot!(render(&musicxml("23d-Tuples-Nested.xml")?, 2)?);
+    Ok(())
+}

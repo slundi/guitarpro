@@ -138,6 +138,7 @@ mod tests {
             notes,
             stem: None,
             beam: None,
+            tuplet_marks: Vec::new(),
             graces: Vec::new(),
         }
     }
@@ -172,6 +173,8 @@ mod tests {
             whole_rest: false,
             beats,
             beams: Vec::new(),
+            beam_from_previous: false,
+            beam_to_next: false,
             tuplets: Vec::new(),
         }
     }

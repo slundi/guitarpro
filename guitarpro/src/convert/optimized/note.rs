@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use crate::model::{
     musicxml::{measure::MusicData, note as mx_note},
     optimized::{
-        beat::{Beam, BeamKind, Beat, Duration, GraceNote, Slur, SlurKind, Tuplet, Voice},
+        beat::{
+            Beam, BeamKind, Beat, Duration, GraceNote, Slur, SlurKind, Tuplet, TupletMark,
+            TupletMarkKind, TupletNumberShown, Voice,
+        },
         global::{LyricLineId, MeasureIndex, TrackId},
         note::{
             AccidentalDisplay, ArpeggiateDirection, ArpeggiateKind, Articulation, Finger, Note,
@@ -43,6 +46,7 @@ pub fn build_measure_data(
     let PartCarry {
         clef: carried_clef,
         slurs: open_slurs,
+        tuplets: open_tuplets,
     } = carried;
     // cursor = absolute tick position within the measure
     let mut cursor: u32 = 0;
@@ -84,6 +88,7 @@ pub fn build_measure_data(
                 let note = convert_note(n, part_idx, lyric_state);
                 let duration = note_duration(n);
                 let beams = note_beams(n);
+                let marks = note_tuplet_marks(n, &voice, open_tuplets);
                 let dynamic = None;
                 let chord = None; // chord symbol from direction, not per-note
 
@@ -93,6 +98,11 @@ pub fn build_measure_data(
                     // Add note to the existing beat at `onset`
                     if let Some(b) = beats.iter_mut().rev().find(|b| b.tick == onset) {
                         b.notes.push(note);
+                        for mark in marks {
+                            if !b.tuplet_marks.contains(&mark) {
+                                b.tuplet_marks.push(mark);
+                            }
+                        }
                         note_slur(n, &mut b.slur, open_slurs);
                     } else {
                         let mut slur = None;
@@ -107,6 +117,7 @@ pub fn build_measure_data(
                             beams,
                             grace_notes: vec![],
                             chord,
+                            tuplet_marks: marks,
                         });
                     }
                 } else {
@@ -122,6 +133,7 @@ pub fn build_measure_data(
                         beams,
                         grace_notes: vec![],
                         chord,
+                        tuplet_marks: marks,
                     });
                 }
             }
@@ -202,6 +214,7 @@ pub fn build_measure_data(
                 gp_tremolo_bar: None,
                 gp_chord: None,
                 staff_texts: Vec::new(),
+                tuplet_marks: acc.tuplet_marks,
             })
             .collect();
         voices.insert(voice_id, Voice { voice_id, beats });
@@ -233,6 +246,7 @@ struct BeatAcc {
     beams: Vec<Beam>,
     grace_notes: Vec<GraceNote>,
     chord: Option<crate::model::optimized::metadata::ChordSymbol>,
+    tuplet_marks: Vec<TupletMark>,
 }
 
 // ---------------------------------------------------------------------------
@@ -286,6 +300,7 @@ fn handle_grace_note(
             beams: vec![],
             grace_notes: vec![grace_note],
             chord: None,
+            tuplet_marks: Vec::new(),
         });
     }
 }
@@ -797,6 +812,8 @@ pub struct PartCarry {
     /// A clef change written before a barline, for the next measure.
     pub clef: Option<Clef>,
     pub slurs: OpenSlurs,
+    /// Per voice, the tuplets started and not yet stopped, outermost first.
+    pub tuplets: OpenTuplets,
 }
 
 /// The slurs open in a part, by MusicXML `number` (one per level of
@@ -876,4 +893,102 @@ fn note_slur(n: &mx_note::Note, mark: &mut Option<Slur>, open: &mut OpenSlurs) {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Tuplet marks
+// ---------------------------------------------------------------------------
+
+/// Per voice, the open tuplets: (number, actual, normal, bracket, shown),
+/// outermost first.
+type OpenTuplet = (u8, u8, u8, Option<bool>, TupletNumberShown);
+
+#[derive(Default)]
+pub struct OpenTuplets(HashMap<String, Vec<OpenTuplet>>);
+
+/// The note's `<tuplet>` starts and stops as marks. A tuplet's own ratio
+/// is its printed `<tuplet-actual>`/`<tuplet-normal>`, else the note's
+/// `<time-modification>` (the combined ratio) divided by the tuplets
+/// around it (when several start on one note, only the innermost can be
+/// told that way). Starts are opened before stops close, so a one-note
+/// tuplet gets both marks.
+fn note_tuplet_marks(n: &mx_note::Note, voice: &str, open: &mut OpenTuplets) -> Vec<TupletMark> {
+    let stack = open.0.entry(voice.to_string()).or_default();
+    let tuplets: Vec<&mx_note::Tuplet> = n
+        .notations
+        .iter()
+        .flat_map(|notations| &notations.tuplets)
+        .collect();
+    let number = |tuplet: &mx_note::Tuplet| tuplet.number.unwrap_or(1);
+    let mut starts = Vec::new();
+    let mut stops = Vec::new();
+    for tuplet in tuplets
+        .iter()
+        .filter(|tuplet| tuplet.tuplet_type == "start")
+    {
+        // Some files repeat a chord's tuplet start on each of its notes.
+        if n.chord.is_some() && stack.iter().any(|open| open.0 == number(tuplet)) {
+            continue;
+        }
+        let printed = |portion: &Option<mx_note::TupletPortion>| {
+            portion
+                .as_ref()
+                .and_then(|portion| portion.tuplet_number.as_ref())
+                .map(|number| number.value)
+                .filter(|value| *value > 0)
+        };
+        let (outer_actual, outer_normal) =
+            stack.iter().fold((1u32, 1u32), |(actual, normal), open| {
+                (actual * u32::from(open.1), normal * u32::from(open.2))
+            });
+        let own = |combined: u8, outer: u32| -> u8 {
+            let combined = u32::from(combined);
+            if outer > 1 && combined.is_multiple_of(outer) {
+                u8::try_from(combined / outer).unwrap_or(1)
+            } else {
+                u8::try_from(combined).unwrap_or(1)
+            }
+        };
+        let (combined_actual, combined_normal) =
+            n.time_modification.as_ref().map_or((3, 2), |modification| {
+                (modification.actual_notes, modification.normal_notes)
+            });
+        let actual = printed(&tuplet.tuplet_actual).unwrap_or(own(combined_actual, outer_actual));
+        let normal = printed(&tuplet.tuplet_normal).unwrap_or(own(combined_normal, outer_normal));
+        let bracket = match tuplet.bracket.as_deref() {
+            Some("yes") => Some(true),
+            Some("no") => Some(false),
+            _ => None,
+        };
+        let shown = match tuplet.show_number.as_deref() {
+            Some("both") => TupletNumberShown::Both,
+            Some("none") => TupletNumberShown::None,
+            _ => TupletNumberShown::Actual,
+        };
+        let entry = (number(tuplet), actual, normal, bracket, shown);
+        stack.push(entry);
+        starts.push(entry);
+    }
+    let mark = |kind: TupletMarkKind, entry: OpenTuplet| TupletMark {
+        level: entry.0,
+        kind,
+        actual: entry.1,
+        normal: entry.2,
+        bracket: entry.3,
+        number: entry.4,
+    };
+    for tuplet in tuplets.iter().filter(|tuplet| tuplet.tuplet_type == "stop") {
+        if let Some(position) = stack.iter().rposition(|open| open.0 == number(tuplet)) {
+            stops.push(stack.remove(position));
+        }
+    }
+    starts
+        .into_iter()
+        .map(|entry| mark(TupletMarkKind::Start, entry))
+        .chain(
+            stops
+                .into_iter()
+                .map(|entry| mark(TupletMarkKind::Stop, entry)),
+        )
+        .collect()
 }

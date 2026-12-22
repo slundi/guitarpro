@@ -136,6 +136,10 @@ pub struct Beat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gp_chord: Option<GpChord>,
     /// Text directions ("dolce", "rit.", "Solo") at this beat.
+    /// Tuplet brackets starting or stopping here, by level (nesting and
+    /// how they show); empty: the renderer infers them from the ratios.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tuplet_marks: Vec<TupletMark>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub staff_texts: Vec<StaffText>,
 }
@@ -321,6 +325,42 @@ pub struct Tuplet {
     pub normal: u8, // …in the time of 2
 }
 
+/// Where a tuplet bracket starts or stops, one per nesting level on a beat
+/// (as [`Beam`] marks do for beams). [`Duration::tuplet`] stays the
+/// beat's combined ratio, which its timing uses; the marks say how the
+/// tuplets nest and how they're shown. A one-beat tuplet has both a
+/// `Start` and a `Stop` mark.
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
+pub struct TupletMark {
+    /// Its nesting slot, 1-based (MusicXML's `number`): marks of one
+    /// tuplet share it; the order of starts gives the nesting.
+    pub level: u8,
+    pub kind: TupletMarkKind,
+    /// This tuplet's own ratio (5:2 inside a 3:2, whose beats are 15:4).
+    pub actual: u8,
+    pub normal: u8,
+    /// Drawn with a bracket; `None` = the renderer decides.
+    pub bracket: Option<bool>,
+    pub number: TupletNumberShown,
+}
+
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
+pub enum TupletMarkKind {
+    Start,
+    Stop,
+}
+
+/// The number a tuplet shows.
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq, Debug, Default)]
+pub enum TupletNumberShown {
+    /// "3".
+    #[default]
+    Actual,
+    /// "3:2".
+    Both,
+    /// None.
+    None,
+}
 /// A dynamic marking. `Other` holds one with no variant ("sempre p")
 /// verbatim.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
