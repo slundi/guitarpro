@@ -25,13 +25,13 @@ use crate::model::optimized::effect::BeatEvent;
 use crate::model::optimized::global::{
     Instrument, InstrumentKind, LyricLine, MeasureIndex, Score, StringOrder,
 };
-use crate::model::optimized::note::{GpBendEffect, Note, Notehead};
+use crate::model::optimized::note::{GpBendEffect, GpBendPoint, Note, Notehead};
 use crate::model::optimized::timeline::{Barline, BarlineStyle};
 use crate::model::optimized::track::Track;
 
 /// Bump whenever what is hashed (or how) changes: a hash stored with
 /// another version must be computed again before it's compared.
-pub const NOTATION_HASH_VERSION: u32 = 2;
+pub const NOTATION_HASH_VERSION: u32 = 3;
 
 /// One track's notation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -689,15 +689,22 @@ fn write_grace(feed: &mut Feed, grace: &GraceNote, order: StringOrder) {
     write_note(feed, &grace.note, order);
 }
 
+/// A bend's first, farthest and last values: GP3–5 and GP6–7 time the same
+/// bend's points differently.
 fn bend(feed: &mut Feed, bend: Option<&GpBendEffect>) {
     let Some(bend) = bend else { return };
     feed.tag(tag::EFFECT);
-    feed.number(i64::from(bend.kind));
-    feed.number(i64::from(bend.value));
-    for point in &bend.points {
-        feed.number(i64::from(point.position));
-        feed.number(i64::from(point.value));
-        feed.flag(point.vibrato);
+    let value = |point: Option<&GpBendPoint>| point.map_or(0, |point| i64::from(point.value));
+    let peak = bend
+        .points
+        .iter()
+        .max_by_key(|point| point.value.unsigned_abs());
+    for value in [
+        value(bend.points.first()),
+        value(peak),
+        value(bend.points.last()),
+    ] {
+        feed.number(value);
     }
 }
 

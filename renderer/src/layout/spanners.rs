@@ -3,15 +3,24 @@
 //! system breaks and placed clear of what's drawn under it, from the
 //! staff outward (a skyline per staff).
 
+mod guitar;
+mod texts;
+
 use std::collections::HashMap;
 use std::ops::Range;
 
 use guitarpro::model::optimized::beat::Dynamic;
 use guitarpro::model::optimized::effect::OctaveShiftKind;
 
-use super::ties::{Arc, arc_shape};
+pub(super) use guitar::bend_parts;
+pub(super) use texts::row_widths;
+
+use super::chord::StemPlace;
+use super::ties::{Arc, PlacedHead, arc_shape};
 use super::{SystemDraft, SystemPlan, TrackSetup};
-use crate::prepare::{LineKind, PlanBeat, PlannedSlur, Position, SlurEnd, StaffPlan, Stretch};
+use crate::prepare::{
+    LineKind, NoteRef, PlanBeat, PlannedSlur, Position, SlurEnd, StaffPlan, Stretch,
+};
 use crate::scene::{Item, TextAnchor, TextStyle, text_width};
 use crate::smufl::{Glyph, Point, SmuflFont};
 
@@ -65,6 +74,22 @@ pub(super) struct BeatPlace {
     pub right: f32,
     /// Its fret numbers' edges.
     pub tab: Option<(f32, f32)>,
+    /// Its stems, on the staff and on the tab.
+    pub stem: Option<StemPlace>,
+    pub tab_stem: Option<StemPlace>,
+}
+
+/// Where a note's fret number is.
+#[derive(Copy, Clone, Debug)]
+pub(super) struct NumberPlace {
+    pub note: NoteRef,
+    /// Its string's line.
+    pub y: f32,
+    pub centre: f32,
+    /// Half its width.
+    pub half: f32,
+    /// Drawn: not tied from a number in the same system.
+    pub shown: bool,
 }
 
 /// Where a bar's times are.
@@ -81,6 +106,7 @@ pub(super) struct BarPlaces {
     /// Its beat columns, in order.
     pub columns: Vec<(u32, f32)>,
     pub beats: Vec<BeatPlace>,
+    pub numbers: Vec<NumberPlace>,
 }
 
 impl BarPlaces {
@@ -507,7 +533,10 @@ impl<'a> Cut<'a> {
                 .iter()
                 .map(|(kind, stretch)| {
                     let until = match kind {
-                        LineKind::LetRing | LineKind::PalmMute => Until::Notes,
+                        LineKind::LetRing
+                        | LineKind::PalmMute
+                        | LineKind::Harmonic(_)
+                        | LineKind::Rasgueado => Until::Notes,
                         LineKind::Vibrato { .. } | LineKind::Trill { .. } => Until::Time,
                     };
                     (*kind, places.stretch(stretch, until))
@@ -564,17 +593,30 @@ impl<'a> Cut<'a> {
     }
 }
 
-/// Draws everything over a track's staves into its bars; the volta
-/// brackets too when `voltas` (the first track).
-pub(super) fn draw_spanners(
-    font: &SmuflFont,
-    setup: &TrackSetup,
-    plan: &StaffPlan,
-    systems: &[SystemPlan],
-    drafts: &mut [SystemDraft],
-    track: usize,
-    voltas: bool,
-) {
+/// What a track's marks are drawn from.
+pub(super) struct Drawing<'a> {
+    pub font: &'a SmuflFont,
+    pub setup: &'a TrackSetup,
+    pub plan: &'a StaffPlan,
+    pub systems: &'a [SystemPlan],
+    pub heads: &'a HashMap<NoteRef, PlacedHead>,
+    pub track: usize,
+    /// "H" and "P" on the tab.
+    pub letters: bool,
+}
+
+/// Draws everything over a track's staves into its bars; on the first
+/// track the volta brackets, tempo marks, sections and jumps too.
+pub(super) fn draw_spanners(drawing: &Drawing, drafts: &mut [SystemDraft]) {
+    let Drawing {
+        font,
+        setup,
+        plan,
+        systems,
+        track,
+        ..
+    } = *drawing;
+    let voltas = track == 0;
     let cut = Cut::new(
         font,
         &Places {
@@ -598,6 +640,7 @@ pub(super) fn draw_spanners(
             let bars = layer.bars.iter().flat_map(|bar| &bar.tab);
             Canvas::new(font, width, geometry.bottom(), &layer.tab_items, bars)
         });
+        let stage = guitar::Stage::new(drawing, system, width, &layer.bars);
         let sketch = Sketch {
             font,
             cut: &cut,
@@ -605,22 +648,47 @@ pub(super) fn draw_spanners(
             width,
         };
         if let Some(canvas) = &mut score {
+            stage.on_staff(canvas);
+        }
+        if let Some(canvas) = &mut tab {
+            stage.on_tab(canvas);
+        }
+        if let Some(canvas) = &mut score {
             sketch.slurs(canvas, false);
         }
         if let Some(canvas) = &mut tab {
             sketch.slurs(canvas, true);
+        }
+        if let Some(canvas) = &mut score {
+            stage.beside_heads(canvas);
+        }
+        // How to play the notes, over the numbers when there are any.
+        if let Some(canvas) = &mut tab {
+            stage.over_notes(canvas, true);
+        } else if let Some(canvas) = &mut score {
+            stage.over_notes(canvas, false);
+        }
+        if let Some(canvas) = score.as_mut().or(tab.as_mut()) {
+            stage.fingers(canvas);
         }
         // Trills are notation; how to pluck goes over the numbers.
         if let Some(canvas) = score.as_mut().or(tab.as_mut()) {
             sketch.lines(canvas, &[Row::Trill]);
         }
         if let Some(canvas) = tab.as_mut().or(score.as_mut()) {
-            sketch.lines(canvas, &[Row::Vibrato, Row::PalmMute, Row::LetRing]);
+            sketch.lines(canvas, &Row::PLAYING);
         }
         if let Some(canvas) = score.as_mut().or(tab.as_mut()) {
+            stage.fermatas(canvas);
             sketch.octaves(canvas);
+            stage.chords(canvas);
+            stage.words(canvas);
             sketch.levels(canvas);
+            stage.lyrics(canvas);
             sketch.voltas(canvas);
+            if track == 0 {
+                stage.headings(canvas);
+            }
         }
         for (canvas, on_tab) in [(score, false), (tab, true)] {
             for (bar, item) in canvas.into_iter().flat_map(|canvas| canvas.items) {
@@ -640,10 +708,23 @@ pub(super) fn draw_spanners(
 /// The lines over beats, by how far out they go.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Row {
+    Harmonic,
+    Rasgueado,
     Trill,
     Vibrato,
     PalmMute,
     LetRing,
+}
+
+impl Row {
+    /// Those over the tab.
+    const PLAYING: [Row; 5] = [
+        Row::Harmonic,
+        Row::Rasgueado,
+        Row::Vibrato,
+        Row::PalmMute,
+        Row::LetRing,
+    ];
 }
 
 fn row(kind: LineKind) -> Row {
@@ -652,6 +733,8 @@ fn row(kind: LineKind) -> Row {
         LineKind::Vibrato { .. } => Row::Vibrato,
         LineKind::PalmMute => Row::PalmMute,
         LineKind::LetRing => Row::LetRing,
+        LineKind::Harmonic(_) => Row::Harmonic,
+        LineKind::Rasgueado => Row::Rasgueado,
     }
 }
 
@@ -772,6 +855,8 @@ impl Sketch<'_> {
                 match kind {
                     LineKind::LetRing => self.words(canvas, piece, "let ring"),
                     LineKind::PalmMute => self.words(canvas, piece, "P.M."),
+                    LineKind::Harmonic(harmonic) => self.words(canvas, piece, harmonic.label()),
+                    LineKind::Rasgueado => self.words(canvas, piece, "rasg."),
                     LineKind::Vibrato { wide } => {
                         let glyph = if *wide {
                             Glyph::GuitarWideVibratoStroke
@@ -1162,11 +1247,7 @@ fn dynamic_size(font: &SmuflFont, dynamic: &Dynamic) -> (f32, f32) {
 }
 
 /// How wide the dynamics of a plan bar are, by time (the widest track's).
-pub(super) fn dynamic_widths(
-    font: &SmuflFont,
-    plans: &[StaffPlan],
-    bar: usize,
-) -> HashMap<u32, f32> {
+fn dynamic_widths(font: &SmuflFont, plans: &[StaffPlan], bar: usize) -> HashMap<u32, f32> {
     let mut widths = HashMap::new();
     for plan in plans {
         let dynamics = &plan.spanners.dynamics;
@@ -1211,6 +1292,7 @@ mod tests {
             end_tick: 400,
             columns: vec![(0, 12.0), (200, 20.0)],
             beats: Vec::new(),
+            numbers: Vec::new(),
         };
         assert_eq!(bar.x_at(0), 12.0);
         assert_eq!(bar.x_at(100), 16.0);

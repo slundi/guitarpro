@@ -5,7 +5,7 @@ use guitarpro::model::optimized::note::NoteValue;
 use guitarpro::model::optimized::track::Clef;
 
 use super::beams::draw_beams;
-use super::chord::{ChordInput, GRACE_SCALE, StemPlace, chord, draw_slash, draw_stem};
+use super::chord::{ChordInput, GRACE_SCALE, HeadPlace, StemPlace, chord, draw_slash, draw_stem};
 use crate::prepare::PlannedGrace;
 use crate::scene::Item;
 use crate::smufl::SmuflFont;
@@ -17,6 +17,8 @@ const GRACE_GAP: f32 = 0.25;
 pub(crate) struct GraceLayout {
     pub items: Vec<Item>,
     pub width: f32,
+    /// The last chord's lowest head.
+    pub last: Option<HeadPlace>,
 }
 
 pub(crate) fn graces(
@@ -28,6 +30,7 @@ pub(crate) fn graces(
     let mut items = Vec::new();
     let mut stems: Vec<StemPlace> = Vec::new();
     let mut cursor = 0.0;
+    let mut last = None;
     for grace in graces {
         let mut layout = chord(
             font,
@@ -44,6 +47,7 @@ pub(crate) fn graces(
         layout.shift_x(cursor + layout.left);
         cursor += layout.left + layout.right + GRACE_GAP;
         items.append(&mut layout.items);
+        last = layout.heads.first().copied();
         stems.extend(layout.stem);
     }
     let slash = graces.first().is_some_and(|grace| grace.slash);
@@ -65,6 +69,7 @@ pub(crate) fn graces(
     GraceLayout {
         items,
         width: (cursor - GRACE_GAP).max(0.0),
+        last,
     }
 }
 
@@ -85,6 +90,7 @@ mod tests {
                 tie_end: false,
                 string: None,
                 fret: None,
+                marks: Default::default(),
             }],
             value,
             slash,

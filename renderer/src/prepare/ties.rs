@@ -124,6 +124,7 @@ mod tests {
             tie_end,
             string: None,
             fret: None,
+            marks: crate::prepare::guitar::NoteMarks::default(),
         }
     }
 
@@ -143,6 +144,7 @@ mod tests {
             graces: Vec::new(),
             dynamic: None,
             marks: crate::prepare::LineMarks::default(),
+            extras: crate::prepare::guitar::BeatMarks::default(),
         }
     }
 

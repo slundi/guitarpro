@@ -1,12 +1,13 @@
 //! Score and tab renderer for the `guitarpro` optimized model, drawn with
 //! SMuFL music fonts. See `docs/Roadmap-renderer.md`.
 //!
-//! Phases 1–5: the shown tracks' standard staves and/or tabs
+//! Phases 1–6: the shown tracks' standard staves and/or tabs
 //! ([`StaffChoice`]), every voice, systems broken by width (or a fixed
 //! number of bars) and justified, on pages or in a continuous layout
 //! ([`LayoutMode`]), with the layout file's system and page breaks; slurs,
 //! octave lines, hairpins, dynamics, volta brackets, let ring, palm mute,
-//! vibrato and trill lines; to SVG ([`render_svg`]).
+//! vibrato and trill lines; bends, slides and the other guitar notation,
+//! chords, lyrics and headings; to SVG ([`render_svg`]).
 
 mod layout;
 mod options;
@@ -18,8 +19,8 @@ mod svg;
 use guitarpro::model::optimized::LoadedScore;
 
 pub use options::{
-    DEFAULT_STAFF_SPACE_MM, DEFAULT_TAB_LINE_SPACING, LayoutMode, OptionParseError, PageSize,
-    RenderError, RenderOptions, StaffChoice, TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
+    ChordDisplay, DEFAULT_STAFF_SPACE_MM, DEFAULT_TAB_LINE_SPACING, LayoutMode, OptionParseError,
+    PageSize, RenderError, RenderOptions, StaffChoice, TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
 };
 pub use scene::{Page, Scene};
 pub use smufl::{

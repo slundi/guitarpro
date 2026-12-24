@@ -79,6 +79,9 @@ impl Default for Voice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BeatEffects {
     pub stroke: BeatStroke,
+    /// GP6–7: a rolled chord, in a stroke's direction (down from the
+    /// lowest string).
+    pub arpeggio: BeatStrokeDirection,
     pub has_rasgueado: bool,
     pub pick_stroke: BeatStrokeDirection,
     pub chord: Option<Chord>,
@@ -92,6 +95,7 @@ impl Default for BeatEffects {
     fn default() -> Self {
         BeatEffects {
             stroke: BeatStroke::default(),
+            arpeggio: BeatStrokeDirection::None,
             has_rasgueado: false,
             pick_stroke: BeatStrokeDirection::None,
             chord: None,

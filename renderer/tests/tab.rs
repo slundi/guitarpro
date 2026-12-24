@@ -5,7 +5,7 @@ mod common;
 
 use common::{TestResult, musicxml, score};
 use guitarpro::model::optimized::LoadedScore;
-use renderer::scene::{Item, StaffKind, SystemScene};
+use renderer::scene::{Item, StaffKind, SystemScene, TextStyle};
 use renderer::{
     Glyph, RenderOptions, Scene, SmuflFont, StaffChoice, TabRhythm, TabStems, layout_scene,
 };
@@ -28,13 +28,14 @@ fn items(system: &SystemScene) -> impl Iterator<Item = &Item> {
         .chain(system.bars.iter().flat_map(|bar| &bar.items))
 }
 
+/// The fret numbers.
 fn texts(scene: &Scene) -> Vec<String> {
     scene
         .systems
         .iter()
         .flat_map(items)
         .filter_map(|item| match item {
-            Item::Text { text, .. } => Some(text.clone()),
+            Item::Text { text, style, .. } if *style == TextStyle::Digits => Some(text.clone()),
             _ => None,
         })
         .collect()

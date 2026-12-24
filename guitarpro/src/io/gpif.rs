@@ -440,6 +440,13 @@ pub struct Beat {
     /// Note: "Fadding" is a typo in the upstream GP6 XML format (should be "Fading").
     #[serde(rename = "Fadding", default)]
     pub fadding: Option<String>,
+    /// The whammy bar's curve (GP7; GP6 keeps it in the properties).
+    #[serde(rename = "Whammy", default)]
+    pub whammy: Option<Whammy>,
+    /// `Up` or `Down`, as a brush.
+    #[serde(rename = "Arpeggio", default)]
+    pub arpeggio: Option<String>,
+    /// Tremolo picking: `1/2` (eighths), `1/4` or `1/8`.
     #[serde(rename = "Tremolo", default)]
     pub tremolo: Option<String>,
     #[serde(rename = "Wah", default)]
@@ -462,6 +469,26 @@ pub struct Beat {
     pub lyrics: Option<BeatLyrics>,
     #[serde(rename = "Properties", default)]
     pub properties: Option<BeatPropertiesWrapper>,
+}
+
+/// A curve through up to four points; values in hundredths of a whole
+/// tone, offsets in hundredths of the beat.
+#[derive(Debug, Deserialize)]
+pub struct Whammy {
+    #[serde(rename = "@originValue", default)]
+    pub origin_value: f64,
+    #[serde(rename = "@middleValue", default)]
+    pub middle_value: f64,
+    #[serde(rename = "@destinationValue", default)]
+    pub destination_value: f64,
+    #[serde(rename = "@originOffset", default)]
+    pub origin_offset: f64,
+    #[serde(rename = "@middleOffset1", default)]
+    pub middle_offset1: f64,
+    #[serde(rename = "@middleOffset2", default)]
+    pub middle_offset2: f64,
+    #[serde(rename = "@destinationOffset", default)]
+    pub destination_offset: f64,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -522,6 +549,11 @@ pub struct Note {
     pub anti_accent: Option<String>,
     #[serde(rename = "Accent", default)]
     pub accent: Option<i32>,
+    /// `P`, `I`, `M`, `A`, `C` or `Open`.
+    #[serde(rename = "LeftFingering", default)]
+    pub left_fingering: Option<String>,
+    #[serde(rename = "RightFingering", default)]
+    pub right_fingering: Option<String>,
     #[serde(rename = "Trill", default)]
     pub trill: Option<i32>,
     #[serde(rename = "Ornament", default)]

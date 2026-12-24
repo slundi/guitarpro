@@ -41,8 +41,8 @@ use crate::{
             global::{Instrument, InstrumentKind, MeasureIndex},
             metadata::{KeySignature, Mode},
             note::{
-                Articulation, Finger, Note, NoteValue, Notehead, Pitch, TechniqueKind,
-                TechniqueParams, TieType,
+                ArpeggiateDirection, ArpeggiateKind, Articulation, Finger, Note, NoteValue,
+                Notehead, Pitch, TechniqueKind, TechniqueParams, TieType,
             },
             timeline::{
                 EndingSpan, JumpKind, MeasureDef, coda_branches, ending_spans, spans_numbers,
@@ -1236,6 +1236,18 @@ fn build_legacy_beat(
         Some(false) => BeatStrokeDirection::Down,
         None => BeatStrokeDirection::None,
     };
+    // GP's strokes go by the hand (down from the lowest string).
+    effect.arpeggio = beat
+        .notes
+        .iter()
+        .find_map(|note| match note.arpeggiate.as_ref()? {
+            ArpeggiateKind::Arpeggiate(Some(ArpeggiateDirection::Down)) => {
+                Some(BeatStrokeDirection::Up)
+            }
+            ArpeggiateKind::Arpeggiate(_) => Some(BeatStrokeDirection::Down),
+            _ => None,
+        })
+        .unwrap_or(BeatStrokeDirection::None);
     effect.slap_effect = match beat.gp_slap_effect {
         Some(1) => SlapEffect::Tapping,
         Some(2) => SlapEffect::Slapping,

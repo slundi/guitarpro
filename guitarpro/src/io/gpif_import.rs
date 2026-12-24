@@ -232,42 +232,120 @@ fn parse_harmonic_type(htype: &str) -> HarmonicEffect {
 }
 
 /// Build bend effect from GPIF origin/destination values (float, in 1/100 semitone).
-fn build_bend_effect(origin: f64, destination: f64) -> BendEffect {
-    let mut bend = BendEffect::default();
-    let origin_val = (origin / GP_BEND_SEMITONE as f64).round() as i8;
-    let dest_val = (destination / GP_BEND_SEMITONE as f64).round() as i8;
+/// The points of a GPIF bend or whammy bar curve: values in hundredths of
+/// a whole tone, offsets in hundredths of the note.
+#[derive(Default)]
+struct CurvePoints {
+    origin_value: Option<f64>,
+    middle_value: Option<f64>,
+    destination_value: Option<f64>,
+    origin_offset: Option<f64>,
+    middle_offset1: Option<f64>,
+    middle_offset2: Option<f64>,
+    destination_offset: Option<f64>,
+}
 
-    if origin == 0.0 && destination > 0.0 {
-        bend.kind = BendType::Bend;
-    } else if origin > 0.0 && destination == 0.0 {
-        bend.kind = BendType::ReleaseUp;
-    } else if origin > 0.0 && destination > 0.0 {
-        if destination > origin {
-            bend.kind = BendType::Bend;
-        } else if destination < origin {
-            bend.kind = BendType::ReleaseUp;
-        } else {
-            bend.kind = BendType::Bend;
-        }
+impl CurvePoints {
+    /// Takes the property `name` (without its `Bend` or `WhammyBar`
+    /// prefix); others are left out.
+    fn take(&mut self, name: &str, value: Option<f64>) {
+        let slot = match name {
+            "OriginValue" => &mut self.origin_value,
+            "MiddleValue" => &mut self.middle_value,
+            "DestinationValue" => &mut self.destination_value,
+            "OriginOffset" => &mut self.origin_offset,
+            "MiddleOffset1" => &mut self.middle_offset1,
+            "MiddleOffset2" => &mut self.middle_offset2,
+            "DestinationOffset" => &mut self.destination_offset,
+            _ => return,
+        };
+        *slot = value;
     }
 
-    bend.value = (destination.max(origin) / GP_BEND_SEMITONE as f64 * 2.0).round() as i16;
-    bend.points.push(BendPoint {
-        position: 0,
-        value: origin_val,
-        vibrato: false,
-    });
-    bend.points.push(BendPoint {
-        position: 6,
-        value: ((origin_val as i16 + dest_val as i16) / 2) as i8,
-        vibrato: false,
-    });
-    bend.points.push(BendPoint {
-        position: 12,
-        value: dest_val,
-        vibrato: false,
-    });
-    bend
+    /// Its points on GP3–5's grid (twelfths of the note, quarters of a
+    /// whole tone); `None` for a flat curve at 0.
+    fn points(&self) -> Option<Vec<BendPoint>> {
+        let origin = self.origin_value.unwrap_or(0.0);
+        let destination = self.destination_value.unwrap_or(0.0);
+        let middle = self.middle_value.unwrap_or((origin + destination) / 2.0);
+        if origin == 0.0 && middle == 0.0 && destination == 0.0 {
+            return None;
+        }
+        let middle_offset = self.middle_offset1.unwrap_or(50.0);
+        let mut points: Vec<BendPoint> = Vec::with_capacity(4);
+        for (offset, value) in [
+            (self.origin_offset.unwrap_or(0.0), origin),
+            (middle_offset, middle),
+            (self.middle_offset2.unwrap_or(middle_offset), middle),
+            (self.destination_offset.unwrap_or(100.0), destination),
+        ] {
+            let last = f64::from(BEND_EFFECT_MAX_POSITION);
+            let point = BendPoint {
+                position: (offset / 100.0 * last).round().clamp(0.0, last) as u8,
+                value: (value / f64::from(GP_BEND_SEMITONE)).round() as i8,
+                vibrato: false,
+            };
+            if points.last() != Some(&point) {
+                points.push(point);
+            }
+        }
+        Some(points)
+    }
+
+    fn bend(&self) -> Option<BendEffect> {
+        self.effect(|first, peak, last| match (first, last) {
+            (0, last) if last < peak => BendType::BendRelease,
+            (0, _) => BendType::Bend,
+            (first, last) if last < first => BendType::PrebendRelease,
+            _ => BendType::Prebend,
+        })
+    }
+
+    fn whammy(&self) -> Option<BendEffect> {
+        self.effect(|first, peak, last| match (first, last) {
+            (0, 0) if peak < 0 => BendType::Dip,
+            (0, 0) => BendType::InvertedDip,
+            (0, last) if last < 0 => BendType::Dive,
+            (0, _) => BendType::ReleaseUp,
+            _ => BendType::Return,
+        })
+    }
+
+    /// The curve, its kind from its first, farthest and last values.
+    fn effect(&self, kind: impl Fn(i8, i8, i8) -> BendType) -> Option<BendEffect> {
+        let points = self.points()?;
+        let value_of = |point: Option<&BendPoint>| point.map_or(0, |point| point.value);
+        let peak = points
+            .iter()
+            .map(|point| point.value)
+            .max_by_key(|value| value.unsigned_abs())
+            .unwrap_or(0);
+        Some(BendEffect {
+            kind: kind(value_of(points.first()), peak, value_of(points.last())),
+            value: i16::from(peak) * GP_BEND_SEMITONE as i16,
+            points,
+            ..BendEffect::default()
+        })
+    }
+}
+
+fn parse_finger(finger: Option<&str>) -> Option<Fingering> {
+    Some(match finger? {
+        "P" => Fingering::Thumb,
+        "I" => Fingering::Index,
+        "M" => Fingering::Middle,
+        "A" => Fingering::Annular,
+        "C" => Fingering::Little,
+        _ => return None,
+    })
+}
+
+fn parse_stroke(direction: Option<&str>) -> BeatStrokeDirection {
+    match direction {
+        Some("Down") => BeatStrokeDirection::Down,
+        Some("Up") => BeatStrokeDirection::Up,
+        _ => BeatStrokeDirection::None,
+    }
 }
 
 /// Extract tuning pitches from a property list.
@@ -795,12 +873,18 @@ fn convert_beat(
         _ => None,
     };
 
-    // Tremolo bar
-    if let Some(tremolo_str) = &g_beat.tremolo
-        && let Ok(val) = tremolo_str.parse::<f64>()
-        && val != 0.0
-    {
-        s_beat.effect.tremolo_bar = Some(build_bend_effect(0.0, val));
+    s_beat.effect.arpeggio = parse_stroke(g_beat.arpeggio.as_deref());
+    let mut whammy = CurvePoints::default();
+    if let Some(curve) = &g_beat.whammy {
+        whammy = CurvePoints {
+            origin_value: Some(curve.origin_value),
+            middle_value: Some(curve.middle_value),
+            destination_value: Some(curve.destination_value),
+            origin_offset: Some(curve.origin_offset),
+            middle_offset1: Some(curve.middle_offset1),
+            middle_offset2: Some(curve.middle_offset2),
+            destination_offset: Some(curve.destination_offset),
+        };
     }
 
     // Beat properties
@@ -808,12 +892,8 @@ fn convert_beat(
         for bp in &beat_props.properties {
             match bp.name.as_str() {
                 "Brush" => {
-                    if let Some(dir) = &bp.direction {
-                        s_beat.effect.stroke.direction = match dir.as_str() {
-                            "Down" => BeatStrokeDirection::Down,
-                            "Up" => BeatStrokeDirection::Up,
-                            _ => BeatStrokeDirection::None,
-                        };
+                    if bp.direction.is_some() {
+                        s_beat.effect.stroke.direction = parse_stroke(bp.direction.as_deref());
                         s_beat.effect.stroke.value = DURATION_EIGHTH as u16;
                     }
                 }
@@ -821,18 +901,35 @@ fn convert_beat(
                     s_beat.effect.has_rasgueado = true;
                 }
                 "PickStroke" => {
-                    if let Some(dir) = &bp.direction {
-                        s_beat.effect.pick_stroke = match dir.as_str() {
-                            "Down" => BeatStrokeDirection::Down,
-                            "Up" => BeatStrokeDirection::Up,
-                            _ => BeatStrokeDirection::None,
-                        };
+                    s_beat.effect.pick_stroke = parse_stroke(bp.direction.as_deref());
+                }
+                "Slapped" => s_beat.effect.slap_effect = SlapEffect::Slapping,
+                "Popped" => s_beat.effect.slap_effect = SlapEffect::Popping,
+                "VibratoWTremBar" => s_beat.effect.vibrato = true,
+                name => {
+                    if let Some(point) = name.strip_prefix("WhammyBar") {
+                        whammy.take(point, bp.float);
                     }
                 }
-                _ => {}
             }
         }
     }
+
+    s_beat.effect.tremolo_bar = whammy.whammy();
+
+    // Tremolo picking: each note's, as in GP3–5.
+    let tremolo_picking = match g_beat.tremolo.as_deref() {
+        Some("1/2") => Some(DURATION_EIGHTH),
+        Some("1/4") => Some(DURATION_SIXTEENTH),
+        Some("1/8") => Some(DURATION_THIRTY_SECOND),
+        _ => None,
+    }
+    .map(|value| TremoloPickingEffect {
+        duration: Duration {
+            value: u16::from(value),
+            ..Duration::default()
+        },
+    });
 
     // Notes
     match &g_beat.notes {
@@ -846,8 +943,13 @@ fn convert_beat(
 
             for &nid in &note_ids {
                 if let Some(g_note) = notes_map.get(&nid) {
-                    let s_note =
+                    let mut s_note =
                         convert_note(g_note, *current_velocity, is_grace_beat, grace_on_beat);
+                    s_note.effect.tremolo_picking = tremolo_picking.clone();
+                    // GP3–5 keep tapping on the beat.
+                    if note_property(g_note, "Tapped") {
+                        s_beat.effect.slap_effect = SlapEffect::Tapping;
+                    }
                     s_beat.notes.push(s_note);
                 }
             }
@@ -858,6 +960,15 @@ fn convert_beat(
     }
 
     s_beat
+}
+
+/// Whether a note has the property `name` on.
+fn note_property(g_note: &Note, name: &str) -> bool {
+    g_note
+        .properties
+        .properties
+        .iter()
+        .any(|property| property.name == name && property.enable.is_some())
 }
 
 fn convert_note(
@@ -872,8 +983,7 @@ fn convert_note(
         ..Default::default()
     };
 
-    let mut bend_origin: Option<f64> = None;
-    let mut bend_dest: Option<f64> = None;
+    let mut bend = CurvePoints::default();
 
     for prop in &g_note.properties.properties {
         match prop.name.as_str() {
@@ -894,12 +1004,6 @@ fn convert_note(
             "PalmMuted" if prop.enable.is_some() => {
                 s_note.effect.palm_mute = true;
             }
-            "BendOriginValue" => {
-                bend_origin = prop.float;
-            }
-            "BendDestinationValue" => {
-                bend_dest = prop.float;
-            }
             "Slide" => {
                 if let Some(flags) = prop.flags {
                     s_note.effect.slides = parse_slide_flags(flags);
@@ -917,21 +1021,27 @@ fn convert_note(
                     h.fret = Some(hfret as i8);
                 }
             }
-            "HopoOrigin" | "HopoDestination" if prop.enable.is_some() => {
+            // The note after it (`HopoDestination`) is the end of it.
+            "HopoOrigin" if prop.enable.is_some() => {
                 s_note.effect.hammer = true;
             }
             "Dead" | "Muted" if prop.enable.is_some() => {
                 s_note.kind = NoteType::Dead;
             }
-            _ => {}
+            name => {
+                if let Some(point) = name.strip_prefix("Bend") {
+                    bend.take(point, prop.float);
+                }
+            }
         }
     }
 
-    // Bend
-    if let (Some(orig), Some(dest)) = (bend_origin, bend_dest)
-        && (orig != 0.0 || dest != 0.0)
-    {
-        s_note.effect.bend = Some(build_bend_effect(orig, dest));
+    s_note.effect.bend = bend.bend();
+    if let Some(finger) = parse_finger(g_note.left_fingering.as_deref()) {
+        s_note.effect.left_hand_finger = finger;
+    }
+    if let Some(finger) = parse_finger(g_note.right_fingering.as_deref()) {
+        s_note.effect.right_hand_finger = finger;
     }
 
     // Tie

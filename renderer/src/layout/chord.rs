@@ -297,6 +297,7 @@ struct Head {
     y: f32,
     x: f32,
     accidental: Option<ShownAccidental>,
+    ghost: bool,
 }
 
 /// A chord's heads, accidentals, ledger lines and dots around x = 0, and
@@ -312,6 +313,7 @@ pub(crate) fn chord(font: &SmuflFont, input: &ChordInput) -> ChordLayout {
             y: line_y(input.clef, note.line),
             x: 0.0,
             accidental: note.accidental,
+            ghost: note.marks.ghost,
         })
         .collect();
     let ys: Vec<f32> = heads.iter().map(|head| head.y).collect();
@@ -362,6 +364,25 @@ pub(crate) fn chord(font: &SmuflFont, input: &ChordInput) -> ChordLayout {
         if let Some(glyph) = head.glyph {
             items.push(glyph_item(glyph, Point::new(head.x, head.y), scale));
         }
+    }
+
+    // Ghost notes in parentheses, inside the accidentals.
+    let (mut leftmost, mut rightmost) = (leftmost, rightmost);
+    if heads.iter().any(|head| head.ghost) {
+        let width = glyph_width(font, Glyph::NoteheadParenthesisLeft, 0.4) * scale + 0.1;
+        for head in heads.iter().filter(|head| head.ghost) {
+            for (glyph, x) in [
+                (Glyph::NoteheadParenthesisLeft, head.x - width),
+                (
+                    Glyph::NoteheadParenthesisRight,
+                    head.x + width_of(head) + 0.1,
+                ),
+            ] {
+                items.push(glyph_item(glyph, Point::new(x, head.y), scale));
+            }
+        }
+        leftmost -= width;
+        rightmost += width;
     }
 
     let accidentals_left = accidentals(font, &heads, leftmost, scale, &mut items);
@@ -632,6 +653,7 @@ mod tests {
             tie_end: false,
             string: None,
             fret: None,
+            marks: Default::default(),
         }
     }
 

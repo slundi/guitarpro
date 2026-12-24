@@ -32,9 +32,9 @@ use crate::model::{
         },
         metadata::{Identification, KeySignature, Metadata, Mode, TimeSignature},
         note::{
-            Articulation, Finger, GpBendEffect, GpBendPoint, GpGraceEffect, GpHarmonicEffect, Note,
-            NoteValue, Notehead, Pitch, PitchStep, Technique, TechniqueKind, TechniqueParams,
-            TieType,
+            ArpeggiateDirection, ArpeggiateKind, Articulation, Finger, GpBendEffect, GpBendPoint,
+            GpGraceEffect, GpHarmonicEffect, Note, NoteValue, Notehead, Pitch, PitchStep,
+            Technique, TechniqueKind, TechniqueParams, TieType,
         },
         timeline::{
             Barline, BarlineStyle, JumpKind, Marker, MarkerKind, MeasureDef, NavigationEvent,
@@ -743,10 +743,21 @@ fn build_beat(legacy_beat: &LBeat, measure_start: i64, strings: &[(i8, i8)]) -> 
         .notes
         .first()
         .map(|n| velocity_to_dynamic(n.velocity));
+    // GP's strokes go by the hand (down from the lowest string), MusicXML's
+    // rolls by the pitch.
+    let arpeggiate = match legacy_beat.effect.arpeggio {
+        BeatStrokeDirection::None => None,
+        BeatStrokeDirection::Down => Some(ArpeggiateDirection::Up),
+        BeatStrokeDirection::Up => Some(ArpeggiateDirection::Down),
+    }
+    .map(|direction| ArpeggiateKind::Arpeggiate(Some(direction)));
     let notes = legacy_beat
         .notes
         .iter()
-        .map(|n| build_note(n, strings))
+        .map(|n| Note {
+            arpeggiate,
+            ..build_note(n, strings)
+        })
         .collect();
     let gp_empty = legacy_beat.status == BeatStatus::Empty;
     let gp_rest = legacy_beat.status == BeatStatus::Rest;

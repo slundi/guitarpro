@@ -2,8 +2,11 @@ use crate::io::gpif_chords::item_from_chord;
 use crate::model::gpif_chord::GpifChordItem;
 use crate::model::legacy::beat::{Beat, Hairpin, Legato};
 use crate::model::legacy::chord::Chord;
-use crate::model::legacy::effects::{FORTE, GP_BEND_SEMITONE, nearest_dynamic_name};
+use crate::model::legacy::effects::{
+    BEND_EFFECT_MAX_POSITION, BendEffect, BendPoint, FORTE, GP_BEND_SEMITONE, nearest_dynamic_name,
+};
 use crate::model::legacy::enums::*;
+use crate::model::legacy::key_signature::{DURATION_EIGHTH, DURATION_THIRTY_SECOND};
 use crate::model::legacy::note::Note;
 use crate::model::legacy::song::Song;
 use crate::model::legacy::track::Track;
@@ -194,6 +197,69 @@ fn harmonic_type_str(kind: &HarmonicType) -> &'static str {
     }
 }
 
+/// A bend's or whammy bar's points as GPIF's curve, by property name. It
+/// keeps one middle value: of more points, the farthest one's.
+fn curve_xml_values(effect: &BendEffect) -> Vec<(&'static str, f64)> {
+    let (Some(first), Some(last)) = (effect.points.first(), effect.points.last()) else {
+        return Vec::new();
+    };
+    let inner = effect
+        .points
+        .get(1..effect.points.len().saturating_sub(1))
+        .unwrap_or_default();
+    let value = |point: &BendPoint| f64::from(point.value) * f64::from(GP_BEND_SEMITONE);
+    let offset =
+        |point: &BendPoint| f64::from(point.position) * 100.0 / f64::from(BEND_EFFECT_MAX_POSITION);
+    let peak = inner
+        .iter()
+        .max_by_key(|point| (point.value - first.value.midpoint(last.value)).unsigned_abs());
+    let (middle, start, end) = match peak {
+        Some(peak) => {
+            let mut held = inner.iter().filter(|point| point.value == peak.value);
+            let start = held.next().unwrap_or(peak);
+            (
+                value(peak),
+                offset(start),
+                offset(held.next_back().unwrap_or(start)),
+            )
+        }
+        None => {
+            let middle = (offset(first) + offset(last)) / 2.0;
+            ((value(first) + value(last)) / 2.0, middle, middle)
+        }
+    };
+    vec![
+        ("OriginValue", value(first)),
+        ("OriginOffset", offset(first)),
+        ("MiddleValue", middle),
+        ("MiddleOffset1", start),
+        ("MiddleOffset2", end),
+        ("DestinationValue", value(last)),
+        ("DestinationOffset", offset(last)),
+    ]
+}
+
+/// The curve as `<Property>`s, their names starting with `prefix`.
+fn curve_properties(prefix: &str, effect: &BendEffect) -> String {
+    curve_xml_values(effect)
+        .iter()
+        .map(|(name, value)| {
+            format!("<Property name=\"{prefix}{name}\"><Float>{value:.6}</Float></Property>")
+        })
+        .collect()
+}
+
+fn finger_str(finger: &Fingering) -> Option<&'static str> {
+    Some(match finger {
+        Fingering::Thumb => "P",
+        Fingering::Index => "I",
+        Fingering::Middle => "M",
+        Fingering::Annular => "A",
+        Fingering::Little => "C",
+        Fingering::Open | Fingering::Unknown(_) => return None,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Note export
 // ---------------------------------------------------------------------------
@@ -215,7 +281,7 @@ fn drum_kit_notes() -> Vec<i32> {
 /// `drum_kit`: for a drum note in a GP7 file, the kit's articulation
 /// notes (see [`drum_kit_notes`]); the note (its fret is the MIDI note)
 /// names the articulation playing it, or omits the element if the kit has none.
-fn build_note_xml(note: &Note, note_id: i32, drum_kit: Option<&[i32]>) -> String {
+fn build_note_xml(note: &Note, note_id: i32, tapped: bool, drum_kit: Option<&[i32]>) -> String {
     let mut s = format!("<Note id=\"{note_id}\">");
     if let Some(kit) = drum_kit
         && let Some(articulation) = kit.iter().position(|&midi| midi == i32::from(note.value))
@@ -250,17 +316,17 @@ fn build_note_xml(note: &Note, note_id: i32, drum_kit: Option<&[i32]>) -> String
         s.push_str("<Property name=\"PalmMuted\"><Enable /></Property>");
     }
 
-    if let Some(bend) = &note.effect.bend
-        && bend.points.len() >= 3
+    if let Some(bend) = note
+        .effect
+        .bend
+        .as_ref()
+        .filter(|bend| !bend.points.is_empty())
     {
-        let origin = bend.points[0].value as f64 * GP_BEND_SEMITONE as f64;
-        let dest = bend.points[2].value as f64 * GP_BEND_SEMITONE as f64;
-        s.push_str(&format!(
-            "<Property name=\"BendOriginValue\"><Float>{origin}</Float></Property>"
-        ));
-        s.push_str(&format!(
-            "<Property name=\"BendDestinationValue\"><Float>{dest}</Float></Property>"
-        ));
+        s.push_str("<Property name=\"Bended\"><Enable /></Property>");
+        s.push_str(&curve_properties("Bend", bend));
+    }
+    if tapped {
+        s.push_str("<Property name=\"Tapped\"><Enable /></Property>");
     }
 
     if !note.effect.slides.is_empty() {
@@ -319,6 +385,12 @@ fn build_note_xml(note: &Note, note_id: i32, drum_kit: Option<&[i32]>) -> String
         s.push_str(&format!("<Accent>{accent}</Accent>"));
     }
 
+    if let Some(finger) = finger_str(&note.effect.left_hand_finger) {
+        s.push_str(&format!("<LeftFingering>{finger}</LeftFingering>"));
+    }
+    if let Some(finger) = finger_str(&note.effect.right_hand_finger) {
+        s.push_str(&format!("<RightFingering>{finger}</RightFingering>"));
+    }
     if let Some(trill) = &note.effect.trill {
         s.push_str(&format!("<Trill>{}</Trill>", trill.fret));
     }
@@ -342,12 +414,12 @@ struct BeatExport {
 
 fn build_beat_xml(
     beat: &Beat,
-    beat_id: i32,
-    rhythm_id: i32,
+    (beat_id, rhythm_id): (i32, i32),
     chord_id: Option<i32>,
     next_note_id: &mut i32,
     prev_velocity: &mut i16,
     drum_kit: Option<&[i32]>,
+    gp7: bool,
 ) -> BeatExport {
     let mut note_xmls: Vec<String> = Vec::new();
     let mut note_ids: Vec<i32> = Vec::new();
@@ -355,6 +427,7 @@ fn build_beat_xml(
     let is_grace_beat =
         !beat.notes.is_empty() && beat.notes.iter().all(|n| n.effect.grace.is_some());
 
+    let tapped = beat.effect.slap_effect == SlapEffect::Tapping;
     // Build note XMLs. A GP3–5 rest note (a string and a value, shown as
     // nothing) has no GPIF form: written, it would sound.
     if beat.status == BeatStatus::Normal {
@@ -362,7 +435,7 @@ fn build_beat_xml(
             let note_id = *next_note_id;
             *next_note_id += 1;
             note_ids.push(note_id);
-            note_xmls.push(build_note_xml(note, note_id, drum_kit));
+            note_xmls.push(build_note_xml(note, note_id, tapped, drum_kit));
         }
     }
 
@@ -414,6 +487,39 @@ fn build_beat_xml(
         None => {}
     }
 
+    match beat.effect.arpeggio {
+        BeatStrokeDirection::None => {}
+        BeatStrokeDirection::Up => bxml.push_str("<Arpeggio>Up</Arpeggio>"),
+        BeatStrokeDirection::Down => bxml.push_str("<Arpeggio>Down</Arpeggio>"),
+    }
+    let tremolo_picking = beat
+        .notes
+        .iter()
+        .find_map(|note| note.effect.tremolo_picking.as_ref());
+    if let Some(picking) = tremolo_picking {
+        let speed = match u8::try_from(picking.duration.value) {
+            Ok(DURATION_EIGHTH) => "1/2",
+            Ok(DURATION_THIRTY_SECOND) => "1/8",
+            _ => "1/4",
+        };
+        bxml.push_str(&format!("<Tremolo>{speed}</Tremolo>"));
+    }
+    let whammy = beat
+        .effect
+        .tremolo_bar
+        .as_ref()
+        .filter(|whammy| !whammy.points.is_empty());
+    if let Some(whammy) = whammy.filter(|_| gp7) {
+        bxml.push_str("<Whammy");
+        for (name, value) in curve_xml_values(whammy) {
+            let mut letters = name.chars();
+            let first = letters.next().map(|letter| letter.to_ascii_lowercase());
+            let name: String = first.into_iter().chain(letters).collect();
+            bxml.push_str(&format!(" {name}=\"{value:.6}\""));
+        }
+        bxml.push_str("/>");
+    }
+
     // Notes reference
     if !note_ids.is_empty() {
         let ids_str: Vec<String> = note_ids.iter().map(|id| id.to_string()).collect();
@@ -439,21 +545,35 @@ fn build_beat_xml(
         bxml.push_str("<Fadding>FadeIn</Fadding>");
     }
 
-    // Tremolo bar
-    if let Some(trem) = &beat.effect.tremolo_bar
-        && trem.points.len() >= 3
-    {
-        let dest = trem.points[2].value as f64 * GP_BEND_SEMITONE as f64;
-        bxml.push_str(&format!("<Tremolo>{dest}</Tremolo>"));
-    }
-
-    // Beat properties (Brush, Rasgueado, PickStroke)
+    // Beat properties
     let has_brush = !matches!(beat.effect.stroke.direction, BeatStrokeDirection::None);
     let has_pick = !matches!(beat.effect.pick_stroke, BeatStrokeDirection::None);
     let has_rasg = beat.effect.has_rasgueado;
 
-    if has_brush || has_pick || has_rasg {
+    let slap = match beat.effect.slap_effect {
+        SlapEffect::Slapping => Some("Slapped"),
+        SlapEffect::Popping => Some("Popped"),
+        // On the notes.
+        SlapEffect::Tapping | SlapEffect::None => None,
+    };
+    let has_vibrato = beat.effect.vibrato;
+
+    if has_brush || has_pick || has_rasg || has_vibrato || slap.is_some() || whammy.is_some() {
         bxml.push_str("<Properties>");
+        if let Some(name) = slap {
+            bxml.push_str(&format!("<Property name=\"{name}\"><Enable /></Property>"));
+        }
+        if has_vibrato {
+            bxml.push_str(
+                "<Property name=\"VibratoWTremBar\"><Strength>Slight</Strength></Property>",
+            );
+        }
+        if let Some(whammy) = whammy {
+            bxml.push_str("<Property name=\"WhammyBar\"><Enable /></Property>");
+            if !gp7 {
+                bxml.push_str(&curve_properties("WhammyBar", whammy));
+            }
+        }
         if has_brush {
             let dir = if matches!(beat.effect.stroke.direction, BeatStrokeDirection::Down) {
                 "Down"
@@ -808,12 +928,12 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
                         .and_then(|chord| diagrams.id_for(chord));
                     let export = build_beat_xml(
                         beat,
-                        beat_id,
-                        rhythm_id,
+                        (beat_id, rhythm_id),
                         chord_id,
                         &mut next_note_id,
                         &mut prev_velocity,
                         drum_kit,
+                        gp7,
                     );
                     beats_xml.push(export.beat_xml);
                     rhythms_xml.push(export.rhythm_xml);

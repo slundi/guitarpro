@@ -7,8 +7,8 @@ use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 use guitarpro::model::optimized::LoadedScore;
 use guitarpro::model::optimized::display::{DisplayHintKind, LayoutFile, layout_checksum};
 use renderer::{
-    LayoutMode, PageSize, RenderOptions, SmuflFont, StaffChoice, TAB_LINE_SPACING_RANGE, TabRhythm,
-    TabStems, render_svg,
+    ChordDisplay, LayoutMode, PageSize, RenderOptions, SmuflFont, StaffChoice,
+    TAB_LINE_SPACING_RANGE, TabRhythm, TabStems, render_svg,
 };
 
 use crate::loader::load_song_and_score;
@@ -98,6 +98,14 @@ pub struct RenderSvgArgs {
     /// Distance between the tab's lines, in staff spaces (1 to 3)
     #[bpaf(long("tab-spacing"), argument("SPACES"), fallback(1.5))]
     pub tab_spacing: f32,
+
+    /// Chords over the beats: off, names, or diagrams (with their names)
+    #[bpaf(long, argument("WHAT"), fallback(ChordDisplay::Names))]
+    pub chords: ChordDisplay,
+
+    /// Leave out the "H" and "P" of hammer-ons and pull-offs on the tab
+    #[bpaf(long("no-hammer-letters"))]
+    pub no_hammer_letters: bool,
 }
 
 pub fn run(args: &RenderSvgArgs) -> anyhow::Result<()> {
@@ -240,6 +248,8 @@ fn options(args: &RenderSvgArgs, loaded: &LoadedScore) -> anyhow::Result<RenderO
         tab_rhythm: args.tab_rhythm,
         tab_stems: args.tab_stems,
         tab_line_spacing: args.tab_spacing,
+        chords: args.chords,
+        hammer_letters: !args.no_hammer_letters,
     })
 }
 
@@ -292,6 +302,8 @@ mod tests {
             tab_rhythm: TabRhythm::Auto,
             tab_stems: TabStems::Below,
             tab_spacing: 1.5,
+            chords: ChordDisplay::Names,
+            no_hammer_letters: false,
         }
     }
 
@@ -412,5 +424,34 @@ mod tests {
         );
         missing.track_index = Some("99".to_string());
         assert!(run(&missing).is_err());
+    }
+
+    #[test]
+    fn chords_and_hammer_letters_are_options() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let output = dir.path().join("out.svg");
+        let mut wanted = args(
+            "../test/Chords.gp5",
+            Some(output.to_string_lossy().into_owned()),
+        );
+        wanted.layout = LayoutMode::Continuous { width: None };
+        run(&wanted)?;
+        let names = std::fs::read_to_string(&output)?;
+        assert!(names.contains(">C7<") && !names.contains("fretboardFilledCircle"));
+        wanted.chords = ChordDisplay::Diagrams;
+        run(&wanted)?;
+        assert!(std::fs::read_to_string(&output)?.contains("fretboardFilledCircle"));
+        wanted.chords = ChordDisplay::Off;
+        run(&wanted)?;
+        assert!(!std::fs::read_to_string(&output)?.contains(">C7<"));
+
+        wanted.input = "../test/slur_hammer_slur.gp".to_string();
+        run(&wanted)?;
+        let with = std::fs::read_to_string(&output)?;
+        wanted.no_hammer_letters = true;
+        run(&wanted)?;
+        let without = std::fs::read_to_string(&output)?;
+        assert!(with.contains(">H<") && !without.contains(">H<"));
+        Ok(())
     }
 }

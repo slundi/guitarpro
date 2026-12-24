@@ -44,7 +44,7 @@ pub(crate) fn shown_staves(
 }
 
 /// The instrument's string count; 0 without strings.
-fn string_count(score: &Score, track: &Track) -> u8 {
+pub(super) fn string_count(score: &Score, track: &Track) -> u8 {
     score
         .instruments
         .get(usize::from(track.instrument.0))

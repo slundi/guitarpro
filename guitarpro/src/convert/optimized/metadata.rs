@@ -462,7 +462,10 @@ pub fn collect_lyrics(src: &ScorePartwise) -> LyricCollection {
                             label: lyric.name.clone(),
                             language: None,
                             syllables: Vec::new(),
-                            number: None,
+                            number: lyric_num
+                                .parse::<u8>()
+                                .ok()
+                                .map(|number| number.saturating_sub(1)),
                             raw_text: None,
                             start: None,
                         });

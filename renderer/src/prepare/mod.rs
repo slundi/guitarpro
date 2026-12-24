@@ -4,8 +4,10 @@
 //! across bars, the ties, slurs and lines; which staves are drawn.
 
 mod groups;
+mod guitar;
 mod spanners;
 mod staves;
+mod texts;
 mod ties;
 
 use std::collections::{BTreeMap, HashMap};
@@ -27,13 +29,15 @@ use guitarpro::model::optimized::track::{
 };
 
 pub(crate) use groups::flag_count;
+pub(crate) use guitar::{BeatMarks, BendStep, Diagram, Join, Link, NoteMarks, PlannedChord, Roll};
 pub(crate) use spanners::{
     LineKind, LineMarks, PlanBeat, PlannedSlur, Position, SlurEnd, Spanners, Stretch,
 };
 pub(crate) use staves::TabPlan;
+pub(crate) use texts::{Headings, Syllable, TempoMark};
 pub(crate) use ties::{NoteRef, PlannedTie};
 
-use crate::options::{RenderError, RenderOptions};
+use crate::options::{ChordDisplay, RenderError, RenderOptions};
 
 /// A track's staves, ready to lay out.
 #[derive(Debug, PartialEq)]
@@ -45,6 +49,11 @@ pub(crate) struct StaffPlan {
     pub tie_ins: Vec<NoteRef>,
     /// Slurs, lines, hairpins, dynamics and volta brackets over `bars`.
     pub spanners: Spanners,
+    /// Notes joined to the next one: hammer-ons, pull-offs, slides.
+    pub links: Vec<Link>,
+    pub headings: Headings,
+    /// The syllables under the staff, a row per verse.
+    pub lyrics: Vec<Vec<Syllable>>,
     /// The standard staff is drawn.
     pub score: bool,
     /// The tab, when drawn (under the standard staff).
@@ -151,6 +160,8 @@ pub(crate) struct PlannedBeat {
     pub dynamic: Option<Dynamic>,
     /// Its let ring, palm mute, vibrato and trill marks.
     pub marks: LineMarks,
+    /// Its strokes, articulations, chord and words.
+    pub extras: BeatMarks,
 }
 
 /// A grace chord.
@@ -178,6 +189,7 @@ pub(crate) struct PlannedNote {
     /// Its string (1 = the highest) and fret on the tab.
     pub string: Option<u8>,
     pub fret: Option<u8>,
+    pub marks: NoteMarks,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -319,6 +331,11 @@ pub(crate) fn plan_staff(
     let mut key_fifths = 0;
     let mut time = DEFAULT_TIME;
     let mut gp_beams: Option<[u8; 4]> = None;
+    let flip = guitar::strings_from_lowest(score, track);
+    let look = Look {
+        strings: flip.then(|| staves::string_count(score, track)),
+        chords: options.chords,
+    };
     let mut bars = Vec::with_capacity(end - first);
     for (position, measure) in score.timeline.iter().enumerate().take(end) {
         let data = track.measures.get(&measure.index);
@@ -353,14 +370,22 @@ pub(crate) fn plan_staff(
             previous_key,
             time,
             time_changed: time_changed || position == first,
-            content: bar_content(data, key_fifths, quarter, &bounds, flats, &|voice, beat| {
-                let at = BeatRef {
-                    measure: measure.index,
-                    voice,
-                    beat,
-                };
-                octaves.get(&at).copied().unwrap_or(0)
-            }),
+            content: bar_content(
+                data,
+                key_fifths,
+                quarter,
+                &bounds,
+                flats,
+                look,
+                &|voice, beat| {
+                    let at = BeatRef {
+                        measure: measure.index,
+                        voice,
+                        beat,
+                    };
+                    octaves.get(&at).copied().unwrap_or(0)
+                },
+            ),
             repeat_open: measure.has_navigation(JumpKind::RepeatOpen),
             repeat_close: measure.has_navigation(JumpKind::RepeatClose),
             right_barline: right_barline(measure, data),
@@ -369,20 +394,76 @@ pub(crate) fn plan_staff(
             length,
         });
     }
+    add_fermatas(&score.timeline[first..end], &mut bars);
     groups::link_beams(&mut bars);
     let endings = spanners::Endings::new(&score.timeline, &bars, first);
     let mut ties = ties::match_ties(&bars);
     let tie_ins = spanners::open_ties(&bars, &mut ties, &endings);
-    let spanners = spanners::plan(track, &score.timeline, &bars, first, &endings);
+    let mut spanners = spanners::plan(track, &score.timeline, &bars, first, &endings);
+    let links = guitar::links(&bars, &endings);
+    guitar::add_slurs(&links, &mut spanners.slurs);
     let (shows_score, tab) = staves::shown_staves(score, track_index, track, options);
     Ok(StaffPlan {
         bars,
         ties,
         tie_ins,
         spanners,
+        links,
+        headings: texts::headings(score, first, end - first),
+        lyrics: texts::lyrics(score, track_index, first, end - first),
         score: shows_score,
         tab,
     })
+}
+
+/// How a track's beats are read.
+#[derive(Copy, Clone)]
+struct Look {
+    /// The string count, when the strings are numbered from the lowest.
+    strings: Option<u8>,
+    chords: ChordDisplay,
+}
+
+impl Look {
+    /// Numbers the notes' strings from the highest.
+    fn turn(self, mut pitches: Vec<RawPitch>) -> Vec<RawPitch> {
+        if let Some(count) = self.strings {
+            for raw in &mut pitches {
+                raw.string = raw
+                    .string
+                    .map(|string| match (count + 1).checked_sub(string) {
+                        Some(turned) if turned > 0 => turned,
+                        _ => string,
+                    });
+            }
+        }
+        pitches
+    }
+}
+
+/// Puts Guitar Pro 6–7's fermatas (a bar's, at a time in quarters such as
+/// `3/2`) on the first voice's beat there.
+fn add_fermatas(measures: &[MeasureDef], bars: &mut [PlannedBar]) {
+    for (measure, bar) in measures.iter().zip(bars) {
+        let BarContent::Voices(voices) = &mut bar.content else {
+            continue;
+        };
+        for (_, offset) in &measure.gp_fermatas {
+            let (number, unit) = offset.split_once('/').unwrap_or((offset, "1"));
+            let (Ok(number), Ok(unit)) = (number.trim().parse::<u32>(), unit.trim().parse::<u32>())
+            else {
+                continue;
+            };
+            let tick = number * bar.quarter / unit.max(1);
+            let beat = voices
+                .iter_mut()
+                .flat_map(|voice| &mut voice.beats)
+                .find(|beat| beat.onset <= tick && tick < beat.onset + beat.ticks);
+            if let Some(beat) = beat {
+                beat.extras.fermata = true;
+            }
+        }
+    }
 }
 
 /// Ticks per quarter note in a measure's beat positions.
@@ -550,6 +631,7 @@ struct RawPitch {
     tie_end: bool,
     string: Option<u8>,
     fret: Option<u8>,
+    marks: NoteMarks,
 }
 
 struct RawGrace {
@@ -575,6 +657,7 @@ fn bar_content(
     quarter: u32,
     bounds: &[u32],
     flats: bool,
+    look: Look,
     octaves: &dyn Fn(u8, usize) -> i8,
 ) -> BarContent {
     let Some(data) = data else {
@@ -596,7 +679,7 @@ fn bar_content(
             data.voices.get(id).map(|voice| {
                 (
                     *id,
-                    raw_beats(voice, quarter, flats, &|beat| octaves(*id, beat)),
+                    raw_beats(voice, quarter, flats, look, &|beat| octaves(*id, beat)),
                 )
             })
         })
@@ -615,7 +698,10 @@ fn bar_content(
             id: *id,
             stem_up: several.then_some(position % 2 == 0),
             whole_rest: whole_rest(beats),
-            beats: beats.iter().map(|raw| empty_beat(raw, quarter)).collect(),
+            beats: beats
+                .iter()
+                .map(|raw| empty_beat(raw, quarter, look))
+                .collect(),
             beams: Vec::new(),
             beam_from_previous: false,
             beam_to_next: false,
@@ -660,7 +746,7 @@ fn bar_content(
 }
 
 /// A planned beat without its notes yet (grace chords without theirs).
-fn empty_beat(raw: &RawBeat, quarter: u32) -> PlannedBeat {
+fn empty_beat(raw: &RawBeat, quarter: u32, look: Look) -> PlannedBeat {
     let duration = &raw.beat.duration;
     PlannedBeat {
         source: raw.source,
@@ -694,6 +780,7 @@ fn empty_beat(raw: &RawBeat, quarter: u32) -> PlannedBeat {
             .collect(),
         dynamic: raw.beat.dynamic.clone(),
         marks: LineMarks::of(raw.beat),
+        extras: BeatMarks::of(raw.beat, look.chords, look.strings.is_some()),
     }
 }
 
@@ -703,6 +790,7 @@ fn raw_beats<'a>(
     voice: &'a Voice,
     quarter: u32,
     flats: bool,
+    look: Look,
     octaves: &dyn Fn(usize) -> i8,
 ) -> Vec<RawBeat<'a>> {
     let starts = voice.beat_starts(quarter);
@@ -714,7 +802,7 @@ fn raw_beats<'a>(
         }
         if beat.is_grace_beat() {
             pending.push(RawGrace {
-                pitches: written_at(beat_pitches(beat, false), octaves(source)),
+                pitches: written_at(look.turn(beat_pitches(beat, false)), octaves(source)),
                 value: beat.duration.base,
                 slash: beat
                     .notes
@@ -730,7 +818,7 @@ fn raw_beats<'a>(
             .into_iter()
             .chain(fret_grace(beat, flats));
         graces.extend(own.map(|grace| RawGrace {
-            pitches: written_at(grace.pitches, octaves(source)),
+            pitches: written_at(look.turn(grace.pitches), octaves(source)),
             ..grace
         }));
         beats.push(RawBeat {
@@ -740,7 +828,7 @@ fn raw_beats<'a>(
             pitches: if beat.is_staff_rest() {
                 Vec::new()
             } else {
-                written_at(beat_pitches(beat, true), octaves(source))
+                written_at(look.turn(beat_pitches(beat, true)), octaves(source))
             },
             graces,
         });
@@ -765,15 +853,23 @@ fn written_at(mut pitches: Vec<RawPitch>, octaves: i8) -> Vec<RawPitch> {
 }
 
 fn raw_pitch(note: &Note, ties: bool) -> Option<RawPitch> {
+    let marks = NoteMarks::of(note);
+    // A harmonic is a diamond.
+    let plain = if marks.harmonic.is_some() {
+        Notehead::Diamond
+    } else {
+        Notehead::Normal
+    };
     Some(RawPitch {
         pitch: note.pitch?,
         octaves: 0,
         display: note.accidental,
-        head: note.notehead.unwrap_or(Notehead::Normal),
+        head: note.notehead.unwrap_or(plain),
         tie_start: ties && note.tie.is_some_and(|tie| tie.starts_tie()),
         tie_end: ties && note.tie.is_some_and(|tie| tie.ends_tie()),
         string: note.string,
         fret: note.fret,
+        marks,
     })
 }
 
@@ -854,6 +950,7 @@ fn fret_grace(beat: &Beat, flats: bool) -> Option<RawGrace> {
                 tie_end: false,
                 string: note.string,
                 fret: u8::try_from(grace.fret).ok(),
+                marks: NoteMarks::of_grace(grace.transition),
             })
         })
         .collect();
@@ -964,6 +1061,7 @@ fn plan_note(raw: &RawPitch, key_fifths: i8, alters: &mut HashMap<i32, i8>) -> P
         tie_end: raw.tie_end,
         string: raw.string,
         fret: raw.fret,
+        marks: raw.marks.clone(),
     }
 }
 

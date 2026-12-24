@@ -217,10 +217,16 @@ const TEXT_DESCENT: f32 = 0.22;
 
 /// The width of `text` in a font of `size`, estimated. Sans-serif digits
 /// are 0.556 of the size in most such fonts (Arial, Helvetica, DejaVu Sans
-/// within a few percent), parentheses 0.333; serif letters are Times's.
+/// within a few percent), parentheses 0.333; serif letters are Times's,
+/// a little wider: "serif" is another font on many systems.
 pub(crate) fn text_width(text: &str, size: f32, style: TextStyle) -> f32 {
+    let wider = match style {
+        TextStyle::Digits => 1.0,
+        TextStyle::Upright | TextStyle::Italic => 1.2,
+    };
     text.chars()
         .map(|character| match (style, character) {
+            (_, control) if control.is_control() => 0.0,
             (TextStyle::Digits, '0'..='9') => 0.556,
             (_, '(' | ')') => 0.333,
             (TextStyle::Digits, _) => 0.6,
@@ -229,11 +235,14 @@ pub(crate) fn text_width(text: &str, size: f32, style: TextStyle) -> f32 {
             (_, 'r' | 's') => 0.39,
             (_, 'm') => 0.722,
             (_, 'P') => 0.611,
-            (_, 'M') => 0.833,
+            (_, 'M' | 'W') => 0.833,
+            (_, 'I') => 0.333,
+            (_, 'A'..='Z') => 0.68,
             _ => 0.5,
         })
         .sum::<f32>()
         * size
+        * wider
 }
 
 impl SystemScene {

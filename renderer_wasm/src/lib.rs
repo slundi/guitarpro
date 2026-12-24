@@ -222,6 +222,19 @@ impl RenderSettings {
         Ok(())
     }
 
+    /// `off`, `names` or `diagrams` (with their names).
+    #[wasm_bindgen(js_name = setChords)]
+    pub fn set_chords(&mut self, what: &str) -> Result<(), JsError> {
+        self.options.chords = what.parse().map_err(js_error)?;
+        Ok(())
+    }
+
+    /// Whether the tab's hammer-ons and pull-offs have an "H" or "P".
+    #[wasm_bindgen(js_name = setHammerLetters)]
+    pub fn set_hammer_letters(&mut self, shown: bool) {
+        self.options.hammer_letters = shown;
+    }
+
     /// The distance between the tab's lines, in staff spaces (1 to 3).
     #[wasm_bindgen(js_name = setTabLineSpacing)]
     pub fn set_tab_line_spacing(&mut self, spaces: f32) -> Result<(), JsError> {
@@ -429,6 +442,10 @@ mod tests {
         assert!(settings.set_staves("tab").is_ok());
         assert!(settings.set_tab_rhythm("always").is_ok());
         assert!(settings.set_tab_stems("above").is_ok());
+        assert!(settings.set_chords("diagrams").is_ok());
+        settings.set_hammer_letters(false);
+        assert_eq!(settings.options.chords, renderer::ChordDisplay::Diagrams);
+        assert!(!settings.options.hammer_letters);
         assert!(settings.set_layout("continuous").is_ok());
         assert_eq!(settings.options.bars_per_system, Some(1));
         assert_eq!(settings.options.tab_stems, renderer::TabStems::Above);

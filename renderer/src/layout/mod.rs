@@ -13,6 +13,7 @@ mod chord;
 mod grace;
 mod signs;
 mod spanners;
+mod strokes;
 mod tab;
 mod ties;
 
@@ -25,12 +26,13 @@ use guitarpro::model::optimized::track::MeasureRepeatKind;
 
 use self::beams::{BeamReach, TupletSpan, draw_beams, draw_beams_reaching, draw_tuplets};
 use self::chord::{ChordInput, ChordLayout, StemPlace, draw_stem, rest_shift, stem_up};
-use self::spanners::{BarPlaces, BeatPlace, draw_spanners, dynamic_widths};
+use self::spanners::{BarPlaces, BeatPlace, Drawing, NumberPlace, draw_spanners, row_widths};
 use self::tab::{LineGap, RhythmBeat, TabGeometry};
-use self::ties::{PlacedHead, SystemFrame, draw_tie_ins, draw_ties, tie_above};
+use self::ties::{Arc, PlacedHead, SystemFrame, arc_shape, draw_tie_ins, draw_ties, tie_above};
 use crate::options::RenderOptions;
 use crate::prepare::{
-    BarContent, BreakKind, NoteRef, PlannedBar, PlannedBeat, PlannedTuplet, PlannedVoice, StaffPlan,
+    BarContent, BreakKind, Join, NoteRef, PlannedBar, PlannedBeat, PlannedGrace, PlannedNote,
+    PlannedTuplet, PlannedVoice, Roll, StaffPlan,
 };
 use crate::scene::{BarScene, Item, Page, Scene, StaffPlace, SystemScene};
 use crate::smufl::{Glyph, Point, SmuflFont};
@@ -73,8 +75,14 @@ const SYSTEM_DISTANCE: f32 = TRACK_DISTANCE + 2.0;
 /// The last system is stretched to the full width when its natural width
 /// is at least this share of it.
 const LAST_SYSTEM_FILL: f32 = 0.3;
-/// Space between two dynamics.
-const DYNAMIC_GAP: f32 = 0.5;
+/// Space between two marks of a row: dynamics, chords, syllables.
+const MARK_GAP: f32 = 0.5;
+/// Room for a slide into or out of a note, or to the next one.
+const SLIDE_ROOM: f32 = 1.2;
+/// Room for each part of a bend.
+const BEND_ROOM: f32 = 1.0;
+/// The tab's grace notes, of its fret numbers' size.
+const TAB_GRACE_SCALE: f32 = 0.7;
 /// The most a system's duration spaces are stretched.
 const MAX_STRETCH: f32 = 1024.0;
 
@@ -198,14 +206,20 @@ pub(crate) fn layout(
         draw_tie_ins(font, &plan.tie_ins, track_heads, &bar_starts, &mut place);
     }
     for (track, (plan, track_setup)) in plans.iter().zip(&setup.tracks).enumerate() {
+        let Some(track_heads) = heads.get(track) else {
+            continue;
+        };
         draw_spanners(
-            font,
-            track_setup,
-            plan,
-            &systems,
+            &Drawing {
+                font,
+                setup: track_setup,
+                plan,
+                systems: &systems,
+                heads: track_heads,
+                track,
+                letters: options.hammer_letters,
+            },
             &mut drafts,
-            track,
-            track == 0,
         );
     }
 
@@ -499,6 +513,13 @@ struct Spring {
     min: f32,
 }
 
+impl Spring {
+    /// From its beat to where the next column starts.
+    fn advance(&self, stretch: f32) -> f32 {
+        (self.ideal * stretch).max(self.min)
+    }
+}
+
 /// A bar's content width as a function of the stretch: `lead` before its
 /// columns, `tail` after them, at least `floor`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -525,11 +546,22 @@ impl BarSprings {
         }
     }
 
+    /// Makes the last column at least `missing` wider than it is at
+    /// stretch 1; returns how much wider that makes it at `stretch`.
+    fn widen(&mut self, missing: f32, stretch: f32) -> f32 {
+        let Some(spring) = self.columns.last_mut() else {
+            return 0.0;
+        };
+        let before = spring.advance(stretch);
+        spring.min = spring.ideal.max(spring.min) + missing;
+        spring.advance(stretch) - before
+    }
+
     fn width(&self, stretch: f32) -> f32 {
         let columns: f32 = self
             .columns
             .iter()
-            .map(|spring| spring.fixed + (spring.ideal * stretch).max(spring.min))
+            .map(|spring| spring.fixed + spring.advance(stretch))
             .sum();
         (self.lead + columns + self.tail).max(self.floor)
     }
@@ -1376,6 +1408,7 @@ fn layout_beat(
     beat: &PlannedBeat,
     up: bool,
     beamed: bool,
+    alone: bool,
 ) -> ChordLayout {
     let clef = bar.clef;
     let mut layout = if beat.notes.is_empty() {
@@ -1399,9 +1432,31 @@ fn layout_beat(
             },
         )
     };
+    if beat.extras.tremolo > 0
+        && let Some(stem) = &mut layout.stem
+    {
+        // Room for the slashes, past the flag too.
+        let more = 0.75 * f32::from(beat.extras.tremolo.saturating_sub(2))
+            + if beamed || stem.flags == 0 { 0.0 } else { 0.75 };
+        stem.tip += if stem.up { -more } else { more };
+    }
     if !beamed && let Some(stem) = layout.stem {
         let reach = draw_stem(font, &stem, stem.tip, true, &mut layout.items);
         layout.right = layout.right.max(reach);
+    }
+    let head_edges = layout.heads.first().map(|head| (head.left, head.y));
+    let (slide_in, after) = note_room(&beat.notes, alone);
+    layout.left += slide_in;
+    layout.right += after;
+    // Strokes go on the tab when there's one.
+    let roll = beat
+        .extras
+        .roll
+        .filter(|roll| alone || matches!(roll, Roll::Arpeggio(_)));
+    if let (Some(roll), Some(low), Some(high)) = (roll, layout.heads.first(), layout.heads.last()) {
+        let along = (high.y, low.y);
+        strokes::roll(roll, -layout.left, along, &mut layout.items);
+        layout.left += strokes::ROLL_ROOM;
     }
     let grace_up = voice.stem_up.unwrap_or(true);
     let before: Vec<_> = beat.graces.iter().filter(|grace| !grace.after).collect();
@@ -1410,6 +1465,19 @@ fn layout_beat(
         let shift = -(layout.left + GRACE_GAP + graces.width);
         for item in &mut graces.items {
             item.shift_x(shift);
+        }
+        let join = before.last().and_then(|grace| join_of(&grace.notes));
+        if let (Some(join), Some(last), Some((x, y))) = (join, graces.last, head_edges) {
+            // Under the notes: grace stems go up.
+            let from = Point::new((last.left + last.right) / 2.0 + shift, last.y + 0.5);
+            grace_join(
+                font,
+                join,
+                from,
+                Point::new(x, y + 0.6),
+                0.6,
+                &mut layout.items,
+            );
         }
         layout.items.append(&mut graces.items);
         layout.left += GRACE_GAP + graces.width;
@@ -1425,6 +1493,51 @@ fn layout_beat(
         layout.right += GRACE_GAP + graces.width;
     }
     layout
+}
+
+/// The room notes' slides and bends take before and after them; bends only
+/// on the staff they're drawn on.
+fn note_room(notes: &[PlannedNote], bends: bool) -> (f32, f32) {
+    let slides_in = notes.iter().any(|note| note.marks.slide_in.is_some());
+    let slides_on = notes.iter().any(|note| {
+        let marks = &note.marks;
+        marks.slide_out.is_some() || marks.join.is_some_and(|join| join != Join::Hammer)
+    });
+    let bend = notes
+        .iter()
+        .filter(|_| bends)
+        .map(|note| spanners::bend_parts(&note.marks.bend) as f32 * BEND_ROOM)
+        .fold(0.0, f32::max);
+    let slide = |on: bool| if on { SLIDE_ROOM } else { 0.0 };
+    (slide(slides_in), slide(slides_on).max(bend))
+}
+
+/// How a grace chord goes on to the next one.
+fn join_of(notes: &[PlannedNote]) -> Option<Join> {
+    notes.iter().find_map(|note| note.marks.join)
+}
+
+/// A small slur (its middle `height` off, up when negative) or slide from a
+/// grace note to its main one.
+fn grace_join(
+    font: &SmuflFont,
+    join: Join,
+    from: Point,
+    to: Point,
+    height: f32,
+    items: &mut Vec<Item>,
+) {
+    match join {
+        Join::Hammer | Join::Legato => {
+            let defaults = font.engraving_defaults();
+            items.push(arc_shape(
+                &Arc { from, to, height },
+                defaults.slur_endpoint_thickness,
+                defaults.slur_midpoint_thickness,
+            ));
+        }
+        Join::Shift | Join::Wavy => strokes::slide(from, to, items),
+    }
 }
 
 /// Gap between the heads of two voices with stems on the same side.
@@ -1619,6 +1732,16 @@ struct TabCell {
     /// stem through the staff).
     rhythm: Option<(usize, Vec<tab::Number>)>,
     rest: Option<ChordLayout>,
+    /// Each note's voice, beat and index, string, and whether its number
+    /// is drawn.
+    notes: Vec<(NoteRef, u8, bool)>,
+    /// Grace notes, slides' room and strokes, around x = 0 (the numbers'
+    /// centre).
+    items: Vec<Item>,
+    gaps: Vec<LineGap>,
+    /// How far everything reaches.
+    left: f32,
+    right: f32,
 }
 
 /// The fret numbers of a track's beats in a column: tied-to notes hidden
@@ -1631,62 +1754,154 @@ fn tab_cell(
     voices: &[PlannedVoice],
     members: &[(usize, usize)],
 ) -> TabCell {
-    let frets_of = |voice_index: usize, beat_index: usize| -> Vec<(u8, u8, bool)> {
-        let Some(beat) = voices
+    let beat_at = |voice_index: usize, beat_index: usize| {
+        voices
             .get(voice_index)
             .and_then(|voice| voice.beats.get(beat_index))
-        else {
-            return Vec::new();
-        };
-        beat.notes
-            .iter()
-            .enumerate()
-            .filter_map(|(note_index, note)| {
-                let (string, fret) = (note.string?, note.fret?);
-                if !note.tie_end {
-                    return Some((string, fret, false));
-                }
-                let note_ref = NoteRef {
-                    bar: context.position,
-                    voice: voice_index,
-                    beat: beat_index,
-                    note: note_index,
-                };
-                let hidden = track
-                    .tie_starts
-                    .get(&note_ref)
-                    .is_some_and(|start| start.bar >= context.system_start);
-                (!hidden).then_some((string, fret, true))
-            })
-            .collect()
     };
-    let numbers = tab::numbers(
-        members
-            .iter()
-            .flat_map(|(voice_index, beat_index)| frets_of(*voice_index, *beat_index)),
-    );
+    let mut notes: Vec<(NoteRef, u8, bool)> = Vec::new();
+    let mut texts: Vec<(usize, u8, String)> = Vec::new();
+    for (voice, beat) in members.iter().copied() {
+        let planned = beat_at(voice, beat)
+            .into_iter()
+            .flat_map(|beat| &beat.notes);
+        for (note, planned) in planned.enumerate() {
+            let (Some(string), Some(fret)) = (planned.string, planned.fret) else {
+                continue;
+            };
+            let at = NoteRef {
+                bar: context.position,
+                voice,
+                beat,
+                note,
+            };
+            let hidden = planned.tie_end
+                && track
+                    .tie_starts
+                    .get(&at)
+                    .is_some_and(|start| start.bar >= context.system_start);
+            notes.push((at, string, !hidden));
+            if !hidden {
+                texts.push((
+                    voice,
+                    string,
+                    tab::fret_text(planned, fret, planned.tie_end),
+                ));
+            }
+        }
+    }
+    let numbers_of = |only: Option<usize>| {
+        tab::numbers(
+            texts
+                .iter()
+                .filter(|(voice, ..)| only.is_none_or(|only| *voice == only))
+                .map(|(_, string, text)| (*string, text.clone())),
+        )
+    };
+    let numbers = numbers_of(None);
     let rhythm_member = geometry
         .rhythm
         .then(|| members.iter().find(|(voice_index, _)| *voice_index == 0))
         .flatten();
-    let rhythm = rhythm_member.map(|(voice_index, beat_index)| {
-        (
-            *beat_index,
-            tab::numbers(frets_of(*voice_index, *beat_index)),
-        )
-    });
+    let rhythm = rhythm_member
+        .map(|(voice_index, beat_index)| (*beat_index, numbers_of(Some(*voice_index))));
     let rest = rhythm_member
-        .and_then(|(voice_index, beat_index)| {
-            voices
-                .get(*voice_index)
-                .and_then(|voice| voice.beats.get(*beat_index))
-        })
+        .and_then(|(voice_index, beat_index)| beat_at(*voice_index, *beat_index))
         .filter(|beat| beat.notes.is_empty())
         .map(|beat| tab::rest(context.font, geometry, beat.value, beat.dots));
-    TabCell {
+    let half = tab::numbers_half_width(geometry, &numbers);
+    let mut cell = TabCell {
         numbers,
         rhythm,
         rest,
+        notes,
+        items: Vec::new(),
+        gaps: Vec::new(),
+        left: half,
+        right: half,
+    };
+    let beats: Vec<&PlannedBeat> = members
+        .iter()
+        .filter_map(|(voice, beat)| beat_at(*voice, *beat))
+        .collect();
+    cell.strokes(geometry, &beats);
+    cell.graces(context.font, geometry, &beats);
+    cell
+}
+
+impl TabCell {
+    /// Room for slides and bends, and the line of a rolled chord.
+    fn strokes(&mut self, geometry: &TabGeometry, beats: &[&PlannedBeat]) {
+        let (mut before, mut after) = (0.0_f32, 0.0_f32);
+        for beat in beats {
+            let (left, right) = note_room(&beat.notes, true);
+            before = before.max(left);
+            after = after.max(right);
+        }
+        self.left += before;
+        self.right += after;
+        let roll = beats
+            .iter()
+            .find_map(|beat| Some((beat, beat.extras.roll?)));
+        let Some((beat, roll)) = roll else {
+            return;
+        };
+        let strings = || beat.notes.iter().filter_map(|note| note.string);
+        if let (Some(top), Some(bottom)) = (strings().min(), strings().max()) {
+            let along = (geometry.string_y(top), geometry.string_y(bottom));
+            strokes::roll(roll, -self.left, along, &mut self.items);
+            self.left += strokes::ROLL_ROOM;
+        }
+    }
+
+    /// Small fret numbers before (or after) the beat.
+    fn graces(&mut self, font: &SmuflFont, geometry: &TabGeometry, beats: &[&PlannedBeat]) {
+        let small = TabGeometry {
+            size: geometry.size * TAB_GRACE_SCALE,
+            ..*geometry
+        };
+        let numbers_of = |grace: &PlannedGrace| {
+            tab::numbers(grace.notes.iter().filter_map(|note| {
+                let fret = note.fret?;
+                Some((note.string?, tab::fret_text(note, fret, false)))
+            }))
+        };
+        for beat in beats {
+            // From the beat outwards, each joined to the one after it.
+            let mut next = 0.0;
+            for grace in beat.graces.iter().rev().filter(|grace| !grace.after) {
+                let numbers = numbers_of(grace);
+                if numbers.is_empty() {
+                    continue;
+                }
+                let half = tab::numbers_half_width(&small, &numbers);
+                let joined = join_of(&grace.notes);
+                let slide = matches!(joined, Some(Join::Shift | Join::Wavy));
+                let gap = if slide { SLIDE_ROOM * 0.7 } else { GRACE_GAP };
+                let edge = -self.left;
+                let x = edge - gap - half;
+                tab::draw_numbers(&small, &numbers, x, &mut self.items, &mut self.gaps);
+                if let (Some(join), Some(number)) = (joined, numbers.first()) {
+                    let y = geometry.string_y(number.string);
+                    let (from, to) = if slide {
+                        (Point::new(x + half, y + 0.3), Point::new(edge, y - 0.3))
+                    } else {
+                        let y = y - geometry.size / 2.0;
+                        (Point::new(x, y), Point::new(next, y))
+                    };
+                    grace_join(font, join, from, to, -0.5, &mut self.items);
+                }
+                self.left += gap + 2.0 * half;
+                next = x;
+            }
+            for grace in beat.graces.iter().filter(|grace| grace.after) {
+                let numbers = numbers_of(grace);
+                let half = tab::numbers_half_width(&small, &numbers);
+                let x = self.right + GRACE_GAP + half;
+                tab::draw_numbers(&small, &numbers, x, &mut self.items, &mut self.gaps);
+                self.right += GRACE_GAP + 2.0 * half;
+            }
+        }
     }
 }
 
@@ -1802,9 +2017,12 @@ fn layout_columns(
 
     // A fret number's centre, from a column's x: a notehead's middle.
     let number_centre = signs::glyph_width(font, Glyph::NoteheadBlack, 1.18) / 2.0;
-    // Two columns' dynamics side by side need room.
-    let dynamics = dynamic_widths(font, context.plans, context.position);
-    let dynamic_width = |onset: &u32| dynamics.get(onset).copied();
+    // Marks side by side in a row need room.
+    let rows = row_widths(font, context.plans, context.position);
+    // Each row's last mark: its column's least distance from the first
+    // one's start, and half its width.
+    let mut row_ends: Vec<Option<(f32, f32)>> = vec![None; rows.len()];
+    let mut reached: f32 = 0.0;
     out.springs.lead = start - content_start;
     let mut x = start;
     for (column, onset) in onsets.iter().enumerate() {
@@ -1837,6 +2055,7 @@ fn layout_columns(
                                 beat,
                                 up,
                                 part.beamed[*voice_index][*beat_index],
+                                track.tab.is_none(),
                             )
                         } else {
                             empty_layout()
@@ -1857,10 +2076,9 @@ fn layout_columns(
                 .tab
                 .as_ref()
                 .map(|geometry| tab_cell(context, track, geometry, part.voices, members));
-            if let (Some(geometry), Some(cell)) = (&track.tab, &cell) {
-                let half = tab::numbers_half_width(geometry, &cell.numbers);
-                left = left.max(half - number_centre);
-                right = right.max(number_centre + half);
+            if let Some(cell) = &cell {
+                left = left.max(cell.left - number_centre);
+                right = right.max(number_centre + cell.right);
                 if let Some(rest) = &cell.rest {
                     left = left.max(rest.right / 2.0 - number_centre);
                     right = right.max(number_centre + rest.right / 2.0);
@@ -1868,6 +2086,35 @@ fn layout_columns(
             }
             cells.push((entries, cell));
         }
+        for (row, end) in rows.iter().zip(&mut row_ends) {
+            let Some(half) = row.get(onset).map(|width| width / 2.0) else {
+                continue;
+            };
+            // Clear of the row's last mark, or of the barline.
+            match end {
+                Some((last, last_half)) => {
+                    let missing = *last + *last_half + half + MARK_GAP - reached - left;
+                    if missing > 0.0 {
+                        x += out.springs.widen(missing, context.stretch);
+                        reached += missing;
+                    }
+                }
+                None if column == 0 => left = left.max(half - number_centre - BAR_PADDING),
+                None => {}
+            }
+            *end = Some((reached, half));
+        }
+        // Where the column is, now its room on the left is known.
+        for (_, end) in rows
+            .iter()
+            .zip(&mut row_ends)
+            .filter(|(row, _)| row.contains_key(onset))
+        {
+            if let Some((last, _)) = end {
+                *last = reached + left;
+            }
+        }
+        reached += left;
         x += left;
         for track_bar in out.bars.iter_mut() {
             track_bar.places.columns.push((*onset, x));
@@ -1885,10 +2132,32 @@ fn layout_columns(
             let mut numbers: Option<(f32, f32)> = None;
             if let (Some(geometry), Some(cell)) = (&track.tab, cell) {
                 let centre = x + number_centre;
+                let half = tab::numbers_half_width(geometry, &cell.numbers);
                 if !cell.numbers.is_empty() {
-                    let half = tab::numbers_half_width(geometry, &cell.numbers);
                     numbers = Some((centre - half, centre + half));
                 }
+                for (note, string, shown) in cell.notes {
+                    let text = cell.numbers.iter().find(|number| number.string == string);
+                    let half = text.map_or(0.0, |number| {
+                        tab::numbers_half_width(geometry, std::slice::from_ref(number))
+                    });
+                    track_bar.places.numbers.push(NumberPlace {
+                        note,
+                        y: geometry.string_y(string),
+                        centre,
+                        half,
+                        shown,
+                    });
+                }
+                for mut item in cell.items {
+                    item.shift_x(centre);
+                    track_bar.tab.push(item);
+                }
+                gaps.extend(cell.gaps.into_iter().map(|gap| LineGap {
+                    from: gap.from + centre,
+                    to: gap.to + centre,
+                    ..gap
+                }));
                 tab::draw_numbers(geometry, &cell.numbers, centre, &mut track_bar.tab, gaps);
                 if let Some(rest) = cell.rest {
                     for mut item in rest.items {
@@ -1958,6 +2227,14 @@ fn layout_columns(
                         .map(|head| head.right)
                         .fold(x + 1.0, f32::max),
                     tab: numbers,
+                    stem: entry.layout.stem,
+                    tab_stem: part
+                        .rhythm
+                        .get(entry.beat)
+                        .copied()
+                        .flatten()
+                        .and_then(|rhythm| rhythm.stem)
+                        .filter(|_| entry.voice == 0),
                 };
                 part.placed[entry.voice][entry.beat] = Some(PlacedBeat {
                     stem: entry.layout.stem,
@@ -1973,17 +2250,21 @@ fn layout_columns(
             }
         }
         let next = onsets.get(column + 1).copied().unwrap_or(bar_end);
-        let marks = match (dynamic_width(onset), dynamic_width(&next)) {
-            (Some(own), Some(other)) => (own + other) / 2.0 + DYNAMIC_GAP,
-            _ => 0.0,
-        };
         let spring = Spring {
             fixed: left,
             ideal: chord::spacing(next.saturating_sub(*onset), quarter),
-            min: (right + 0.4).max(marks),
+            min: right + 0.4,
         };
         out.springs.columns.push(spring);
-        x += (spring.ideal * context.stretch).max(spring.min);
+        x += spring.advance(context.stretch);
+        reached += spring.ideal.max(spring.min);
+    }
+    for (last, half) in row_ends.into_iter().flatten() {
+        let missing = last + number_centre + half - reached - BAR_END_PADDING;
+        if missing > 0.0 {
+            x += out.springs.widen(missing, context.stretch);
+            reached += missing;
+        }
     }
     x += BAR_END_PADDING;
     out.springs.tail = BAR_END_PADDING;

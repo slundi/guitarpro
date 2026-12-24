@@ -48,13 +48,16 @@ fn glyphs(system: &SystemScene, wanted: Glyph) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// The words (not fret numbers) of a system, with their places.
+/// The words (not fret numbers or tempo marks) of a system, with their
+/// places.
 fn words(system: &SystemScene) -> Vec<(String, f32, f32)> {
     items(system)
         .filter_map(|item| match item {
             Item::Text {
                 text, at, style, ..
-            } if *style != TextStyle::Digits => Some((text.clone(), at.x, at.y)),
+            } if *style != TextStyle::Digits && !text.starts_with("= ") => {
+                Some((text.clone(), at.x, at.y))
+            }
             _ => None,
         })
         .collect()

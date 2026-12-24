@@ -4,7 +4,7 @@ Goal: draw the standard staff and tab from the `guitarpro` optimized model,
 with a SMuFL music font, to SVG; usable from Rust and from the browser
 (WASM). Later: PDF, Typst, LaTeX and LilyPond output.
 
-Status (2026-12-24): phases 0 to 5 done; phase 1 also covers beams,
+Status (2026-12-24): phases 0 to 6 done; phase 1 also covers beams,
 tuplets, several voices, ties and grace notes on the standard staff. The
 open decisions at the end must be settled before the phase that needs them.
 
@@ -132,6 +132,20 @@ open decisions at the end must be settled before the phase that needs them.
     everything goes on it.
 38. **Words** ("let ring", "P.M.", "cresc.", volta numbers): SVG `<text>`,
     serif italic (volta numbers upright), widths estimated.
+39. **Bends** are drawn above the tab only; the staff keeps the fretted
+    note. With the staff alone, they go above it.
+40. **Hammer-ons and pull-offs**: a slur on both staves and an "H" or "P"
+    on the tab, told by the frets. The letters are a render option
+    (`hammer_letters`, on by default).
+41. **Chords**: a render option (`ChordDisplay`): off, names (default), or
+    names with their diagrams.
+42. **Lyrics** go under the standard staff, below the dynamics, a row per
+    verse; under the tab when it is alone. Projections are honoured.
+43. **Harmonics**: the fret in angle brackets and "N.H.", "A.H.", "T.H.",
+    "P.H." or "S.H." above the tab; diamond heads on the staff.
+44. **GP6–7 techniques**: bend curves, whammy bar, tremolo picking, tap,
+    slap, pop, arpeggios and fingerings are read into the model and
+    written back.
 
 ## Crates
 
@@ -183,8 +197,19 @@ Gaps in the model are noted here as they are found:
   `<Hairpin>` and `<Ottavia>` (on beats) and MusicXML `<slur>`,
   `<wedge>`, `<octave-shift>`, `<dynamics>` and `<wavy-line>` are now read
   and written back. A GP octave mark stays a beat flag, as in GP5.
-- The tremolo-bar vibrato of GP6–7 (`VibratoWTremBar`) isn't imported, and
-  a wide note vibrato is read as a plain one.
+- The tremolo-bar vibrato of GP6–7 (`VibratoWTremBar`) loses its strength,
+  and a wide note vibrato is read as a plain one.
+- Fixed 2026-12-24: the GP6–7 import lost what decision 44 lists, and
+  MusicXML lyrics were not tied to their beats, `<glissando>`/`<slide>`
+  were read only next to a `<technical>`, and joined notes were marked on
+  both ends.
+- GP6–7 imports number the strings from the lowest, the others from the
+  highest. `prepare` finds out which from the notes' pitches; tabs of
+  GP6–7 files were upside down before phase 6.
+- Not imported: MusicXML `<harmony>`, `<words>` and `<metronome>`; GP6–7
+  left-hand tapping. Tremolos between two notes (MusicXML) are drawn as
+  one on each. MusicXML files with several `<bend>` or `<fingering>` on a
+  note (`musicxml4/bends.xml`, `32a-Notations.xml`) don't load.
 - MusicXML after-graces are attached by the import to the next beat, so
   they are drawn before it.
 - Fixed 2026-12-22: the MusicXML import lost the page size (a flattened
@@ -405,10 +430,24 @@ later. They are handled the same way:
      second "tr" or volta number; a hairpin goes on opening.
    - Not yet: slurs from or to grace notes (drawn from their beat), a tie
      or slur back over a repeat barline, `placement` and `bezier` hints,
-     niente hairpins, tremolo-bar vibrato (phase 6).
-6. **Guitar notation**: bends (curves and arrows on tab), slides, hammer-on
-   and pull-off, harmonics, dead notes, grace notes on tab, tremolo picking,
-   strums, chord names and diagrams, lyrics.
+     niente hairpins.
+6. **Guitar notation** — done 2026-12-24 (decisions 39–44): bends and
+   whammy bar, slides, hammer-ons and pull-offs, harmonics, dead and ghost
+   notes, grace notes on the tab, tremolo picking, strums and arpeggios,
+   tap, slap, pop, pick strokes, rasgueado, fade-in, articulations,
+   fermatas, fingerings, chord names and diagrams, lyrics, tempo marks,
+   sections, jumps and beat texts.
+   - `prepare/guitar.rs`: what each beat and note is played with, the
+     links between notes, chord names and diagrams. `prepare/texts.rs`:
+     tempos, sections, jumps and verses.
+   - `layout/strokes.rs`: arrows, bend curves, waves.
+     `layout/spanners/guitar.rs` and `texts.rs` place everything on the
+     skyline of phase 5.
+   - Bends, slides, rolls and grace notes take room in their column;
+     chords, dynamics, harmonics and syllables push neighbouring columns
+     apart when they would touch.
+   - Barres go over the strings pressed at their fret, whatever the file
+     says.
 7. **Web**: the WASM binding in the frontend, `data-*` ids on notes, beats
    and bars, hit-testing boxes; shown next to alphaTab behind a setting
    until it can replace it (playback cursor, loops, overlays).
@@ -427,6 +466,8 @@ later. They are handled the same way:
 - `tests/groups.rs`: beams across a barline and a system break, nested
   tuplets and their display, three and four voices.
 - `tests/spanners.rs`: every phase 5 mark, across bars and system breaks.
+- `tests/guitar.rs`: every phase 6 mark, its options, and the same tab from
+  GP5, GP6 and GP7 files.
 - Visual checks with the headless Firefox harness (SVG → screenshot).
 - Benchmark: time to render the largest test files, page and continuous.
 

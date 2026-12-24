@@ -4,6 +4,12 @@ Score and tab renderer for the `guitarpro` optimized model, drawn with SMuFL mus
 status: [`docs/Roadmap-renderer.md`](../docs/Roadmap-renderer.md). The WebAssembly binding is
 [`renderer_wasm`](../renderer_wasm).
 
+Phase 6 (done): guitar notation. Bends and the whammy bar above the tab, slides, hammer-ons and
+pull-offs ("H" and "P" can be off), harmonics, dead and ghost notes, grace notes on the tab, tremolo
+picking, strums, tap, slap, pop and pick strokes; articulations, fermatas, fingerings; chord names
+or diagrams, lyrics, tempo marks, sections, jumps and texts. Options: `RenderOptions::chords` and
+`hammer_letters` (`--chords off|names|diagrams`, `--no-hammer-letters`).
+
 Phase 5 (done): what goes over several notes: slurs, octave lines (the notes under them moved),
 hairpins, dynamics, volta brackets, and lines for let ring, palm mute, vibrato and trills. Each is
 cut at the system breaks and placed clear of what it covers. With a score and its tab, let ring,
@@ -33,8 +39,7 @@ are SVG `<text>` in a sans-serif font; a tied-to note is hidden, or in parenthes
 
 Phase 1 (done): one track's standard staff to SVG: `render_svg(&loaded_score, &font, &options)`.
 All voices, beams, tuplets, grace notes, ties across bars and lines, key changes with cancelling
-naturals, every barline style; spacing by duration. No slurs
-yet. From the command line: `score_tool render-svg -i song.gp5 -o song.svg` (`--track-index`,
+naturals, every barline style; spacing by duration. From the command line: `score_tool render-svg -i song.gp5 -o song.svg` (`--track-index`,
 `--layout`, `--width`, `--page`, `--staff-space`, `--bars-per-line`, `--system-break`,
 `--page-break`, `--layout-file`, `--write-layout`; `--staves`,
 `--tab-rhythm`, `--tab-stems`, `--tab-spacing` for the tab).

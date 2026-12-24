@@ -5,13 +5,13 @@
 //! Everything is drawn with the top string at y = 0; the layout moves it
 //! under the standard staff once that staff's lowest item is known.
 
-use guitarpro::model::optimized::note::NoteValue;
+use guitarpro::model::optimized::note::{NoteValue, Notehead};
 
 use super::beams::{TupletSpan, draw_flat_beams, draw_tuplets};
 use super::chord::{self, StemPlace, draw_stem};
 use super::signs::{self, glyph_width};
 use crate::options::{RenderOptions, TAB_LINE_SPACING_RANGE, TabStems};
-use crate::prepare::PlannedTuplet;
+use crate::prepare::{PlannedNote, PlannedTuplet};
 use crate::prepare::{TabPlan, flag_count};
 use crate::scene::{
     Item, StaffKind, StaffPlace, TEXT_CAP_HEIGHT, TextAnchor, TextStyle, glyph_item, text_width,
@@ -166,19 +166,30 @@ pub(crate) struct Number {
     pub text: String,
 }
 
+/// A fret as the tab writes it: a dead note's cross, a harmonic in angle
+/// brackets, a ghost or tied note in parentheses.
+pub(crate) fn fret_text(note: &PlannedNote, fret: u8, tied: bool) -> String {
+    let text = if note.head == Notehead::X {
+        "x".to_string()
+    } else if note.marks.harmonic.is_some() {
+        format!("<{fret}>")
+    } else {
+        fret.to_string()
+    };
+    if tied || note.marks.ghost {
+        format!("({text})")
+    } else {
+        text
+    }
+}
+
 /// The fret numbers of a column, one per string (the first wins).
-pub(crate) fn numbers(frets: impl IntoIterator<Item = (u8, u8, bool)>) -> Vec<Number> {
+pub(crate) fn numbers(frets: impl IntoIterator<Item = (u8, String)>) -> Vec<Number> {
     let mut numbers: Vec<Number> = Vec::new();
-    for (string, fret, parentheses) in frets {
-        if numbers.iter().any(|number| number.string == string) {
-            continue;
+    for (string, text) in frets {
+        if !numbers.iter().any(|number| number.string == string) {
+            numbers.push(Number { string, text });
         }
-        let text = if parentheses {
-            format!("({fret})")
-        } else {
-            fret.to_string()
-        };
-        numbers.push(Number { string, text });
     }
     numbers
 }
@@ -418,7 +429,11 @@ mod tests {
 
     #[test]
     fn numbers_one_per_string() {
-        let numbers = numbers([(1, 3, false), (1, 5, false), (2, 12, true)]);
+        let numbers = numbers([
+            (1, "3".to_string()),
+            (1, "5".to_string()),
+            (2, "(12)".to_string()),
+        ]);
         assert_eq!(
             numbers,
             vec![

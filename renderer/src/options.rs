@@ -41,6 +41,17 @@ pub enum TabStems {
     Above,
 }
 
+/// What is shown of the chords over the beats.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum ChordDisplay {
+    Off,
+    /// Their names.
+    #[default]
+    Names,
+    /// Their names, and their diagrams when the file has them.
+    Diagrams,
+}
+
 /// How the systems are arranged.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub enum LayoutMode {
@@ -159,6 +170,9 @@ pub struct RenderOptions {
     pub tab_stems: TabStems,
     /// Distance between the tab's lines, in staff spaces.
     pub tab_line_spacing: f32,
+    pub chords: ChordDisplay,
+    /// "H" and "P" over the tab's hammer-ons and pull-offs.
+    pub hammer_letters: bool,
 }
 
 /// The default distance between the tab's lines.
@@ -181,6 +195,8 @@ impl Default for RenderOptions {
             tab_rhythm: TabRhythm::default(),
             tab_stems: TabStems::default(),
             tab_line_spacing: DEFAULT_TAB_LINE_SPACING,
+            chords: ChordDisplay::default(),
+            hammer_letters: true,
         }
     }
 }
@@ -267,6 +283,22 @@ impl FromStr for TabStems {
                 ("above", TabStems::Above),
             ],
             "below, through, above",
+        )
+    }
+}
+
+impl FromStr for ChordDisplay {
+    type Err = OptionParseError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        parse_name(
+            value,
+            &[
+                ("off", ChordDisplay::Off),
+                ("names", ChordDisplay::Names),
+                ("diagrams", ChordDisplay::Diagrams),
+            ],
+            "off, names, diagrams",
         )
     }
 }
@@ -381,6 +413,9 @@ mod tests {
         assert_eq!("through".parse(), Ok(TabStems::Through));
         assert_eq!("above".parse(), Ok(TabStems::Above));
         assert_eq!("below".parse(), Ok(TabStems::Below));
+        assert_eq!("off".parse(), Ok(ChordDisplay::Off));
+        assert_eq!("names".parse(), Ok(ChordDisplay::default()));
+        assert_eq!("Diagrams".parse(), Ok(ChordDisplay::Diagrams));
         let error = "sideways".parse::<TabStems>();
         assert_eq!(
             error.map_err(|error| error.to_string()),

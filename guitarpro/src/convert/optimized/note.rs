@@ -7,8 +7,8 @@ use crate::model::{
     musicxml::{measure::MusicData, note as mx_note},
     optimized::{
         beat::{
-            Beam, BeamKind, Beat, Duration, GraceNote, Slur, SlurKind, Tuplet, TupletMark,
-            TupletMarkKind, TupletNumberShown, Voice,
+            Beam, BeamKind, Beat, Duration, GraceNote, LyricAnchor, Slur, SlurKind, Tuplet,
+            TupletMark, TupletMarkKind, TupletNumberShown, Voice,
         },
         global::{LyricLineId, MeasureIndex, TrackId},
         note::{
@@ -27,8 +27,27 @@ use crate::model::{
 /// Tracks which syllable index comes next for each (part_idx, lyric_number) pair.
 pub struct LyricState<'a> {
     /// (part_idx, lyric_number) → (LyricLineId, next_syllable_counter)
-    #[allow(dead_code)]
     pub counters: &'a mut HashMap<(usize, String), (LyricLineId, u16)>,
+}
+
+impl LyricState<'_> {
+    /// Where a note's syllables are in their lines. To be called for every
+    /// note, in the file's order: `collect_lyrics` went through them so.
+    fn anchors(&mut self, note: &mx_note::Note, part_idx: usize) -> Vec<LyricAnchor> {
+        note.lyrics
+            .iter()
+            .filter_map(|lyric| {
+                let number = lyric.number.clone().unwrap_or_else(|| "1".to_string());
+                let (lyric_line_id, next) = self.counters.get_mut(&(part_idx, number))?;
+                let syllable_index = *next;
+                *next = next.saturating_add(1);
+                Some(LyricAnchor {
+                    lyric_line_id: *lyric_line_id,
+                    syllable_index,
+                })
+            })
+            .collect()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -69,9 +88,10 @@ pub fn build_measure_data(
     for event in &measure.music_data {
         match event {
             MusicData::Note(n) => {
+                let lyrics = lyric_state.anchors(n, part_idx);
                 // Grace notes are appended to the next real beat's grace_notes
                 if let Some(grace) = &n.grace {
-                    handle_grace_note(n, grace, &mut voice_beats, cursor, part_idx, lyric_state);
+                    handle_grace_note(n, grace, &mut voice_beats, cursor);
                     continue;
                 }
 
@@ -88,7 +108,7 @@ pub fn build_measure_data(
                 };
 
                 directions.add_voice(measure_index, &voice, n.staff);
-                let mut note = convert_note(n, part_idx, lyric_state);
+                let mut note = convert_note(n);
                 let mut wavy = false;
                 for (starts, number) in note_wavy_lines(n) {
                     wavy = true;
@@ -110,6 +130,7 @@ pub fn build_measure_data(
                     // Add note to the existing beat at `onset`
                     if let Some(b) = beats.iter_mut().rev().find(|b| b.tick == onset) {
                         b.notes.push(note);
+                        b.lyrics.extend(lyrics);
                         b.dynamic = b.dynamic.take().or(dynamic);
                         for mark in marks {
                             if !b.tuplet_marks.contains(&mark) {
@@ -128,6 +149,7 @@ pub fn build_measure_data(
                             dynamic,
                             slur,
                             beams,
+                            lyrics,
                             grace_notes: vec![],
                             chord,
                             tuplet_marks: marks,
@@ -144,6 +166,7 @@ pub fn build_measure_data(
                         dynamic,
                         slur,
                         beams,
+                        lyrics,
                         grace_notes: vec![],
                         chord,
                         tuplet_marks: marks,
@@ -222,9 +245,7 @@ pub fn build_measure_data(
                 events: acc.events,
                 dynamic: acc.dynamic,
                 slur: acc.slur,
-                // MusicXML lyrics are collected into the score's lyric lines
-                // (`collect_lyrics`) but not anchored to beats yet.
-                lyrics: Vec::new(),
+                lyrics: acc.lyrics,
                 beam_group: None,
                 tuplet: acc.duration.tuplet,
                 beams: acc.beams,
@@ -277,6 +298,7 @@ struct BeatAcc {
     dynamic: Option<crate::model::optimized::beat::Dynamic>,
     slur: Option<Slur>,
     beams: Vec<Beam>,
+    lyrics: Vec<LyricAnchor>,
     grace_notes: Vec<GraceNote>,
     chord: Option<crate::model::optimized::metadata::ChordSymbol>,
     tuplet_marks: Vec<TupletMark>,
@@ -291,8 +313,6 @@ fn handle_grace_note(
     grace: &mx_note::Grace,
     voice_beats: &mut HashMap<String, Vec<BeatAcc>>,
     cursor: u32,
-    part_idx: usize,
-    lyric_state: &mut LyricState<'_>,
 ) {
     let slash = grace.slash.as_deref() == Some("yes");
     let steal_time = grace
@@ -300,7 +320,7 @@ fn handle_grace_note(
         .map(|v| v as f32)
         .or_else(|| grace.steal_time_previous.map(|v| v as f32));
 
-    let note = convert_note(n, part_idx, lyric_state);
+    let note = convert_note(n);
     let voice = n.voice.clone().unwrap_or_else(|| "1".to_string());
     let grace_note = GraceNote {
         note,
@@ -331,6 +351,7 @@ fn handle_grace_note(
             dynamic: None,
             slur: None,
             beams: vec![],
+            lyrics: vec![],
             grace_notes: vec![grace_note],
             chord: None,
             tuplet_marks: Vec::new(),
@@ -342,11 +363,7 @@ fn handle_grace_note(
 // Note conversion
 // ---------------------------------------------------------------------------
 
-pub fn convert_note(
-    n: &mx_note::Note,
-    _part_idx: usize,
-    _lyric_state: &mut LyricState<'_>,
-) -> Note {
+pub fn convert_note(n: &mx_note::Note) -> Note {
     let pitch = n.pitch.as_ref().map(convert_pitch);
     let (string, fret) = note_tab(n);
     let tie = note_tie(n);
@@ -501,8 +518,34 @@ fn note_techniques(n: &mx_note::Note) -> Vec<Technique> {
     let Some(notations) = n.notations.first() else {
         return out;
     };
+    // Joined notes are told on both: the model has it on the first.
+    for glissando in &notations.glissandos {
+        if glissando.glissando_type == "start" {
+            // Wavy unless said otherwise, unlike slides.
+            let chromatic = !matches!(glissando.line_type.as_deref(), None | Some("wavy"));
+            out.push(Technique {
+                kind: TechniqueKind::Glissando,
+                params: TechniqueParams::Glissando { chromatic },
+            });
+        }
+    }
+    if notations
+        .slides
+        .iter()
+        .any(|slide| slide.slide_type == "start")
+    {
+        out.push(Technique {
+            kind: TechniqueKind::SlideUp,
+            params: TechniqueParams::None,
+        });
+    }
     let Some(tech) = &notations.technical else {
         return out;
+    };
+    let starts = |joined: &Option<mx_note::HammerPull>| {
+        joined
+            .as_ref()
+            .is_some_and(|joined| joined.technique_type == "start")
     };
 
     if let Some(bend) = &tech.bend {
@@ -514,13 +557,13 @@ fn note_techniques(n: &mx_note::Note) -> Vec<Technique> {
             },
         });
     }
-    if tech.hammer_on.is_some() {
+    if starts(&tech.hammer_on) {
         out.push(Technique {
             kind: TechniqueKind::HammerOn,
             params: TechniqueParams::None,
         });
     }
-    if tech.pull_off.is_some() {
+    if starts(&tech.pull_off) {
         out.push(Technique {
             kind: TechniqueKind::PullOff,
             params: TechniqueParams::None,
@@ -589,26 +632,6 @@ fn note_techniques(n: &mx_note::Note) -> Vec<Technique> {
     if tech.tap.is_some() {
         out.push(Technique {
             kind: TechniqueKind::Tapping,
-            params: TechniqueParams::None,
-        });
-    }
-
-    // Slides / glissandos from notations
-    for g in &notations.glissandos {
-        let chromatic = g.line_type.as_deref() != Some("wavy");
-        out.push(Technique {
-            kind: TechniqueKind::Glissando,
-            params: TechniqueParams::Glissando { chromatic },
-        });
-    }
-    for s in &notations.slides {
-        let kind = if s.slide_type == "start" {
-            TechniqueKind::SlideUp
-        } else {
-            TechniqueKind::SlideDown
-        };
-        out.push(Technique {
-            kind,
             params: TechniqueParams::None,
         });
     }

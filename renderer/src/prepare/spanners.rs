@@ -14,6 +14,7 @@ use guitarpro::model::optimized::spans::{
 use guitarpro::model::optimized::timeline::{MeasureDef, ending_spans};
 use guitarpro::model::optimized::track::Track;
 
+use super::guitar::{HarmonicKind, harmonic};
 use super::{BarContent, NoteRef, PlannedBar, PlannedTie};
 
 /// A time in the drawn bars: a bar's position in the plan and a tick in it.
@@ -35,6 +36,9 @@ pub(crate) struct Stretch {
 /// A line over a run of beats.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum LineKind {
+    /// "N.H." and the like.
+    Harmonic(HarmonicKind),
+    Rasgueado,
     LetRing,
     PalmMute,
     Vibrato {
@@ -102,6 +106,8 @@ pub(crate) struct LineMarks {
     pub wide_vibrato: bool,
     pub trill: bool,
     pub wavy: bool,
+    pub harmonic: Option<HarmonicKind>,
+    pub rasgueado: bool,
 }
 
 impl LineMarks {
@@ -126,6 +132,8 @@ impl LineMarks {
             trill: gp_trill || ornament(Ornament::Trill),
             // Guitar Pro draws a trill's line over its note.
             wavy: gp_trill || ornament(Ornament::WavyLine),
+            harmonic: beat.notes.iter().find_map(harmonic),
+            rasgueado: beat.gp_rasgueado,
         }
     }
 }
@@ -437,8 +445,9 @@ struct Run {
 /// or a bar without the voice ends one.
 fn lines(bars: &[PlannedBar]) -> Vec<(LineKind, Stretch)> {
     let mut finished: Vec<Run> = Vec::new();
-    // Open runs by voice id and slot: let ring, palm mute, vibrato, trill.
-    let mut open: HashMap<u8, [Option<Run>; 4]> = HashMap::new();
+    // Open runs by voice id and slot: let ring, palm mute, vibrato,
+    // trill, harmonic, rasgueado.
+    let mut open: HashMap<u8, [Option<Run>; 6]> = HashMap::new();
     for (bar, planned) in bars.iter().enumerate() {
         let voices = match &planned.content {
             BarContent::Voices(voices) => voices.as_slice(),
@@ -477,6 +486,8 @@ fn lines(bars: &[PlannedBar]) -> Vec<(LineKind, Stretch)> {
                     marks.palm_mute.then_some(LineKind::PalmMute),
                     vibrato,
                     trill,
+                    marks.harmonic.map(LineKind::Harmonic),
+                    marks.rasgueado.then_some(LineKind::Rasgueado),
                 ];
                 for (slot, kind) in slots.iter_mut().zip(kinds) {
                     match (slot.as_mut(), kind) {
