@@ -27,13 +27,17 @@ pub fn score(name: &str) -> TestResult<LoadedScore> {
 /// A MusicXML (partwise) file, without its DTD declaration, which
 /// quick-xml can't parse.
 pub fn musicxml(name: &str) -> TestResult<LoadedScore> {
-    let raw = std::fs::read_to_string(test_file(name))?;
+    parse_musicxml(&std::fs::read_to_string(test_file(name))?)
+}
+
+/// [`musicxml`] from text.
+pub fn parse_musicxml(raw: &str) -> TestResult<LoadedScore> {
     let raw = match raw.find("<!DOCTYPE") {
         Some(start) => match raw[start..].find('>') {
             Some(end) => format!("{}{}", &raw[..start], &raw[start + end + 1..]),
-            None => raw,
+            None => raw.to_string(),
         },
-        None => raw,
+        None => raw.to_string(),
     };
     let partwise: ScorePartwise = quick_xml::de::from_str(&raw)?;
     Ok(score_partwise_to_loaded_score(&partwise))

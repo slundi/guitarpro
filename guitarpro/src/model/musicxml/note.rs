@@ -364,8 +364,8 @@ pub struct Ornaments {
     pub inverted_vertical_turn: Option<PlacedEmpty>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shake: Option<PlacedEmpty>,
-    #[serde(rename = "wavy-line", skip_serializing_if = "Option::is_none")]
-    pub wavy_line: Option<WavyLine>,
+    #[serde(rename = "wavy-line", default, skip_serializing_if = "Vec::is_empty")]
+    pub wavy_lines: Vec<WavyLine>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mordent: Option<Mordent>,
     #[serde(rename = "inverted-mordent", skip_serializing_if = "Option::is_none")]

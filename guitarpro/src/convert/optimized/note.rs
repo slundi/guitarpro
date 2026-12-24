@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use super::directions::PartDirections;
 use crate::model::{
     musicxml::{measure::MusicData, note as mx_note},
     optimized::{
@@ -47,6 +48,7 @@ pub fn build_measure_data(
         clef: carried_clef,
         slurs: open_slurs,
         tuplets: open_tuplets,
+        directions,
     } = carried;
     // cursor = absolute tick position within the measure
     let mut cursor: u32 = 0;
@@ -85,28 +87,39 @@ pub fn build_measure_data(
                     o
                 };
 
-                let note = convert_note(n, part_idx, lyric_state);
+                directions.add_voice(measure_index, &voice, n.staff);
+                let mut note = convert_note(n, part_idx, lyric_state);
+                let mut wavy = false;
+                for (starts, number) in note_wavy_lines(n) {
+                    wavy = true;
+                    directions.wavy_line((measure_index, onset), &voice, number, starts);
+                }
+                if wavy {
+                    note.ornaments.push(Ornament::WavyLine);
+                }
                 let duration = note_duration(n);
                 let beams = note_beams(n);
                 let marks = note_tuplet_marks(n, &voice, open_tuplets);
-                let dynamic = None;
+                let dynamic = super::directions::note_dynamic(n);
                 let chord = None; // chord symbol from direction, not per-note
 
+                let beat_at = (voice.parse().unwrap_or(1), onset);
                 let beats = voice_beats.entry(voice.clone()).or_default();
 
                 if n.chord.is_some() {
                     // Add note to the existing beat at `onset`
                     if let Some(b) = beats.iter_mut().rev().find(|b| b.tick == onset) {
                         b.notes.push(note);
+                        b.dynamic = b.dynamic.take().or(dynamic);
                         for mark in marks {
                             if !b.tuplet_marks.contains(&mark) {
                                 b.tuplet_marks.push(mark);
                             }
                         }
-                        note_slur(n, &mut b.slur, open_slurs);
+                        note_slur(n, beat_at, &mut b.slur, open_slurs);
                     } else {
                         let mut slur = None;
-                        note_slur(n, &mut slur, open_slurs);
+                        note_slur(n, beat_at, &mut slur, open_slurs);
                         beats.push(BeatAcc {
                             tick: onset,
                             duration,
@@ -122,7 +135,7 @@ pub fn build_measure_data(
                     }
                 } else {
                     let mut slur = None;
-                    note_slur(n, &mut slur, open_slurs);
+                    note_slur(n, beat_at, &mut slur, open_slurs);
                     beats.push(BeatAcc {
                         tick: onset,
                         duration,
@@ -168,11 +181,31 @@ pub fn build_measure_data(
                 }
             }
 
+            MusicData::Direction(direction) => {
+                directions.add((measure_index, cursor), *divisions, direction);
+            }
+
             _ => {}
         }
     }
+    directions.set_divisions(measure_index, *divisions);
     if later_clef.is_some() {
         *carried_clef = later_clef;
+    }
+
+    // Slurs ending on a beat read before the one they start on.
+    for ((voice, tick), slur_id) in open_slurs.end_measure() {
+        let beat = voice_beats
+            .iter_mut()
+            .filter(|(name, _)| name.parse().unwrap_or(1) == voice)
+            .flat_map(|(_, beats)| beats)
+            .find(|beat| beat.tick == tick && beat.slur.is_none());
+        if let Some(beat) = beat {
+            beat.slur = Some(Slur {
+                slur_id,
+                kind: SlurKind::End,
+            });
+        }
     }
 
     // Assemble voices
@@ -625,13 +658,17 @@ fn note_ornaments(n: &mx_note::Note) -> Vec<Ornament> {
         let marks = t.marks.unwrap_or(1);
         out.push(Ornament::Tremolo(marks));
     }
-    if let Some(wl) = &orns.wavy_line
-        && (wl.wavy_type == "start" || wl.wavy_type == "continue")
-    {
-        out.push(Ornament::WavyLine);
-    }
 
     out
+}
+
+/// The wavy lines starting and stopping on a note: (start, number).
+fn note_wavy_lines(n: &mx_note::Note) -> impl Iterator<Item = (bool, u8)> {
+    n.notations
+        .iter()
+        .filter_map(|notations| notations.ornaments.as_ref())
+        .flat_map(|ornaments| &ornaments.wavy_lines)
+        .map(|line| (line.wavy_type != "stop", line.number.unwrap_or(1)))
 }
 
 // ---------------------------------------------------------------------------
@@ -814,22 +851,75 @@ pub struct PartCarry {
     pub slurs: OpenSlurs,
     /// Per voice, the tuplets started and not yet stopped, outermost first.
     pub tuplets: OpenTuplets,
+    /// The hairpins, octave shifts, dynamics and wavy lines read so far.
+    pub directions: PartDirections,
 }
 
 /// The slurs open in a part, by MusicXML `number` (one per level of
 /// nesting, shared by the part's voices), with their ids. Held across the
 /// part's measures, as slurs cross barlines.
 #[derive(Default)]
-pub struct OpenSlurs(HashMap<u8, u8>);
+pub struct OpenSlurs {
+    by_number: HashMap<u8, u8>,
+    /// The slurs closed in the measure being read: id and the voice whose
+    /// beat ended it. Another voice, read after it but sounding with it,
+    /// takes a new id.
+    closed: Vec<(u8, u8)>,
+    /// The measure's stops with no slur open yet: number and beat. The
+    /// start may be in a voice read later.
+    early: Vec<(u8, BeatAt)>,
+    /// The ends those starts found: beat and slur id.
+    late_ends: Vec<(BeatAt, u8)>,
+}
+
+/// A beat of the measure being read: its voice and tick.
+type BeatAt = (u8, u32);
+
+impl OpenSlurs {
+    /// The lowest id free for a slur starting in `voice`.
+    fn free_id(&self, voice: u8) -> Option<u8> {
+        (0..=u8::MAX).find(|id| {
+            !self.by_number.values().any(|open| open == id)
+                && !self
+                    .closed
+                    .iter()
+                    .any(|(closed, other)| closed == id && *other != voice)
+        })
+    }
+
+    /// Opens a slur, or ends it at once on an earlier read stop.
+    fn open(&mut self, number: u8, id: u8, (voice, tick): BeatAt) {
+        let early = self
+            .early
+            .iter()
+            .position(|(stop, (other, end))| *stop == number && *other != voice && *end > tick);
+        match early {
+            Some(index) => {
+                let (_, end) = self.early.remove(index);
+                self.late_ends.push((end, id));
+                // Its own voice can't use the id either before that end.
+                self.closed.push((id, end.0));
+            }
+            None => {
+                self.by_number.insert(number, id);
+            }
+        }
+    }
+
+    /// Forgets the measure just read; the ends to put on its beats.
+    fn end_measure(&mut self) -> Vec<(BeatAt, u8)> {
+        self.closed.clear();
+        self.early.clear();
+        std::mem::take(&mut self.late_ends)
+    }
+}
 
 /// Takes a note's slur stops, then its starts, into its beat's `mark`
 /// (`None`, or what the beat's earlier chord notes left): the first stop
 /// of an open slur ends it under its id, the first start opens a slur
 /// under a free one, and both make an `EndStart`, the new slur taking the
-/// ending one's id. A beat holds one slur end and one start: further ones,
-/// and stops of slurs not open, are dropped.
-fn note_slur(n: &mx_note::Note, mark: &mut Option<Slur>, open: &mut OpenSlurs) {
-    let open = &mut open.0;
+/// ending one's id. A beat holds one slur end and one start: further ones are dropped, and so are stops of slurs that never start.
+fn note_slur(n: &mx_note::Note, at: BeatAt, mark: &mut Option<Slur>, slurs_open: &mut OpenSlurs) {
     let slurs = || n.notations.iter().flat_map(|notations| &notations.slurs);
     let number = |slur: &mx_note::Slur| slur.number.unwrap_or(1);
     for slur in slurs().filter(|slur| slur.slur_type == "stop") {
@@ -843,9 +933,11 @@ fn note_slur(n: &mx_note::Note, mark: &mut Option<Slur>, open: &mut OpenSlurs) {
         if ends {
             break;
         }
-        let Some(id) = open.remove(&number(slur)) else {
+        let Some(id) = slurs_open.by_number.remove(&number(slur)) else {
+            slurs_open.early.push((number(slur), at));
             continue;
         };
+        slurs_open.closed.push((id, at.0));
         *mark = Some(match *mark {
             // A slur an earlier chord note started here hands its number
             // over to the ending slur's id.
@@ -853,7 +945,11 @@ fn note_slur(n: &mx_note::Note, mark: &mut Option<Slur>, open: &mut OpenSlurs) {
                 slur_id: started,
                 kind: SlurKind::Start,
             }) => {
-                for open_id in open.values_mut().filter(|open_id| **open_id == started) {
+                for open_id in slurs_open
+                    .by_number
+                    .values_mut()
+                    .filter(|open_id| **open_id == started)
+                {
                     *open_id = id;
                 }
                 Slur {
@@ -874,18 +970,17 @@ fn note_slur(n: &mx_note::Note, mark: &mut Option<Slur>, open: &mut OpenSlurs) {
                 ..
             }) => break,
             Some(Slur { slur_id, .. }) => {
-                open.insert(number(slur), slur_id);
+                slurs_open.open(number(slur), slur_id, at);
                 *mark = Some(Slur {
                     slur_id,
                     kind: SlurKind::EndStart,
                 });
             }
             None => {
-                let Some(slur_id) = (0..=u8::MAX).find(|id| !open.values().any(|open| open == id))
-                else {
+                let Some(slur_id) = slurs_open.free_id(at.0) else {
                     break;
                 };
-                open.insert(number(slur), slur_id);
+                slurs_open.open(number(slur), slur_id, at);
                 *mark = Some(Slur {
                     slur_id,
                     kind: SlurKind::Start,

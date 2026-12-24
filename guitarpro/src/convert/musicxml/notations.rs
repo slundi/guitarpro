@@ -151,7 +151,12 @@ pub(super) fn build_notations(note: &Note, strings: &[(i8, i8)]) -> Vec<musicxml
         })
         .collect();
 
-    // Vibrato → wavy-line ornament
+    // Vibrato → wavy-line ornament, over this note alone
+    let wavy = |wavy_type: &str| WavyLine {
+        wavy_type: wavy_type.to_string(),
+        number: None,
+        placement: None,
+    };
     let ornaments = if eff.vibrato {
         Some(Ornaments {
             trill_mark: None,
@@ -162,11 +167,7 @@ pub(super) fn build_notations(note: &Note, strings: &[(i8, i8)]) -> Vec<musicxml
             vertical_turn: None,
             inverted_vertical_turn: None,
             shake: None,
-            wavy_line: Some(WavyLine {
-                wavy_type: "start".to_string(),
-                number: None,
-                placement: None,
-            }),
+            wavy_lines: vec![wavy("start"), wavy("stop")],
             mordent: None,
             inverted_mordent: None,
             schleifer: None,
@@ -299,7 +300,7 @@ mod tests {
         note.effect.vibrato = true;
         let result = build_notations(&note, &[]);
         assert_eq!(result.len(), 1);
-        assert!(result[0].ornaments.as_ref().unwrap().wavy_line.is_some());
+        assert!(!result[0].ornaments.as_ref().unwrap().wavy_lines.is_empty());
     }
 
     /// A fretted note (string > 0, valid string index) populates fret + string number.

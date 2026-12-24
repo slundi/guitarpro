@@ -14,6 +14,7 @@ mod measure;
 mod metadata;
 mod notations;
 mod note;
+mod spans;
 
 pub use from_optimized::loaded_score_to_score_partwise;
 

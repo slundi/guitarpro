@@ -1,6 +1,7 @@
 //! Conversion from `optimized::LoadedScore` to `legacy::Song`.
 
 pub(crate) mod dynamics;
+pub(crate) mod spans;
 
 use std::collections::HashMap;
 
@@ -13,7 +14,7 @@ use crate::{
     audio::midi::{ChannelSlots, MidiChannel, assign_effect_channels},
     model::{
         legacy::{
-            beat::{Beat as LBeat, BeatStroke, Voice as LVoice},
+            beat::{Beat as LBeat, BeatStroke, Legato, Voice as LVoice},
             chord::PitchClass,
             effects::{DEFAULT_VELOCITY, GraceEffect, HarmonicEffect},
             enums::{
@@ -998,7 +999,7 @@ fn build_legacy_measures(
         .enumerate()
         .map(|(slot, id)| (id, slot as u8))
         .collect();
-    timeline
+    let mut measures: Vec<LMeasure> = timeline
         .iter()
         .enumerate()
         .map(|(i, md)| {
@@ -1078,7 +1079,9 @@ fn build_legacy_measures(
 
             measure
         })
-        .collect()
+        .collect();
+    spans::mark_span_beats(opt_track, &slots, &mut measures);
+    measures
 }
 
 /// GP marks only a tie's end, which ties the note from the one before it
@@ -1389,6 +1392,9 @@ fn build_legacy_beat(
         text: beat.gp_text.clone(),
         // Placed by the voice from the beat's anchors (`apply_beat_lyrics`).
         lyrics: Vec::new(),
+        // Placed over the whole track (`mark_spans`).
+        legato: Legato::default(),
+        hairpin: None,
     }
 }
 

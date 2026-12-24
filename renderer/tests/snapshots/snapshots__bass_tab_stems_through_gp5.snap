@@ -2,33 +2,35 @@
 source: renderer/tests/snapshots.rs
 expression: "render_with(&score(\"Demo v5.gp5\")?, &options)?"
 ---
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41.288 9.91" width="330.301" height="79.28" fill="currentColor">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50.768 12.794" width="406.141" height="102.352" fill="currentColor">
 <defs>
   <path id="smufl-4stringTabClef" d="M 1.032 -1.876 L 1.032 -2.016 L 0.044 -2.016 L 0.044 -1.876 L 0.46 -1.876 L 0.46 -0.756 L 0.62 -0.756 L 0.62 -1.876 Z M 1.088 0.64 L 0.648 -0.62 L 0.44 -0.62 L -0.012 0.64 L 0.16 0.64 L 0.292 0.26 L 0.78 0.26 L 0.908 0.64 Z M 0.736 0.128 L 0.332 0.128 L 0.54 -0.448 Z M 1.008 1.672 C 1.008 1.52 0.94 1.428 0.78 1.368 C 0.892 1.312 0.952 1.22 0.952 1.092 C 0.952 0.908 0.82 0.772 0.58 0.772 L 0.068 0.772 L 0.068 2.032 L 0.636 2.032 C 0.864 2.032 1.008 1.88 1.008 1.672 Z M 0.792 1.116 C 0.792 1.244 0.72 1.316 0.54 1.316 L 0.228 1.316 L 0.228 0.912 L 0.54 0.912 C 0.72 0.912 0.792 0.988 0.792 1.116 Z M 0.848 1.672 C 0.848 1.796 0.776 1.888 0.624 1.888 L 0.228 1.888 L 0.228 1.456 L 0.624 1.456 C 0.776 1.456 0.848 1.552 0.848 1.672 Z"/>
+  <path id="smufl-dynamicFFF" d="M 1.732 -1.056 C 1.704 -1.056 1.692 -1.056 1.692 -1.076 C 1.692 -1.088 1.696 -1.1 1.7 -1.124 C 1.78 -1.472 1.84 -1.684 1.996 -1.684 C 2.016 -1.684 2.028 -1.68 2.028 -1.668 C 2.028 -1.64 1.956 -1.624 1.956 -1.516 C 1.956 -1.4 2.028 -1.352 2.124 -1.352 C 2.232 -1.352 2.3 -1.424 2.3 -1.556 C 2.3 -1.66 2.22 -1.776 1.992 -1.776 C 1.6 -1.776 1.412 -1.504 1.28 -1.116 C 1.26 -1.056 1.256 -1.056 1.2 -1.056 L 0.772 -1.056 C 0.744 -1.056 0.732 -1.056 0.732 -1.076 C 0.732 -1.088 0.736 -1.1 0.74 -1.124 C 0.82 -1.472 0.88 -1.684 1.036 -1.684 C 1.056 -1.684 1.068 -1.68 1.068 -1.668 C 1.068 -1.64 0.996 -1.624 0.996 -1.516 C 0.996 -1.4 1.068 -1.352 1.164 -1.352 C 1.272 -1.352 1.34 -1.424 1.34 -1.556 C 1.34 -1.66 1.26 -1.776 1.032 -1.776 C 0.64 -1.776 0.452 -1.504 0.32 -1.116 C 0.3 -1.056 0.296 -1.056 0.24 -1.056 L 0.008 -1.056 C -0.036 -1.056 -0.056 -1.036 -0.056 -0.992 C -0.056 -0.952 -0.036 -0.932 0.004 -0.932 L 0.236 -0.932 C 0.26 -0.932 0.268 -0.932 0.268 -0.916 C 0.268 -0.908 0.264 -0.896 0.26 -0.876 L 0.008 0 C -0.104 0.392 -0.176 0.52 -0.336 0.52 C -0.388 0.52 -0.408 0.504 -0.408 0.484 C -0.408 0.452 -0.372 0.472 -0.312 0.432 C -0.264 0.4 -0.232 0.348 -0.232 0.284 C -0.232 0.18 -0.304 0.12 -0.412 0.12 C -0.532 0.12 -0.62 0.216 -0.62 0.34 C -0.62 0.516 -0.488 0.608 -0.32 0.608 C -0.016 0.608 0.172 0.404 0.392 -0.048 C 0.508 -0.292 0.596 -0.54 0.692 -0.876 C 0.692 -0.88 0.696 -0.884 0.696 -0.888 C 0.696 -0.896 0.728 -0.932 0.748 -0.932 L 1.196 -0.932 C 1.22 -0.932 1.228 -0.932 1.228 -0.916 C 1.228 -0.908 1.224 -0.896 1.22 -0.876 L 0.968 0 C 0.856 0.392 0.784 0.52 0.624 0.52 C 0.592 0.52 0.584 0.512 0.584 0.5 C 0.584 0.484 0.6 0.476 0.644 0.448 C 0.692 0.416 0.712 0.372 0.712 0.308 C 0.712 0.212 0.644 0.152 0.548 0.152 C 0.424 0.152 0.352 0.236 0.352 0.36 C 0.352 0.516 0.472 0.608 0.64 0.608 C 0.944 0.608 1.132 0.404 1.352 -0.048 C 1.468 -0.292 1.556 -0.54 1.652 -0.876 C 1.652 -0.88 1.656 -0.884 1.656 -0.888 C 1.656 -0.896 1.688 -0.932 1.708 -0.932 L 2.156 -0.932 C 2.18 -0.932 2.188 -0.932 2.188 -0.916 C 2.188 -0.908 2.184 -0.896 2.18 -0.876 L 1.928 0 C 1.816 0.392 1.744 0.52 1.584 0.52 C 1.552 0.52 1.544 0.512 1.544 0.5 C 1.544 0.484 1.56 0.476 1.604 0.448 C 1.652 0.416 1.672 0.372 1.672 0.308 C 1.672 0.212 1.604 0.152 1.508 0.152 C 1.384 0.152 1.312 0.236 1.312 0.36 C 1.312 0.516 1.432 0.608 1.6 0.608 C 1.904 0.608 2.092 0.404 2.312 -0.048 C 2.428 -0.292 2.516 -0.54 2.612 -0.876 C 2.612 -0.88 2.616 -0.884 2.616 -0.888 C 2.616 -0.896 2.648 -0.932 2.668 -0.932 L 2.928 -0.932 C 2.972 -0.932 2.992 -0.952 2.992 -0.996 C 2.992 -1.036 2.972 -1.056 2.932 -1.056 L 2.692 -1.056 C 2.664 -1.056 2.652 -1.056 2.652 -1.076 C 2.652 -1.088 2.656 -1.1 2.66 -1.124 C 2.74 -1.472 2.828 -1.684 3.028 -1.684 C 3.06 -1.684 3.092 -1.676 3.092 -1.652 C 3.092 -1.628 3.072 -1.632 3.028 -1.612 C 2.976 -1.588 2.944 -1.532 2.944 -1.46 C 2.944 -1.348 3.024 -1.292 3.124 -1.292 C 3.228 -1.292 3.32 -1.36 3.32 -1.508 C 3.32 -1.656 3.228 -1.776 2.976 -1.776 C 2.588 -1.776 2.372 -1.5 2.24 -1.116 C 2.22 -1.056 2.216 -1.056 2.16 -1.056 Z"/>
+  <path id="smufl-dynamicForte" d="M 0.064 -1.056 C 0.02 -1.056 0 -1.036 0 -0.992 C 0 -0.952 0.02 -0.932 0.06 -0.932 L 0.292 -0.932 C 0.316 -0.932 0.324 -0.932 0.324 -0.916 C 0.324 -0.908 0.32 -0.896 0.316 -0.876 L 0.064 0 C -0.048 0.392 -0.12 0.52 -0.28 0.52 C -0.332 0.52 -0.352 0.504 -0.352 0.484 C -0.352 0.452 -0.316 0.472 -0.256 0.432 C -0.208 0.4 -0.176 0.348 -0.176 0.284 C -0.176 0.18 -0.248 0.12 -0.356 0.12 C -0.476 0.12 -0.564 0.216 -0.564 0.34 C -0.564 0.516 -0.432 0.608 -0.264 0.608 C 0.04 0.608 0.228 0.404 0.448 -0.048 C 0.564 -0.292 0.652 -0.54 0.748 -0.876 C 0.748 -0.88 0.752 -0.884 0.752 -0.888 C 0.752 -0.896 0.784 -0.932 0.804 -0.932 L 1.064 -0.932 C 1.108 -0.932 1.128 -0.952 1.128 -0.996 C 1.128 -1.036 1.108 -1.056 1.068 -1.056 L 0.828 -1.056 C 0.8 -1.056 0.788 -1.056 0.788 -1.076 C 0.788 -1.088 0.792 -1.1 0.796 -1.124 C 0.876 -1.472 0.964 -1.684 1.164 -1.684 C 1.196 -1.684 1.228 -1.676 1.228 -1.652 C 1.228 -1.628 1.208 -1.632 1.164 -1.612 C 1.112 -1.588 1.08 -1.532 1.08 -1.46 C 1.08 -1.348 1.16 -1.292 1.26 -1.292 C 1.364 -1.292 1.456 -1.36 1.456 -1.508 C 1.456 -1.656 1.364 -1.776 1.112 -1.776 C 0.724 -1.776 0.508 -1.5 0.376 -1.116 C 0.356 -1.056 0.352 -1.056 0.296 -1.056 Z"/>
   <path id="smufl-repeatDot" d="M 0.2 -0.2 C 0.088 -0.2 0 -0.112 0 0 C 0 0.112 0.088 0.2 0.2 0.2 C 0.308 0.2 0.4 0.112 0.4 0 C 0.4 -0.112 0.308 -0.2 0.2 -0.2 Z"/>
   <path id="smufl-timeSig4" d="M 1.448 0.296 L 1.448 -0.56 C 1.448 -0.592 1.444 -0.628 1.4 -0.628 C 1.364 -0.628 1.344 -0.62 1.32 -0.592 L 0.94 -0.132 C 0.924 -0.112 0.904 -0.088 0.904 -0.04 L 0.904 0.296 L 0.364 0.296 C 0.684 0.024 1.324 -0.884 1.336 -0.928 C 1.336 -0.936 1.34 -0.94 1.34 -0.948 C 1.34 -0.98 1.312 -1.004 1.28 -1.004 C 1.244 -1.004 1.08 -0.996 1.008 -0.996 C 0.936 -0.996 0.756 -1.004 0.724 -1.004 C 0.688 -1.004 0.632 -0.992 0.632 -0.928 C 0.632 -0.432 0.24 0.124 0.12 0.292 L 0.096 0.324 C 0.096 0.328 0.092 0.332 0.092 0.336 C 0.084 0.352 0.08 0.368 0.08 0.38 C 0.08 0.42 0.112 0.448 0.16 0.448 L 0.904 0.448 L 0.904 0.7 C 0.904 0.808 0.816 0.84 0.744 0.84 C 0.68 0.84 0.652 0.876 0.652 0.916 C 0.652 0.956 0.668 1 0.728 1 L 1.58 1 C 1.62 1 1.66 0.972 1.66 0.916 C 1.66 0.86 1.612 0.836 1.572 0.836 C 1.532 0.836 1.448 0.812 1.448 0.684 L 1.448 0.448 L 1.74 0.448 C 1.78 0.448 1.8 0.42 1.8 0.372 C 1.8 0.324 1.784 0.296 1.74 0.296 Z"/>
 </defs>
 <g class="system" transform="translate(1 1.25)">
-  <line x1="0" y1="0" x2="39.288" y2="0" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="0" y1="1.5" x2="39.288" y2="1.5" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="0" x2="48.768" y2="0" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="1.5" x2="48.768" y2="1.5" stroke="currentColor" stroke-width="0.13"/>
   <line x1="0" y1="3" x2="6.662" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="7.653" y1="3" x2="8.562" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="9.553" y1="3" x2="10.462" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="11.453" y1="3" x2="12.362" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="13.353" y1="3" x2="14.262" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="15.253" y1="3" x2="16.162" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="17.153" y1="3" x2="18.062" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="19.053" y1="3" x2="19.962" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="20.953" y1="3" x2="23.522" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="24.513" y1="3" x2="25.422" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="26.413" y1="3" x2="27.322" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="28.313" y1="3" x2="29.222" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="30.213" y1="3" x2="31.122" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="32.113" y1="3" x2="33.022" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="34.013" y1="3" x2="34.922" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="35.913" y1="3" x2="36.822" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="37.813" y1="3" x2="39.288" y2="3" stroke="currentColor" stroke-width="0.13"/>
-  <line x1="0" y1="4.5" x2="39.288" y2="4.5" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="7.653" y1="3" x2="10.142" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="11.133" y1="3" x2="12.042" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="13.033" y1="3" x2="13.942" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="14.933" y1="3" x2="17.422" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="18.413" y1="3" x2="19.322" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="20.313" y1="3" x2="21.222" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="22.213" y1="3" x2="24.702" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="25.693" y1="3" x2="28.262" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="29.253" y1="3" x2="31.742" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="32.733" y1="3" x2="33.642" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="34.633" y1="3" x2="35.542" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="36.533" y1="3" x2="39.022" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="40.013" y1="3" x2="40.922" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="41.913" y1="3" x2="42.822" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="43.813" y1="3" x2="46.302" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="47.293" y1="3" x2="48.768" y2="3" stroke="currentColor" stroke-width="0.13"/>
+  <line x1="0" y1="4.5" x2="48.768" y2="4.5" stroke="currentColor" stroke-width="0.13"/>
   <use href="#smufl-4stringTabClef" transform="translate(0.5 2.25) scale(0.889)"/>
   <use href="#smufl-timeSig4" x="2.268" y="1.25"/>
   <use href="#smufl-timeSig4" x="2.268" y="3.25"/>
@@ -37,46 +39,58 @@ expression: "render_with(&score(\"Demo v5.gp5\")?, &options)?"
     <line x1="5.928" y1="0" x2="5.928" y2="4.5" stroke="currentColor" stroke-width="0.16"/>
     <use href="#smufl-repeatDot" x="6.168" y="0.75"/>
     <use href="#smufl-repeatDot" x="6.168" y="3.75"/>
-    <line x1="22.348" y1="0" x2="22.348" y2="4.5" stroke="currentColor" stroke-width="0.16"/>
+    <line x1="27.088" y1="0" x2="27.088" y2="4.5" stroke="currentColor" stroke-width="0.16"/>
     <text x="7.158" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
-    <text x="9.058" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
-    <text x="10.958" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
-    <text x="12.858" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
-    <text x="14.758" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
-    <text x="16.658" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
-    <text x="18.558" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
-    <text x="20.458" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
+    <text x="10.638" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
+    <text x="12.538" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
+    <text x="14.438" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
+    <text x="17.918" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
+    <text x="19.818" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
+    <text x="21.718" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
+    <text x="25.198" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
     <line x1="7.158" y1="3.606" x2="7.158" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <line x1="9.058" y1="3.606" x2="9.058" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <line x1="10.958" y1="3.606" x2="10.958" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <line x1="12.858" y1="3.606" x2="12.858" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <path d="M 7.098 7.6 L 12.918 7.6 L 12.918 7.1 L 7.098 7.1 Z"/>
-    <line x1="14.758" y1="3.606" x2="14.758" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <line x1="16.658" y1="3.606" x2="16.658" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <line x1="18.558" y1="3.606" x2="18.558" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <line x1="20.458" y1="3.606" x2="20.458" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <path d="M 14.698 7.6 L 20.518 7.6 L 20.518 7.1 L 14.698 7.1 Z"/>
+    <line x1="10.638" y1="3.606" x2="10.638" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="12.538" y1="3.606" x2="12.538" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="14.438" y1="3.606" x2="14.438" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <path d="M 7.098 7.6 L 14.498 7.6 L 14.498 7.1 L 7.098 7.1 Z"/>
+    <line x1="17.918" y1="3.606" x2="17.918" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="19.818" y1="3.606" x2="19.818" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="21.718" y1="3.606" x2="21.718" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="25.198" y1="3.606" x2="25.198" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <path d="M 17.858 7.6 L 25.258 7.6 L 25.258 7.1 L 17.858 7.1 Z"/>
+    <use href="#smufl-dynamicFFF" x="7.388" y="9.936"/>
+    <use href="#smufl-dynamicForte" x="10.192" y="9.936"/>
+    <use href="#smufl-dynamicFFF" x="13.088" y="9.936"/>
+    <use href="#smufl-dynamicForte" x="17.472" y="9.936"/>
+    <use href="#smufl-dynamicFFF" x="20.368" y="9.936"/>
+    <use href="#smufl-dynamicForte" x="24.752" y="9.936"/>
   </g>
   <g class="bar" data-bar="1">
-    <line x1="39.208" y1="0" x2="39.208" y2="4.5" stroke="currentColor" stroke-width="0.16"/>
-    <text x="24.018" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
-    <text x="25.918" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">0</text>
-    <text x="27.818" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">2</text>
-    <text x="29.718" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
-    <text x="31.618" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
-    <text x="33.518" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
-    <text x="35.418" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
-    <text x="37.318" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
-    <line x1="24.018" y1="3.606" x2="24.018" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <line x1="25.918" y1="3.606" x2="25.918" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <line x1="27.818" y1="3.606" x2="27.818" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <line x1="29.718" y1="3.606" x2="29.718" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <path d="M 23.958 7.6 L 29.778 7.6 L 29.778 7.1 L 23.958 7.1 Z"/>
-    <line x1="31.618" y1="3.606" x2="31.618" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <line x1="33.518" y1="3.606" x2="33.518" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <line x1="35.418" y1="3.606" x2="35.418" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <line x1="37.318" y1="3.606" x2="37.318" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
-    <path d="M 31.558 7.6 L 37.378 7.6 L 37.378 7.1 L 31.558 7.1 Z"/>
+    <line x1="48.688" y1="0" x2="48.688" y2="4.5" stroke="currentColor" stroke-width="0.16"/>
+    <text x="28.758" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
+    <text x="32.238" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">0</text>
+    <text x="34.138" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">2</text>
+    <text x="36.038" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
+    <text x="39.518" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
+    <text x="41.418" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
+    <text x="43.318" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
+    <text x="46.798" y="3.486" font-size="1.35" font-family="sans-serif" text-anchor="middle">3</text>
+    <line x1="28.758" y1="3.606" x2="28.758" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="32.238" y1="3.606" x2="32.238" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="34.138" y1="3.606" x2="34.138" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="36.038" y1="3.606" x2="36.038" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <path d="M 28.698 7.6 L 36.098 7.6 L 36.098 7.1 L 28.698 7.1 Z"/>
+    <line x1="39.518" y1="3.606" x2="39.518" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="41.418" y1="3.606" x2="41.418" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="43.318" y1="3.606" x2="43.318" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <line x1="46.798" y1="3.606" x2="46.798" y2="7.6" stroke="currentColor" stroke-width="0.12"/>
+    <path d="M 39.458 7.6 L 46.858 7.6 L 46.858 7.1 L 39.458 7.1 Z"/>
+    <use href="#smufl-dynamicFFF" x="27.988" y="9.936"/>
+    <use href="#smufl-dynamicForte" x="31.792" y="9.936"/>
+    <use href="#smufl-dynamicFFF" x="34.688" y="9.936"/>
+    <use href="#smufl-dynamicForte" x="39.072" y="9.936"/>
+    <use href="#smufl-dynamicFFF" x="41.968" y="9.936"/>
+    <use href="#smufl-dynamicForte" x="46.352" y="9.936"/>
   </g>
 </g>
 </svg>

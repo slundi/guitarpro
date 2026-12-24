@@ -13,7 +13,9 @@ use super::signs::{self, glyph_width};
 use crate::options::{RenderOptions, TAB_LINE_SPACING_RANGE, TabStems};
 use crate::prepare::PlannedTuplet;
 use crate::prepare::{TabPlan, flag_count};
-use crate::scene::{Item, StaffKind, StaffPlace, TEXT_CAP_HEIGHT, glyph_item, text_width};
+use crate::scene::{
+    Item, StaffKind, StaffPlace, TEXT_CAP_HEIGHT, TextAnchor, TextStyle, glyph_item, text_width,
+};
 use crate::smufl::{Glyph, Point, SmuflFont};
 
 /// Room on each side of a fret number, where its string line is broken.
@@ -185,7 +187,7 @@ pub(crate) fn numbers(frets: impl IntoIterator<Item = (u8, u8, bool)>) -> Vec<Nu
 pub(crate) fn numbers_half_width(geometry: &TabGeometry, numbers: &[Number]) -> f32 {
     numbers
         .iter()
-        .map(|number| text_width(&number.text, geometry.size) / 2.0 + NUMBER_PAD)
+        .map(|number| text_width(&number.text, geometry.size, TextStyle::Digits) / 2.0 + NUMBER_PAD)
         .fold(0.0_f32, f32::max)
 }
 
@@ -199,11 +201,13 @@ pub(crate) fn draw_numbers(
 ) {
     for number in numbers {
         let y = geometry.string_y(number.string);
-        let half = text_width(&number.text, geometry.size) / 2.0;
+        let half = text_width(&number.text, geometry.size, TextStyle::Digits) / 2.0;
         items.push(Item::Text {
             text: number.text.clone(),
             at: Point::new(x, y + TEXT_CAP_HEIGHT * geometry.size / 2.0),
             size: geometry.size,
+            style: TextStyle::Digits,
+            anchor: TextAnchor::Middle,
         });
         gaps.push(LineGap {
             string: number.string,

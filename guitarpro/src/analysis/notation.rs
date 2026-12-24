@@ -12,8 +12,9 @@
 //!
 //! Left out: titles and every other metadata text, track names and colors,
 //! the mixer (programs, volume, pan, effect events), text written on beats
-//! (where tab writers put their credits), velocities, beaming, stems,
-//! accidental display and the ticks a format happens to count in.
+//! (where tab writers put their credits), velocities, dynamics, hairpins and
+//! octave lines (GP3–5 keep no hairpin), beaming, stems, accidental display
+//! and the ticks a format happens to count in.
 
 use std::hash::Hasher;
 
@@ -30,7 +31,7 @@ use crate::model::optimized::track::Track;
 
 /// Bump whenever what is hashed (or how) changes: a hash stored with
 /// another version must be computed again before it's compared.
-pub const NOTATION_HASH_VERSION: u32 = 1;
+pub const NOTATION_HASH_VERSION: u32 = 2;
 
 /// One track's notation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -701,7 +702,7 @@ fn bend(feed: &mut Feed, bend: Option<&GpBendEffect>) {
 }
 
 /// What a beat's effects write on the staff. Mixer changes, tempo (in the
-/// timeline) and text are left out.
+/// timeline), text, hairpins and octave lines are left out.
 fn beat_effects(feed: &mut Feed, beat: &Beat) {
     feed.flag(beat.gp_vibrato);
     feed.flag(beat.gp_fade_in);
@@ -720,7 +721,9 @@ fn beat_effects(feed: &mut Feed, beat: &Beat) {
             BeatEvent::Effect(_)
             | BeatEvent::Tempo(_)
             | BeatEvent::Metronome(_)
-            | BeatEvent::Words(_) => {}
+            | BeatEvent::Words(_)
+            | BeatEvent::Hairpin(_)
+            | BeatEvent::OctaveShift(_) => {}
             other => {
                 feed.tag(tag::EVENT);
                 feed.debug(other);

@@ -1,28 +1,35 @@
 //! Model → what a track shows: per bar, the clef, key and time in effect,
 //! the barlines, and every voice's beats with their grace notes, beam and
 //! tuplet groups, the accidentals each note shows and its string and fret;
-//! across bars, the ties; which staves are drawn.
+//! across bars, the ties, slurs and lines; which staves are drawn.
 
 mod groups;
+mod spanners;
 mod staves;
 mod ties;
 
 use std::collections::{BTreeMap, HashMap};
 
 use guitarpro::model::optimized::LoadedScore;
-use guitarpro::model::optimized::beat::{BeamKind, Beat, TupletMark, TupletNumberShown, Voice};
+use guitarpro::model::optimized::beat::{
+    BeamKind, Beat, Dynamic, TupletMark, TupletNumberShown, Voice,
+};
 use guitarpro::model::optimized::display::DisplayHintKind;
-use guitarpro::model::optimized::global::{InstrumentKind, Score};
+use guitarpro::model::optimized::global::{InstrumentKind, MeasureIndex, Score};
 use guitarpro::model::optimized::metadata::TimeSignature;
 use guitarpro::model::optimized::note::{
     AccidentalDisplay, Note, NoteValue, Notehead, Pitch, PitchStep, StemDirection,
 };
+use guitarpro::model::optimized::spans::BeatRef;
 use guitarpro::model::optimized::timeline::{BarlineStyle, JumpKind, MeasureDef};
 use guitarpro::model::optimized::track::{
     Clef, MeasureData, MeasureRepeatKind, StaffDisplay, Track,
 };
 
 pub(crate) use groups::flag_count;
+pub(crate) use spanners::{
+    LineKind, LineMarks, PlanBeat, PlannedSlur, Position, SlurEnd, Spanners, Stretch,
+};
 pub(crate) use staves::TabPlan;
 pub(crate) use ties::{NoteRef, PlannedTie};
 
@@ -34,6 +41,10 @@ pub(crate) struct StaffPlan {
     pub bars: Vec<PlannedBar>,
     /// Ties between notes of `bars`, maybe in different bars.
     pub ties: Vec<PlannedTie>,
+    /// Notes tied from before their volta ending: a stub on their left.
+    pub tie_ins: Vec<NoteRef>,
+    /// Slurs, lines, hairpins, dynamics and volta brackets over `bars`.
+    pub spanners: Spanners,
     /// The standard staff is drawn.
     pub score: bool,
     /// The tab, when drawn (under the standard staff).
@@ -115,6 +126,8 @@ pub(crate) struct PlannedTuplet {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct PlannedBeat {
+    /// Its index in the model's voice.
+    pub source: usize,
     /// Where it starts, in ticks from the bar's start.
     pub onset: u32,
     /// How long it plays, in ticks (tuplets scaled).
@@ -134,6 +147,10 @@ pub(crate) struct PlannedBeat {
     pub tuplet_marks: Vec<TupletMark>,
     /// Grace notes before (or after) it, in order.
     pub graces: Vec<PlannedGrace>,
+    /// A new dynamic level at it.
+    pub dynamic: Option<Dynamic>,
+    /// Its let ring, palm mute, vibrato and trill marks.
+    pub marks: LineMarks,
 }
 
 /// A grace chord.
@@ -296,6 +313,7 @@ pub(crate) fn plan_staff(
         (first + usize::from(count)).min(bar_total)
     });
 
+    let octaves = spanners::octave_shifts(track, |measure| quarter_of(&score.timeline, measure));
     let rule = clef_rule(score, track_index, track);
     let mut clef = rule.apply(staff_clef(score, track));
     let mut key_fifths = 0;
@@ -322,10 +340,7 @@ pub(crate) fn plan_staff(
         if position < first {
             continue;
         }
-        let quarter = match u32::from(measure.tick_resolution) {
-            0 => DEFAULT_QUARTER,
-            resolution => resolution,
-        };
+        let quarter = measure_quarter(measure);
         let length = quarter * 4 * u32::from(time.numerator) / u32::from(time.denominator.max(1));
         let bounds = groups::meter_bounds(time, gp_beams, quarter, length);
         let flats = key_fifths < 0;
@@ -338,7 +353,14 @@ pub(crate) fn plan_staff(
             previous_key,
             time,
             time_changed: time_changed || position == first,
-            content: bar_content(data, key_fifths, quarter, &bounds, flats),
+            content: bar_content(data, key_fifths, quarter, &bounds, flats, &|voice, beat| {
+                let at = BeatRef {
+                    measure: measure.index,
+                    voice,
+                    beat,
+                };
+                octaves.get(&at).copied().unwrap_or(0)
+            }),
             repeat_open: measure.has_navigation(JumpKind::RepeatOpen),
             repeat_close: measure.has_navigation(JumpKind::RepeatClose),
             right_barline: right_barline(measure, data),
@@ -348,14 +370,34 @@ pub(crate) fn plan_staff(
         });
     }
     groups::link_beams(&mut bars);
-    let ties = ties::match_ties(&bars);
+    let endings = spanners::Endings::new(&score.timeline, &bars, first);
+    let mut ties = ties::match_ties(&bars);
+    let tie_ins = spanners::open_ties(&bars, &mut ties, &endings);
+    let spanners = spanners::plan(track, &score.timeline, &bars, first, &endings);
     let (shows_score, tab) = staves::shown_staves(score, track_index, track, options);
     Ok(StaffPlan {
         bars,
         ties,
+        tie_ins,
+        spanners,
         score: shows_score,
         tab,
     })
+}
+
+/// Ticks per quarter note in a measure's beat positions.
+fn measure_quarter(measure: &MeasureDef) -> u32 {
+    match u32::from(measure.tick_resolution) {
+        0 => DEFAULT_QUARTER,
+        resolution => resolution,
+    }
+}
+
+/// [`measure_quarter`] by index.
+fn quarter_of(timeline: &[MeasureDef], measure: MeasureIndex) -> u32 {
+    timeline
+        .get(usize::from(measure.0))
+        .map_or(DEFAULT_QUARTER, measure_quarter)
 }
 
 /// The clef of the track's first standard staff, else of its first staff.
@@ -500,6 +542,8 @@ fn right_barline(measure: &MeasureDef, data: Option<&MeasureData>) -> BarlineSty
 /// A pitch to show, before its accidental is decided.
 struct RawPitch {
     pitch: Pitch,
+    /// Octaves it sounds above where it's written (under an octave line).
+    octaves: i8,
     display: Option<AccidentalDisplay>,
     head: Notehead,
     tie_start: bool,
@@ -518,6 +562,7 @@ struct RawGrace {
 /// A beat to show: its notes and grace notes before accidentals.
 struct RawBeat<'a> {
     beat: &'a Beat,
+    source: usize,
     onset: u32,
     pitches: Vec<RawPitch>,
     graces: Vec<RawGrace>,
@@ -530,6 +575,7 @@ fn bar_content(
     quarter: u32,
     bounds: &[u32],
     flats: bool,
+    octaves: &dyn Fn(u8, usize) -> i8,
 ) -> BarContent {
     let Some(data) = data else {
         return BarContent::Rest;
@@ -547,9 +593,12 @@ fn bar_content(
     let raw: Vec<(u8, Vec<RawBeat>)> = ids
         .iter()
         .filter_map(|id| {
-            data.voices
-                .get(id)
-                .map(|voice| (*id, raw_beats(voice, quarter, flats)))
+            data.voices.get(id).map(|voice| {
+                (
+                    *id,
+                    raw_beats(voice, quarter, flats, &|beat| octaves(*id, beat)),
+                )
+            })
         })
         .collect();
     let whole_rest =
@@ -614,6 +663,7 @@ fn bar_content(
 fn empty_beat(raw: &RawBeat, quarter: u32) -> PlannedBeat {
     let duration = &raw.beat.duration;
     PlannedBeat {
+        source: raw.source,
         onset: raw.onset,
         ticks: duration.ticks(quarter),
         written: duration.written_ticks(quarter),
@@ -642,22 +692,29 @@ fn empty_beat(raw: &RawBeat, quarter: u32) -> PlannedBeat {
                 after: grace.after,
             })
             .collect(),
+        dynamic: raw.beat.dynamic.clone(),
+        marks: LineMarks::of(raw.beat),
     }
 }
 
 /// A voice's shown beats: empty filler beats left out, GP6–7 grace beats
 /// turned into grace notes of the beat after them.
-fn raw_beats(voice: &Voice, quarter: u32, flats: bool) -> Vec<RawBeat<'_>> {
+fn raw_beats<'a>(
+    voice: &'a Voice,
+    quarter: u32,
+    flats: bool,
+    octaves: &dyn Fn(usize) -> i8,
+) -> Vec<RawBeat<'a>> {
     let starts = voice.beat_starts(quarter);
     let mut beats: Vec<RawBeat> = Vec::new();
     let mut pending: Vec<RawGrace> = Vec::new();
-    for (beat, onset) in voice.beats.iter().zip(starts) {
+    for (source, (beat, onset)) in voice.beats.iter().zip(starts).enumerate() {
         if beat.gp_empty {
             continue;
         }
         if beat.is_grace_beat() {
             pending.push(RawGrace {
-                pitches: beat_pitches(beat, false),
+                pitches: written_at(beat_pitches(beat, false), octaves(source)),
                 value: beat.duration.base,
                 slash: beat
                     .notes
@@ -669,15 +726,21 @@ fn raw_beats(voice: &Voice, quarter: u32, flats: bool) -> Vec<RawBeat<'_>> {
             continue;
         }
         let mut graces = std::mem::take(&mut pending);
-        graces.extend(model_graces(beat));
-        graces.extend(fret_grace(beat, flats));
+        let own = model_graces(beat)
+            .into_iter()
+            .chain(fret_grace(beat, flats));
+        graces.extend(own.map(|grace| RawGrace {
+            pitches: written_at(grace.pitches, octaves(source)),
+            ..grace
+        }));
         beats.push(RawBeat {
             beat,
+            source,
             onset,
             pitches: if beat.is_staff_rest() {
                 Vec::new()
             } else {
-                beat_pitches(beat, true)
+                written_at(beat_pitches(beat, true), octaves(source))
             },
             graces,
         });
@@ -692,9 +755,19 @@ fn raw_beats(voice: &Voice, quarter: u32, flats: bool) -> Vec<RawBeat<'_>> {
     beats
 }
 
+/// The pitches under an octave line, sounding `octaves` above where they
+/// are written.
+fn written_at(mut pitches: Vec<RawPitch>, octaves: i8) -> Vec<RawPitch> {
+    for raw in &mut pitches {
+        raw.octaves = octaves;
+    }
+    pitches
+}
+
 fn raw_pitch(note: &Note, ties: bool) -> Option<RawPitch> {
     Some(RawPitch {
         pitch: note.pitch?,
+        octaves: 0,
         display: note.accidental,
         head: note.notehead.unwrap_or(Notehead::Normal),
         tie_start: ties && note.tie.is_some_and(|tie| tie.starts_tie()),
@@ -770,6 +843,7 @@ fn fret_grace(beat: &Beat, flats: bool) -> Option<RawGrace> {
             let midi = pitch.midi() - i32::from(fret) + i32::from(grace.fret);
             Some(RawPitch {
                 pitch: spell(midi, flats),
+                octaves: 0,
                 display: None,
                 head: if grace.is_dead {
                     Notehead::X
@@ -862,7 +936,7 @@ fn plan_notes(
 fn plan_note(raw: &RawPitch, key_fifths: i8, alters: &mut HashMap<i32, i8>) -> PlannedNote {
     let pitch = raw.pitch;
     let step = pitch.step.index();
-    let line = line_of(pitch.octave, step);
+    let line = line_of(pitch.octave, step) - 7 * i32::from(raw.octaves);
     let current = alters
         .get(&line)
         .copied()

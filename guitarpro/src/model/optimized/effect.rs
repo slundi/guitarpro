@@ -126,6 +126,22 @@ pub enum OctaveShiftKind {
     Stop,
 }
 
+impl OctaveShiftKind {
+    /// How many octaves the notes sound above what is written (negative:
+    /// below); 0 for a stop.
+    pub fn octaves(self) -> i8 {
+        match self {
+            OctaveShiftKind::Up8Start => 1,
+            OctaveShiftKind::Down8Start => -1,
+            OctaveShiftKind::Up15Start => 2,
+            OctaveShiftKind::Down15Start => -2,
+            OctaveShiftKind::Up22Start => 3,
+            OctaveShiftKind::Down22Start => -3,
+            OctaveShiftKind::Stop => 0,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Pedal marks
 // ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@ use crate::audio::midi::{ChannelSlots, DEFAULT_PERCUSSION_CHANNEL, default_chann
 use crate::io::gpif::*;
 use crate::model::gpif_chord::GpifChordItem;
 use crate::model::legacy::{
-    beat::{Beat as SongBeat, Voice as SongVoice},
+    beat::{Beat as SongBeat, Hairpin, Legato, Voice as SongVoice},
     effects::*,
     enums::*,
     headers::{Marker, MeasureHeader},
@@ -775,6 +775,25 @@ fn convert_beat(
     {
         s_beat.effect.slap_effect = SlapEffect::None; // placeholder, wah is stored at mix table level in GP5
     }
+
+    s_beat.octave = match g_beat.ottavia.as_deref() {
+        Some("8va") => Octave::Ottava,
+        Some("8vb") => Octave::OttavaBassa,
+        Some("15ma") => Octave::Quindicesima,
+        Some("15mb") => Octave::QuindicesimaBassa,
+        _ => Octave::None,
+    };
+    if let Some(legato) = &g_beat.legato {
+        s_beat.legato = Legato {
+            origin: legato.origin == "true",
+            destination: legato.destination == "true",
+        };
+    }
+    s_beat.hairpin = match g_beat.hairpin.as_deref() {
+        Some("Crescendo") => Some(Hairpin::Crescendo),
+        Some("Decrescendo") => Some(Hairpin::Decrescendo),
+        _ => None,
+    };
 
     // Tremolo bar
     if let Some(tremolo_str) = &g_beat.tremolo

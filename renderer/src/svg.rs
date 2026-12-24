@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use crate::scene::{Item, Scene, SystemScene};
+use crate::scene::{Item, Scene, SystemScene, TextAnchor, TextStyle};
 use crate::smufl::{Glyph, Path, PathCommand, SmuflError, SmuflFont};
 
 /// Ids of glyph definitions: `smufl-` and the SMuFL name.
@@ -117,12 +117,27 @@ fn write_item(out: &mut String, item: &Item, indent: &str) {
         Item::Shape { path } => {
             writeln!(out, "{indent}<path d=\"{}\"/>", path_data_with(path, 1.0))
         }
-        Item::Text { text, at, size } => writeln!(
+        Item::Text {
+            text,
+            at,
+            size,
+            style,
+            anchor,
+        } => writeln!(
             out,
-            "{indent}<text x=\"{}\" y=\"{}\" font-size=\"{}\" font-family=\"sans-serif\" text-anchor=\"middle\">{}</text>",
+            "{indent}<text x=\"{}\" y=\"{}\" font-size=\"{}\" {} text-anchor=\"{}\">{}</text>",
             number(at.x),
             number(at.y),
             number(*size),
+            match style {
+                TextStyle::Digits => "font-family=\"sans-serif\"",
+                TextStyle::Upright => "font-family=\"serif\"",
+                TextStyle::Italic => "font-family=\"serif\" font-style=\"italic\"",
+            },
+            match anchor {
+                TextAnchor::Start => "start",
+                TextAnchor::Middle => "middle",
+            },
             escape(text)
         ),
     };

@@ -4,6 +4,11 @@ Score and tab renderer for the `guitarpro` optimized model, drawn with SMuFL mus
 status: [`docs/Roadmap-renderer.md`](../docs/Roadmap-renderer.md). The WebAssembly binding is
 [`renderer_wasm`](../renderer_wasm).
 
+Phase 5 (done): what goes over several notes: slurs, octave lines (the notes under them moved),
+hairpins, dynamics, volta brackets, and lines for let ring, palm mute, vibrato and trills. Each is
+cut at the system breaks and placed clear of what it covers. With a score and its tab, let ring,
+palm mute and vibrato go above the tab, slurs on both.
+
 Phase 4 (done): beams across a barline as the file marks them (one beam within a system, split
 at a system break, running to its end and on from the next one's music start); nested tuplets from
 `Beat::tuplet_marks`, the innermost nearest the notes, with their bracket and number ("3", "3:2" or

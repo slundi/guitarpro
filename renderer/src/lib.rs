@@ -1,11 +1,12 @@
 //! Score and tab renderer for the `guitarpro` optimized model, drawn with
 //! SMuFL music fonts. See `docs/Roadmap-renderer.md`.
 //!
-//! Phases 1–3: the shown tracks' standard staves and/or tabs
+//! Phases 1–5: the shown tracks' standard staves and/or tabs
 //! ([`StaffChoice`]), every voice, systems broken by width (or a fixed
 //! number of bars) and justified, on pages or in a continuous layout
-//! ([`LayoutMode`]), with the layout file's system and page breaks; to SVG
-//! ([`render_svg`]).
+//! ([`LayoutMode`]), with the layout file's system and page breaks; slurs,
+//! octave lines, hairpins, dynamics, volta brackets, let ring, palm mute,
+//! vibrato and trill lines; to SVG ([`render_svg`]).
 
 mod layout;
 mod options;

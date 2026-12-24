@@ -1,6 +1,6 @@
 use crate::io::gpif_chords::item_from_chord;
 use crate::model::gpif_chord::GpifChordItem;
-use crate::model::legacy::beat::Beat;
+use crate::model::legacy::beat::{Beat, Hairpin, Legato};
 use crate::model::legacy::chord::Chord;
 use crate::model::legacy::effects::{FORTE, GP_BEND_SEMITONE, nearest_dynamic_name};
 use crate::model::legacy::enums::*;
@@ -393,6 +393,25 @@ fn build_beat_xml(
     // Chord diagram shown on this beat (Guitar Pro writes it before Notes)
     if let Some(id) = chord_id {
         bxml.push_str(&format!("<Chord>{id}</Chord>"));
+    }
+
+    match beat.octave {
+        Octave::None => {}
+        Octave::Ottava => bxml.push_str("<Ottavia>8va</Ottavia>"),
+        Octave::OttavaBassa => bxml.push_str("<Ottavia>8vb</Ottavia>"),
+        Octave::Quindicesima => bxml.push_str("<Ottavia>15ma</Ottavia>"),
+        Octave::QuindicesimaBassa => bxml.push_str("<Ottavia>15mb</Ottavia>"),
+    }
+    if beat.legato != Legato::default() {
+        bxml.push_str(&format!(
+            "<Legato origin=\"{}\" destination=\"{}\"/>",
+            beat.legato.origin, beat.legato.destination
+        ));
+    }
+    match beat.hairpin {
+        Some(Hairpin::Crescendo) => bxml.push_str("<Hairpin>Crescendo</Hairpin>"),
+        Some(Hairpin::Decrescendo) => bxml.push_str("<Hairpin>Decrescendo</Hairpin>"),
+        None => {}
     }
 
     // Notes reference

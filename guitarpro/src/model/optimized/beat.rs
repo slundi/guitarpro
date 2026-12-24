@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::optimized::{
-    effect::BeatEvent,
+    effect::{BeatEvent, OctaveShiftKind},
     global::LyricLineId,
     metadata::ChordSymbol,
     note::{Note, NoteValue},
@@ -154,6 +154,21 @@ pub struct StaffText {
 }
 
 impl Beat {
+    /// The octave mark Guitar Pro puts on the beat (GP5 display flags; GP6–7
+    /// `<Ottavia>` is read into them too).
+    pub fn gp_octave_shift(&self) -> Option<OctaveShiftKind> {
+        let flags = self.gp_beat_flags2?;
+        [
+            (0x0010, OctaveShiftKind::Up8Start),
+            (0x0020, OctaveShiftKind::Down8Start),
+            (0x0040, OctaveShiftKind::Up15Start),
+            (0x0100, OctaveShiftKind::Down15Start),
+        ]
+        .into_iter()
+        .find(|(flag, _)| flags & flag != 0)
+        .map(|(_, kind)| kind)
+    }
+
     /// Whether it's a rest: marked as one, or holding no notes.
     pub fn is_rest(&self) -> bool {
         self.gp_rest || self.notes.is_empty()

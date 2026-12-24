@@ -9,6 +9,7 @@
 //! - [`timeline`] — global measure timeline (tempo, key/time sig, barlines, navigation)
 //! - [`note`]     — note, beat, and voice construction
 
+mod directions;
 pub mod legacy;
 mod metadata;
 mod note;
@@ -310,6 +311,7 @@ fn build_tracks(
                 );
                 measures.insert(measure_index, measure_data);
             }
+            carried.directions.attach(&mut measures);
             // Exporters restate the clef at system starts: only a clef
             // other than the one in effect is a change.
             let mut current = staves

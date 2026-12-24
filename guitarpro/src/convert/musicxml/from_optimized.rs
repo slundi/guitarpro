@@ -10,12 +10,15 @@
 //! The conversion is intentionally focused on the core musical content that the
 //! two models share — score header, part list, per-measure attributes
 //! (divisions, key, time, clef), tempo, and notes (pitch/rest, duration, dots,
-//! tuplet, voice, chord, tie). Notation detail that the optimized model carries
-//! but that does not survive the forward converter's own round-trip (effects,
-//! techniques, ornaments, tab tunings, lyrics, …) is not re-emitted. The result
-//! is therefore lossy, but it reaches a **fixed point**: converting a document
-//! `musicxml → optimized → musicxml` once and then again yields identical output.
+//! tuplet, voice, chord, tie), slurs, dynamics, hairpins, octave shifts and
+//! trills. Notation detail that the optimized model carries but that does not
+//! survive the forward converter's own round-trip (effects, techniques, most
+//! ornaments, tab tunings, lyrics, …) is not re-emitted. The result is
+//! therefore lossy, but it reaches a **fixed point**: converting a document
+//! `musicxml → optimized → musicxml` once and then again yields identical
+//! output.
 
+use super::spans::{BeatMarks, TrackMarks, directions_after, directions_before, track_marks};
 use crate::model::{
     musicxml,
     optimized::{
@@ -23,7 +26,8 @@ use crate::model::{
         beat::{Beat, Duration, Tuplet, TupletMark, TupletMarkKind, TupletNumberShown, Voice},
         global::{Instrument, Score},
         metadata::Metadata,
-        note::{NoteValue, Pitch as OptPitch, PitchStep, TieType},
+        note::{NoteValue, Ornament, Pitch as OptPitch, PitchStep, TieType},
+        spans::BeatRef,
         timeline::MeasureDef,
         track::{Clef as OptClef, Track},
     },
@@ -248,8 +252,9 @@ fn build_parts(score: &Score) -> Vec<musicxml::Part> {
         .iter()
         .enumerate()
         .map(|(track_idx, track)| {
+            let mut marks = track_marks(track);
             let measures = (0..measure_count)
-                .map(|measure_idx| build_measure(score, track, track_idx, measure_idx))
+                .map(|measure_idx| build_measure(score, track, track_idx, measure_idx, &mut marks))
                 .collect();
             musicxml::Part {
                 id: format!("P{}", track_idx + 1),
@@ -264,6 +269,7 @@ fn build_measure(
     track: &Track,
     track_idx: usize,
     measure_idx: usize,
+    marks: &mut TrackMarks,
 ) -> musicxml::measure::Measure {
     use musicxml::measure::MusicData;
 
@@ -283,7 +289,7 @@ fn build_measure(
     }
 
     // --- Voices → notes ---
-    music_data.extend(build_voices(track, measure_idx));
+    music_data.extend(build_voices(track, measure_idx, marks));
 
     let number = measure_def
         .map(|md| md.index.0 + 1)
@@ -438,7 +444,11 @@ pub(crate) fn make_clef(clef: OptClef, number: Option<u8>) -> musicxml::attribut
 // Voices → notes
 // ---------------------------------------------------------------------------
 
-fn build_voices(track: &Track, measure_idx: usize) -> Vec<musicxml::measure::MusicData> {
+fn build_voices(
+    track: &Track,
+    measure_idx: usize,
+    marks: &mut TrackMarks,
+) -> Vec<musicxml::measure::MusicData> {
     use musicxml::measure::{Backup, MusicData};
 
     let mut result: Vec<MusicData> = vec![];
@@ -470,21 +480,40 @@ fn build_voices(track: &Track, measure_idx: usize) -> Vec<musicxml::measure::Mus
         }
 
         let voice_num = (voice_pos + 1).to_string();
-        prev_voice_ticks = emit_voice(voice, &voice_num, &mut result);
+        prev_voice_ticks = {
+            let at = |beat| BeatRef {
+                measure: measure_data.measure_index,
+                voice: *voice_id,
+                beat,
+            };
+            emit_voice(voice, &voice_num, at, marks, &mut result)
+        };
     }
 
     result
 }
 
 /// Emit one voice's beats as note events, returning the total ticks consumed.
-fn emit_voice(voice: &Voice, voice_num: &str, out: &mut Vec<musicxml::measure::MusicData>) -> u32 {
+fn emit_voice(
+    voice: &Voice,
+    voice_num: &str,
+    at: impl Fn(usize) -> BeatRef,
+    marks: &mut TrackMarks,
+    out: &mut Vec<musicxml::measure::MusicData>,
+) -> u32 {
     use musicxml::measure::MusicData;
 
     let mut total_ticks: u32 = 0;
-    let mut beats: Vec<&Beat> = voice.beats.iter().collect();
-    beats.sort_by_key(|beat| beat.tick_offset);
+    let mut beats: Vec<(usize, &Beat)> = voice.beats.iter().enumerate().collect();
+    beats.sort_by_key(|(_, beat)| beat.tick_offset);
 
-    for beat in beats {
+    for (index, beat) in beats {
+        let mut beat_marks = marks.get_mut(&at(index));
+        out.extend(directions_before(
+            beat,
+            beat_marks.as_deref_mut(),
+            voice_num,
+        ));
         let divisions = beat.duration.ticks(DIVISIONS);
         total_ticks += divisions;
 
@@ -498,8 +527,9 @@ fn emit_voice(voice: &Voice, voice_num: &str, out: &mut Vec<musicxml::measure::M
                 None,
                 voice_num,
             );
-            rest.notations = tuplet_notations(&beat.tuplet_marks);
+            rest.notations = beat_notations(beat, beat_marks.as_deref_mut());
             out.push(MusicData::Note(rest));
+            out.extend(directions_after(beat_marks, voice_num));
             continue;
         }
 
@@ -517,13 +547,15 @@ fn emit_voice(voice: &Voice, voice_num: &str, out: &mut Vec<musicxml::measure::M
                 note.tie,
                 voice_num,
             );
-            // The beat's tuplet brackets go on its first note.
+            // The beat's tuplet brackets, slurs and wavy lines go on its
+            // first note.
             if first {
-                written.notations = tuplet_notations(&beat.tuplet_marks);
+                written.notations = beat_notations(beat, beat_marks.as_deref_mut());
             }
             first = false;
             out.push(MusicData::Note(written));
         }
+        out.extend(directions_after(beat_marks, voice_num));
     }
 
     total_ticks
@@ -689,13 +721,70 @@ fn note_value_to_type(value: NoteValue) -> musicxml::note::NoteTypeValue {
     }
 }
 
-/// A beat's tuplet marks as `<tuplet>` notations, each with its own ratio
-/// printed (`<tuplet-actual>`/`<tuplet-normal>`), so nesting survives.
-fn tuplet_notations(marks: &[TupletMark]) -> Vec<musicxml::note::Notations> {
-    use musicxml::note::{Notations, TupletNumber, TupletPortion};
-    if marks.is_empty() {
+/// A beat's notations: its slurs, tuplets, trill and wavy lines.
+fn beat_notations(beat: &Beat, marks: Option<&mut BeatMarks>) -> Vec<musicxml::note::Notations> {
+    use musicxml::note::{Notations, Ornaments, PlacedEmpty};
+    let (slurs, wavy_lines) = marks.map_or_else(Default::default, |marks| {
+        (
+            std::mem::take(&mut marks.slurs),
+            std::mem::take(&mut marks.wavy_lines),
+        )
+    });
+    let tuplets = tuplets(&beat.tuplet_marks);
+    let trill = beat
+        .notes
+        .iter()
+        .any(|note| note.ornaments.contains(&Ornament::Trill));
+    let ornaments = (trill || !wavy_lines.is_empty()).then(|| Ornaments {
+        trill_mark: trill.then_some(PlacedEmpty {
+            placement: None,
+            default_x: None,
+            default_y: None,
+        }),
+        turn: None,
+        delayed_turn: None,
+        inverted_turn: None,
+        delayed_inverted_turn: None,
+        vertical_turn: None,
+        inverted_vertical_turn: None,
+        shake: None,
+        wavy_lines,
+        mordent: None,
+        inverted_mordent: None,
+        schleifer: None,
+        tremolo: None,
+        haydn: None,
+        other_ornament: None,
+        accidental_marks: vec![],
+    });
+    if slurs.is_empty() && tuplets.is_empty() && ornaments.is_none() {
         return Vec::new();
     }
+    vec![Notations {
+        print_object: None,
+        footnote: None,
+        level: None,
+        tied: Vec::new(),
+        slurs,
+        tuplets,
+        glissandos: Vec::new(),
+        slides: Vec::new(),
+        ornaments,
+        technical: None,
+        articulations: Vec::new(),
+        dynamics: Vec::new(),
+        fermatas: Vec::new(),
+        arpeggiate: None,
+        non_arpeggiate: None,
+        accidental_marks: Vec::new(),
+        other_notations: Vec::new(),
+    }]
+}
+
+/// A beat's tuplet marks as `<tuplet>`s, each with its own ratio
+/// printed (`<tuplet-actual>`/`<tuplet-normal>`), so nesting survives.
+fn tuplets(marks: &[TupletMark]) -> Vec<musicxml::note::Tuplet> {
+    use musicxml::note::{TupletNumber, TupletPortion};
     let portion = |value: u8| {
         Some(TupletPortion {
             tuplet_number: Some(TupletNumber {
@@ -706,7 +795,7 @@ fn tuplet_notations(marks: &[TupletMark]) -> Vec<musicxml::note::Notations> {
             tuplet_dots: Vec::new(),
         })
     };
-    let tuplets = marks
+    marks
         .iter()
         .map(|mark| {
             let start = mark.kind == TupletMarkKind::Start;
@@ -729,26 +818,7 @@ fn tuplet_notations(marks: &[TupletMark]) -> Vec<musicxml::note::Notations> {
                 tuplet_normal: if start { portion(mark.normal) } else { None },
             }
         })
-        .collect();
-    vec![Notations {
-        print_object: None,
-        footnote: None,
-        level: None,
-        tied: Vec::new(),
-        slurs: Vec::new(),
-        tuplets,
-        glissandos: Vec::new(),
-        slides: Vec::new(),
-        ornaments: None,
-        technical: None,
-        articulations: Vec::new(),
-        dynamics: Vec::new(),
-        fermatas: Vec::new(),
-        arpeggiate: None,
-        non_arpeggiate: None,
-        accidental_marks: Vec::new(),
-        other_notations: Vec::new(),
-    }]
+        .collect()
 }
 
 fn build_time_modification(duration: &Duration) -> Option<musicxml::note::TimeModification> {

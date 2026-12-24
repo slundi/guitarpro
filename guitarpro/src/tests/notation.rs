@@ -351,3 +351,13 @@ fn a_gp3_mix_table_change_survives_a_gp3_or_gp4_save() {
         );
     }
 }
+
+#[test]
+fn hairpins_and_octave_lines_are_not_notation() {
+    // GP3–5 keep no hairpin: a GP7 file and its GP5 save stay the same
+    // score.
+    for name in ["crescendo-diminuendo.gp", "ottava1.gp"] {
+        let song = read(name);
+        assert_same_notation(name, &song, &resaved(&song, (5, 1, 0)));
+    }
+}

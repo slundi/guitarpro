@@ -129,6 +129,7 @@ mod tests {
 
     fn beat(notes: Vec<PlannedNote>) -> PlannedBeat {
         PlannedBeat {
+            source: 0,
             onset: 0,
             ticks: 960,
             written: 960,
@@ -140,6 +141,8 @@ mod tests {
             beam: None,
             tuplet_marks: Vec::new(),
             graces: Vec::new(),
+            dynamic: None,
+            marks: crate::prepare::LineMarks::default(),
         }
     }
 

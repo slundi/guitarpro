@@ -8,6 +8,7 @@ pub mod global;
 pub mod metadata;
 pub mod note;
 pub mod playback;
+pub mod spans;
 pub mod timeline;
 pub mod track;
 

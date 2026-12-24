@@ -5,13 +5,14 @@
 //! stacks the shown tracks, each a standard staff and/or a tab; all of
 //! them share the beat columns (every voice of every track, by onset) and
 //! the barlines run through each track's own staves. Beams, tuplets, grace
-//! notes and ties; fret numbers and the tab's rhythm. Systems go on pages,
+//! notes and ties; slurs, lines and dynamics around them; fret numbers and the tab's rhythm. Systems go on pages,
 //! or one under the other.
 
 mod beams;
 mod chord;
 mod grace;
 mod signs;
+mod spanners;
 mod tab;
 mod ties;
 
@@ -24,8 +25,9 @@ use guitarpro::model::optimized::track::MeasureRepeatKind;
 
 use self::beams::{BeamReach, TupletSpan, draw_beams, draw_beams_reaching, draw_tuplets};
 use self::chord::{ChordInput, ChordLayout, StemPlace, draw_stem, rest_shift, stem_up};
+use self::spanners::{BarPlaces, BeatPlace, draw_spanners, dynamic_widths};
 use self::tab::{LineGap, RhythmBeat, TabGeometry};
-use self::ties::{PlacedHead, SystemFrame, draw_ties, tie_above};
+use self::ties::{PlacedHead, SystemFrame, draw_tie_ins, draw_ties, tie_above};
 use crate::options::RenderOptions;
 use crate::prepare::{
     BarContent, BreakKind, NoteRef, PlannedBar, PlannedBeat, PlannedTuplet, PlannedVoice, StaffPlan,
@@ -71,6 +73,8 @@ const SYSTEM_DISTANCE: f32 = TRACK_DISTANCE + 2.0;
 /// The last system is stretched to the full width when its natural width
 /// is at least this share of it.
 const LAST_SYSTEM_FILL: f32 = 0.3;
+/// Space between two dynamics.
+const DYNAMIC_GAP: f32 = 0.5;
 /// The most a system's duration spaces are stretched.
 const MAX_STRETCH: f32 = 1024.0;
 
@@ -171,11 +175,16 @@ pub(crate) fn layout(
             }
         }
     }
+    let bar_starts: Vec<f32> = drafts
+        .iter()
+        .filter_map(|draft| draft.tracks.first())
+        .flat_map(|layer| layer.bars.iter().map(|bar| bar.places.start))
+        .collect();
     for (track, plan) in plans.iter().enumerate() {
         let Some(track_heads) = heads.get(track) else {
             continue;
         };
-        draw_ties(font, &plan.ties, track_heads, &frames, &mut |bar, item| {
+        let mut place = |bar: usize, item: Item| {
             if let Some((system, offset)) = places.get(bar)
                 && let Some(track_bar) = drafts
                     .get_mut(*system)
@@ -184,7 +193,20 @@ pub(crate) fn layout(
             {
                 track_bar.score.push(item);
             }
-        });
+        };
+        draw_ties(font, &plan.ties, track_heads, &frames, &mut place);
+        draw_tie_ins(font, &plan.tie_ins, track_heads, &bar_starts, &mut place);
+    }
+    for (track, (plan, track_setup)) in plans.iter().zip(&setup.tracks).enumerate() {
+        draw_spanners(
+            font,
+            track_setup,
+            plan,
+            &systems,
+            &mut drafts,
+            track,
+            track == 0,
+        );
     }
 
     let scenes: Vec<SystemScene> = drafts
@@ -620,6 +642,8 @@ struct TrackBar {
     /// Pieces of beams across its barlines, drawn once every system is
     /// laid out ([`draw_cross_beams`]).
     beam_parts: Vec<BeamPart>,
+    /// Where its times and beats are, for what goes over them.
+    places: BarPlaces,
 }
 
 /// A bar's piece of a beam across a barline: its voice, the stems.
@@ -1196,6 +1220,14 @@ fn layout_bar(context: &BarContext, opens_system: bool, start: f32, out: &mut Ba
             &mut Vec::new(),
         ));
     }
+    for track_bar in out.bars.iter_mut() {
+        let places = &mut track_bar.places;
+        places.start = start;
+        places.end = x;
+        places.content = content_start;
+        places.right = x + barline_width;
+        places.end_tick = places.end_tick.max(shared.length);
+    }
     x + barline_width
 }
 
@@ -1770,6 +1802,9 @@ fn layout_columns(
 
     // A fret number's centre, from a column's x: a notehead's middle.
     let number_centre = signs::glyph_width(font, Glyph::NoteheadBlack, 1.18) / 2.0;
+    // Two columns' dynamics side by side need room.
+    let dynamics = dynamic_widths(font, context.plans, context.position);
+    let dynamic_width = |onset: &u32| dynamics.get(onset).copied();
     out.springs.lead = start - content_start;
     let mut x = start;
     for (column, onset) in onsets.iter().enumerate() {
@@ -1834,6 +1869,10 @@ fn layout_columns(
             cells.push((entries, cell));
         }
         x += left;
+        for track_bar in out.bars.iter_mut() {
+            track_bar.places.columns.push((*onset, x));
+            track_bar.places.end_tick = bar_end;
+        }
         for (part, (entries, cell)) in parts.iter_mut().zip(cells) {
             let (Some(track), Some(track_bar), Some(gaps), Some(heads)) = (
                 setup.tracks.get(part.track),
@@ -1843,8 +1882,13 @@ fn layout_columns(
             ) else {
                 continue;
             };
+            let mut numbers: Option<(f32, f32)> = None;
             if let (Some(geometry), Some(cell)) = (&track.tab, cell) {
                 let centre = x + number_centre;
+                if !cell.numbers.is_empty() {
+                    let half = tab::numbers_half_width(geometry, &cell.numbers);
+                    numbers = Some((centre - half, centre + half));
+                }
                 tab::draw_numbers(geometry, &cell.numbers, centre, &mut track_bar.tab, gaps);
                 if let Some(rest) = cell.rest {
                     for mut item in rest.items {
@@ -1894,34 +1938,49 @@ fn layout_columns(
                     );
                 }
                 let (top, bottom) = vertical_span(font, &entry.layout.items);
-                let first_head = entry.layout.heads.first().map_or(x, |head| head.left);
+                let place = BeatPlace {
+                    voice: entry.voice,
+                    voice_id: voice.id,
+                    beat: entry.beat,
+                    voice_up: voice.stem_up,
+                    stem_up: up,
+                    left: entry
+                        .layout
+                        .heads
+                        .iter()
+                        .map(|head| head.left)
+                        .reduce(f32::min)
+                        .unwrap_or(x),
+                    right: entry
+                        .layout
+                        .heads
+                        .iter()
+                        .map(|head| head.right)
+                        .fold(x + 1.0, f32::max),
+                    tab: numbers,
+                };
                 part.placed[entry.voice][entry.beat] = Some(PlacedBeat {
                     stem: entry.layout.stem,
                     span: TupletSpan {
-                        left: entry
-                            .layout
-                            .heads
-                            .iter()
-                            .map(|head| head.left)
-                            .fold(first_head, f32::min),
-                        right: entry
-                            .layout
-                            .heads
-                            .iter()
-                            .map(|head| head.right)
-                            .fold(x + 1.0, f32::max),
+                        left: place.left,
+                        right: place.right,
                         top,
                         bottom,
                     },
                 });
+                track_bar.places.beats.push(place);
                 track_bar.score.append(&mut entry.layout.items);
             }
         }
         let next = onsets.get(column + 1).copied().unwrap_or(bar_end);
+        let marks = match (dynamic_width(onset), dynamic_width(&next)) {
+            (Some(own), Some(other)) => (own + other) / 2.0 + DYNAMIC_GAP,
+            _ => 0.0,
+        };
         let spring = Spring {
             fixed: left,
             ideal: chord::spacing(next.saturating_sub(*onset), quarter),
-            min: right + 0.4,
+            min: (right + 0.4).max(marks),
         };
         out.springs.columns.push(spring);
         x += (spring.ideal * context.stretch).max(spring.min);

@@ -8,6 +8,75 @@ use crate::prepare::{NoteRef, PlannedTie};
 use crate::scene::Item;
 use crate::smufl::{Path, PathCommand, Point, SmuflFont};
 
+/// A tie's or slur's curve.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct Arc {
+    pub from: Point,
+    pub to: Point,
+    /// How far its middle is from the line between its ends (up when
+    /// negative).
+    pub height: f32,
+}
+
+impl Arc {
+    /// Its control points: a cubic's peak is ¾ of their offset.
+    fn controls(&self, height: f32) -> (Point, Point) {
+        let quarter = Point::new(
+            (self.to.x - self.from.x) / 4.0,
+            (self.to.y - self.from.y) / 4.0,
+        );
+        let offset = height / 0.75;
+        (
+            Point::new(self.from.x + quarter.x, self.from.y + quarter.y + offset),
+            Point::new(self.to.x - quarter.x, self.to.y - quarter.y + offset),
+        )
+    }
+
+    /// The point `along` it (0 to 1).
+    pub(crate) fn at(&self, along: f32) -> Point {
+        let (first, second) = self.controls(self.height);
+        let back = 1.0 - along;
+        let blend = |start: f32, one: f32, two: f32, end: f32| {
+            back.powi(3) * start
+                + 3.0 * back * back * along * one
+                + 3.0 * back * along * along * two
+                + along.powi(3) * end
+        };
+        Point::new(
+            blend(self.from.x, first.x, second.x, self.to.x),
+            blend(self.from.y, first.y, second.y, self.to.y),
+        )
+    }
+}
+
+/// An arc drawn `tip` thick at its ends and `middle` in between, `arc`
+/// its outer edge.
+pub(crate) fn arc_shape(arc: &Arc, tip: f32, middle: f32) -> Item {
+    let direction = if arc.height < 0.0 { -1.0 } else { 1.0 };
+    let (outer_first, outer_second) = arc.controls(arc.height);
+    let back = Arc {
+        from: Point::new(arc.from.x, arc.from.y - direction * tip),
+        to: Point::new(arc.to.x, arc.to.y - direction * tip),
+        height: arc.height,
+    };
+    let (inner_first, inner_second) = back.controls(arc.height - direction * (middle - tip));
+    let mut path = Path::default();
+    path.push(PathCommand::MoveTo(arc.from));
+    path.push(PathCommand::CurveTo {
+        control1: outer_first,
+        control2: outer_second,
+        to: arc.to,
+    });
+    path.push(PathCommand::LineTo(back.to));
+    path.push(PathCommand::CurveTo {
+        control1: inner_second,
+        control2: inner_first,
+        to: back.from,
+    });
+    path.push(PathCommand::Close);
+    Item::Shape { path }
+}
+
 /// Where a drawn notehead is, and which side its tie curves to.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(crate) struct PlacedHead {
@@ -53,28 +122,15 @@ pub(crate) fn tie_shape(font: &SmuflFont, start: f32, end: f32, y: f32, above: b
     let length = end - start;
     let height = (0.2 + length * 0.08).clamp(0.35, 0.9);
     let direction = if above { -1.0 } else { 1.0 };
-    let tip = defaults.tie_endpoint_thickness;
-    let middle = defaults.tie_midpoint_thickness;
-    // A cubic's peak is ¾ of its control points' offset.
-    let outer = direction * height / 0.75;
-    let inner = direction * (height - middle + tip) / 0.75;
-    let back = y - direction * tip;
-    let quarter = length / 4.0;
-    let mut path = Path::default();
-    path.push(PathCommand::MoveTo(Point::new(start, y)));
-    path.push(PathCommand::CurveTo {
-        control1: Point::new(start + quarter, y + outer),
-        control2: Point::new(end - quarter, y + outer),
-        to: Point::new(end, y),
-    });
-    path.push(PathCommand::LineTo(Point::new(end, back)));
-    path.push(PathCommand::CurveTo {
-        control1: Point::new(end - quarter, back + inner),
-        control2: Point::new(start + quarter, back + inner),
-        to: Point::new(start, back),
-    });
-    path.push(PathCommand::Close);
-    Item::Shape { path }
+    arc_shape(
+        &Arc {
+            from: Point::new(start, y),
+            to: Point::new(end, y),
+            height: direction * height,
+        },
+        defaults.tie_endpoint_thickness,
+        defaults.tie_midpoint_thickness,
+    )
 }
 
 /// A system's width and where its music starts (after the clef and key).
@@ -146,6 +202,27 @@ pub(crate) fn draw_ties(
                     tie_shape(font, from, to, start_y, start.above),
                 );
             }
+        }
+    }
+}
+
+/// Draws a stub into each note tied from before its volta ending, from its
+/// bar's start (`bar_starts`, by plan position) at most.
+pub(crate) fn draw_tie_ins(
+    font: &SmuflFont,
+    notes: &[NoteRef],
+    heads: &HashMap<NoteRef, PlacedHead>,
+    bar_starts: &[f32],
+    place: &mut dyn FnMut(usize, Item),
+) {
+    for note in notes {
+        if let Some(head) = heads.get(note) {
+            let direction = if head.above { -1.0 } else { 1.0 };
+            let end = head.left - HEAD_GAP;
+            let y = head.y + direction * END_OFFSET;
+            let bar_start = bar_starts.get(note.bar).copied().unwrap_or(0.0);
+            let start = (bar_start + HEAD_GAP).max(end - STUB);
+            place(note.bar, tie_shape(font, start, end, y, head.above));
         }
     }
 }

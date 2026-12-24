@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use crate::convert::legacy::beat_status;
 use crate::convert::legacy::dynamics::{keep_dynamic_changes, velocity_to_dynamic};
+use crate::convert::legacy::spans::mark_span_ends;
 use crate::model::directions::{add_direction_jumps, direction_to_jump};
 use crate::model::{
     legacy::{
@@ -647,6 +648,7 @@ fn build_tracks(
                 }
             }
             keep_dynamic_changes(&mut measures);
+            mark_span_ends(&legacy_track.measures, &mut measures);
             // GP6+ (GPIF) stores each tied note's fret: keep it.
             link_ties(&mut measures, song.version.number.0 < 6);
 

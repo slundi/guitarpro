@@ -444,6 +444,14 @@ pub struct Beat {
     pub tremolo: Option<String>,
     #[serde(rename = "Wah", default)]
     pub wah: Option<String>,
+    /// `8va`, `8vb`, `15ma` or `15mb`.
+    #[serde(rename = "Ottavia", default)]
+    pub ottavia: Option<String>,
+    #[serde(rename = "Legato", default)]
+    pub legato: Option<TieInfo>,
+    /// `Crescendo` or `Decrescendo`, on each beat under the hairpin.
+    #[serde(rename = "Hairpin", default)]
+    pub hairpin: Option<String>,
     #[serde(rename = "FreeText", default)]
     pub free_text: Option<String>,
     /// Id of the track's `DiagramCollection` item shown on this beat.
@@ -520,6 +528,7 @@ pub struct Note {
     pub ornament: Option<String>,
 }
 
+/// The ends of a note's tie, or of a beat's legato slur.
 #[derive(Debug, Deserialize)]
 pub struct TieInfo {
     #[serde(rename = "@origin", default)]

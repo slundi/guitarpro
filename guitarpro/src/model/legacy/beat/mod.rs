@@ -128,6 +128,22 @@ impl BeatEffects {
     }
 }
 
+/// A beat's part in a GP6/GP7 slur.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Legato {
+    /// The slur goes on to the next beat.
+    pub origin: bool,
+    /// It comes from the beat before.
+    pub destination: bool,
+}
+
+/// A GP6/GP7 hairpin over a beat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hairpin {
+    Crescendo,
+    Decrescendo,
+}
+
 /// A beat contains multiple notes
 #[derive(Debug, Clone, PartialEq)]
 pub struct Beat {
@@ -143,6 +159,11 @@ pub struct Beat {
     /// `<Line>`s, index = line). Empty when the beat has none (GP3–5 keep
     /// lyrics only as the song's text).
     pub lyrics: Vec<String>,
+    /// GP6/GP7 slur (`<Legato>`): whether one goes on to the next beat, and
+    /// comes from the one before. GP3–5 have none.
+    pub legato: Legato,
+    /// GP6/GP7 `<Hairpin>`: each beat under one names it.
+    pub hairpin: Option<Hairpin>,
 }
 impl Default for Beat {
     fn default() -> Self {
@@ -156,6 +177,8 @@ impl Default for Beat {
             display: BeatDisplay::default(),
             status: BeatStatus::Normal,
             lyrics: Vec::new(),
+            legato: Legato::default(),
+            hairpin: None,
         }
     }
 }

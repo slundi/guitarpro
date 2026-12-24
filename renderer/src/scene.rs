@@ -17,9 +17,33 @@ pub enum Item {
     },
     /// A filled outline (ties, beams), in the scene's y-down space.
     Shape { path: Path },
-    /// Text (tab fret numbers) in a sans-serif font, centred on `at`, which
-    /// is on its baseline; `size` is the font size.
-    Text { text: String, at: Point, size: f32 },
+    /// Text whose baseline goes through `at`, its middle or its start
+    /// (`anchor`); `size` is the font size.
+    Text {
+        text: String,
+        at: Point,
+        size: f32,
+        style: TextStyle,
+        anchor: TextAnchor,
+    },
+}
+
+/// The font a text is in.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum TextStyle {
+    /// Sans-serif: the tab's fret numbers.
+    Digits,
+    /// Serif: volta numbers.
+    Upright,
+    /// Serif italic: "let ring", "P.M.", "cresc.".
+    Italic,
+}
+
+/// Which point of a text is its position.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum TextAnchor {
+    Start,
+    Middle,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -160,11 +184,25 @@ impl Item {
                 }
             }
             Item::Shape { path } => path.bounds().unwrap_or_default(),
-            Item::Text { text, at, size } => {
-                let half = text_width(text, *size) / 2.0;
+            Item::Text {
+                text,
+                at,
+                size,
+                style,
+                anchor,
+            } => {
+                let width = text_width(text, *size, *style);
+                let left = match anchor {
+                    TextAnchor::Start => at.x,
+                    TextAnchor::Middle => at.x - width / 2.0,
+                };
+                let descent = match style {
+                    TextStyle::Digits => 0.0,
+                    TextStyle::Upright | TextStyle::Italic => TEXT_DESCENT * size,
+                };
                 BBox {
-                    south_west: Point::new(at.x - half, at.y - TEXT_CAP_HEIGHT * size),
-                    north_east: Point::new(at.x + half, at.y),
+                    south_west: Point::new(left, at.y - TEXT_CAP_HEIGHT * size),
+                    north_east: Point::new(left + width, at.y + descent),
                 }
             }
         }
@@ -174,15 +212,25 @@ impl Item {
 /// The height of a digit in a sans-serif font, per unit of font size.
 pub(crate) const TEXT_CAP_HEIGHT: f32 = 0.72;
 
-/// The width of `text` in a sans-serif font of `size`, estimated: digits
+/// How far a serif font's `g` goes below the baseline, per unit of size.
+const TEXT_DESCENT: f32 = 0.22;
+
+/// The width of `text` in a font of `size`, estimated. Sans-serif digits
 /// are 0.556 of the size in most such fonts (Arial, Helvetica, DejaVu Sans
-/// within a few percent), parentheses 0.333.
-pub(crate) fn text_width(text: &str, size: f32) -> f32 {
+/// within a few percent), parentheses 0.333; serif letters are Times's.
+pub(crate) fn text_width(text: &str, size: f32, style: TextStyle) -> f32 {
     text.chars()
-        .map(|character| match character {
-            '0'..='9' => 0.556,
-            '(' | ')' => 0.333,
-            _ => 0.6,
+        .map(|character| match (style, character) {
+            (TextStyle::Digits, '0'..='9') => 0.556,
+            (_, '(' | ')') => 0.333,
+            (TextStyle::Digits, _) => 0.6,
+            (_, 'i' | 'l' | 't') => 0.278,
+            (_, ' ' | '.' | ',') => 0.25,
+            (_, 'r' | 's') => 0.39,
+            (_, 'm') => 0.722,
+            (_, 'P') => 0.611,
+            (_, 'M') => 0.833,
+            _ => 0.5,
         })
         .sum::<f32>()
         * size

@@ -72,26 +72,26 @@ Missing:
 All keys go to Settings › Keyboard in a new **Editor** group (rebindable
 like the rest), active only while edit mode is on.
 
-| Action                        | Key                                                       |
-| ----------------------------- | --------------------------------------------------------- |
-| Duration                      | 1–7 on standard staff, Alt+1–7 everywhere (decision 2, 3) |
-| Fret (tab)                    | digits; 2nd digit allowed while the fret stays ≤ max fret |
-| Commit fret                   | Space, →, ↑/↓, or a first digit that can't start 2 digits |
-| Note (standard staff)         | A–G                                                       |
-| Sharp / flat                  | `#` / `-` (decision 4)                                    |
-| Octave up / down              | `'` / `,` (decision 5)                                    |
-| Other string, same pitch      | Alt+↑/↓                                                   |
-| Add note to the beat (chord)  | Shift+letter; on tab ↑/↓ to another string + fret         |
-| Rest                          | `r` (`0` is the open string)                              |
-| Dot                           | `.`                                                       |
-| Tie                           | `~`                                                       |
-| Triplet                       | `t`                                                       |
-| Voice                         | Ctrl+1–4                                                  |
-| Repeat start / end            | `\|:` / `:\|`, `:\|3` = played 3 times                    |
-| Bar repeat 1 / 2 / 4 bars     | `%` / `%2` / `%4` (read as one sequence)                  |
-| Move                          | ←/→ beat, ↑/↓ string (tab), Ctrl+←/→ bar                  |
-| Delete / insert               | Delete, Backspace, Insert (beat before)                   |
-| Undo / redo                   | Ctrl+Z / Ctrl+Shift+Z                                     |
+| Action                       | Key                                                       |
+| ---------------------------- | --------------------------------------------------------- |
+| Duration                     | 1–7 on standard staff, Alt+1–7 everywhere (decision 2, 3) |
+| Fret (tab)                   | digits; 2nd digit allowed while the fret stays ≤ max fret |
+| Commit fret                  | Space, →, ↑/↓, or a first digit that can't start 2 digits |
+| Note (standard staff)        | A–G                                                       |
+| Sharp / flat                 | `#` / `-` (decision 4)                                    |
+| Octave up / down             | `'` / `,` (decision 5)                                    |
+| Other string, same pitch     | Alt+↑/↓                                                   |
+| Add note to the beat (chord) | Shift+letter; on tab ↑/↓ to another string + fret         |
+| Rest                         | `r` (`0` is the open string)                              |
+| Dot                          | `.`                                                       |
+| Tie                          | `~`                                                       |
+| Triplet                      | `t`                                                       |
+| Voice                        | Ctrl+1–4                                                  |
+| Repeat start / end           | `\|:` / `:\|`, `:\|3` = played 3 times                    |
+| Bar repeat 1 / 2 / 4 bars    | `%` / `%2` / `%4` (read as one sequence)                  |
+| Move                         | ←/→ beat, ↑/↓ string (tab), Ctrl+←/→ bar                  |
+| Delete / insert              | Delete, Backspace, Insert (beat before)                   |
+| Undo / redo                  | Ctrl+Z / Ctrl+Shift+Z                                     |
 
 Notes:
 
@@ -106,13 +106,13 @@ Notes:
 
 ## Bar repeats per format
 
-| Format          | 1 bar (`%`)          | 2 bars (`%2`)           | 4 bars (`%4`) |
-| --------------- | -------------------- | ----------------------- | ------------- |
-| GP3 / GP4 / GP5 | no                   | no                      | no            |
-| GPX / GP7       | yes (`Simple`)       | yes (`FirstOfDouble`…)  | no            |
-| MSCZ / MusicXML | yes                  | yes                     | yes           |
-| Rust model      | `MeasureRepeatKind::Single` | `Double`         | `Fourth`      |
-| alphaTab draws  | yes                  | yes                     | to check      |
+| Format          | 1 bar (`%`)                 | 2 bars (`%2`)          | 4 bars (`%4`) |
+| --------------- | --------------------------- | ---------------------- | ------------- |
+| GP3 / GP4 / GP5 | no                          | no                     | no            |
+| GPX / GP7       | yes (`Simple`)              | yes (`FirstOfDouble`…) | no            |
+| MSCZ / MusicXML | yes                         | yes                    | yes           |
+| Rust model      | `MeasureRepeatKind::Single` | `Double`               | `Fourth`      |
+| alphaTab draws  | yes                         | yes                    | to check      |
 
 ## Phase 0 — Spike
 

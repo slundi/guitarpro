@@ -4,7 +4,7 @@ Goal: draw the standard staff and tab from the `guitarpro` optimized model,
 with a SMuFL music font, to SVG; usable from Rust and from the browser
 (WASM). Later: PDF, Typst, LaTeX and LilyPond output.
 
-Status (2026-12-22): phases 0 to 4 done; phase 1 also covers beams,
+Status (2026-12-24): phases 0 to 5 done; phase 1 also covers beams,
 tuplets, several voices, ties and grace notes on the standard staff. The
 open decisions at the end must be settled before the phase that needs them.
 
@@ -121,6 +121,17 @@ open decisions at the end must be settled before the phase that needs them.
     move right of a stems-up voice they clash with. A later voice's rest
     (or whole-bar rest) goes further out than an earlier one's on its
     side.
+35. **Imports for spanners**: the MusicXML and GP6–7 imports fill the
+    model's slurs, hairpins and octave shifts (MusicXML: dynamics and
+    wavy lines too), and the exports write them back.
+36. **Dynamics** are drawn where the level changes; hairpins share their
+    height and stop short of them.
+37. **Score and tab**: let ring, palm mute and vibrato lines once, above
+    the tab; slurs on both staves; trills, octave lines, dynamics,
+    hairpins and volta brackets with the score. With one staff shown,
+    everything goes on it.
+38. **Words** ("let ring", "P.M.", "cresc.", volta numbers): SVG `<text>`,
+    serif italic (volta numbers upright), widths estimated.
 
 ## Crates
 
@@ -167,6 +178,13 @@ Gaps in the model are noted here as they are found:
   tuning rule (decision 15) shows them as written: lowest string below C3
   → treble 8vb, below C2 → bass 8vb (a violin-like tuning stays in
   treble). GP6–7 use the transpose octave instead (`-1` → 8vb).
+- Fixed 2026-12-24: slurs, hairpins and octave shifts were in the model
+  but the MusicXML and GP6–7 imports left them empty. GPIF `<Legato>`,
+  `<Hairpin>` and `<Ottavia>` (on beats) and MusicXML `<slur>`,
+  `<wedge>`, `<octave-shift>`, `<dynamics>` and `<wavy-line>` are now read
+  and written back. A GP octave mark stays a beat flag, as in GP5.
+- The tremolo-bar vibrato of GP6–7 (`VibratoWTremBar`) isn't imported, and
+  a wide note vibrato is read as a plain one.
 - MusicXML after-graces are attached by the import to the next beat, so
   they are drawn before it.
 - Fixed 2026-12-22: the MusicXML import lost the page size (a flattened
@@ -361,9 +379,33 @@ later. They are handled the same way:
      its part), a tuplet across a barline, a tuplet number clear of a
      beam across a barline, MusicXML tuplet placement (above/below) and
      `show-type`, cross-staff beams.
-5. **Spanners**: slurs across bars, systems and pages (ties are in
-   phase 1), skyline collisions; hairpins;
-   let ring, palm mute, vibrato and trill lines; volta brackets; ottava.
+5. **Spanners** — done 2026-12-24 (decisions 35–38): slurs, octave lines,
+   hairpins, dynamics, volta brackets, let ring, palm mute, vibrato and
+   trill lines, across bars, systems and pages.
+   - `guitarpro`: `model::optimized::spans` pairs starts and ends
+     (`slur_spans`, `hairpin_spans`, `octave_spans`).
+   - `prepare/spanners.rs`: what each covers in the drawn bars. Notes under
+     an octave line are written that much lower (or higher) before their
+     accidentals are decided. Lines are runs of marked beats in a voice; a
+     rest ends one.
+   - `layout/spanners.rs`: once every system is laid out, each spanner is
+     cut at the system breaks, then placed clear of a skyline per staff.
+     From the staff outward: slurs, trills (vibrato, P.M., let ring on the
+     tab), octave lines, volta brackets; below, slurs, 8vb, then dynamics
+     and hairpins. Marks closer than 1.5 spaces share their height.
+   - Slurs: the voice's side with several voices, else above unless every
+     stem is up; above the numbers on the tab. Raised over what they
+     cover. One never ended is a stub.
+   - Repeats: a tie or slur from one volta ending into another is a stub
+     on each side, and a note tied into a later ending gets an incoming
+     one.
+   - Two neighbouring beats' dynamics widen their columns; nothing else
+     here changes the spacing.
+   - After a system break: "8va" again, "(let ring)" in parentheses, no
+     second "tr" or volta number; a hairpin goes on opening.
+   - Not yet: slurs from or to grace notes (drawn from their beat), a tie
+     or slur back over a repeat barline, `placement` and `bezier` hints,
+     niente hairpins, tremolo-bar vibrato (phase 6).
 6. **Guitar notation**: bends (curves and arrows on tab), slides, hammer-on
    and pull-off, harmonics, dead notes, grace notes on tab, tremolo picking,
    strums, chord names and diagrams, lyrics.
@@ -384,6 +426,7 @@ later. They are handled the same way:
   `EndStart`; tie into a volta.
 - `tests/groups.rs`: beams across a barline and a system break, nested
   tuplets and their display, three and four voices.
+- `tests/spanners.rs`: every phase 5 mark, across bars and system breaks.
 - Visual checks with the headless Firefox harness (SVG → screenshot).
 - Benchmark: time to render the largest test files, page and continuous.
 
@@ -414,9 +457,8 @@ later. They are handled the same way:
 3. ~~Glyphs in SVG~~: settled, paths in `<defs>` (decision 9).
 4. ~~Continuous layout~~: settled, both: wrapped to a width, or one line
    (decision 22).
-5. **Text** (lyrics, chord names, tempo, markers): SVG `<text>` first
-   (proposed) or shaped outlines (`harfrust`) for exact widths and PDF.
-   Tab fret numbers already use SVG `<text>` (decision 19).
+5. ~~Text~~: settled, SVG `<text>` with estimated widths (decisions 19 and
+   38). Shaped outlines (`harfrust`) may come with PDF (phase 8).
 6. ~~Rhythm on tab~~: settled, a render option, `Auto` by default
    (decision 16).
 7. ~~Snapshot tests~~: settled, `insta` (decision 10).

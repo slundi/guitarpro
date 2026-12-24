@@ -336,6 +336,7 @@ mod tests {
     fn beat(onset: u32, value: NoteValue, rest: bool) -> PlannedBeat {
         let written = value.ticks(QUARTER);
         PlannedBeat {
+            source: 0,
             onset,
             ticks: written,
             written,
@@ -360,6 +361,8 @@ mod tests {
             beam: None,
             tuplet_marks: Vec::new(),
             graces: Vec::new(),
+            dynamic: None,
+            marks: crate::prepare::LineMarks::default(),
         }
     }
 
