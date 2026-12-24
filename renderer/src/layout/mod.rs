@@ -26,7 +26,9 @@ use guitarpro::model::optimized::track::MeasureRepeatKind;
 
 use self::beams::{BeamReach, TupletSpan, draw_beams, draw_beams_reaching, draw_tuplets};
 use self::chord::{ChordInput, ChordLayout, StemPlace, draw_stem, rest_shift, stem_up};
-use self::spanners::{BarPlaces, BeatPlace, Drawing, NumberPlace, draw_spanners, row_widths};
+use self::spanners::{
+    BarPlaces, BeatPlace, Drawing, HEAD_WIDTH, NumberPlace, draw_spanners, row_widths,
+};
 use self::tab::{LineGap, RhythmBeat, TabGeometry};
 use self::ties::{Arc, PlacedHead, SystemFrame, arc_shape, draw_tie_ins, draw_ties, tie_above};
 use crate::options::RenderOptions;
@@ -34,7 +36,7 @@ use crate::prepare::{
     BarContent, BreakKind, Join, NoteRef, PlannedBar, PlannedBeat, PlannedGrace, PlannedNote,
     PlannedTuplet, PlannedVoice, Roll, StaffPlan,
 };
-use crate::scene::{BarScene, Item, Page, Scene, StaffPlace, SystemScene};
+use crate::scene::{BarScene, Item, NotePlace, Page, Scene, StaffKind, StaffPlace, SystemScene};
 use crate::smufl::{Glyph, Point, SmuflFont};
 
 /// Space around the music in a continuous layout, in staff spaces.
@@ -225,7 +227,8 @@ pub(crate) fn layout(
 
     let scenes: Vec<SystemScene> = drafts
         .into_iter()
-        .map(|draft| place_system(&setup, draft))
+        .zip(&systems)
+        .map(|(draft, planned)| place_system(&setup, plans, &heads, planned.bars.start, draft))
         .collect();
     let new_pages: Vec<bool> = systems.iter().map(|planned| planned.new_page).collect();
     arrange(font, frame, scenes, &new_pages, plans.len() > 1)
@@ -869,7 +872,13 @@ fn items_extent<'a>(
 /// (clear of its lowest item), its lines, bracket and barlines; each track
 /// under the one before (clear of its lowest item); a line joining every
 /// staff at the system's start.
-fn place_system(setup: &Setup, draft: SystemDraft) -> SystemScene {
+fn place_system(
+    setup: &Setup,
+    plans: &[StaffPlan],
+    heads: &[HashMap<NoteRef, PlacedHead>],
+    first_bar: usize,
+    draft: SystemDraft,
+) -> SystemScene {
     let font = setup.font;
     let mut system = SystemScene {
         width: draft.width,
@@ -879,14 +888,29 @@ fn place_system(setup: &Setup, draft: SystemDraft) -> SystemScene {
             .iter()
             .map(|index| BarScene {
                 index: *index,
-                items: Vec::new(),
+                ..BarScene::default()
             })
             .collect(),
         ..SystemScene::default()
     };
+    if let (Some(plan), Some(layer)) = (plans.first(), draft.tracks.first()) {
+        let bars = plan.bars.iter().skip(first_bar).zip(&layer.bars);
+        for (scene, (bar, drawn)) in system.bars.iter_mut().zip(bars) {
+            scene.left = drawn.places.start;
+            scene.right = drawn.places.right;
+            scene.columns = drawn
+                .places
+                .columns
+                .iter()
+                .map(|(tick, x)| (common_tick(*tick, bar.quarter), x + HEAD_WIDTH / 2.0))
+                .collect();
+        }
+    }
     // The previous track's bottom line and lowest item.
     let mut previous: Option<(f32, f32)> = None;
-    for (track, layer) in setup.tracks.iter().zip(draft.tracks) {
+    for (((track, plan), track_heads), layer) in
+        setup.tracks.iter().zip(plans).zip(heads).zip(draft.tracks)
+    {
         let TrackLayer {
             mut items,
             tab_items,
@@ -896,10 +920,12 @@ fn place_system(setup: &Setup, draft: SystemDraft) -> SystemScene {
         let mut bar_scores: Vec<Vec<Item>> = Vec::with_capacity(bars.len());
         let mut bar_tabs: Vec<Vec<Item>> = Vec::with_capacity(bars.len());
         let mut barlines: Vec<Vec<PendingBarline>> = Vec::with_capacity(bars.len());
+        let mut numbers: Vec<Vec<NumberPlace>> = Vec::with_capacity(bars.len());
         for bar in bars {
             bar_scores.push(bar.score);
             bar_tabs.push(bar.tab);
             barlines.push(bar.barlines);
+            numbers.push(bar.places.numbers);
         }
         let mut staves: Vec<StaffPlace> = Vec::new();
         if track.score {
@@ -1008,6 +1034,19 @@ fn place_system(setup: &Setup, draft: SystemDraft) -> SystemScene {
                 staves.last().map_or(0.0, StaffPlace::bottom),
             ),
         );
+        for staff in &mut staves {
+            staff.track = plan.track;
+        }
+        for (position, (scene, bar_numbers)) in system.bars.iter_mut().zip(&numbers).enumerate() {
+            note_places(
+                plan,
+                first_bar + position,
+                track_heads,
+                bar_numbers,
+                &staves,
+                &mut scene.notes,
+            );
+        }
         previous = Some((staves.last().map_or(0.0, StaffPlace::bottom), lowest));
         system.items.append(&mut items);
         for ((scene, score), tab) in system.bars.iter_mut().zip(bar_scores).zip(bar_tabs) {
@@ -1025,6 +1064,77 @@ fn place_system(setup: &Setup, draft: SystemDraft) -> SystemScene {
         system_line(font, setup.staff_left, top, bottom, &mut system.items);
     }
     system
+}
+
+/// `tick` where a quarter note is `quarter` ticks, at 960 a quarter.
+fn common_tick(tick: u32, quarter: u32) -> u32 {
+    let scaled = u64::from(tick) * 960 / u64::from(quarter.max(1));
+    u32::try_from(scaled).unwrap_or(u32::MAX)
+}
+
+/// Where a track's notes of a bar are, on each of its placed `staves`:
+/// its heads, and its fret numbers (not the hidden tied ones).
+fn note_places(
+    plan: &StaffPlan,
+    position: usize,
+    heads: &HashMap<NoteRef, PlacedHead>,
+    numbers: &[NumberPlace],
+    staves: &[StaffPlace],
+    places: &mut Vec<NotePlace>,
+) {
+    let Some(bar) = plan.bars.get(position) else {
+        return;
+    };
+    let BarContent::Voices(voices) = &bar.content else {
+        return;
+    };
+    let planned = |note: NoteRef| {
+        let voice = voices.get(note.voice)?;
+        let beat = voice.beats.get(note.beat)?;
+        Some((voice.id, beat.onset, beat.notes.get(note.note)?))
+    };
+    for staff in staves {
+        let mut add = |note: NoteRef, (left, right): (f32, f32), y: f32, half: f32| {
+            let Some((voice, onset, planned)) = planned(note) else {
+                return;
+            };
+            places.push(NotePlace {
+                track: plan.track,
+                staff: staff.kind,
+                voice,
+                tick: common_tick(onset, bar.quarter),
+                string: planned.string,
+                fret: planned.fret,
+                midi: planned.midi,
+                left,
+                right,
+                top: staff.top + y - half,
+                bottom: staff.top + y + half,
+            });
+        };
+        if staff.kind == StaffKind::Tab {
+            for number in numbers.iter().filter(|number| number.shown) {
+                let across = (number.centre - number.half, number.centre + number.half);
+                add(number.note, across, number.y, staff.spacing / 2.0);
+            }
+            continue;
+        }
+        for (voice_index, voice) in voices.iter().enumerate() {
+            for (beat_index, beat) in voice.beats.iter().enumerate() {
+                for note_index in 0..beat.notes.len() {
+                    let note = NoteRef {
+                        bar: position,
+                        voice: voice_index,
+                        beat: beat_index,
+                        note: note_index,
+                    };
+                    if let Some(head) = heads.get(&note) {
+                        add(note, (head.left, head.right), head.y, 0.5);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The bracket joining a score and its tab from `top` to `bottom`, left

@@ -20,6 +20,7 @@ Flag32ndDown = "Flag32ndDown"
 # isn't "measure").
 extend-exclude = [
   "web_server/frontend/dist/",
+  "web_server/frontend/src/renderer/pkg/",
   "web_server/src/service/musicbrainz/fixtures/",
   "renderer/assets/",
   "renderer/src/smufl/glyphs.rs",

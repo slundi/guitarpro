@@ -42,6 +42,8 @@ use crate::options::{ChordDisplay, RenderError, RenderOptions};
 /// A track's staves, ready to lay out.
 #[derive(Debug, PartialEq)]
 pub(crate) struct StaffPlan {
+    /// The track's index in the score.
+    pub track: usize,
     pub bars: Vec<PlannedBar>,
     /// Ties between notes of `bars`, maybe in different bars.
     pub ties: Vec<PlannedTie>,
@@ -404,6 +406,7 @@ pub(crate) fn plan_staff(
     guitar::add_slurs(&links, &mut spanners.slurs);
     let (shows_score, tab) = staves::shown_staves(score, track_index, track, options);
     Ok(StaffPlan {
+        track: track_index,
         bars,
         ties,
         tie_ins,

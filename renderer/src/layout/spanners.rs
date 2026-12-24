@@ -57,7 +57,7 @@ const CHAIN_GAP: f32 = 1.5;
 /// Room between a system's end and the lines that go on past it.
 const EDGE_GAP: f32 = 0.2;
 /// A notehead's width.
-const HEAD_WIDTH: f32 = 1.18;
+pub(super) const HEAD_WIDTH: f32 = 1.18;
 
 /// Where a drawn beat is.
 #[derive(Copy, Clone, Debug)]

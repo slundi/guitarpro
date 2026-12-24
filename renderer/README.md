@@ -4,6 +4,11 @@ Score and tab renderer for the `guitarpro` optimized model, drawn with SMuFL mus
 status: [`docs/Roadmap-renderer.md`](../docs/Roadmap-renderer.md). The WebAssembly binding is
 [`renderer_wasm`](../renderer_wasm).
 
+Phase 7 (done): the web viewer. `draw_score` lays a score out for a screen: a `ScoreDrawing` gives
+each system's SVG when asked for, the glyphs they share, and where the systems, bars, beats and
+notes are (`places`). The frontend draws with it instead of alphaTab when Settings › Score & tabs ›
+Score drawn by says so.
+
 Phase 6 (done): guitar notation. Bends and the whammy bar above the tab, slides, hammer-ons and
 pull-offs ("H" and "P" can be off), harmonics, dead and ghost notes, grace notes on the tab, tremolo
 picking, strums, tap, slap, pop and pick strokes; articulations, fermatas, fingerings; chord names
@@ -93,6 +98,8 @@ track, barsPerLine)` (one SVG, a fixed number of bars per line), the file read b
 `renderSvgWith(fileBytes, settings)`, an array of SVGs (one per page), with a `RenderSettings`:
 tracks, bars, layout (`pages` or `continuous`), width, page size, staff space, scale, system and
 page breaks (and a `.msorlayout` file's, `setLayoutFile`; `layoutFileBytes` saves them), staves,
-tab rhythm, stems and line spacing. The release module is about 4.8 MB: the embedded font and
-metadata, and the score readers. It uses `guitarpro` without its default `zip-all-codecs` feature
+tab rhythm, stems and line spacing. `Score` reads a file once and draws it as
+a `Drawing` (`systemSvg`, `glyphsSvg`, `places`). The release module is about 4.8 MB: the embedded
+font and metadata, and the score readers. `just renderer-web` builds the smaller one (3.8 MB, 1.5 MB
+gzipped) committed in `web_server/frontend/src/renderer/pkg/`. It uses `guitarpro` without its default `zip-all-codecs` feature
 (deflate only), as zstd is C code.

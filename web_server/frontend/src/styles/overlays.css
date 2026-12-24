@@ -18,6 +18,7 @@
 /* ── Repeats overlay ────────────────────────────────────── */
 #repeats-overlay {
   position: absolute;
+  max-width: 100%; /* what it draws may pass it: no scrollbar for its margin */
   top: 0;
   left: 0;
   pointer-events: none;
@@ -28,6 +29,7 @@
 /* ── Fingering overlay ──────────────────────────────────── */
 #fingering-overlay {
   position: absolute;
+  max-width: 100%; /* what it draws may pass it: no scrollbar for its margin */
   top: 0;
   left: 0;
   pointer-events: none;
@@ -71,6 +73,7 @@
 /* ── Form overlay ───────────────────────────────────────── */
 #form-overlay {
   position: absolute;
+  max-width: 100%; /* what it draws may pass it: no scrollbar for its margin */
   top: 0;
   left: 0;
   pointer-events: none;

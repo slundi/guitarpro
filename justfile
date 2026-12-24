@@ -119,6 +119,26 @@ renderer-glyphs:
 renderer-wasm:
     cargo build -p renderer_wasm --target wasm32-unknown-unknown --release
 
+# The renderer for the web frontend: the WebAssembly module and its glue code,
+# built for size, into web_server/frontend/src/renderer/pkg/ (committed).
+# Run it after a change to guitarpro/, renderer/ or renderer_wasm/, then
+# `just frontend-build`.
+renderer-web:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=true
+    export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_PANIC=abort
+    # Paths of this machine stay out of the committed module.
+    export RUSTFLAGS="--remap-path-prefix=$PWD=. --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo"
+    target="${CARGO_TARGET_DIR:-target}/renderer-web"
+    cargo build -p renderer_wasm --target wasm32-unknown-unknown --release --target-dir "$target"
+    out="{{frontend_dir}}/src/renderer/pkg"
+    wasm-bindgen --target web --out-dir "$out" "$target/wasm32-unknown-unknown/release/renderer_wasm.wasm"
+    # What LLVM already uses for wasm32-unknown-unknown.
+    wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
+        --enable-mutable-globals --enable-multivalue --enable-reference-types \
+        "$out/renderer_wasm_bg.wasm" -o "$out/renderer_wasm_bg.wasm"
+
 # --- Quality Control ---
 
 # Run all tests

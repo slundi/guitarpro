@@ -230,6 +230,31 @@
   isolation: isolate;
 }
 
+/* Our renderer's drawing (renderer/): one ink, the staff lines paler, as
+   the score's theme says (main.ts); its glyphs sit once in the page. */
+.at-surface { color: var(--score-ink); }
+.at-surface .staff-lines line { stroke: var(--score-lines); }
+#renderer-glyphs { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* What that drawing doesn't show, over the score. */
+#engine-notice {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 21;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 10px;
+  font-size: 0.8rem;
+  color: var(--text-soft);
+  background: var(--bg-translucent);
+  backdrop-filter: blur(4px);
+  border-bottom: 1px solid var(--border-soft);
+}
+#engine-notice[hidden] { display: none; }
+
 /* Playback: alphaTab places these; their colors follow the score's theme. */
 .at-cursor-beat { background: var(--score-cursor); }
 .at-cursor-bar { background: var(--score-bar-tint); }

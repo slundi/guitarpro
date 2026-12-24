@@ -5,9 +5,11 @@
 //! a thin wrapper around a plain function, so the logic is tested natively.
 
 use guitarpro::io::any::read_score_bytes;
+use guitarpro::model::optimized::LoadedScore;
 use guitarpro::model::optimized::display::{DisplayHintKind, LayoutFile};
 use renderer::{
-    Glyph, LayoutMode, OptionParseError, RenderOptions, SmuflFont, TAB_LINE_SPACING_RANGE,
+    Glyph, LayoutMode, OptionParseError, RenderOptions, ScoreDrawing, SmuflFont,
+    TAB_LINE_SPACING_RANGE,
 };
 use wasm_bindgen::prelude::*;
 
@@ -81,6 +83,73 @@ impl Font {
         settings: &RenderSettings,
     ) -> Result<Vec<String>, JsError> {
         render_file(&self.inner, file, settings).map_err(|message| JsError::new(&message))
+    }
+}
+
+/// A score file read once, to draw again and again (other tracks, sizes…).
+#[wasm_bindgen]
+pub struct Score {
+    loaded: LoadedScore,
+}
+
+#[wasm_bindgen]
+impl Score {
+    /// A .gp3/.gp4/.gp5/.gpx/.gp/.mscz file, told by its content.
+    #[wasm_bindgen(constructor)]
+    pub fn new(file: &[u8]) -> Result<Score, JsError> {
+        read_score(file).map_err(|message| JsError::new(&message))
+    }
+
+    #[wasm_bindgen(getter, js_name = trackCount)]
+    pub fn track_count(&self) -> usize {
+        self.loaded.score.tracks.len()
+    }
+
+    /// Lays the score out for a screen with `settings` (a continuous
+    /// layout, whatever they say), to show system by system.
+    pub fn draw(&mut self, font: &Font, settings: &RenderSettings) -> Result<Drawing, JsError> {
+        draw_score(&mut self.loaded, &font.inner, settings)
+            .map_err(|message| JsError::new(&message))
+    }
+}
+
+/// A laid-out score: its systems' SVGs, written when asked for, and where
+/// everything is. In pixels.
+#[wasm_bindgen]
+pub struct Drawing {
+    inner: ScoreDrawing,
+}
+
+#[wasm_bindgen]
+impl Drawing {
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> f32 {
+        self.inner.width()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> f32 {
+        self.inner.height()
+    }
+
+    /// The glyphs the systems use: an SVG for the document to hold once.
+    #[wasm_bindgen(js_name = glyphsSvg)]
+    pub fn glyphs_svg(&self, font: &Font) -> Result<String, JsError> {
+        self.inner
+            .glyphs_svg(&font.inner)
+            .map_err(|error| JsError::new(&error.to_string()))
+    }
+
+    /// A system's SVG, by index; empty when there is no such system.
+    #[wasm_bindgen(js_name = systemSvg)]
+    pub fn system_svg(&self, index: usize, font: &Font) -> String {
+        self.inner.system_svg(index, &font.inner)
+    }
+
+    /// Where the systems, bars and notes are, as JSON: an array of
+    /// `SystemPlaces`.
+    pub fn places(&self, font: &Font) -> Result<String, JsError> {
+        places_json(&self.inner, &font.inner).map_err(|message| JsError::new(&message))
     }
 }
 
@@ -328,6 +397,35 @@ fn js_error(error: OptionParseError) -> JsError {
     JsError::new(&error.to_string())
 }
 
+fn read_score(file: &[u8]) -> Result<Score, String> {
+    read_score_bytes(file)
+        .map(|(loaded, _format)| Score { loaded })
+        .map_err(|error| error.to_string())
+}
+
+fn draw_score(
+    loaded: &mut LoadedScore,
+    font: &SmuflFont,
+    settings: &RenderSettings,
+) -> Result<Drawing, String> {
+    if let Some(layout) = settings.hints() {
+        loaded.layout = Some(layout);
+    }
+    let mut options = settings.options();
+    options.layout = LayoutMode::Continuous {
+        width: settings
+            .width_px
+            .map(|pixels| pixels / options.staff_space_px),
+    };
+    renderer::draw_score(loaded, font, &options)
+        .map(|inner| Drawing { inner })
+        .map_err(|error| error.to_string())
+}
+
+fn places_json(drawing: &ScoreDrawing, font: &SmuflFont) -> Result<String, String> {
+    serde_json::to_string(&drawing.places(font)).map_err(|error| error.to_string())
+}
+
 /// Reads a score file and draws it with `settings`, errors as text.
 fn render_file(
     font: &SmuflFont,
@@ -426,6 +524,29 @@ mod tests {
             .err()
             .unwrap_or_default();
         assert!(error.contains("no track 9"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_score_is_read_once_and_drawn_in_pieces() -> Result<(), String> {
+        let font = load_bravura()?;
+        let mut score = read_score(&keysig()?)?;
+        assert_eq!(score.track_count(), 1);
+        let mut settings = RenderSettings::new();
+        settings.width(Some(600.0))?;
+        let drawing = draw_score(&mut score.loaded, &font.inner, &settings)?;
+        assert!(drawing.width() <= 601.0 && drawing.height() > 100.0);
+        let places = places_json(&drawing.inner, &font.inner)?;
+        assert!(places.starts_with("[{\"area\":{\"x\":"), "{places}");
+        let svg = drawing.system_svg(0, &font);
+        assert!(svg.starts_with("<svg") && !svg.contains("<defs>"));
+        assert_eq!(drawing.system_svg(999, &font), "");
+        // On one line, from the same score.
+        settings.width(None)?;
+        let wide = draw_score(&mut score.loaded, &font.inner, &settings)?;
+        assert_eq!(wide.inner.system_count(), 1);
+        assert!(wide.width() > drawing.width());
+        assert!(read_score(b"not a score").is_err());
         Ok(())
     }
 

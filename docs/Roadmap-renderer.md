@@ -4,7 +4,7 @@ Goal: draw the standard staff and tab from the `guitarpro` optimized model,
 with a SMuFL music font, to SVG; usable from Rust and from the browser
 (WASM). Later: PDF, Typst, LaTeX and LilyPond output.
 
-Status (2026-12-24): phases 0 to 6 done; phase 1 also covers beams,
+Status (2026-12-24): phases 0 to 7 done; phase 1 also covers beams,
 tuplets, several voices, ties and grace notes on the standard staff. The
 open decisions at the end must be settled before the phase that needs them.
 
@@ -146,6 +146,19 @@ open decisions at the end must be settled before the phase that needs them.
 44. **GP6–7 techniques**: bend curves, whammy bar, tremolo picking, tap,
     slap, pop, arpeggios and fingerings are read into the model and
     written back.
+45. **Web display**: Settings › Score & tabs › Score drawn by, alphaTab
+    (default) or guitar-io (beta). Ours takes alphaTab's place in the
+    score area; alphaTab still loads and plays the score, prints it and
+    exports images.
+46. **Positions**: alphaTab's own lookup is filled from our drawing, so
+    the cursor, clicks, loops, jumps and overlays don't know who drew.
+    Notes and beats have no `data-*` ids: their boxes are given as data
+    (`Drawing.places`); bars keep `data-bar`.
+47. **View-only changes** (transposition, detected chords, lyrics from
+    another track, removed bass…) aren't in our drawing, which shows the
+    saved file: a notice lists them, with a button back to alphaTab.
+48. **Module**: built by hand (`just renderer-web`) and committed with the
+    frontend, fetched only when the setting is on.
 
 ## Crates
 
@@ -448,9 +461,27 @@ later. They are handled the same way:
      apart when they would touch.
    - Barres go over the strings pressed at their fret, whatever the file
      says.
-7. **Web**: the WASM binding in the frontend, `data-*` ids on notes, beats
-   and bars, hit-testing boxes; shown next to alphaTab behind a setting
-   until it can replace it (playback cursor, loops, overlays).
+7. **Web** (done): the WASM binding in the frontend, instead of alphaTab's
+   drawing behind a setting: playback cursor and scrolling, click to seek,
+   bar selection and loops, jumps, repeats, form and fingering overlays,
+   score themes, SVG download.
+   - `drawing.rs`: `draw_score` → `ScoreDrawing`, laid out once, its
+     systems' SVGs written when asked for, the glyphs in one shared SVG,
+     and `places` (systems, staves, bars, beat columns, notes, in pixels).
+     WASM: `Score` (read once) and `Drawing`.
+   - `web_server/frontend/src/renderer/`: `scoreRenderer.ts` (an alphaTab
+     `IScoreRenderer`), `bounds.ts` and `places.ts` (alphaTab's lookup
+     from our places, beats by tick), `engine.ts` (the switch),
+     `module.ts` (the lazy module), `pkg/` (generated).
+   - Notes alphaTab has and our drawing hasn't are counted: the page says
+     so. In `test/`, these files are misread by `guitarpro`, not by the
+     renderer: `Chords.gp3` and `the-beatles-let_it_be.gp3` (after a chord),
+     `Demo v5.gp5` (from bar 38), `clefs.gpx` and `chordnames_keyboard.gpx`
+     (piano notes), `all-percussion.gpx`. A frontend test lists them
+     (`MISREAD`): to fix before ours can be the default.
+   - Not drawn yet, alphaTab does: bar numbers, title and credits, track
+     names, tuning, the chord diagrams' list on top, paler later voices.
+     Print, image export and chord editing are alphaTab's.
 8. **Exports**: PDF (`svg2pdf` + `usvg`), Typst and LaTeX (include the SVG
    or PDF), LilyPond (from the model, in `guitarpro::convert`, with
    `TabStaff`).
@@ -479,9 +510,14 @@ later. They are handled the same way:
   GitHub/Forgejo workflow.
 - `guitarpro` passes `cargo check --target wasm32-unknown-unknown`
   (2026-12-18).
-- The release module is about 4.8 MB with the file readers (2.2 MB before
-  them), mostly Bravura (889 KB) and its metadata (533 KB). Later:
-  `wasm-opt`, or a font cut down to the glyphs used.
+- The plain release module is about 4.8 MB with the file readers (2.2 MB
+  before them), of which Bravura is 889 KB and its metadata 533 KB. The web
+  one (`just renderer-web`: optimised for size, then `wasm-opt -Oz`) is
+  3.8 MB, 1.5 MB gzipped. Later: a font cut down to the glyphs used.
+- `just renderer-web` needs `wasm-bindgen` at the crate's exact version:
+  `nix/wasm-bindgen-cli.nix` pins it, change both together. Run it after a
+  change to `guitarpro/`, `renderer/` or `renderer_wasm/`, then
+  `just frontend-build`; nothing checks that the committed module is fresh.
 - `zip` brings `bzip2`, `zstd` (C code) and `lzma-rust2` by default:
   `renderer` and `renderer_wasm` depend on `guitarpro` with
   `default-features = false` (deflate only). A plain shell's Nix cargo may

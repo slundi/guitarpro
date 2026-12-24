@@ -564,6 +564,8 @@ import { initLyricsEditView } from "./lyricsEditView";
 import { type ChordBeat, type ChordChange, PendingChords, canWriteChords } from "./chordEdit";
 import { type BeatChordEdit, initChordEditView } from "./chordEditView";
 import { midiFileName, midiRequest, singingTracks } from "./midiExport";
+import { EngineSwitch, PREF_SCORE_ENGINE, type ScoreEngineName, parseScoreEngine, viewChanges } from "./renderer/engine";
+import { ScoreRenderer, type ScoreSource } from "./renderer/scoreRenderer";
 
 // Files checked for a batch edit, one selection per list (Part 15.4; wired
 // in "Editing files' info" below).
@@ -871,6 +873,85 @@ const api = new alphaTab.AlphaTabApi(atContainer, {
 });
 showScorePage(initScoreTheme);
 (window as unknown as Record<string, unknown>).__api = api; // debug hook
+
+// ── Score drawn by (Settings › Score & tabs): alphaTab, or our renderer ───────
+// Ours takes alphaTab's place inside its API (renderer/scoreRenderer.ts):
+// alphaTab still loads and plays the score, and reads our positions for its
+// cursor, clicks and loops. Print and image export make renderers of their
+// own: alphaTab's.
+
+/** The file of the score alphaTab last loaded, for ours to draw. */
+let drawnSource: ScoreSource | null = null;
+let loadedScores = 0;
+const engineNotice = document.getElementById("engine-notice")!;
+const engineNoticeText = document.getElementById("engine-notice-text")!;
+
+const ourRenderer = new ScoreRenderer({
+  source: () => drawnSource,
+  showGlyphs: (svg) => { document.getElementById("renderer-glyphs")!.innerHTML = svg; },
+  failed: (error) => {
+    // alphaTab draws this score; the next one is tried again.
+    showToast("error", t("engine.failed"), error instanceof Error ? error.message : String(error));
+    engineSwitch.use("alphatab");
+  },
+});
+const engineSwitch = new EngineSwitch(api.renderer as unknown as { instance: ScoreRenderer | undefined }, ourRenderer);
+
+function savedEngine(): ScoreEngineName {
+  return parseScoreEngine(readPref(PREF_SCORE_ENGINE));
+}
+
+/** Draw as Settings say; whether the score is being drawn again for it. */
+function applyScoreEngine(): boolean {
+  return engineSwitch.use(savedEngine());
+}
+applyScoreEngine();
+
+// Before the new score is rendered. The same id can hold a rewritten file:
+// each load is a file of its own.
+api.scoreLoaded.on(() => {
+  const id = currentScoreId;
+  loadedScores += 1;
+  drawnSource = id === null ? null : {
+    key: `${loadedScores}:${id}`,
+    bytes: async () => {
+      const response = await fetch(`/api/score/${id}/raw`);
+      if (!response.ok) throw new Error((await parseApiError(response)).error);
+      return new Uint8Array(await response.arrayBuffer());
+    },
+  };
+  applyScoreEngine();
+});
+
+/** What the view adds to the file isn't in our drawing: say so. */
+function showEngineNotice(): void {
+  const missing = engineSwitch.current === "alphatab" || !api.score ? [] : viewChanges({
+    transpose: transposeSemitones !== 0,
+    chords: chordsMode !== "off",
+    pendingChords: ((currentScoreId && pendingChordsBySession.get(currentScoreId)?.count) || 0) > 0,
+    chordShapes: chordPicks.length > 0,
+    bass: bassRemovals.length > 0,
+    lyrics: lyricSources.size > 0,
+    fingerColors: coloredNotes.size > 0,
+    scales: beatTexts.has("scale"),
+    setups: beatTexts.has("setup"),
+  });
+  // Notes changed here (not in the file) aren't misread ones.
+  const notesChangedHere = missing.some((change) => change === "transpose" || change === "chordShapes" || change === "bass");
+  const lost = engineSwitch.current === "alphatab" || notesChangedHere ? 0 : ourRenderer.lostNotes;
+  const texts: string[] = [];
+  if (lost > 0) texts.push(t("engine.lostNotes", { count: lost }));
+  if (missing.length > 0) {
+    texts.push(t("engine.notice", { changes: missing.map((change) => t(`engine.change.${change}`)).join(", ") }));
+  }
+  engineNotice.hidden = texts.length === 0;
+  engineNoticeText.textContent = texts.join(" ");
+}
+api.postRenderFinished.on(showEngineNotice);
+document.getElementById("engine-notice-back")!.addEventListener("click", () => {
+  writePref(PREF_SCORE_ENGINE, "alphatab");
+  applyScoreEngine();
+});
 
 // ── Track setups (Part 12.3): Tracks sidebar › Setups, Overlays › Setups ─────
 // The text above beats, shared by Overlays › Setups and Overlays › Scales.
@@ -9378,13 +9459,22 @@ function mergeSvgs(svgs: SVGSVGElement[]): string {
   return out;
 }
 
-function downloadSvg(): void {
+/** The score as drawn, in one SVG; null when there's none. */
+function shownSvg(): string | null {
+  if (engineSwitch.current === "guitar-io") {
+    const { mainGlyphColor, staffLineColor } = SCORE_THEMES[parseScoreTheme(readPref(PREF_SCORE_THEME))].colors;
+    return ourRenderer.svgDocument(mainGlyphColor, staffLineColor);
+  }
   const svgs = getTopLevelSvgs();
-  if (svgs.length === 0) {
+  return svgs.length === 0 ? null : mergeSvgs(svgs);
+}
+
+function downloadSvg(): void {
+  const svgStr = shownSvg();
+  if (svgStr === null) {
     showToast("error", "No SVG content", "Make sure a score is loaded and fully rendered.");
     return;
   }
-  const svgStr = mergeSvgs(svgs);
   const blob = new Blob([svgStr], { type: "image/svg+xml" });
   const stem = document.title.replace(/[^\w\-]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") || "score";
   saveBlob(blob, `${stem}.svg`)
@@ -9777,6 +9867,7 @@ const settingsModal    = document.getElementById("settings-modal")!;
 const settingsClose    = document.getElementById("settings-close") as HTMLButtonElement;
 const settingsUiTheme    = document.getElementById("settings-ui-theme") as HTMLSelectElement;
 const settingsScoreTheme = document.getElementById("settings-score-theme") as HTMLSelectElement;
+const settingsScoreEngine = document.getElementById("settings-score-engine") as HTMLSelectElement;
 const settingsMode     = document.getElementById("settings-mode") as HTMLSelectElement;
 const settingsLayout   = document.getElementById("settings-layout") as HTMLSelectElement;
 const settingsZoom     = document.getElementById("settings-zoom") as HTMLInputElement;
@@ -9850,6 +9941,7 @@ function storedSettings(): DialogSettings {
     language: readLangMirror(browserStorage()),
     uiTheme: parseUiTheme(readPref(PREF_UI_THEME)),
     scoreTheme: parseScoreTheme(readPref(PREF_SCORE_THEME)),
+    scoreEngine: savedEngine(),
     notation: mode in staveProfileMap ? mode : DEFAULT_MODE,
     layout: layout in layoutModeMap ? layout : DEFAULT_LAYOUT,
     zoom: Math.round((isNaN(scale) ? 1 : scale) * 100),
@@ -9870,6 +9962,7 @@ function defaultSettings(): DialogSettings {
     language: "auto",
     uiTheme: parseUiTheme(null),
     scoreTheme: parseScoreTheme(null),
+    scoreEngine: parseScoreEngine(null),
     notation: DEFAULT_MODE,
     layout: DEFAULT_LAYOUT,
     zoom: Math.round(parseFloat(DEFAULT_SCALE) * 100),
@@ -9891,6 +9984,7 @@ function settingsChoices(): SettingsChoices {
     language: options(settingsLanguage),
     uiTheme: options(settingsUiTheme),
     scoreTheme: options(settingsScoreTheme),
+    scoreEngine: options(settingsScoreEngine),
     notation: options(settingsMode),
     layout: options(settingsLayout),
     gameColors: options(settingsGameColors),
@@ -9905,6 +9999,7 @@ function fillSettingsForm(values: DialogSettings): void {
   settingsLanguage.value   = values.language;
   settingsUiTheme.value    = values.uiTheme;
   settingsScoreTheme.value = values.scoreTheme;
+  settingsScoreEngine.value = values.scoreEngine;
   settingsMode.value       = values.notation;
   settingsLayout.value     = values.layout;
   settingsZoom.value       = String(values.zoom);
@@ -9926,6 +10021,7 @@ function readSettingsForm(): DialogSettings {
     language: settingsLanguage.value,
     uiTheme: settingsUiTheme.value,
     scoreTheme: settingsScoreTheme.value,
+    scoreEngine: settingsScoreEngine.value,
     notation: settingsMode.value,
     layout: settingsLayout.value,
     zoom: isNaN(zoom) ? 100 : zoom,
@@ -10194,11 +10290,14 @@ function applyScoreTheme(theme: ScoreTheme): void {
 /** The page behind the score, the playback cursor's colors, and how the
  * score's colors print. */
 function showScorePage(theme: ScoreTheme): void {
-  const { background, cursor, barTint } = SCORE_THEMES[theme];
+  const { background, cursor, barTint, colors } = SCORE_THEMES[theme];
   const root = document.documentElement.style;
   root.setProperty("--score-page", background);
   root.setProperty("--score-cursor", cursor);
   root.setProperty("--score-bar-tint", barTint);
+  // Our renderer's drawing takes its colors from the page.
+  root.setProperty("--score-ink", colors.mainGlyphColor);
+  root.setProperty("--score-lines", colors.staffLineColor);
   let printStyle = document.getElementById("score-print-colors");
   if (!printStyle) {
     printStyle = document.createElement("style");
@@ -10267,6 +10366,7 @@ function applySettings(): void {
   const scoreTheme = parseScoreTheme(settingsScoreTheme.value);
   writePref(PREF_UI_THEME, uiTheme);
   writePref(PREF_SCORE_THEME, scoreTheme);
+  writePref(PREF_SCORE_ENGINE, parseScoreEngine(settingsScoreEngine.value));
 
   setGameColoring(parseNoteColoring(settingsGameColors.value));
   localStorage.setItem(PREF_STYLE_THRESHOLD, String(clampStyleThreshold(settingsStyleThreshold.value)));
@@ -10285,7 +10385,7 @@ function applySettings(): void {
   applyLayoutMode(layout);
   applyZoomScale(scale);
   api.updateSettings();
-  api.render();
+  if (!applyScoreEngine()) api.render();
   reloadSoundFontIfChanged(previousSoundfont);
 
   showToast("success", "Settings saved");
@@ -10315,6 +10415,7 @@ function resetSettings(): void {
   localStorage.removeItem(PREF_SOUNDFONT);
   localStorage.removeItem(PREF_UI_THEME);
   localStorage.removeItem(PREF_SCORE_THEME);
+  localStorage.removeItem(PREF_SCORE_ENGINE);
   localStorage.removeItem(PREF_GAME_COLORS);
   localStorage.removeItem(PREF_STYLE_THRESHOLD);
   localStorage.removeItem(PREF_ASCII_TAB_WIDTH);
@@ -10333,7 +10434,7 @@ function resetSettings(): void {
   applyLayoutMode(DEFAULT_LAYOUT);
   applyZoomScale(parseFloat(DEFAULT_SCALE));
   api.updateSettings();
-  api.render();
+  if (!applyScoreEngine()) api.render();
   reloadSoundFontIfChanged(previousSoundfont);
 
   showToast("info", "Settings reset to defaults");

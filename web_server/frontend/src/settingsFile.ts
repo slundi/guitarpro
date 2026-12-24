@@ -4,9 +4,9 @@
 //
 //   { "format": "guitar-io-settings", "version": 1,
 //     "ui": { "language", "uiTheme" },
-//     "score": { "scoreTheme", "notation", "layout", "zoom", "gameColors",
-//                "styleIconsFrom", "asciiTabWidth", "hidePercussionOnOpen", "chords",
-//                "soundFont" },
+//     "score": { "scoreTheme", "scoreEngine", "notation", "layout", "zoom",
+//                "gameColors", "styleIconsFrom", "asciiTabWidth",
+//                "hidePercussionOnOpen", "chords", "soundFont" },
 //     "library": { "renamePattern" },
 //     "keys": { "playPause": [{ "key", "code", "ctrl", "alt", "shift" }], …,
 //               "mixerSolo": { "row", "modifier" } | null, … } }
@@ -27,6 +27,8 @@ export interface DialogSettings {
   language: string;
   uiTheme: string;
   scoreTheme: string;
+  /** Who draws the score. */
+  scoreEngine: string;
   /** Notation + tab, notation, or tab. */
   notation: string;
   layout: string;
@@ -53,6 +55,7 @@ export interface SettingsChoices {
   language: readonly string[];
   uiTheme: readonly string[];
   scoreTheme: readonly string[];
+  scoreEngine: readonly string[];
   notation: readonly string[];
   layout: readonly string[];
   gameColors: readonly string[];
@@ -71,6 +74,7 @@ export function exportSettings(settings: DialogSettings): string {
       ui: { language: settings.language, uiTheme: settings.uiTheme },
       score: {
         scoreTheme: settings.scoreTheme,
+        scoreEngine: settings.scoreEngine,
         notation: settings.notation,
         layout: settings.layout,
         zoom: settings.zoom,
@@ -109,7 +113,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const SECTION_KEYS: Record<string, readonly string[]> = {
   ui: ["language", "uiTheme"],
-  score: ["scoreTheme", "notation", "layout", "zoom", "gameColors", "styleIconsFrom", "asciiTabWidth", "hidePercussionOnOpen", "chords", "soundFont"],
+  score: ["scoreTheme", "scoreEngine", "notation", "layout", "zoom", "gameColors", "styleIconsFrom", "asciiTabWidth", "hidePercussionOnOpen", "chords", "soundFont"],
   library: ["renamePattern"],
   keys: SHORTCUT_IDS,
 };
@@ -162,6 +166,7 @@ export function importSettings(
     language: read("ui", "language", defaults.language, oneOf(choices.language)),
     uiTheme: read("ui", "uiTheme", defaults.uiTheme, oneOf(choices.uiTheme)),
     scoreTheme: read("score", "scoreTheme", defaults.scoreTheme, oneOf(choices.scoreTheme)),
+    scoreEngine: read("score", "scoreEngine", defaults.scoreEngine, oneOf(choices.scoreEngine)),
     notation: read("score", "notation", defaults.notation, oneOf(choices.notation)),
     layout: read("score", "layout", defaults.layout, oneOf(choices.layout)),
     // Between the slider's ends, on one of its steps.

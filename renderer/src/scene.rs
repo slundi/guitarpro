@@ -50,6 +50,14 @@ pub enum TextAnchor {
 pub struct BarScene {
     /// The bar's 0-based index in the score.
     pub index: u16,
+    /// Where it is in its system: from its left edge to its right barline.
+    pub left: f32,
+    pub right: f32,
+    /// Where its times are: ticks from its start (960 a quarter note) and
+    /// the middle of a notehead there, in order.
+    pub columns: Vec<(u32, f32)>,
+    /// Its notes, track by track.
+    pub notes: Vec<NotePlace>,
     pub items: Vec<Item>,
 }
 
@@ -60,9 +68,33 @@ pub enum StaffKind {
     Tab,
 }
 
+/// A drawn note: a head on the standard staff, or a number on the tab.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct NotePlace {
+    /// Its track's index in the score.
+    pub track: usize,
+    pub staff: StaffKind,
+    /// Its voice's id in the model.
+    pub voice: u8,
+    /// When its beat starts: ticks from the bar's start, 960 a quarter.
+    pub tick: u32,
+    /// Its string (1 = the highest) and fret, when it has them.
+    pub string: Option<u8>,
+    pub fret: Option<u8>,
+    /// Its written pitch, as a MIDI number.
+    pub midi: i32,
+    /// Its box in the system, y down.
+    pub left: f32,
+    pub right: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
 /// A staff of a system: where its lines are.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct StaffPlace {
+    /// Its track's index in the score.
+    pub track: usize,
     pub kind: StaffKind,
     /// Its top line's y in the system.
     pub top: f32,

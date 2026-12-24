@@ -7,8 +7,10 @@
 //! ([`LayoutMode`]), with the layout file's system and page breaks; slurs,
 //! octave lines, hairpins, dynamics, volta brackets, let ring, palm mute,
 //! vibrato and trill lines; bends, slides and the other guitar notation,
-//! chords, lyrics and headings; to SVG ([`render_svg`]).
+//! chords, lyrics and headings; to SVG ([`render_svg`]). Phase 7: for a
+//! screen, system by system, with where everything is ([`draw_score`]).
 
+mod drawing;
 mod layout;
 mod options;
 mod prepare;
@@ -18,6 +20,7 @@ mod svg;
 
 use guitarpro::model::optimized::LoadedScore;
 
+pub use drawing::{Area, BarPlace, NoteArea, ScoreDrawing, StaffArea, SystemPlaces};
 pub use options::{
     ChordDisplay, DEFAULT_STAFF_SPACE_MM, DEFAULT_TAB_LINE_SPACING, LayoutMode, OptionParseError,
     PageSize, RenderError, RenderOptions, StaffChoice, TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
@@ -57,6 +60,22 @@ pub fn render_svg(
 ) -> Result<Vec<String>, RenderError> {
     let scene = layout_scene(score, font, options)?;
     Ok(svg::write_svg(&scene, font, options.staff_space_px)?)
+}
+
+/// Lays out the tracks and bars in `options` for a screen: in a continuous
+/// layout (one line when the options ask for pages), to be shown system by
+/// system.
+pub fn draw_score(
+    score: &LoadedScore,
+    font: &SmuflFont,
+    options: &RenderOptions,
+) -> Result<ScoreDrawing, RenderError> {
+    let mut options = options.clone();
+    if options.layout == LayoutMode::Pages {
+        options.layout = LayoutMode::Continuous { width: None };
+    }
+    let scene = layout_scene(score, font, &options)?;
+    Ok(ScoreDrawing::new(scene, options.staff_space_px))
 }
 
 /// The millimetres per staff space: the options', the file's scaling, or

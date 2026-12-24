@@ -155,7 +155,7 @@ describe("compactSequence", () => {
 });
 
 function bar(index: number, x: number, y: number, firstOfLine = false): MasterBarBounds {
-  return { masterBar: { index }, realBounds: { x, y, w: 100, h: 50 }, isFirstOfLine: firstOfLine };
+  return { index, realBounds: { x, y, w: 100, h: 50 }, isFirstOfLine: firstOfLine };
 }
 
 describe("indexMasterBars", () => {

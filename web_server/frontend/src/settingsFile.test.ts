@@ -15,6 +15,7 @@ const choices: SettingsChoices = {
   language: ["auto", "en", "fr"],
   uiTheme: ["dark", "light"],
   scoreTheme: ["white", "light", "warm", "dark"],
+  scoreEngine: ["alphatab", "guitar-io"],
   notation: ["notation-tab", "notation", "tab"],
   layout: ["page", "horizontal"],
   gameColors: ["off", "string", "pitch", "finger"],
@@ -27,6 +28,7 @@ const defaults = (): DialogSettings => ({
   language: "auto",
   uiTheme: "dark",
   scoreTheme: "white",
+  scoreEngine: "alphatab",
   notation: "notation-tab",
   layout: "page",
   zoom: 100,
@@ -51,6 +53,7 @@ const custom = (): DialogSettings => {
     language: "fr",
     uiTheme: "light",
     scoreTheme: "warm",
+    scoreEngine: "guitar-io",
     notation: "tab",
     layout: "horizontal",
     zoom: 130,
@@ -187,7 +190,7 @@ describe("settings file", () => {
   it("imports a file with only its format: every setting at its default", () => {
     const { settings, defaulted } = imported(JSON.stringify({ format: SETTINGS_FORMAT }));
     expect(settings).toEqual(defaults());
-    expect(defaulted).toHaveLength(14);
+    expect(defaulted).toHaveLength(15);
   });
 
   it("reads the shortcuts one by one: invalid ones default, a shared key stays with the file's", () => {

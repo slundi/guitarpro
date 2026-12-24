@@ -178,7 +178,8 @@ export interface Rect {
 
 /** The parts of alphaTab's `MasterBarBounds` the overlays read. */
 export interface MasterBarBounds {
-  masterBar?: { index: number };
+  /** 0-based. */
+  index?: number;
   realBounds?: Rect;
   isFirstOfLine?: boolean;
 }
@@ -201,7 +202,7 @@ export function indexMasterBars(
   let height = 0;
   for (const system of staffSystems) {
     for (const bar of system.bars ?? []) {
-      const index = bar.masterBar?.index ?? -1;
+      const index = bar.index ?? -1;
       if (index >= 0) byIndex.set(index, bar);
       const bounds = bar.realBounds;
       if (bounds) {

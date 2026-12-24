@@ -12,6 +12,9 @@
   #pages, #score-page, #main { overflow: visible !important; height: auto !important; }
   #score-container { flex: none !important; height: auto !important; }
   .at-surface > div { break-inside: avoid; }
+  .at-surface { color: #000; }
+  .at-surface .staff-lines line { stroke: #a5a5a5; }
+  #engine-notice { display: none !important; }
   #tab-strip, #score-bar, #transport-bar, .page-nav { display: none !important; }
   #pages, .page { position: static !important; visibility: visible !important; overflow: visible !important; }
   #library-page, #favorites-page { display: none !important; }

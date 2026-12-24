@@ -25,8 +25,10 @@ repos:
       - id: end-of-file-fixer
       - id: trailing-whitespace
       - id: check-added-large-files
-        # The renderer's vendored SMuFL font and metadata (see renderer/README.md).
-        exclude: ^renderer/assets/
+        # The renderer's vendored SMuFL font and metadata (see renderer/README.md)
+        # and its WebAssembly module (`just renderer-web`), in the frontend's
+        # source and in the build made from it.
+        exclude: ^(renderer/assets/|web_server/frontend/(src/renderer/pkg/|dist/assets/renderer_wasm_bg-))
   - repo: https://github.com/doublify/pre-commit-rust
     rev: v1.0
     hooks:

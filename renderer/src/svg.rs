@@ -182,6 +182,48 @@ fn write_page(
     size: (f32, f32),
     (width, height): (&str, &str),
 ) -> Result<String, SmuflError> {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" width=\"{width}\" height=\"{height}\" fill=\"currentColor\">",
+        number(size.0),
+        number(size.1),
+    );
+    write_glyphs(&mut out, systems, font)?;
+    for system in systems {
+        let _ = writeln!(
+            out,
+            "<g class=\"system\" transform=\"translate({} {})\">",
+            number(system.origin.x),
+            number(system.origin.y)
+        );
+        for item in &system.items {
+            write_item(&mut out, item, "  ");
+        }
+        write_bars(&mut out, system);
+        out.push_str("</g>\n");
+    }
+    out.push_str("</svg>\n");
+    Ok(out)
+}
+
+/// The bars of a system, a group each.
+fn write_bars(out: &mut String, system: &SystemScene) {
+    for bar in &system.bars {
+        let _ = writeln!(out, "  <g class=\"bar\" data-bar=\"{}\">", bar.index);
+        for item in &bar.items {
+            write_item(out, item, "    ");
+        }
+        out.push_str("  </g>\n");
+    }
+}
+
+/// `<defs>` of the glyphs `systems` use, each once.
+fn write_glyphs(
+    out: &mut String,
+    systems: &[SystemScene],
+    font: &SmuflFont,
+) -> Result<(), SmuflError> {
     let used: BTreeSet<Glyph> = systems
         .iter()
         .flat_map(|system| {
@@ -195,14 +237,6 @@ fn write_page(
             Item::Line { .. } | Item::Shape { .. } | Item::Text { .. } => None,
         })
         .collect();
-
-    let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" width=\"{width}\" height=\"{height}\" fill=\"currentColor\">",
-        number(size.0),
-        number(size.1),
-    );
     out.push_str("<defs>\n");
     for glyph in used {
         let _ = writeln!(
@@ -213,27 +247,53 @@ fn write_page(
         );
     }
     out.push_str("</defs>\n");
-    for system in systems {
-        let _ = writeln!(
-            out,
-            "<g class=\"system\" transform=\"translate({} {})\">",
-            number(system.origin.x),
-            number(system.origin.y)
-        );
-        for item in &system.items {
-            write_item(&mut out, item, "  ");
-        }
-        for bar in &system.bars {
-            let _ = writeln!(out, "  <g class=\"bar\" data-bar=\"{}\">", bar.index);
-            for item in &bar.items {
-                write_item(&mut out, item, "    ");
-            }
-            out.push_str("  </g>\n");
-        }
-        out.push_str("</g>\n");
-    }
+    Ok(())
+}
+
+/// An SVG of nothing but the glyphs `systems` use.
+pub(crate) fn glyphs_document(
+    systems: &[SystemScene],
+    font: &SmuflFont,
+) -> Result<String, SmuflError> {
+    let mut out =
+        String::from("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"0\" height=\"0\">\n");
+    write_glyphs(&mut out, systems, font)?;
     out.push_str("</svg>\n");
     Ok(out)
+}
+
+/// An SVG of one system, its glyphs left out: `area` (left, top, right,
+/// bottom) of its space, `scale` pixels a staff space. Its staff lines are
+/// in a group of class `staff-lines`.
+pub(crate) fn system_document(
+    system: &SystemScene,
+    [left, top, right, bottom]: [f32; 4],
+    scale: f32,
+) -> String {
+    let (width, height) = (right - left, bottom - top);
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" width=\"{}\" height=\"{}\" fill=\"currentColor\">",
+        number(left),
+        number(top),
+        number(width),
+        number(height),
+        number(width * scale),
+        number(height * scale),
+    );
+    let level = |item: &&Item| matches!(item, Item::Line { from, to, .. } if from.y == to.y);
+    out.push_str("  <g class=\"staff-lines\">\n");
+    for item in system.items.iter().filter(level) {
+        write_item(&mut out, item, "    ");
+    }
+    out.push_str("  </g>\n");
+    for item in system.items.iter().filter(|item| !level(item)) {
+        write_item(&mut out, item, "  ");
+    }
+    write_bars(&mut out, system);
+    out.push_str("</svg>\n");
+    out
 }
 
 #[cfg(test)]

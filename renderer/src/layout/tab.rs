@@ -73,6 +73,7 @@ impl TabGeometry {
     /// The staff with its top line at `top`.
     pub(crate) fn place(&self, top: f32) -> StaffPlace {
         StaffPlace {
+            track: 0,
             kind: StaffKind::Tab,
             top,
             lines: self.strings,

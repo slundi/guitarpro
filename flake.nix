@@ -11,16 +11,18 @@
     rust-overlay.url = "github:oxalica/rust-overlay";
   };
 
-  outputs = {
-    self,
-    nixpkgs,
-    flake-utils,
-    rust-overlay,
-  }:
+  outputs =
+    {
+      self,
+      nixpkgs,
+      flake-utils,
+      rust-overlay,
+    }:
     flake-utils.lib.eachDefaultSystem (
-      system: let
-        overlays = [(import rust-overlay)];
-        pkgs = import nixpkgs {inherit system overlays;};
+      system:
+      let
+        overlays = [ (import rust-overlay) ];
+        pkgs = import nixpkgs { inherit system overlays; };
         inherit (pkgs) lib;
 
         vscodeExtensions = with pkgs.vscode-extensions; [
@@ -42,7 +44,7 @@
           pkgs.buildEnv {
             name = "guitar-io-vscode-extensions";
             paths = vscodeExtensions;
-            pathsToLink = ["/share/vscode/extensions"];
+            pathsToLink = [ "/share/vscode/extensions" ];
           }
           + "/share/vscode/extensions";
 
@@ -73,15 +75,16 @@
 
           (
             export PATH=${
-            lib.makeBinPath (
-              with pkgs; [
-                coreutils
-                jq
-                gnugrep
-                findutils
-              ]
-            )
-          }:$PATH
+              lib.makeBinPath (
+                with pkgs;
+                [
+                  coreutils
+                  jq
+                  gnugrep
+                  findutils
+                ]
+              )
+            }:$PATH
             mkdir -p "$merged_dir"
 
             # Drop the symlinks we manage; keep real directories, which is where
@@ -176,7 +179,10 @@
         # Define the rust toolchain from your toml
         rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
 
-        scoreServer = pkgs.callPackage ./nix/package.nix {};
+        scoreServer = pkgs.callPackage ./nix/package.nix { };
+
+        # Its version follows the `wasm-bindgen` crate, not nixpkgs.
+        wasmBindgenCli = pkgs.callPackage ./nix/wasm-bindgen-cli.nix { };
 
         # The Tauri desktop app (desktop/) links the system webview on Linux:
         # WebKitGTK 4.1 + GTK 3 + libsoup 3. GStreamer gives WebKitGTK its
@@ -197,7 +203,8 @@
           gst_all_1.gst-plugins-base
           gst_all_1.gst-plugins-good
         ];
-      in {
+      in
+      {
         # `nix build` and `nix run` — the web server, frontend embedded
         packages = {
           score-server = scoreServer;
@@ -213,7 +220,8 @@
         };
 
         devShells.default = pkgs.mkShell {
-          buildInputs = with pkgs;
+          buildInputs =
+            with pkgs;
             [
               rustToolchain
               cargo-dist
@@ -235,6 +243,8 @@
               nil # Nix language server (referenced in .vscode/settings.json)
               nodejs # Required by pnpm and Vite
               pnpm # Frontend package manager (web_server/frontend/)
+              wasmBindgenCli # Glue code of the renderer's WebAssembly module (just renderer-web)
+              binaryen # wasm-opt, which shrinks that module
               # `codium` shim — a no-op unless a system VSCodium is on PATH.
               codiumShim
             ]
@@ -255,7 +265,8 @@
               export XDG_DATA_DIRS="${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
               export GST_PLUGIN_SYSTEM_PATH_1_0="${
                 lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" (
-                  with pkgs.gst_all_1; [
+                  with pkgs.gst_all_1;
+                  [
                     gstreamer
                     gst-plugins-base
                     gst-plugins-good

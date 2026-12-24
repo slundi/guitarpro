@@ -3366,6 +3366,7 @@ version = "0.1.0"
 dependencies = [
  "guitarpro",
  "renderer",
+ "serde_json",
  "wasm-bindgen",
 ]
 

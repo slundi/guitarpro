@@ -541,6 +541,12 @@
           <p data-i18n="placeholder.drop">Drop a file here or click Open file</p>
           <small data-i18n="placeholder.formats">Supports GP3 · GP4 · GP5 · GP · GPX</small>
         </div>
+        <div id="engine-notice" role="status" hidden>
+          <span id="engine-notice-text"></span>
+          <button type="button" id="engine-notice-back" data-i18n="engine.notice.back">Draw with alphaTab</button>
+        </div>
+        <!-- The glyphs our renderer's drawing refers to -->
+        <div id="renderer-glyphs" aria-hidden="true"></div>
         <div id="form-legend" style="display:none"></div>
         <div id="alphatab"></div>
       </div>
@@ -1028,6 +1034,15 @@
               <option value="dark" data-i18n="settings.scoreTheme.dark">Dark</option>
             </select>
             <span class="settings-hint" data-i18n="settings.scoreTheme.hint">Always printed black on white.</span>
+          </label>
+
+          <label class="settings-field">
+            <span data-i18n="settings.scoreEngine">Score drawn by</span>
+            <select id="settings-score-engine">
+              <option value="alphatab">alphaTab</option>
+              <option value="guitar-io" data-i18n="settings.scoreEngine.ours">guitar-io (beta)</option>
+            </select>
+            <span class="settings-hint" data-i18n="settings.scoreEngine.hint">guitar-io draws the saved file: not transpositions, detected chords or other changes made here. alphaTab still plays, prints and exports images.</span>
           </label>
 
           <label class="settings-field">

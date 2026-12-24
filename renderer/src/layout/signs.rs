@@ -203,6 +203,7 @@ pub(crate) fn time_at(
 /// The standard staff alone, for drawing a sign before the staves are
 /// placed.
 pub(crate) const SCORE_STAFF: StaffPlace = StaffPlace {
+    track: 0,
     kind: StaffKind::Score,
     top: 0.0,
     lines: 5,
@@ -532,6 +533,7 @@ mod tests {
     fn barlines_across_a_score_and_a_tab() -> Result<(), crate::SmuflError> {
         let font = SmuflFont::bravura()?;
         let tab = StaffPlace {
+            track: 0,
             kind: StaffKind::Tab,
             top: 8.0,
             lines: 6,
