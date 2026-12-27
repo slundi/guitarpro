@@ -163,16 +163,10 @@ describe("drawChoices", () => {
   });
 });
 
-/** Files our reader (guitarpro) misreads: notes alphaTab has, we haven't.
- * One fixed there leaves this list. */
-const MISREAD = [
-  "Chords.gp3", "Demo v5.gp5", "all-percussion.gpx", "chordnames_keyboard.gpx", "clefs.gpx", "the-beatles-let_it_be.gp3",
-];
-
 describe("every file in test/", () => {
   const names = readdirSync(TEST_FILES).filter((name) => /\.(gp3|gp4|gp5|gpx|gp)$/.test(name));
 
-  it("has a place for every playable beat, and every note unless misread", async () => {
+  it("has a place for every playable beat and every note", async () => {
     const missing: string[] = [];
     const lost: string[] = [];
     for (const name of names) {
@@ -196,6 +190,6 @@ describe("every file in test/", () => {
       renderer.destroy();
     }
     expect(missing).toEqual([]);
-    expect(lost.sort()).toEqual([...MISREAD].sort());
+    expect(lost).toEqual([]);
   }, 30_000);
 });

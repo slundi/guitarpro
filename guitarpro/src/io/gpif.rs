@@ -592,6 +592,13 @@ pub struct Property {
     pub pitch: Option<Pitch>,
     #[serde(rename = "Number", default)]
     pub number: Option<i32>,
+    /// `Tone`: semitones above C.
+    #[serde(rename = "Step", default)]
+    pub step: Option<i32>,
+    #[serde(rename = "Element", default)]
+    pub element: Option<i32>,
+    #[serde(rename = "Variation", default)]
+    pub variation: Option<i32>,
     #[serde(rename = "Enable", default)]
     pub enable: Option<EnableTag>,
     #[serde(rename = "Float", default)]

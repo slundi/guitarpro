@@ -170,7 +170,8 @@ impl SongMixTableOps for Song {
         if let Some(ref mut item) = mtc.tempo {
             item.duration = read_signed_byte(data, seek)?.max(0) as u8;
             mtc.hide_tempo = false;
-            if self.version.number >= (5, 0, 0) {
+            // GP 5.00 has no such byte.
+            if self.version.number > (5, 0, 0) {
                 mtc.hide_tempo = read_bool(data, seek)?;
             }
         }
@@ -330,7 +331,7 @@ impl SongMixTableOps for Song {
         }
         if let Some(i) = &mix_table_change.tempo {
             write_signed_byte(data, i.duration as i8);
-            if version >= &(5, 0, 0) {
+            if version > &(5, 0, 0) {
                 write_bool(data, mix_table_change.hide_tempo);
             }
         }

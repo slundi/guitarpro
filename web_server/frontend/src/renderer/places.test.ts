@@ -45,8 +45,12 @@ describe("findNote", () => {
 
   it("matches the string and fret at the tick, whatever the pitch", () => {
     expect(findNote(notes, { ...wanted, midi: 99 })).toBe(notes[1]);
-    expect(findNote(notes, { ...wanted, fret: 4 })).toBeNull();
+    expect(findNote(notes, { ...wanted, fret: 4, midi: 49 })).toBeNull();
     expect(findNote(notes, { ...wanted, tick: 500 })).toBeNull();
+  });
+
+  it("finds the same pitch on another string", () => {
+    expect(findNote(notes, { ...wanted, string: 4, fret: 8 })).toBe(notes[1]);
   });
 
   it("allows for tuplets rounded differently", () => {

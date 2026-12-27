@@ -103,23 +103,30 @@ export interface WantedNote {
  * differently). */
 const TICK_SLACK = 3;
 
-/** Where `wanted` is among `notes` (one staff's of one bar). */
+/** Where `wanted` is among `notes` (one staff's of one bar): on its string
+ * and fret, else at its pitch (a file that gives no strings, a keyboard's,
+ * is put on other ones by alphaTab). */
 export function findNote(notes: readonly NotePlace[], wanted: WantedNote): NotePlace | null {
+  const found = nearest(notes, wanted, (note) => wanted.string !== null && note.string !== null
+    ? note.string === wanted.string && note.fret === wanted.fret
+    : note.midi === wanted.midi) ?? nearest(notes, wanted, (note) => note.midi === wanted.midi);
+  if (found === null && wanted.percussion) {
+    return notes.find((note) => Math.abs(note.tick - wanted.tick) <= TICK_SLACK) ?? null;
+  }
+  return found;
+}
+
+/** The note `same` accepts nearest to the tick of `wanted`, close enough. */
+function nearest(notes: readonly NotePlace[], wanted: WantedNote, same: (note: NotePlace) => boolean): NotePlace | null {
   let best: NotePlace | null = null;
   let bestDistance = wanted.grace ? Infinity : TICK_SLACK;
   for (const note of notes) {
-    const same = wanted.string !== null && note.string !== null
-      ? note.string === wanted.string && note.fret === wanted.fret
-      : note.midi === wanted.midi;
-    if (!same) continue;
+    if (!same(note)) continue;
     const distance = Math.abs(note.tick - wanted.tick);
     if (distance <= bestDistance && (best === null || distance < bestDistance)) {
       best = note;
       bestDistance = distance;
     }
-  }
-  if (best === null && wanted.percussion) {
-    return notes.find((note) => Math.abs(note.tick - wanted.tick) <= TICK_SLACK) ?? null;
   }
   return best;
 }

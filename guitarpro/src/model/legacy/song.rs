@@ -141,6 +141,11 @@ impl Song {
     /// - Tracks. See `read_tracks()`.
     /// - Measures. See `read_measures()`.
     pub fn read_gp3(&mut self, data: &[u8]) -> GpResult<()> {
+        self.read_gp3_to_end(data).map(|_| ())
+    }
+
+    /// [`Self::read_gp3`], telling where in `data` the reading stopped.
+    pub(crate) fn read_gp3_to_end(&mut self, data: &[u8]) -> GpResult<usize> {
         let mut seek: usize = 0;
         self.version = read_version_string(data, &mut seek)?;
         self.read_info(data, &mut seek)?;
@@ -171,7 +176,7 @@ impl Song {
         self.current_measure_number = Some(0);
         self.read_tracks(data, &mut seek, track_count)?;
         self.read_measures(data, &mut seek)?;
-        Ok(())
+        Ok(seek)
     }
     /// Read the song. A song consists of score information, triplet feel, tempo, song key, MIDI channels, measure and track count, measure headers, tracks, measures.
     /// - Version: `byte-size-string` of size 30.
@@ -188,6 +193,11 @@ impl Song {
     /// - Tracks. See `read_tracks()`.
     /// - Measures. See `read_measures()`.
     pub fn read_gp4(&mut self, data: &[u8]) -> GpResult<()> {
+        self.read_gp4_to_end(data).map(|_| ())
+    }
+
+    /// [`Self::read_gp4`], telling where in `data` the reading stopped.
+    pub(crate) fn read_gp4_to_end(&mut self, data: &[u8]) -> GpResult<usize> {
         let mut seek: usize = 0;
         self.version = read_version_string(data, &mut seek)?;
         self.read_clipboard(data, &mut seek)?;
@@ -221,9 +231,14 @@ impl Song {
         //self.current_measure_number = Some(0);
         self.read_tracks(data, &mut seek, track_count)?;
         self.read_measures(data, &mut seek)?;
-        Ok(())
+        Ok(seek)
     }
     pub fn read_gp5(&mut self, data: &[u8]) -> GpResult<()> {
+        self.read_gp5_to_end(data).map(|_| ())
+    }
+
+    /// [`Self::read_gp5`], telling where in `data` the reading stopped.
+    pub(crate) fn read_gp5_to_end(&mut self, data: &[u8]) -> GpResult<usize> {
         let mut seek: usize = 0;
         self.version = read_version_string(data, &mut seek)?;
         self.read_clipboard(data, &mut seek)?;
@@ -255,7 +270,7 @@ impl Song {
         self.read_measure_headers_v5(data, &mut seek, measure_count, &directions)?;
         self.read_tracks_v5(data, &mut seek, track_count)?;
         self.read_measures(data, &mut seek)?;
-        Ok(())
+        Ok(seek)
     }
     /// Read Guitar Pro 7+ file (.gp)
     pub fn read_gp(&mut self, data: &[u8]) -> GpResult<()> {

@@ -49,12 +49,11 @@ fn gp7_automation_position_accepts_float() {
 // ---------------------------------------------------------------------------
 // GP3 chord diagram layout
 // ---------------------------------------------------------------------------
-// The v3 "new format" chord (marker byte `0x01`) uses the same byte-oriented
-// layout as GP4 for root/kind/extension/fifth/ninth/eleventh and the barre
-// section — NOT the 4-byte-int layout the reader used to assume. Real-world
-// GP3 exports (Muse — "Bliss", AC/DC — "Back in Black" and thousands of
-// others in the sweep) fail with `chord root ~ 84090884 out of range` under
-// the old int layout.
+// The v3 "new format" chord (marker byte `0x01`) has the fields of GP4's, but
+// every number is a 4-byte int. Real-world GP3 exports hold junk in the ints
+// of unused fields (`chord root ~ 84090884`): they are truncated, not refused.
+// Reading them as GP4's bytes also loads, but shifts every note after the
+// chord.
 
 #[test]
 fn gp3_new_format_chord_loads() {
@@ -62,7 +61,7 @@ fn gp3_new_format_chord_loads() {
     song.read_gp3(&read_file(String::from(
         "test/edge_cases/gp3_int_chord_layout_diagram.gp3",
     )))
-    .expect("chord diagram bytes should parse as GP4-style layout");
+    .expect("chord diagram with junk in unused fields should load");
     assert!(!song.measure_headers.is_empty());
 }
 

@@ -55,3 +55,10 @@
   - 3: annular;
   - 4: little finger.
 - **ShowDiagFingering**: `byte`. If it is `0x01`, the chord fingering is displayed, if it is `0x00`, the chord fingering is masked.
+
+## Guitar Pro 3
+
+The layout above is version 4's. Version 3 has two:
+
+- **First byte `0x00`**: the chord's name (`Int` size, `Byte` length, characters), then the first fret as an `Int`. If it's not 0, six `Int`s follow, the fret on each string (-1: not played). If it's 0, nothing follows.
+- **First byte `0x01`**: 124 bytes in all with this one. The fields come in the same order as in version 4, but each number is an `Int` (4 bytes) where version 4 mostly has a `Byte`. Unused ones can hold junk.

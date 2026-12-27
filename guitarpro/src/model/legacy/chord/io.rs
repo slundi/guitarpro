@@ -46,9 +46,6 @@ impl SongChordOps for Song {
                 self.read_new_format_chord_v4(data, seek, &mut c)?;
             }
         } else {
-            if self.version.number.0 == 3 {
-                read_byte(data, seek)?;
-            }
             self.read_old_format_chord(data, seek, &mut c)?;
         }
         Ok(c)
@@ -61,8 +58,10 @@ impl SongChordOps for Song {
         chord: &mut Chord,
     ) -> GpResult<()> {
         chord.name = read_int_byte_size_string(data, seek)?;
-        chord.first_fret = Some(read_int(data, seek)? as u8);
-        if chord.first_fret.is_some() {
+        let first_fret = read_int(data, seek)?;
+        chord.first_fret = Some(first_fret as u8);
+        // A chord without a diagram stops here.
+        if first_fret != 0 {
             for _ in 0u8..6u8 {
                 chord.strings.push(read_int(data, seek)? as i8);
             }
@@ -76,26 +75,19 @@ impl SongChordOps for Song {
         seek: &mut usize,
         chord: &mut Chord,
     ) -> GpResult<()> {
-        // GP3 uses the same "0x01"-marked chord layout as GP4 for the fields
-        // that share names (root, kind, extension, fifth, ninth, eleventh,
-        // barre_*), stored as single bytes — NOT as 4-byte ints. Only bass,
-        // tonality, first_fret and per-string frets are ints. This matches
-        // FILE-STRUCTURE-CHORD-DIAGRAMS.md and how TuxGuitar/Perlence's GP4
-        // reader consumes GP3 clipboards. GP3-vs-GP4 delta: 6 strings (not 7),
-        // 2 barres (not 5), and no trailing fingerings / show byte.
+        // Every number is a 4-byte int here (GP4 uses bytes for most): 124
+        // bytes with the marker, as Guitar Pro 3 writes them. Reading fewer
+        // shifts every note after the chord. Some files hold junk in unused
+        // ones: truncated rather than refused, it's only a diagram.
         chord.sharp = Some(read_bool(data, seek)?);
         *seek += 3;
         chord.root = Some(PitchClass::from(
-            read_byte(data, seek)? as i8,
+            read_int(data, seek)? as i8,
             None,
             chord.sharp,
         ));
-        chord.kind = Some(get_chord_type(read_byte(data, seek)?));
-        chord.extension = Some(get_chord_extension(read_byte(data, seek)?));
-        // Some real-world GP3 exports pack these `int` fields with values that
-        // don't fit `i8`/`u8` (unused-slot sentinels, editor-specific junk in
-        // padding bytes). Truncate rather than fail — the chord diagram is only
-        // display metadata, and Guitar Pro itself tolerates the noise.
+        chord.kind = Some(get_chord_type(read_int(data, seek)? as u8));
+        chord.extension = Some(get_chord_extension(read_int(data, seek)? as u8));
         chord.bass = Some(PitchClass::from(
             read_int(data, seek)? as i8,
             None,
@@ -104,31 +96,26 @@ impl SongChordOps for Song {
         chord.tonality = Some(get_chord_alteration(read_int(data, seek)? as u8)?);
         chord.add = Some(read_bool(data, seek)?);
         chord.name = read_byte_size_string(data, seek, 22)?;
-        chord.fifth = Some(get_chord_alteration(read_byte(data, seek)?)?);
-        chord.ninth = Some(get_chord_alteration(read_byte(data, seek)?)?);
-        chord.eleventh = Some(get_chord_alteration(read_byte(data, seek)?)?);
+        chord.fifth = Some(get_chord_alteration(read_int(data, seek)? as u8)?);
+        chord.ninth = Some(get_chord_alteration(read_int(data, seek)? as u8)?);
+        chord.eleventh = Some(get_chord_alteration(read_int(data, seek)? as u8)?);
         chord.first_fret = Some(read_int(data, seek)? as u8);
         for _ in 0u8..6u8 {
             chord.strings.push(read_int(data, seek)? as i8);
         }
-        let barre_count = read_byte(data, seek)?.to_usize_gp("chord barre count")?;
-        let mut barre_frets: Vec<u8> = Vec::with_capacity(2);
-        let mut barre_starts: Vec<u8> = Vec::with_capacity(2);
-        let mut barre_ends: Vec<u8> = Vec::with_capacity(2);
-        for _ in 0u8..2u8 {
-            barre_frets.push(read_byte(data, seek)?);
+        let barre_count = read_int(data, seek)?.clamp(0, 2) as usize;
+        let mut barres = [[0i8; 2]; 3];
+        for values in &mut barres {
+            for value in values {
+                *value = read_int(data, seek)? as i8;
+            }
         }
-        for _ in 0u8..2u8 {
-            barre_starts.push(read_byte(data, seek)?);
-        }
-        for _ in 0u8..2u8 {
-            barre_ends.push(read_byte(data, seek)?);
-        }
-        for i in 0..barre_count.min(2) {
+        let [frets, starts, ends] = barres;
+        for index in 0..barre_count {
             chord.barres.push(Barre {
-                fret: barre_frets[i] as i8,
-                start: barre_starts[i] as i8,
-                end: barre_ends[i] as i8,
+                fret: frets[index],
+                start: starts[index],
+                end: ends[index],
             });
         }
         for _ in 0u8..7u8 {
@@ -210,22 +197,31 @@ impl SongChordOps for Song {
     }
 
     fn write_new_format_chord(&self, data: &mut Vec<u8>, chord: &Chord) {
-        // Symmetric with `read_new_format_chord_v3` (GP3): most fields are bytes,
-        // only bass/tonality/first_fret/strings are 4-byte ints.
+        // Symmetric with `read_new_format_chord_v3`: 4-byte ints.
+        let alteration = |value: &Option<ChordAlteration>| {
+            value
+                .as_ref()
+                .map_or(0, |value| i32::from(from_chord_alteration(value)))
+        };
         write_bool(data, chord.sharp == Some(true));
         write_placeholder_default(data, 3);
-        write_byte(
+        write_i32(
             data,
-            chord.root.as_ref().map(|r| r.value as u8).unwrap_or(0),
+            chord.root.as_ref().map_or(0, |root| i32::from(root.value)),
         );
-        write_byte(data, chord.kind.as_ref().map(from_chord_type).unwrap_or(0));
-        write_byte(
+        write_i32(
+            data,
+            chord
+                .kind
+                .as_ref()
+                .map_or(0, |kind| i32::from(from_chord_type(kind))),
+        );
+        write_i32(
             data,
             chord
                 .extension
                 .as_ref()
-                .map(from_chord_extension)
-                .unwrap_or(0),
+                .map_or(0, |extension| i32::from(from_chord_extension(extension))),
         );
         if let Some(b) = &chord.bass {
             write_i32(data, b.value as i32);
@@ -239,26 +235,13 @@ impl SongChordOps for Song {
         }
         write_bool(data, chord.add == Some(true));
         write_fixed_byte_size_string(data, &chord.name, 22);
-        write_byte(
-            data,
-            chord.fifth.as_ref().map(from_chord_alteration).unwrap_or(0),
-        );
-        write_byte(
-            data,
-            chord.ninth.as_ref().map(from_chord_alteration).unwrap_or(0),
-        );
-        write_byte(
-            data,
-            chord
-                .eleventh
-                .as_ref()
-                .map(from_chord_alteration)
-                .unwrap_or(0),
-        );
-        if let Some(ff) = chord.first_fret {
-            write_i32(data, ff as i32);
-        } else {
-            write_i32(data, 0);
+        write_i32(data, alteration(&chord.fifth));
+        write_i32(data, alteration(&chord.ninth));
+        write_i32(data, alteration(&chord.eleventh));
+        let first_fret = chord.first_fret.unwrap_or(0);
+        write_i32(data, i32::from(first_fret));
+        if first_fret == 0 {
+            return;
         }
         for i in 0..6 {
             if i < chord.strings.len() {
@@ -275,7 +258,7 @@ impl SongChordOps for Song {
                 break;
             }
         }
-        write_byte(data, barres.len() as u8);
+        write_i32(data, barres.len() as i32);
         while barres.len() < 2 {
             barres.push(Barre {
                 fret: 0,
@@ -284,13 +267,13 @@ impl SongChordOps for Song {
             });
         }
         for b in barres.iter().take(2) {
-            write_byte(data, b.fret as u8);
+            write_i32(data, i32::from(b.fret));
         }
         for b in barres.iter().take(2) {
-            write_byte(data, b.start as u8);
+            write_i32(data, i32::from(b.start));
         }
         for b in barres.iter().take(2) {
-            write_byte(data, b.end as u8);
+            write_i32(data, i32::from(b.end));
         }
         for i in 0..7usize {
             if i < chord.omissions.len() {
@@ -304,17 +287,22 @@ impl SongChordOps for Song {
 
     fn write_old_format_chord(&self, data: &mut Vec<u8>, chord: &Chord) {
         write_int_byte_size_string(data, &chord.name);
-        if let Some(ff) = chord.first_fret {
-            write_i32(data, ff as i32);
-        } else {
-            write_i32(data, 0);
+        // A first fret of 0 means "no diagram": nothing follows it.
+        let has_diagram = !chord.strings.is_empty();
+        let first_fret = match chord.first_fret {
+            Some(fret) if fret > 0 => i32::from(fret),
+            _ if has_diagram => 1,
+            _ => 0,
+        };
+        write_i32(data, first_fret);
+        if first_fret == 0 {
+            return;
         }
-        for i in 0..6 {
-            if i < chord.strings.len() {
-                write_i32(data, chord.strings[i] as i32);
-            } else {
-                write_i32(data, -1);
-            }
+        for index in 0..6 {
+            write_i32(
+                data,
+                chord.strings.get(index).map_or(-1, |&fret| i32::from(fret)),
+            );
         }
     }
 

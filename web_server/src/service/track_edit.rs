@@ -636,17 +636,44 @@ mod tests {
         Ok(())
     }
 
-    /// "Pad 2" holds a tempo change in bar 112, where no other track plays:
-    /// it can't be kept, which the check tells (and the timeline changes).
+    /// Puts a tempo change on the drums' first beat of bar 10.
+    fn set_tempo_on_drums(song: &mut Song) -> Result<(), Box<dyn std::error::Error>> {
+        use guitarpro::model::legacy::mix_table::{MixTableChange, MixTableItem};
+        let beat = song.tracks[4].measures[9]
+            .voices
+            .iter_mut()
+            .flat_map(|voice| voice.beats.iter_mut())
+            .next()
+            .ok_or("no beat")?;
+        beat.effect.mix_table_change = Some(MixTableChange {
+            tempo: Some(MixTableItem {
+                value: 120,
+                ..MixTableItem::default()
+            }),
+            hide_tempo: false,
+            ..MixTableChange::default()
+        });
+        Ok(())
+    }
+
+    /// A tempo change on the drums' beat, in a bar no other track plays: it
+    /// can't be kept, which the check tells (and the timeline changes).
     #[tokio::test]
     async fn a_tempo_change_no_kept_track_can_hold_is_told()
     -> Result<(), Box<dyn std::error::Error>> {
-        let setup = setup("edge_cases/gp3_int_chord_layout_diagram.gp3")?;
+        let mut song = load_file_from_disk(&fixture("Demo v5.gp5"))?.song;
+        for track in &mut song.tracks[..4] {
+            for voice in &mut track.measures[9].voices {
+                voice.beats.clear();
+            }
+        }
+        set_tempo_on_drums(&mut song)?;
+        let setup = setup_with("tempo.gp5", &encode_as(&song, "gp5")?)?;
         let check = check_remove(
             &setup.metadata,
             &setup.root,
             Arc::clone(&setup.file),
-            removing(vec![1], Accepted::default()),
+            removing(vec![4], Accepted::default()),
         )
         .await?;
         assert_eq!(
@@ -662,22 +689,8 @@ mod tests {
     #[tokio::test]
     async fn a_removed_track_s_tempo_change_stays_in_the_file()
     -> Result<(), Box<dyn std::error::Error>> {
-        use guitarpro::model::legacy::mix_table::{MixTableChange, MixTableItem};
         let mut song = load_file_from_disk(&fixture("Demo v5.gp5"))?.song;
-        let beat = song.tracks[4].measures[9]
-            .voices
-            .iter_mut()
-            .flat_map(|voice| voice.beats.iter_mut())
-            .next()
-            .ok_or("no beat")?;
-        beat.effect.mix_table_change = Some(MixTableChange {
-            tempo: Some(MixTableItem {
-                value: 120,
-                ..MixTableItem::default()
-            }),
-            hide_tempo: false,
-            ..MixTableChange::default()
-        });
+        set_tempo_on_drums(&mut song)?;
         let setup = setup_with("tempo.gp5", &encode_as(&song, "gp5")?)?;
         let check = check_remove(
             &setup.metadata,

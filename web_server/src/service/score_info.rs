@@ -301,8 +301,8 @@ mod tests {
     fn a_solo_part_fills_few_measures() {
         let tracks = infos("Demo v5.gp5");
         let melody = &tracks[2];
-        assert_eq!(melody.filled_measures, 4);
-        assert!((melody.fill_ratio - 4.0 / 49.0).abs() < 1e-6);
+        assert_eq!(melody.filled_measures, 3);
+        assert!((melody.fill_ratio - 3.0 / 49.0).abs() < 1e-6);
         let covered: u16 = melody
             .occupancy
             .iter()

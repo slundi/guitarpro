@@ -84,7 +84,7 @@ impl SongEffectOps for Song {
             fret: read_signed_byte(data, seek)?,
             ..Default::default()
         };
-        g.velocity = unpack_velocity(read_byte(data, seek)? as i16);
+        g.velocity = unpack_velocity(i16::from(read_signed_byte(data, seek)?));
         // Duration byte is expected in `0..=7`; garbage above that used to
         // underflow `u8` in `7 - byte`. Clamp instead.
         let dur_byte = read_byte(data, seek)?;
@@ -103,7 +103,7 @@ impl SongEffectOps for Song {
             fret: read_byte(data, seek)? as i8,
             ..Default::default()
         };
-        g.velocity = unpack_velocity(read_byte(data, seek)? as i16);
+        g.velocity = unpack_velocity(i16::from(read_signed_byte(data, seek)?));
         g.transition = get_grace_effect_transition(read_byte(data, seek)? as i8)?;
         let dur_byte = read_byte(data, seek)?;
         g.duration = if dur_byte <= 7 {
@@ -258,7 +258,7 @@ impl SongEffectOps for Song {
             field: "grace effect",
         })?;
         write_signed_byte(data, g.fret);
-        write_byte(data, pack_velocity(g.velocity)?.to_u8_gp("grace velocity")?);
+        write_signed_byte(data, pack_velocity(g.velocity)?);
         write_byte(data, g.duration.leading_zeros() as u8);
         write_signed_byte(data, from_grace_effect_transition(&g.transition));
         Ok(())
@@ -269,7 +269,7 @@ impl SongEffectOps for Song {
             field: "grace effect",
         })?;
         write_byte(data, g.fret.to_u8_gp("grace fret")?);
-        write_byte(data, pack_velocity(g.velocity)?.to_u8_gp("grace velocity")?);
+        write_signed_byte(data, pack_velocity(g.velocity)?);
         write_byte(
             data,
             from_grace_effect_transition(&g.transition).to_u8_gp("grace transition")?,

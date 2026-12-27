@@ -474,11 +474,10 @@ later. They are handled the same way:
      from our places, beats by tick), `engine.ts` (the switch),
      `module.ts` (the lazy module), `pkg/` (generated).
    - Notes alphaTab has and our drawing hasn't are counted: the page says
-     so. In `test/`, these files are misread by `guitarpro`, not by the
-     renderer: `Chords.gp3` and `the-beatles-let_it_be.gp3` (after a chord),
-     `Demo v5.gp5` (from bar 38), `clefs.gpx` and `chordnames_keyboard.gpx`
-     (piano notes), `all-percussion.gpx`. A frontend test lists them
-     (`MISREAD`): to fix before ours can be the default.
+     so. `guitarpro` used to
+     misread six files of `test/` (GP3 chords, GP 5.00 tempo changes, GP6
+     keyboards and drums): fixed, and a frontend test checks that every note
+     alphaTab has in these files is drawn.
    - Not drawn yet, alphaTab does: bar numbers, title and credits, track
      names, tuning, the chord diagrams' list on top, paler later voices.
      Print, image export and chord editing are alphaTab's.

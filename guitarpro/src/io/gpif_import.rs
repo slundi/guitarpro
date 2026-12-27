@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use crate::audio::midi::{ChannelSlots, DEFAULT_PERCUSSION_CHANNEL, default_channel_table};
 use crate::io::gpif::*;
+use crate::io::gpif_notes::{place_pitches, read_pitch};
 use crate::model::gpif_chord::GpifChordItem;
 use crate::model::legacy::{
     beat::{Beat as SongBeat, Hairpin, Legato, Voice as SongVoice},
@@ -632,7 +633,8 @@ impl SongGpifOps for Song {
             // Tuning: GP6 track-level properties, else GP7 staff properties,
             // else the default (standard 6-string) `track.strings` stays.
             let tuning = track_tuning(g_track);
-            if !tuning.is_empty() {
+            let tuned = !tuning.is_empty();
+            if tuned {
                 track.strings = tuning;
             }
             // Capo: legacy `Track.offset` is GP3–5's capo fret.
@@ -742,6 +744,7 @@ impl SongGpifOps for Song {
                 }
                 track.measures.push(measure);
             }
+            place_pitches(&mut track, tuned);
             self.tracks.push(track);
         }
 
@@ -943,8 +946,13 @@ fn convert_beat(
 
             for &nid in &note_ids {
                 if let Some(g_note) = notes_map.get(&nid) {
-                    let mut s_note =
-                        convert_note(g_note, *current_velocity, is_grace_beat, grace_on_beat);
+                    let mut s_note = convert_note(
+                        g_note,
+                        *current_velocity,
+                        is_grace_beat,
+                        grace_on_beat,
+                        s_beat.notes.len(),
+                    );
                     s_note.effect.tremolo_picking = tremolo_picking.clone();
                     // GP3–5 keep tapping on the beat.
                     if note_property(g_note, "Tapped") {
@@ -976,6 +984,7 @@ fn convert_note(
     velocity: i16,
     is_grace_beat: bool,
     grace_on_beat: bool,
+    notes_before: usize,
 ) -> SongNote {
     let mut s_note = SongNote {
         velocity,
@@ -1035,6 +1044,8 @@ fn convert_note(
             }
         }
     }
+
+    read_pitch(g_note, &mut s_note, notes_before);
 
     s_note.effect.bend = bend.bend();
     if let Some(finger) = parse_finger(g_note.left_fingering.as_deref()) {

@@ -1,4 +1,5 @@
 use crate::io::gpif_chords::item_from_chord;
+use crate::io::gpif_notes::drum_properties;
 use crate::model::gpif_chord::GpifChordItem;
 use crate::model::legacy::beat::{Beat, Hairpin, Legato};
 use crate::model::legacy::chord::Chord;
@@ -278,12 +279,22 @@ fn drum_kit_notes() -> Vec<i32> {
         .collect()
 }
 
-/// `drum_kit`: for a drum note in a GP7 file, the kit's articulation
-/// notes (see [`drum_kit_notes`]); the note (its fret is the MIDI note)
-/// names the articulation playing it, or omits the element if the kit has none.
-fn build_note_xml(note: &Note, note_id: i32, tapped: bool, drum_kit: Option<&[i32]>) -> String {
+/// How a track's notes name their sound, besides their string and fret.
+#[derive(Clone, Copy)]
+enum NoteSound<'a> {
+    /// By the string and fret alone.
+    Pitched,
+    /// A GP6 drum: an element of the kit and its variation.
+    Gp6Drum,
+    /// A GP7 drum: one of the kit's articulations, whose notes these are
+    /// (see [`drum_kit_notes`]); omitted if the kit has none playing it.
+    Gp7Drum(&'a [i32]),
+}
+
+/// A drum note's fret is its MIDI note.
+fn build_note_xml(note: &Note, note_id: i32, tapped: bool, sound: NoteSound) -> String {
     let mut s = format!("<Note id=\"{note_id}\">");
-    if let Some(kit) = drum_kit
+    if let NoteSound::Gp7Drum(kit) = sound
         && let Some(articulation) = kit.iter().position(|&midi| midi == i32::from(note.value))
     {
         s.push_str(&format!(
@@ -291,11 +302,13 @@ fn build_note_xml(note: &Note, note_id: i32, tapped: bool, drum_kit: Option<&[i3
         ));
     }
     s.push_str("<Properties>");
-    if drum_kit.is_some() {
-        s.push_str(&format!(
+    match sound {
+        NoteSound::Pitched => {}
+        NoteSound::Gp6Drum => s.push_str(&drum_properties(note.value)),
+        NoteSound::Gp7Drum(_) => s.push_str(&format!(
             "<Property name=\"Midi\"><Number>{}</Number></Property>",
             note.value
-        ));
+        )),
     }
 
     s.push_str(&format!(
@@ -418,7 +431,7 @@ fn build_beat_xml(
     chord_id: Option<i32>,
     next_note_id: &mut i32,
     prev_velocity: &mut i16,
-    drum_kit: Option<&[i32]>,
+    sound: NoteSound,
     gp7: bool,
 ) -> BeatExport {
     let mut note_xmls: Vec<String> = Vec::new();
@@ -435,7 +448,7 @@ fn build_beat_xml(
             let note_id = *next_note_id;
             *next_note_id += 1;
             note_ids.push(note_id);
-            note_xmls.push(build_note_xml(note, note_id, tapped, drum_kit));
+            note_xmls.push(build_note_xml(note, note_id, tapped, sound));
         }
     }
 
@@ -894,8 +907,12 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
     // bar_id = t_idx * num_measures + m_idx
     let kit_notes = drum_kit_notes();
     for (t_idx, (track, diagrams)) in song.tracks.iter().zip(&track_diagrams).enumerate() {
-        // A GP7 drum note names the kit articulation that plays it.
-        let drum_kit = (gp7 && track.percussion_track).then_some(kit_notes.as_slice());
+        // How GP6 or GP7 names this track's sounds.
+        let sound = match (track.percussion_track, gp7) {
+            (false, _) => NoteSound::Pitched,
+            (true, false) => NoteSound::Gp6Drum,
+            (true, true) => NoteSound::Gp7Drum(&kit_notes),
+        };
         // Velocity persists across all measures/voices for a given track
         let mut prev_velocity: i16 = FORTE;
 
@@ -932,7 +949,7 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
                         chord_id,
                         &mut next_note_id,
                         &mut prev_velocity,
-                        drum_kit,
+                        sound,
                         gp7,
                     );
                     beats_xml.push(export.beat_xml);

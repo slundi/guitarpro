@@ -25,7 +25,11 @@ use crate::model::optimized::track::{MeasureData, MeasureRepeatKind, Track};
 
 /// Bump whenever what is hashed (or how) changes: a shape stored with
 /// another version must be computed again before it's compared.
-pub const BAR_HASH_VERSION: u32 = 1;
+///
+/// Also when the readers find other notes in the same file: indexed files are
+/// then read again, for all that is stored of them. 2: GP3 chords, GP 5.00
+/// tempo changes, GP6 keyboards and drums.
+pub const BAR_HASH_VERSION: u32 = 2;
 
 /// Ticks per quarter the onsets and durations are counted in.
 const DIVISIONS: u32 = 960;
