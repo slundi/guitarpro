@@ -4,8 +4,9 @@ Goal: read ABC files (folk and trad tunes, `.abc`) into the optimized model,
 and write a melody-only ABC text from it. ABC is a notation format with no
 tab model, so it never counts as a lossless roundtrip format.
 
-Status (2026-12-27): planned, nothing written. MNX was looked at and left
-out for now (draft spec, no tools reading it); see "Not planned".
+Status (2026-12-28): phase 1 done (`convert::abc`); phases 2–4 to do. MNX was
+looked at and left out for now (draft spec, no tools reading it); see "Not
+planned".
 
 ## Why
 
@@ -51,8 +52,9 @@ out for now (draft spec, no tools reading it); see "Not planned".
   `mod.rs` (entry points), `lexer.rs`, `header.rs`, `body.rs`,
   `writer.rs`. Hand-written parser, no parser-combinator crate; the grammar
   is line-based.
-- Entry points: `abc_to_loaded_score(text) -> Result<Vec<LoadedScore>,
-  AbcError>` and `loaded_score_to_abc(score, options) -> (String,
+- Entry points: `abc_to_loaded_score(text) -> Result<Vec<AbcTune>,
+  AbcError>`, where `AbcTune { score, warnings }`, and
+  `loaded_score_to_abc(score, options) -> (String,
   LossReport)`.
 - `AbcError` with `thiserror`, carrying the line and column; never `unwrap`
   or `expect`.
@@ -72,16 +74,16 @@ Each phase starts with its tests (fixtures first), then the code.
 
 ### Phase 1 — Reader: one voice
 
-- [ ] Fixtures in `guitarpro/tests/fixtures/abc/`: a handful of real tunes
+- [x] Fixtures in `guitarpro/tests/fixtures/abc/`: a handful of real tunes
       (reel, jig, waltz with a pickup bar, a tune in a mode, a tune with
       voltas), each with the expected bar count and note count.
-- [ ] `AbcError` and the line/column carrying lexer.
-- [ ] Headers, key signatures and modes, meter, default length, tempo.
-- [ ] Notes, rests, lengths, broken rhythm, ties, bar lines.
-- [ ] Pickup bar (anacrusis): first measure shorter than the meter.
-- [ ] Repeats and voltas into `MeasureDef` navigation.
-- [ ] Tuplets, grace notes, chords in brackets, decorations.
-- [ ] Chord symbols (`"Am"`) and lyrics (`w:`).
+- [x] `AbcError` and the line/column carrying lexer.
+- [x] Headers, key signatures and modes, meter, default length, tempo.
+- [x] Notes, rests, lengths, broken rhythm, ties, bar lines.
+- [x] Pickup bar (anacrusis): first measure shorter than the meter.
+- [x] Repeats and voltas into `MeasureDef` navigation.
+- [x] Tuplets, grace notes, chords in brackets, decorations.
+- [x] Chord symbols (`"Am"`) and lyrics (`w:`).
 
 ### Phase 2 — Reader: voices, files, integration
 
@@ -121,14 +123,13 @@ Each phase starts with its tests (fixtures first), then the code.
 
 ## Open decisions
 
-1. **Ornaments**: `~` (Irish roll) has no model equivalent. Proposed: read
-   as a turn-style ornament mark and write it back; or drop it with a
-   warning.
+1. **Ornaments** (decided): `~` (Irish roll) has no model equivalent; it is
+   read as `Ornament::Turn`, to be written back as `~`.
 2. **Several tunes in a file**: first tune only, or a library entry per
    tune in the web index. Proposed: one entry per tune, `X:` number in the
    title when there are several.
-3. **Default `L:`** when missing: the ABC standard says 1/8 for meters of
-   0.75 or more and 1/16 below. Proposed: follow the standard.
+3. **Default `L:`** (decided, the standard): 1/8 for meters of
+   0.75 or more and 1/16 below.
 4. **Writer, several voices**: first voice only (proposed), or `V:` blocks
    per voice.
 5. **Dialects**: abcjs and abc2midi accept extensions (`%%MIDI` program and
