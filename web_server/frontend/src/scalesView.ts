@@ -14,6 +14,7 @@ import { popoverPlace } from "./chordPopover";
 import { element } from "./domKit";
 import { t, translateKey } from "./i18n";
 import type { ScaleMarks } from "./instrument";
+import type { ScaleMark } from "./renderer/scales";
 import {
   type ScaleGuess,
   type ScalePassage,
@@ -53,6 +54,8 @@ export interface ScalesView {
   marksAt(track: number, bar: number): ScaleMarks | null;
   /** Its name, or `null`. */
   nameAt(track: number, bar: number): string | null;
+  /** The named passages, for our renderer; `null` while the overlay is off. */
+  marks(): ScaleMark[] | null;
   /** Whether `beat` carries a scale label. */
   isLabel(beat: alphaTab.model.Beat): boolean;
   /** Open the other scales of the label on `beat`, at (`x`, `y`) of the page. */
@@ -307,6 +310,23 @@ export function initScalesView(deps: ScalesViewDeps): ScalesView {
       const passage = passageOf(track, index);
       const guess = passage?.guesses[0];
       return passage && guess ? scaleName(guess, keyFlatsAt(track, passage.first)) : null;
+    },
+    marks() {
+      if (!overlay) return null;
+      return [...scales].flatMap(([track, { passages }]) =>
+        passages.flatMap((passage) => {
+          const guess = passage.guesses[0];
+          if (!guess) return [];
+          return [{
+            track,
+            first: passage.first,
+            last: passage.last,
+            name: scaleName(guess, keyFlatsAt(track, passage.first)),
+            root: guess.root,
+            intervals: scalePitchClasses(0, guess.kind),
+          }];
+        }),
+      );
     },
     isLabel: (beat) => labels.has(beat),
     open,

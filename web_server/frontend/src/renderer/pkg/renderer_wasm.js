@@ -428,6 +428,35 @@ export class RenderSettings {
         }
     }
     /**
+     * Shows the scales' names; `diagrams` is "off", "once" or "changes",
+     * `outside` the `#rrggbb` of the notes outside them; `marks`, the
+     * page's scales as JSON (`renderer::ScaleMark`), without which they
+     * are detected.
+     * @param {string} diagrams
+     * @param {string | null} [outside]
+     * @param {string | null} [marks]
+     */
+    setScales(diagrams, outside, marks) {
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passStringToWasm0(diagrams, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(outside) ? 0 : passStringToWasm0(outside, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = isLikeNone(marks) ? 0 : passStringToWasm0(marks, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.rendersettings_setScales(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Millimetres per staff space on pages; none: the file's, else 1.75.
      * @param {number | null} [millimetres]
      */

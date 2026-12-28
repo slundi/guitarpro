@@ -88,7 +88,7 @@ const ALL_SCALES: [Scale; 14] = [
 ];
 
 /// Sorted semitone intervals from the root (mod 12) for each scale.
-fn scale_intervals(scale: Scale) -> &'static [u8] {
+pub(super) fn scale_intervals(scale: Scale) -> &'static [u8] {
     match scale {
         Scale::Major => &[0, 2, 4, 5, 7, 9, 11],
         Scale::NaturalMinor => &[0, 2, 3, 5, 7, 8, 10],

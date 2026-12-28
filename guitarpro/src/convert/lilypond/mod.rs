@@ -15,11 +15,13 @@ mod voices;
 
 use crate::analysis::chord_track::detect_chords;
 use crate::analysis::credits::Credits;
+use crate::analysis::scale_track::{ScaleId, detect_scales};
 use crate::analysis::staves::file_staves;
 use crate::analysis::texts::lyrics;
 use crate::convert::loss::LossReport;
 use crate::model::optimized::global::{InstrumentKind, Score};
 use crate::model::optimized::track::Track;
+use marks::VoiceMarks;
 use syntax::{letters, quoted};
 use voices::{Times, Voice};
 
@@ -52,16 +54,33 @@ struct Part<'score> {
 /// Writes `tracks` of `score` (by index, in their order; every track when
 /// empty) for LilyPond. Indices past the last track are left out.
 pub fn score_to_lilypond(score: &Score, tracks: &[usize]) -> LilyPond {
-    write_score(score, tracks, false)
+    score_to_lilypond_with(score, tracks, &LilyPondOptions::default())
 }
 
-/// [`score_to_lilypond`] with the chords the notes make, instead of the
-/// file's ones.
-pub fn score_to_lilypond_detecting_chords(score: &Score, tracks: &[usize]) -> LilyPond {
-    write_score(score, tracks, true)
+/// What's added to, or replaces, what the file says.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct LilyPondOptions {
+    /// The chords the notes make, instead of the file's ones.
+    pub detect_chords: bool,
+    /// The name of each scale, over the beat it starts at.
+    pub scales: Option<ScaleNames>,
 }
 
-fn write_score(score: &Score, tracks: &[usize], detect: bool) -> LilyPond {
+/// Which scales are named.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ScaleNames {
+    /// Those the notes make, passage by passage.
+    Detected,
+    /// This one, once, on every track.
+    Forced(ScaleId),
+}
+
+/// [`score_to_lilypond`] with what `options` ask for.
+pub fn score_to_lilypond_with(
+    score: &Score,
+    tracks: &[usize],
+    options: &LilyPondOptions,
+) -> LilyPond {
     let mut losses = LossReport::new();
     let every: Vec<usize> = (0..score.tracks.len()).collect();
     let shown = if tracks.is_empty() { &every } else { tracks };
@@ -98,14 +117,17 @@ fn write_score(score: &Score, tracks: &[usize], detect: bool) -> LilyPond {
             let clefs = music::clefs(score, part.index, &bars);
             text.push_str(&variable(&format!("{}Clefs", part.name), "", &clefs));
         }
-        let names = detect.then(|| detected_names(score, part));
-        let marks = marks::track_marks(
+        let names = options.detect_chords.then(|| detected_names(score, part));
+        let mut marks = marks::track_marks(
             part.track,
             &score.timeline,
             &part.voices,
             names.as_ref(),
             &mut losses,
         );
+        if let Some(scales) = options.scales {
+            name_scales(score, part, scales, &mut marks);
+        }
         let kind = if part.drums { "\\drummode " } else { "" };
         for (index, marks) in marks.iter().enumerate() {
             let music = music::voice(&part.voices, index, marks, &bars);
@@ -128,6 +150,52 @@ fn write_score(score: &Score, tracks: &[usize], detect: bool) -> LilyPond {
     ));
     let text = format!("{}{text}", heading(score, &losses));
     LilyPond { text, losses }
+}
+
+/// Writes each passage's scale over its first beat; nothing for drums.
+fn name_scales(score: &Score, part: &Part, scales: ScaleNames, marks: &mut [VoiceMarks]) {
+    if part.drums {
+        return;
+    }
+    let names: Vec<(u16, String)> = match scales {
+        ScaleNames::Forced(scale) => {
+            // Spelled as the first key signature does.
+            let flats = score
+                .timeline
+                .first()
+                .and_then(|bar| bar.key_signature)
+                .is_some_and(|key| key.fifths() < 0);
+            vec![(0, scale.name(flats))]
+        }
+        ScaleNames::Detected => detect_scales(score, part.index)
+            .into_iter()
+            .filter_map(|passage| Some((passage.first, passage.scale?.name(passage.key_flats))))
+            .collect(),
+    };
+    for (first, name) in names {
+        // The earliest beat from that bar on, whichever voice holds it.
+        let start = part
+            .voices
+            .iter()
+            .enumerate()
+            .filter_map(|(voice, content)| {
+                let index = content
+                    .beats
+                    .iter()
+                    .position(|placed| placed.bar >= usize::from(first))?;
+                let placed = &content.beats[index];
+                Some(((placed.bar, placed.tick), voice, index))
+            })
+            .min();
+        if let Some((_, voice, index)) = start
+            && let Some(beat) = marks
+                .get_mut(voice)
+                .and_then(|voice| voice.beats.get_mut(index))
+        {
+            let name = quoted(&name);
+            beat.after.push(format!("^\\markup \\italic {name}"));
+        }
+    }
 }
 
 /// The detected chords of a part, by the beat each is over.

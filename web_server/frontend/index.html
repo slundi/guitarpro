@@ -1108,6 +1108,22 @@
             </span>
           </div>
 
+          <div class="settings-field">
+            <span data-i18n="settings.scales">Scales, with the guitar-io renderer (Overlays › Scales)</span>
+            <label class="settings-threshold-row">
+              <span data-i18n="settings.scales.diagrams">Neck diagrams</span>
+              <select id="settings-scale-diagrams">
+                <option value="off" data-i18n="settings.scales.diagrams.off">Off</option>
+                <option value="once" data-i18n="settings.scales.diagrams.once">Once, before the music</option>
+                <option value="changes" data-i18n="settings.scales.diagrams.changes">Above each change</option>
+              </select>
+            </label>
+            <span class="settings-threshold-row">
+              <label><input type="checkbox" id="settings-scale-outside"> <span data-i18n="settings.scales.outside">Color the notes outside the scale</span></label>
+              <input type="color" id="settings-scale-outside-color" data-i18n-title="settings.scales.outsideColor" title="Color of those notes" aria-label="Color of those notes" data-i18n-aria-label="settings.scales.outsideColor">
+            </span>
+          </div>
+
           <label class="settings-field">
             <span data-i18n="settings.gameColors">Game mode note colors</span>
             <select id="settings-game-colors">

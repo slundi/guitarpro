@@ -123,11 +123,11 @@ impl Stage<'_> {
     }
 
     /// A text's left edge, kept in the system.
-    fn within(&self, left: f32, width: f32) -> f32 {
+    pub(super) fn within(&self, left: f32, width: f32) -> f32 {
         left.min(self.width - width).max(0.0)
     }
 
-    fn print(
+    pub(super) fn print(
         &self,
         canvas: &mut Canvas,
         bar: usize,

@@ -2,7 +2,8 @@
 
 use bpaf::Bpaf;
 
-use guitarpro::convert::lilypond::{score_to_lilypond, score_to_lilypond_detecting_chords};
+use guitarpro::analysis::scale_track::ScaleId;
+use guitarpro::convert::lilypond::{LilyPondOptions, ScaleNames, score_to_lilypond_with};
 use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 
 use crate::drawing::{default_output, track_list, write};
@@ -33,6 +34,15 @@ pub struct ExportLilypondArgs {
     /// Write the chords the notes make, instead of the file's ones
     #[bpaf(long("detect-chords"))]
     pub detect_chords: bool,
+
+    /// Name the scale the notes make, where it changes
+    #[bpaf(long)]
+    pub scales: bool,
+
+    /// Name this scale instead of the detected ones, e.g. "A minor
+    /// pentatonic"
+    #[bpaf(long("scale-name"), argument("SCALE"), optional)]
+    pub scale_name: Option<ScaleId>,
 }
 
 pub fn run(args: &ExportLilypondArgs) -> anyhow::Result<()> {
@@ -46,11 +56,14 @@ pub fn run(args: &ExportLilypondArgs) -> anyhow::Result<()> {
     if let Some(index) = tracks.iter().find(|index| **index >= count) {
         anyhow::bail!("there is no track {index}: the score has {count} (from 0)");
     }
-    let lilypond = if args.detect_chords {
-        score_to_lilypond_detecting_chords(&score, &tracks)
-    } else {
-        score_to_lilypond(&score, &tracks)
+    let options = LilyPondOptions {
+        detect_chords: args.detect_chords,
+        scales: args
+            .scale_name
+            .map(ScaleNames::Forced)
+            .or_else(|| args.scales.then_some(ScaleNames::Detected)),
     };
+    let lilypond = score_to_lilypond_with(&score, &tracks, &options);
     for (feature, count) in lilypond.losses.iter() {
         eprintln!("Not in the LilyPond file: {feature} ({count})");
     }
@@ -71,6 +84,8 @@ mod tests {
             output: Some(output.to_string_lossy().into_owned()),
             track_index: tracks.to_string(),
             detect_chords: false,
+            scales: false,
+            scale_name: None,
         })?;
         Ok(std::fs::read_to_string(output)?)
     }
@@ -83,6 +98,22 @@ mod tests {
         let one = export("1")?;
         assert!(one.contains("% Track 2:") && !one.contains("trackB"));
         assert!(export("99").is_err());
+        let named = |scales, scale_name: Option<&str>| -> anyhow::Result<String> {
+            let dir = tempfile::tempdir()?;
+            let output = dir.path().join("out.ly");
+            run(&ExportLilypondArgs {
+                input: "../test/Demo v5.gp5".to_string(),
+                output: Some(output.to_string_lossy().into_owned()),
+                track_index: "0".to_string(),
+                detect_chords: false,
+                scales,
+                scale_name: scale_name.and_then(|name| name.parse().ok()),
+            })?;
+            Ok(std::fs::read_to_string(output)?)
+        };
+        assert!(named(true, None)?.contains("\\italic \"C Dorian\""));
+        let forced = named(false, Some("A minor pentatonic"))?;
+        assert_eq!(forced.matches("\"A minor pentatonic\"").count(), 1);
         Ok(())
     }
 }

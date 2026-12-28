@@ -8,8 +8,8 @@ use common::{TestResult, base, musicxml, score};
 use guitarpro::model::optimized::LoadedScore;
 use renderer::{
     Area, ChordDisplay, ChordMark, ChordSource, FingerColoring, FingerMark, FingerSource,
-    LayoutMode, RenderOptions, ScoreDrawing, SmuflFont, StaffChoice, SystemPlaces, draw_score,
-    render_svg,
+    LayoutMode, RenderOptions, ScaleDiagrams, ScaleDisplay, ScaleMark, ScaleSource, ScoreDrawing,
+    SmuflFont, StaffChoice, SystemPlaces, draw_score, render_svg,
 };
 
 const SCALE: f32 = 10.0;
@@ -238,5 +238,60 @@ fn notes_are_colored_by_finger() -> TestResult {
         source: FingerSource::Given(vec![mark]),
     }))?;
     assert!(given.contains("<g fill=\"#040506\">") && !given.contains("#010203"));
+    Ok(())
+}
+
+#[test]
+fn scales_name_their_bars_draw_necks_and_color_the_rest() -> TestResult {
+    let font = SmuflFont::bravura()?;
+    let score = score("Demo v5.gp5")?;
+    let svg = |scales: Option<ScaleDisplay>| {
+        let options = RenderOptions {
+            scales,
+            staves: StaffChoice::Both,
+            bar_count: Some(4),
+            ..RenderOptions::default()
+        };
+        render_svg(&score, &font, &options).map(|pages| pages.concat())
+    };
+    let plain = svg(None)?;
+    let named = svg(Some(ScaleDisplay::default()))?;
+    assert!(named.contains(">C Dorian</text>"), "{named}");
+    assert!(!named.contains("<g fill="));
+
+    let forced = ScaleSource::Forced("A minor pentatonic".parse()?);
+    let marked = svg(Some(ScaleDisplay {
+        outside: Some("#010203".parse()?),
+        source: forced.clone(),
+        ..ScaleDisplay::default()
+    }))?;
+    assert!(marked.contains(">A minor pentatonic</text>"));
+    assert!(marked.contains("<g fill=\"#010203\">"));
+
+    // A diagram brings its fret numbers, and in place of the name its title.
+    for diagrams in [ScaleDiagrams::Once, ScaleDiagrams::Changes] {
+        let drawn = svg(Some(ScaleDisplay {
+            names: false,
+            diagrams,
+            source: forced.clone(),
+            ..ScaleDisplay::default()
+        }))?;
+        assert_eq!(drawn.matches(">A minor pentatonic</text>").count(), 1);
+        assert!(drawn.contains(">12</text>") && drawn.len() > plain.len());
+    }
+
+    let mark = ScaleMark {
+        track: 0,
+        first: 1,
+        last: 2,
+        name: "Xyz".to_string(),
+        root: 0,
+        intervals: vec![0, 2, 4, 5, 7, 9, 11],
+    };
+    let given = svg(Some(ScaleDisplay {
+        source: ScaleSource::Given(vec![mark]),
+        ..ScaleDisplay::default()
+    }))?;
+    assert!(given.contains(">Xyz</text>") && !given.contains("Dorian"));
     Ok(())
 }

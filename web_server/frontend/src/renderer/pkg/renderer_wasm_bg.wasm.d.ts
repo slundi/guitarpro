@@ -32,6 +32,7 @@ export const rendersettings_setLayoutFile: (a: number, b: number, c: number) => 
 export const rendersettings_setPageBreaks: (a: number, b: number, c: number) => void;
 export const rendersettings_setPageSize: (a: number, b: number, c: number) => [number, number];
 export const rendersettings_setScale: (a: number, b: number) => [number, number];
+export const rendersettings_setScales: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
 export const rendersettings_setStaffSpaceMm: (a: number, b: number) => [number, number];
 export const rendersettings_setStaves: (a: number, b: number, c: number) => [number, number];
 export const rendersettings_setSystemBreaks: (a: number, b: number, c: number) => void;

@@ -136,6 +136,13 @@ export class RenderSettings {
      */
     setScale(pixels: number): void;
     /**
+     * Shows the scales' names; `diagrams` is "off", "once" or "changes",
+     * `outside` the `#rrggbb` of the notes outside them; `marks`, the
+     * page's scales as JSON (`renderer::ScaleMark`), without which they
+     * are detected.
+     */
+    setScales(diagrams: string, outside?: string | null, marks?: string | null): void;
+    /**
      * Millimetres per staff space on pages; none: the file's, else 1.75.
      */
     setStaffSpaceMm(millimetres?: number | null): void;
@@ -237,6 +244,7 @@ export interface InitOutput {
     readonly rendersettings_setPageBreaks: (a: number, b: number, c: number) => void;
     readonly rendersettings_setPageSize: (a: number, b: number, c: number) => [number, number];
     readonly rendersettings_setScale: (a: number, b: number) => [number, number];
+    readonly rendersettings_setScales: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly rendersettings_setStaffSpaceMm: (a: number, b: number) => [number, number];
     readonly rendersettings_setStaves: (a: number, b: number, c: number) => [number, number];
     readonly rendersettings_setSystemBreaks: (a: number, b: number, c: number) => void;

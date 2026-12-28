@@ -10,8 +10,9 @@ use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 use guitarpro::model::optimized::LoadedScore;
 use guitarpro::model::optimized::display::{DisplayHintKind, LayoutFile, layout_checksum};
 use renderer::{
-    ChordDisplay, ChordSource, FingerColoring, FingerColors, FingerSource, PageSize, RenderOptions,
-    StaffChoice, TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
+    ChordDisplay, ChordSource, DEFAULT_OUTSIDE_COLOR, FingerColoring, FingerColors, FingerSource,
+    PageSize, RenderOptions, Rgb, ScaleDiagrams, ScaleDisplay, ScaleId, ScaleSource, StaffChoice,
+    TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
 };
 
 use crate::loader::load_song_and_score;
@@ -98,6 +99,33 @@ pub struct DrawArgs {
     /// separated by commas (implies --fingering)
     #[bpaf(long("finger-colors"), argument("COLORS"), optional)]
     pub finger_colors: Option<FingerColors>,
+
+    /// Show the name of the scale the notes make, where it changes
+    #[bpaf(long)]
+    pub scales: bool,
+
+    /// Neck diagrams of the scales: off, once (before the music) or
+    /// changes (where each starts)
+    #[bpaf(
+        long("scale-diagrams"),
+        argument("WHERE"),
+        fallback(ScaleDiagrams::Off)
+    )]
+    pub scale_diagrams: ScaleDiagrams,
+
+    /// Color the notes outside their scale
+    #[bpaf(long("mark-outside"))]
+    pub mark_outside: bool,
+
+    /// The color of the notes outside their scale, as #rrggbb (implies
+    /// --mark-outside)
+    #[bpaf(long("outside-color"), argument("COLOR"), optional)]
+    pub outside_color: Option<Rgb>,
+
+    /// Use this scale everywhere instead of the detected ones, e.g.
+    /// "A minor pentatonic" (alone: shows its name)
+    #[bpaf(long("scale-name"), argument("SCALE"), optional)]
+    pub scale_name: Option<ScaleId>,
 
     /// Leave out the "H" and "P" of hammer-ons and pull-offs on the tab
     #[bpaf(long("no-hammer-letters"))]
@@ -194,12 +222,30 @@ pub fn options(args: &DrawArgs, loaded: &LoadedScore) -> anyhow::Result<RenderOp
             colors: args.finger_colors.unwrap_or_default(),
             source: FingerSource::FileThenAnalysis,
         }),
+        scales: scale_display(args),
         hammer_letters: !args.no_hammer_letters,
         title: !args.no_title,
         track_names: !args.no_track_names,
         bar_numbers: !args.no_bar_numbers,
         page_numbers: !args.no_page_numbers,
         ..RenderOptions::default()
+    })
+}
+
+/// What the scale options ask for; `None` when there is none.
+fn scale_display(args: &DrawArgs) -> Option<ScaleDisplay> {
+    let outside = args
+        .outside_color
+        .or_else(|| args.mark_outside.then_some(DEFAULT_OUTSIDE_COLOR));
+    let diagrams = args.scale_diagrams;
+    let shown = args.scales || outside.is_some() || diagrams != ScaleDiagrams::Off;
+    (shown || args.scale_name.is_some()).then(|| ScaleDisplay {
+        names: args.scales || !shown,
+        diagrams,
+        outside,
+        source: args
+            .scale_name
+            .map_or(ScaleSource::Detected, ScaleSource::Forced),
     })
 }
 
@@ -293,6 +339,11 @@ pub mod tests {
             detect_chords: false,
             fingering: false,
             finger_colors: None,
+            scales: false,
+            scale_diagrams: ScaleDiagrams::Off,
+            mark_outside: false,
+            outside_color: None,
+            scale_name: None,
             no_hammer_letters: false,
             no_title: false,
             no_track_names: false,
@@ -319,6 +370,29 @@ pub mod tests {
         assert_eq!(good.tracks, vec![0]);
         assert_eq!(default_output("song.gp5", "svg"), "song.svg");
         Ok(())
+    }
+
+    #[test]
+    fn scale_options() {
+        let mut args = args("../test/keysig.gp5");
+        assert_eq!(scale_display(&args), None);
+        args.scale_name = "a minor pentatonic".parse().ok();
+        let forced = scale_display(&args);
+        assert!(forced.is_some_and(|shown| shown.names && shown.outside.is_none()));
+        args.scale_name = None;
+        args.mark_outside = true;
+        assert_eq!(
+            scale_display(&args),
+            Some(ScaleDisplay {
+                names: false,
+                outside: Some(DEFAULT_OUTSIDE_COLOR),
+                ..ScaleDisplay::default()
+            })
+        );
+        args.outside_color = Some(Rgb(1, 2, 3));
+        args.scales = true;
+        let both = scale_display(&args);
+        assert!(both.is_some_and(|shown| shown.names && shown.outside == Some(Rgb(1, 2, 3))));
     }
 
     #[test]

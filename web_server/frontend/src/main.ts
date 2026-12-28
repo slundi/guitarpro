@@ -574,6 +574,16 @@ import { EngineSwitch, PREF_SCORE_ENGINE, type ScoreEngineName, parseScoreEngine
 import { ScoreRenderer, type ScoreSource } from "./renderer/scoreRenderer";
 import { shownChords } from "./renderer/chords";
 import { fingerMarks } from "./renderer/fingers";
+import {
+  DEFAULT_OUTSIDE_COLOR,
+  PREF_SCALE_DIAGRAMS,
+  PREF_SCALE_OUTSIDE,
+  PREF_SCALE_OUTSIDE_COLOR,
+  type ScaleStyle,
+  outsideColorFrom,
+  parseScaleDiagrams,
+  shownScales,
+} from "./renderer/scales";
 
 // Files checked for a batch edit, one selection per list (Part 15.4; wired
 // in "Editing files' info" below).
@@ -917,6 +927,15 @@ let loadedScores = 0;
 const engineNotice = document.getElementById("engine-notice")!;
 const engineNoticeText = document.getElementById("engine-notice-text")!;
 
+/** What Settings add to the scales' names in our renderer. */
+function scaleStyle(): ScaleStyle {
+  return {
+    diagrams: parseScaleDiagrams(readPref(PREF_SCALE_DIAGRAMS)),
+    outside: readPref(PREF_SCALE_OUTSIDE) === "on",
+    outsideColor: outsideColorFrom(readPref(PREF_SCALE_OUTSIDE_COLOR)) ?? DEFAULT_OUTSIDE_COLOR,
+  };
+}
+
 const ourRenderer = new ScoreRenderer({
   source: () => drawnSource,
   showGlyphs: (svg) => { document.getElementById("renderer-glyphs")!.innerHTML = svg; },
@@ -925,6 +944,11 @@ const ourRenderer = new ScoreRenderer({
     colors: FINGER_COLORS.slice(1).join(","),
     marks: fingerMarks(coloredNotes.keys()),
   }),
+  // Overlays › Scales: the page's passages and names.
+  scales: () => {
+    const marks = scalesView.marks();
+    return marks && shownScales(marks, transposeSemitones, scaleStyle());
+  },
   // Detected chords and hand edits are only on the model.
   chords: (score) => shownChords(score, chordsMode !== "off" || ((currentScoreId && pendingChordsBySession.get(currentScoreId)?.count) || 0) > 0),
   failed: (error) => {
@@ -968,7 +992,6 @@ function showEngineNotice(): void {
     chordShapes: chordPicks.length > 0,
     bass: bassRemovals.length > 0,
     lyrics: lyricSources.size > 0,
-    scales: beatTexts.has("scale"),
     setups: beatTexts.has("setup"),
   });
   // Notes changed here (not in the file) aren't misread ones.
@@ -10166,6 +10189,9 @@ settingsStyleThreshold.max = String(MAX_STYLE_THRESHOLD_PCT);
 const settingsFingerColors = [1, 2, 3, 4].map(
   (finger) => document.getElementById(`settings-finger-color-${finger}`) as HTMLInputElement,
 );
+const settingsScaleDiagrams = document.getElementById("settings-scale-diagrams") as HTMLSelectElement;
+const settingsScaleOutside = document.getElementById("settings-scale-outside") as HTMLInputElement;
+const settingsScaleOutsideColor = document.getElementById("settings-scale-outside-color") as HTMLInputElement;
 document.getElementById("settings-finger-colors-default")!.addEventListener("click", () => {
   settingsFingerColors.forEach((input, index) => { input.value = DEFAULT_FINGER_COLORS[index]; });
 });
@@ -10235,6 +10261,9 @@ function storedSettings(): DialogSettings {
     zoom: Math.round((isNaN(scale) ? 1 : scale) * 100),
     gameColors: gameColoring,
     fingerColors: FINGER_COLORS.slice(1),
+    scaleDiagrams: scaleStyle().diagrams,
+    scaleOutside: scaleStyle().outside,
+    scaleOutsideColor: scaleStyle().outsideColor,
     styleIconsFrom: styleThreshold(),
     asciiTabWidth: asciiTabWidth(),
     hidePercussionOnOpen: loadFlag(browserStorage(), PREF_HIDE_PERCUSSION, false),
@@ -10257,6 +10286,9 @@ function defaultSettings(): DialogSettings {
     zoom: Math.round(parseFloat(DEFAULT_SCALE) * 100),
     gameColors: parseNoteColoring(null),
     fingerColors: [...DEFAULT_FINGER_COLORS],
+    scaleDiagrams: parseScaleDiagrams(null),
+    scaleOutside: false,
+    scaleOutsideColor: DEFAULT_OUTSIDE_COLOR,
     styleIconsFrom: DEFAULT_STYLE_THRESHOLD_PCT,
     asciiTabWidth: DEFAULT_ASCII_TAB_WIDTH,
     hidePercussionOnOpen: false,
@@ -10297,6 +10329,9 @@ function fillSettingsForm(values: DialogSettings): void {
   settingsSoundfont.value  = values.soundFont;
   settingsGameColors.value = values.gameColors;
   settingsFingerColors.forEach((input, index) => { input.value = values.fingerColors[index]; });
+  settingsScaleDiagrams.value = values.scaleDiagrams;
+  settingsScaleOutside.checked = values.scaleOutside;
+  settingsScaleOutsideColor.value = values.scaleOutsideColor;
   settingsStyleThreshold.value = String(values.styleIconsFrom);
   settingsAsciiWidth.value = String(values.asciiTabWidth);
   settingsHidePercussion.checked = values.hidePercussionOnOpen;
@@ -10318,6 +10353,9 @@ function readSettingsForm(): DialogSettings {
     zoom: isNaN(zoom) ? 100 : zoom,
     gameColors: settingsGameColors.value,
     fingerColors: settingsFingerColors.map((input) => input.value),
+    scaleDiagrams: settingsScaleDiagrams.value,
+    scaleOutside: settingsScaleOutside.checked,
+    scaleOutsideColor: settingsScaleOutsideColor.value,
     styleIconsFrom: clampStyleThreshold(settingsStyleThreshold.value),
     asciiTabWidth: clampAsciiTabWidth(settingsAsciiWidth.value),
     hidePercussionOnOpen: settingsHidePercussion.checked,
@@ -10661,6 +10699,10 @@ function applySettings(): void {
 
   setGameColoring(parseNoteColoring(settingsGameColors.value));
   changeFingerColors(settingsFingerColors.map((input) => input.value));
+  // Drawn by the render below.
+  writePref(PREF_SCALE_DIAGRAMS, parseScaleDiagrams(settingsScaleDiagrams.value));
+  writePref(PREF_SCALE_OUTSIDE, settingsScaleOutside.checked ? "on" : "off");
+  writePref(PREF_SCALE_OUTSIDE_COLOR, settingsScaleOutsideColor.value);
   localStorage.setItem(PREF_STYLE_THRESHOLD, String(clampStyleThreshold(settingsStyleThreshold.value)));
   localStorage.setItem(PREF_ASCII_TAB_WIDTH, String(clampAsciiTabWidth(settingsAsciiWidth.value)));
   // Applies to the next fresh open, not to the scores open now.

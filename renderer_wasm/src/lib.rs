@@ -317,6 +317,21 @@ impl RenderSettings {
             .map_err(|message| JsError::new(&message))
     }
 
+    /// Shows the scales' names; `diagrams` is "off", "once" or "changes",
+    /// `outside` the `#rrggbb` of the notes outside them; `marks`, the
+    /// page's scales as JSON (`renderer::ScaleMark`), without which they
+    /// are detected.
+    #[wasm_bindgen(js_name = setScales)]
+    pub fn set_scales(
+        &mut self,
+        diagrams: &str,
+        outside: Option<String>,
+        marks: Option<String>,
+    ) -> Result<(), JsError> {
+        self.scales(diagrams, outside.as_deref(), marks.as_deref())
+            .map_err(|message| JsError::new(&message))
+    }
+
     /// Whether the tab's hammer-ons and pull-offs have an "H" or "P".
     #[wasm_bindgen(js_name = setHammerLetters)]
     pub fn set_hammer_letters(&mut self, shown: bool) {
@@ -393,6 +408,28 @@ impl RenderSettings {
             None => renderer::FingerSource::FileThenAnalysis,
         };
         self.options.fingering = Some(renderer::FingerColoring { colors, source });
+        Ok(())
+    }
+
+    fn scales(
+        &mut self,
+        diagrams: &str,
+        outside: Option<&str>,
+        marks: Option<&str>,
+    ) -> Result<(), String> {
+        let message = |error: OptionParseError| error.to_string();
+        let source = match marks {
+            Some(json) => renderer::ScaleSource::Given(
+                serde_json::from_str(json).map_err(|error| error.to_string())?,
+            ),
+            None => renderer::ScaleSource::Detected,
+        };
+        self.options.scales = Some(renderer::ScaleDisplay {
+            names: true,
+            diagrams: diagrams.parse().map_err(message)?,
+            outside: outside.map(str::parse).transpose().map_err(message)?,
+            source,
+        });
         Ok(())
     }
 
@@ -679,6 +716,28 @@ mod tests {
         assert!(settings.layout_file(Some(b"junk")).is_err());
         settings.layout_file(None)?;
         assert_eq!(settings.hints(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn settings_choose_the_scales() -> Result<(), String> {
+        let mut settings = RenderSettings::new();
+        settings.scales("once", Some("#010203"), None)?;
+        let shown = settings.options.scales.clone().unwrap_or_default();
+        assert_eq!(shown.diagrams, renderer::ScaleDiagrams::Once);
+        assert_eq!(shown.outside, Some(renderer::Rgb(1, 2, 3)));
+        assert_eq!(shown.source, renderer::ScaleSource::Detected);
+        let marks =
+            r#"[{"track":0,"first":0,"last":3,"name":"A","root":9,"intervals":[0,3,5,7,10]}]"#;
+        settings.scales("off", None, Some(marks))?;
+        assert!(matches!(
+            settings.options.scales.map(|shown| shown.source),
+            Some(renderer::ScaleSource::Given(marks)) if marks.len() == 1
+        ));
+        let mut settings = RenderSettings::new();
+        assert!(settings.scales("twice", None, None).is_err());
+        assert!(settings.scales("off", Some("red"), None).is_err());
+        assert!(settings.scales("off", None, Some("{}")).is_err());
         Ok(())
     }
 

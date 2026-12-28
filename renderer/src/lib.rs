@@ -26,10 +26,12 @@ use guitarpro::model::optimized::LoadedScore;
 pub use drawing::{Area, BarPlace, NoteArea, ScoreDrawing, StaffArea, SystemPlaces};
 #[cfg(feature = "export")]
 pub use export::{Document, DocumentFormat, export_document, render_pdf};
+pub use guitarpro::analysis::scale_track::ScaleId;
 pub use options::{
-    ChordDisplay, ChordMark, ChordSource, DEFAULT_STAFF_SPACE_MM, DEFAULT_TAB_LINE_SPACING,
-    FingerColoring, FingerColors, FingerMark, FingerSource, LayoutMode, OptionParseError, PageSize,
-    RenderError, RenderOptions, StaffChoice, TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
+    ChordDisplay, ChordMark, ChordSource, DEFAULT_OUTSIDE_COLOR, DEFAULT_STAFF_SPACE_MM,
+    DEFAULT_TAB_LINE_SPACING, FingerColoring, FingerColors, FingerMark, FingerSource, LayoutMode,
+    OptionParseError, PageSize, RenderError, RenderOptions, ScaleDiagrams, ScaleDisplay, ScaleMark,
+    ScaleSource, StaffChoice, TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
 };
 pub use scene::{Page, Rgb, Scene};
 pub use smufl::{

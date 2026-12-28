@@ -4,6 +4,7 @@
 //! staff outward (a skyline per staff).
 
 mod guitar;
+mod necks;
 mod texts;
 
 use std::collections::HashMap;
@@ -682,6 +683,7 @@ pub(super) fn draw_spanners(drawing: &Drawing, drafts: &mut [SystemDraft]) {
             stage.fermatas(canvas);
             sketch.octaves(canvas);
             stage.chords(canvas);
+            stage.necks(canvas);
             stage.words(canvas);
             sketch.levels(canvas);
             stage.lyrics(canvas);

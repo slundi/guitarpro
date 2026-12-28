@@ -1,7 +1,9 @@
 //! LilyPond export: what is written for the test files. The expected texts
 //! were engraved with LilyPond 2.26 and compared with the score.
 
-use crate::convert::lilypond::{LilyPond, score_to_lilypond, score_to_lilypond_detecting_chords};
+use crate::convert::lilypond::{
+    LilyPond, LilyPondOptions, score_to_lilypond, score_to_lilypond_with,
+};
 use crate::convert::optimized::score_partwise_to_loaded_score;
 use crate::io::any::read_score_bytes;
 use crate::model::optimized::LoadedScore;
@@ -291,7 +293,11 @@ fn every_test_file_is_written() -> TestResult {
 fn detected_chords_replace_the_files() -> TestResult<()> {
     let loaded = load("Demo v5.gp5")?;
     let written = score_to_lilypond(&loaded.score, &[0]).text;
-    let detected = score_to_lilypond_detecting_chords(&loaded.score, &[0]).text;
+    let options = LilyPondOptions {
+        detect_chords: true,
+        ..LilyPondOptions::default()
+    };
+    let detected = score_to_lilypond_with(&loaded.score, &[0], &options).text;
     assert!(detected.contains("F7sus4/C"));
     assert!(!written.contains("F7sus4/C"));
     Ok(())

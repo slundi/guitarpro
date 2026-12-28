@@ -5,7 +5,8 @@
 //   { "format": "guitar-io-settings", "version": 1,
 //     "ui": { "language", "uiTheme" },
 //     "score": { "scoreTheme", "scoreEngine", "notation", "layout", "zoom",
-//                "fingerColors", "gameColors", "styleIconsFrom", "asciiTabWidth",
+//                "fingerColors", "scaleDiagrams", "scaleOutside",
+//                "scaleOutsideColor", "gameColors", "styleIconsFrom", "asciiTabWidth",
 //                "hidePercussionOnOpen", "chords", "soundFont" },
 //     "library": { "renamePattern" },
 //     "keys": { "playPause": [{ "key", "code", "ctrl", "alt", "shift" }], …,
@@ -17,6 +18,7 @@
 // Both are listed, for the toast. Pure functions: no DOM, no storage.
 
 import { fingerColorsFrom } from "./analysis";
+import { SCALE_DIAGRAMS, outsideColorFrom } from "./renderer/scales";
 import { type ChordRules, chordRulesFrom } from "./chords";
 import { type Keymap, SHORTCUT_IDS, keymapFromJson, keymapToJson } from "./keymap";
 
@@ -38,6 +40,10 @@ export interface DialogSettings {
   gameColors: string;
   /** Index, middle, ring, pinky, as `#rrggbb`. */
   fingerColors: string[];
+  /** Where our renderer draws the scales' neck diagrams. */
+  scaleDiagrams: string;
+  scaleOutside: boolean;
+  scaleOutsideColor: string;
   /** Percent of a track. */
   styleIconsFrom: number;
   /** Characters a line of Copy as ASCII tab may take. */
@@ -83,6 +89,9 @@ export function exportSettings(settings: DialogSettings): string {
         zoom: settings.zoom,
         gameColors: settings.gameColors,
         fingerColors: settings.fingerColors,
+        scaleDiagrams: settings.scaleDiagrams,
+        scaleOutside: settings.scaleOutside,
+        scaleOutsideColor: settings.scaleOutsideColor,
         styleIconsFrom: settings.styleIconsFrom,
         asciiTabWidth: settings.asciiTabWidth,
         hidePercussionOnOpen: settings.hidePercussionOnOpen,
@@ -117,7 +126,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const SECTION_KEYS: Record<string, readonly string[]> = {
   ui: ["language", "uiTheme"],
-  score: ["scoreTheme", "scoreEngine", "notation", "layout", "zoom", "gameColors", "fingerColors", "styleIconsFrom", "asciiTabWidth", "hidePercussionOnOpen", "chords", "soundFont"],
+  score: ["scoreTheme", "scoreEngine", "notation", "layout", "zoom", "gameColors", "fingerColors", "scaleDiagrams", "scaleOutside", "scaleOutsideColor", "styleIconsFrom", "asciiTabWidth", "hidePercussionOnOpen", "chords", "soundFont"],
   library: ["renamePattern"],
   keys: SHORTCUT_IDS,
 };
@@ -180,6 +189,10 @@ export function importSettings(
         : undefined),
     gameColors: read("score", "gameColors", defaults.gameColors, oneOf(choices.gameColors)),
     fingerColors: read("score", "fingerColors", defaults.fingerColors, fingerColorsFrom),
+    scaleDiagrams: read("score", "scaleDiagrams", defaults.scaleDiagrams, oneOf(SCALE_DIAGRAMS)),
+    scaleOutside: read("score", "scaleOutside", defaults.scaleOutside, (value) =>
+      typeof value === "boolean" ? value : undefined),
+    scaleOutsideColor: read("score", "scaleOutsideColor", defaults.scaleOutsideColor, outsideColorFrom),
     styleIconsFrom: read("score", "styleIconsFrom", defaults.styleIconsFrom, (value) =>
       typeof value === "number" && Number.isInteger(value) && value >= styles.min && value <= styles.max ? value : undefined),
     asciiTabWidth: read("score", "asciiTabWidth", defaults.asciiTabWidth, (value) =>

@@ -7,6 +7,7 @@ mod chords;
 mod fingers;
 mod groups;
 mod guitar;
+mod scales;
 mod spanners;
 mod staves;
 mod ties;
@@ -28,9 +29,12 @@ use guitarpro::model::optimized::timeline::{BarlineStyle, DEFAULT_QUARTER, JumpK
 use guitarpro::model::optimized::track::{Clef, MeasureData, MeasureRepeatKind};
 
 pub(crate) use groups::flag_count;
-pub(crate) use guitar::{BeatMarks, BendStep, Diagram, Join, Link, NoteMarks, PlannedChord, Roll};
+pub(crate) use guitar::{
+    BeatMarks, BendStep, Diagram, Join, Link, Neck, NoteMarks, PlannedChord, Roll,
+};
 use guitarpro::analysis::texts;
 pub(crate) use guitarpro::analysis::texts::{Directions, Position, Syllable, TempoMark};
+pub(crate) use scales::NECK_FRETS;
 pub(crate) use spanners::{LineKind, LineMarks, PlanBeat, PlannedSlur, SlurEnd, Spanners, Stretch};
 pub(crate) use staves::TabPlan;
 pub(crate) use ties::{NoteRef, PlannedTie};
@@ -407,6 +411,8 @@ pub(crate) fn plan_staff(
     let strings = tab.as_ref().map(|_| staves::string_count(score, track));
     chords::put(&mut bars, score, track_index, options, strings, flip);
     fingers::put(&mut bars, score, track_index, options, flip);
+    // After the fingers: a note outside its scale shows that first.
+    scales::put(&mut bars, score, track_index, options);
     Ok(StaffPlan {
         track: track_index,
         bars,

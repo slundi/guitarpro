@@ -87,6 +87,16 @@ pub(crate) enum Roll {
     Brush(bool),
 }
 
+/// A scale on a neck.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Neck {
+    pub title: String,
+    pub strings: u8,
+    /// Where its notes are: the string (0 = the lowest), the fret, and
+    /// whether it's the root.
+    pub dots: Vec<(u8, u8, bool)>,
+}
+
 /// A chord over a beat.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PlannedChord {
@@ -121,6 +131,8 @@ pub(crate) struct BeatMarks {
     pub ornaments: Vec<Ornament>,
     pub fermata: bool,
     pub chord: Option<PlannedChord>,
+    /// Scales' neck diagrams over the beat.
+    pub necks: Vec<Neck>,
     /// Words above and below the staff.
     pub above: Vec<String>,
     pub below: Vec<String>,

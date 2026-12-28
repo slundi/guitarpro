@@ -193,6 +193,18 @@ open decisions at the end must be settled before the phase that needs them.
     (thumb and 0 written in the file stay uncolored). Web: the page's
     "Colored" fingering; colors set in Settings. Defaults blue, green,
     orange, red. LilyPond has no colors.
+56. **Scales** (`RenderOptions::scales`, off by default): each shown track's
+    scale named where it changes, neck diagrams to the twelfth fret (off,
+    once before the music, or above each change; tracks with strings only)
+    and notes outside the scale colored (purple by default; it wins over
+    the finger color). Detected as the web overlay does
+    (`analysis::scale_track` mirrors `scales.ts`: change both together), or
+    one forced scale. CLI `--scales`, `--scale-diagrams`, `--mark-outside`,
+    `--outside-color`, `--scale-name`. Web: Overlays › Scales gives our
+    renderer the page's passages; diagrams and coloring set in Settings.
+    Under a transposition the names are the sounding ones and the diagrams
+    the file's shapes. LilyPond has the names only (CLI `--scales`,
+    `--scale-name`).
 
 ## Crates
 

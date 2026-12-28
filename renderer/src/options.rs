@@ -2,6 +2,8 @@
 
 use std::str::FromStr;
 
+use guitarpro::analysis::scale_track::ScaleId;
+
 use crate::scene::Rgb;
 use crate::smufl::SmuflError;
 
@@ -191,20 +193,32 @@ impl Default for FingerColors {
     }
 }
 
-/// Four `#rrggbb` separated by commas.
-impl FromStr for FingerColors {
+/// `#rrggbb`.
+impl FromStr for Rgb {
     type Err = OptionParseError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let color = |text: &str| {
-            let hex = text.trim().strip_prefix('#')?;
+        let color = || {
+            let hex = value.trim().strip_prefix('#')?;
             if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 return None;
             }
             let [_, red, green, blue] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
             Some(Rgb(red, green, blue))
         };
-        let colors: Option<Vec<Rgb>> = value.split(',').map(color).collect();
+        color().ok_or_else(|| OptionParseError {
+            value: value.to_string(),
+            expected: "a #rrggbb color",
+        })
+    }
+}
+
+/// Four `#rrggbb` separated by commas.
+impl FromStr for FingerColors {
+    type Err = OptionParseError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let colors: Option<Vec<Rgb>> = value.split(',').map(|text| text.parse().ok()).collect();
         colors
             .and_then(|colors| <[Rgb; 4]>::try_from(colors).ok())
             .map(FingerColors)
@@ -249,6 +263,86 @@ pub struct FingerColoring {
     pub source: FingerSource,
 }
 
+/// Where the neck diagrams of the scales go, on tracks with strings.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum ScaleDiagrams {
+    #[default]
+    Off,
+    /// Each different scale once, before the music.
+    Once,
+    /// Over the staff where each starts, with its name.
+    Changes,
+}
+
+impl FromStr for ScaleDiagrams {
+    type Err = OptionParseError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        parse_name(
+            value,
+            &[
+                ("off", ScaleDiagrams::Off),
+                ("once", ScaleDiagrams::Once),
+                ("changes", ScaleDiagrams::Changes),
+            ],
+            "off, once, changes",
+        )
+    }
+}
+
+/// The default color of the notes outside their scale.
+pub const DEFAULT_OUTSIDE_COLOR: Rgb = Rgb(0x9b, 0x59, 0xb6);
+
+/// Whose scales are shown.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ScaleSource {
+    /// Those the notes make, passage by passage.
+    #[default]
+    Detected,
+    /// This one, for every track and bar.
+    Forced(ScaleId),
+    /// The caller's.
+    Given(Vec<ScaleMark>),
+}
+
+/// A scale the caller gives bars of a track.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct ScaleMark {
+    /// The track's 0-based index.
+    pub track: usize,
+    /// The first and last bar, 0-based, both included.
+    pub first: u16,
+    pub last: u16,
+    pub name: String,
+    /// The root's pitch class (0 = C), in the file's key.
+    pub root: u8,
+    /// Semitones above the root.
+    pub intervals: Vec<u8>,
+}
+
+/// The scales of the shown tracks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScaleDisplay {
+    /// Each one's name over the bar it starts at.
+    pub names: bool,
+    pub diagrams: ScaleDiagrams,
+    /// The color of the notes outside their scale; `None`: not marked.
+    pub outside: Option<Rgb>,
+    pub source: ScaleSource,
+}
+
+impl Default for ScaleDisplay {
+    /// Their names, detected.
+    fn default() -> Self {
+        ScaleDisplay {
+            names: true,
+            diagrams: ScaleDiagrams::Off,
+            outside: None,
+            source: ScaleSource::Detected,
+        }
+    }
+}
+
 /// What [`render_svg`](crate::render_svg) draws.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderOptions {
@@ -279,6 +373,8 @@ pub struct RenderOptions {
     pub tab_line_spacing: f32,
     pub chords: ChordDisplay,
     pub chord_source: ChordSource,
+    /// The scales played; `None`: not shown.
+    pub scales: Option<ScaleDisplay>,
     /// Notes colored by finger; `None`: not.
     pub fingering: Option<FingerColoring>,
     /// "H" and "P" over the tab's hammer-ons and pull-offs.
@@ -315,6 +411,7 @@ impl Default for RenderOptions {
             tab_line_spacing: DEFAULT_TAB_LINE_SPACING,
             chords: ChordDisplay::default(),
             chord_source: ChordSource::File,
+            scales: None,
             fingering: None,
             hammer_letters: true,
             title: true,

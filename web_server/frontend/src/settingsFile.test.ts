@@ -34,6 +34,9 @@ const defaults = (): DialogSettings => ({
   zoom: 100,
   gameColors: "off",
   fingerColors: ["#3498db", "#2ecc71", "#e67e22", "#e74c3c"],
+  scaleDiagrams: "off",
+  scaleOutside: false,
+  scaleOutsideColor: "#9b59b6",
   styleIconsFrom: 10,
   asciiTabWidth: 80,
   hidePercussionOnOpen: false,
@@ -60,6 +63,9 @@ const custom = (): DialogSettings => {
     zoom: 130,
     gameColors: "finger",
     fingerColors: ["#000000", "#111111", "#222222", "#333333"],
+    scaleDiagrams: "changes",
+    scaleOutside: true,
+    scaleOutsideColor: "#444444",
     styleIconsFrom: 25,
     asciiTabWidth: 100,
     hidePercussionOnOpen: true,
@@ -145,6 +151,9 @@ describe("settings file", () => {
         "score.styleIconsFrom",
         "score.asciiTabWidth",
         "score.fingerColors",
+        "score.scaleDiagrams",
+        "score.scaleOutside",
+        "score.scaleOutsideColor",
         "score.hidePercussionOnOpen",
         "score.soundFont",
         "library.renamePattern",
@@ -193,7 +202,7 @@ describe("settings file", () => {
   it("imports a file with only its format: every setting at its default", () => {
     const { settings, defaulted } = imported(JSON.stringify({ format: SETTINGS_FORMAT }));
     expect(settings).toEqual(defaults());
-    expect(defaulted).toHaveLength(16);
+    expect(defaulted).toHaveLength(19);
   });
 
   it("reads the shortcuts one by one: invalid ones default, a shared key stays with the file's", () => {
