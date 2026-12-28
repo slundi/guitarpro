@@ -1,8 +1,10 @@
 // The note editor's operations (docs/Roadmap-editor.md, phase 2), applied to
 // alphaTab's model and kept in order with their undo.
 //
-// An operation is plain data addressed by position: phase 3 sends the list to
-// the server, and a tab's score loaded again gets it replayed.
+// An operation is plain data addressed by position: a tab's score loaded again
+// gets the list replayed, and saving sends it to the server, which does the
+// same to the file's song (`guitarpro::edit::notes`; `test/note_edits.json`
+// holds cases both run).
 //
 // alphaTab links notes to each other (ties, slides, hammer-ons) and rebuilds
 // those links in `finish()`, forgetting what no longer has a partner. An undo
@@ -272,18 +274,38 @@ function change(voice: Voice, op: Op): void {
   }
 }
 
-/** Do `op`; what to undo it with, `null` when it changes nothing. */
-function perform(score: Score, settings: alphaTab.Settings, op: Op): Change[] | null {
+/** A grace beat, which only alphaTab may have (GP3–5 keep grace notes on the
+ * note they lead to). */
+const isGrace = (beat: Beat | undefined): boolean => !!beat && beat.graceType !== alphaTab.model.GraceType.None;
+
+/** An operation done: what to undo it with, and its beat as the server counts
+ * them (without grace beats). */
+interface Done {
+  changes: Change[];
+  beat: number;
+}
+
+/** Whether grace notes let `op` be done: none edited, and nothing removed from
+ * or put after one (the file would not have the same result). */
+function graceAllows(voice: Voice, op: Op): boolean {
+  if (op.kind !== "insertBeat" && isGrace(voice.beats[op.at.beat])) return false;
+  const moves = op.kind === "insertBeat" || op.kind === "removeBeat" || op.kind === "removeNote" || op.kind === "rest";
+  return !moves || !isGrace(voice.beats[op.at.beat - 1]);
+}
+
+/** Do `op`; `null` when it changes nothing. */
+function perform(score: Score, settings: alphaTab.Settings, op: Op): Done | null {
   const staff = score.tracks[op.at.track]?.staves[op.at.staff];
   const voice = voiceAt(score, op.at);
-  if (!staff || !voice) return null;
+  if (!staff || !voice || !graceAllows(voice, op)) return null;
+  const beat = voice.beats.slice(0, op.at.beat).filter((other) => !isGrace(other)).length;
   // A tie needs a note before it on the string.
   if (op.kind === "tie" && op.on && !tieSource(score, op.at, op.string)) return null;
   const taken = snapshot(staff);
   change(voice, op);
   if (changesSince(taken).length === 0) return null;
   finish(score, staff, settings);
-  return changesSince(taken);
+  return { changes: changesSince(taken), beat };
 }
 
 /** The note a tie on `string` would hold: the last one before the beat. */
@@ -303,7 +325,7 @@ export function tieSource(score: Score, at: BeatRef, string: number): Note | nul
 
 /** A tab's edits, in order, with their undo and redo. */
 export class EditHistory {
-  private done: { op: Op; changes: Change[] }[] = [];
+  private done: (Done & { op: Op })[] = [];
   private undone: Op[] = [];
 
   /** The operations in effect. */
@@ -311,11 +333,17 @@ export class EditHistory {
     return this.done.map((step) => step.op);
   }
 
+  /** The operations as the server takes them: beats counted without grace
+   * beats. */
+  get savedOps(): Op[] {
+    return this.done.map((step) => ({ ...step.op, at: { ...step.op.at, beat: step.beat } }));
+  }
+
   /** Whether it changed something. */
   apply(score: Score, settings: alphaTab.Settings, op: Op): boolean {
-    const changes = perform(score, settings, op);
-    if (!changes) return false;
-    this.done.push({ op, changes });
+    const done = perform(score, settings, op);
+    if (!done) return false;
+    this.done.push({ op, ...done });
     this.undone = [];
     return true;
   }
@@ -343,9 +371,9 @@ export class EditHistory {
   redo(score: Score, settings: alphaTab.Settings): Op | null {
     const op = this.undone.pop();
     if (!op) return null;
-    const changes = perform(score, settings, op);
-    if (!changes) return null;
-    this.done.push({ op, changes });
+    const done = perform(score, settings, op);
+    if (!done) return null;
+    this.done.push({ op, ...done });
     return op;
   }
 
@@ -354,8 +382,8 @@ export class EditHistory {
     const ops = this.ops;
     this.done = [];
     for (const op of ops) {
-      const changes = perform(score, settings, op);
-      if (changes) this.done.push({ op, changes });
+      const done = perform(score, settings, op);
+      if (done) this.done.push({ op, ...done });
     }
   }
 }

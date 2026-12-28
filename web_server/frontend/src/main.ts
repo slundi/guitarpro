@@ -1,5 +1,7 @@
 import type { Direction } from "./editCursor";
 import { EditHistory } from "./editOps";
+import { saveNoteEdits } from "./noteSave";
+import { askUnsaved } from "./unsavedDialog";
 import { type EditCommand, initEditor } from "./editorView";
 import { abcUrl, lickAbcUrl, lossLabel, lossSummary, pastedFileName, type AbcText } from "./abc";
 import * as alphaTab from "@coderline/alphatab";
@@ -929,7 +931,7 @@ function profileFor(mode: string, score: alphaTab.model.Score | null = api.score
 }
 
 /** Each tab's note edits (docs/Roadmap-editor.md), with the shape of the
- * score they were made on. Kept while the page is: nothing saves them yet. */
+ * score they were made on, until saved into the file (or the page goes). */
 const editHistories = new Map<string, { history: EditHistory; shape: string }>();
 
 const shapeOf = (score: alphaTab.model.Score): string =>
@@ -954,6 +956,7 @@ api.scoreLoaded.on((score) => {
   }
   edits.history.replay(score, api.settings);
 });
+api.scoreLoaded.on(() => refreshNoteEditsBar());
 
 // Before the score is rendered.
 api.scoreLoaded.on((score) => {
@@ -1235,7 +1238,12 @@ const mergeView = initMergeView({
   },
   order: () => trackOrder ?? fileOrder(api.score?.tracks.length ?? 0),
   sessionId: () => currentScoreId,
-  saveBlocked: () => (!allowEdit ? t("merge.blocked.edit") : currentScorePath === null ? t("merge.blocked.upload") : null),
+  saveBlocked: () => {
+    if (!allowEdit) return t("merge.blocked.edit");
+    if (currentScorePath === null) return t("merge.blocked.upload");
+    // The new track would be a reason to drop the waiting note edits.
+    return (editsOfScore()?.history.ops.length ?? 0) > 0 ? t("noteEdit.pending") : null;
+  },
   sections: () => sectionSpans(activeFormTrack()?.sections ?? [], api.score?.masterBars.length ?? 0),
   markers: () =>
     api.score?.masterBars.map((bar) => (bar.section ? bar.section.text.trim() || bar.section.marker.trim() || null : null)) ?? [],
@@ -5514,7 +5522,7 @@ document.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (dismissTopOverlay()) { e.preventDefault(); return; }
     if (gameMode) { e.preventDefault(); setGameMode(false); return; }
-    if (editor.editing() && activeScoreTab(tabs)) { e.preventDefault(); editor.leave(); return; }
+    if (editor.editing() && activeScoreTab(tabs)) { e.preventDefault(); void requestLeaveEditing(); return; }
     tryStop();
     return;
   }
@@ -5571,6 +5579,13 @@ document.addEventListener("keydown", (e) => {
       e.preventDefault();
       editor.command(EDITOR_COMMANDS[action]);
       return;
+    case "editSave": {
+      // Not the browser's "Save page".
+      e.preventDefault();
+      const tab = activeScoreTab(tabs);
+      if (tab) void saveNotes(tab.key);
+      return;
+    }
     case "editToggle":
       if (activeScoreTab(tabs) && (editor.editing() || canEditScore())) {
         e.preventDefault();
@@ -5735,6 +5750,7 @@ function scoreEdited(bar: number): void {
   if (!score) return;
   applyChords(score);
   scalesView.notesChanged(false);
+  refreshNoteEditsBar();
   renderInProgress = true;
   api.renderScore(score, api.tracks.map((track) => track.index), { reuseViewport: true, firstChangedMasterBar: bar });
   tickCacheStale = true;
@@ -5793,7 +5809,8 @@ const editor = initEditor({
   moved: followCursor,
   history: () => {
     const tab = activeScoreTab(tabs);
-    if (!tab || !api.score || tab.sessionId !== currentScoreId) return null;
+    // None while they are being saved: what is sent is what is there.
+    if (!tab || !api.score || tab.sessionId !== currentScoreId || tab.key === savingNotes) return null;
     let edits = editHistories.get(tab.key);
     if (!edits) {
       edits = { history: new EditHistory(), shape: shapeOf(api.score) };
@@ -5815,7 +5832,7 @@ const editor = initEditor({
 /** Enter or leave edit mode, on the track last pressed (else the first shown). */
 function toggleEditing(): void {
   if (editor.editing()) {
-    editor.leave();
+    void requestLeaveEditing();
     return;
   }
   if (!scoreReady || !canEditScore() || api.tracks.length === 0) return;
@@ -5831,6 +5848,109 @@ function toggleEditing(): void {
   const beat = tickCacheStale ? null : api.tickCache?.findBeat(new Set([track]), api.tickPosition)?.beat ?? null;
   editor.enter(track, beat);
 }
+
+// ── Saving the note edits (docs/Roadmap-editor.md, phase 3) ──────────────────
+
+/** The tab whose edits are being saved. */
+let savingNotes: string | null = null;
+
+const unsavedCount = (key: string): number => editHistories.get(key)?.history.ops.length ?? 0;
+
+/** Show "Save notes (n)" while the open score has unsaved note edits. */
+function refreshNoteEditsBar(): void {
+  const count = editsOfScore()?.history.ops.length ?? 0;
+  document.getElementById("note-edits-bar")!.hidden = count === 0;
+  document.getElementById("note-edits-label")!.textContent = t("noteEdit.save", { count });
+}
+
+/** Write tab `key`'s edits into its file; whether they were. `leave`: edit
+ * mode ends once saved; `reload: false`: the tab is closing. */
+async function saveNotes(key: string, { leave = false, reload = true } = {}): Promise<boolean> {
+  const tab = findTab(tabs, key);
+  const edits = editHistories.get(key);
+  if (!tab || tab.sessionId === null || !edits || unsavedCount(key) === 0 || savingNotes !== null) return false;
+  editor.commit();
+  savingNotes = key;
+  try {
+    const deps = {
+      toast: (kind: "error", title: string, detail?: string) => showToast(kind, title, detail),
+      parseError: (res: Response) => parseApiError(res),
+    };
+    const saved = await saveNoteEdits(deps, tab.sessionId, edits.history.savedOps);
+    if (!saved) return false;
+    // In the file now: not to be done again on the score it loads.
+    editHistories.delete(key);
+    refreshNoteEditsBar();
+    showToast("success", t("noteEdit.done"), savedDetails(saved));
+    if (leave) editor.leave();
+    if (reload) reloadEdited(tab.sessionId);
+    return true;
+  } finally {
+    savingNotes = null;
+  }
+}
+
+/** Take the open score's note edits back: redo still has them. */
+function discardNotes(): void {
+  const edits = editsOfScore();
+  if (!edits || !api.score || savingNotes !== null) return;
+  editor.commit();
+  const count = edits.history.ops.length;
+  if (count === 0) return;
+  while (edits.history.undo(api.score, api.settings));
+  scoreEdited(0);
+  showToast("info", t("noteEdit.discarded", { count }), t("noteEdit.discarded.detail"));
+}
+
+/** Leave edit mode, asking what becomes of unsaved edits first. */
+async function requestLeaveEditing(): Promise<void> {
+  const tab = activeScoreTab(tabs);
+  const count = tab ? unsavedCount(tab.key) : 0;
+  if (!tab || count === 0) {
+    editor.leave();
+    return;
+  }
+  const choice = await askUnsaved(t("noteEdit.unsaved.leave", { count }), true);
+  if (choice === "stay") return;
+  if (choice === "save") {
+    await saveNotes(tab.key, { leave: true });
+    return;
+  }
+  if (choice === "discard") discardNotes();
+  editor.leave();
+}
+
+async function requestCloseScoreTab(key: string): Promise<void> {
+  const tab = findTab(tabs, key);
+  const count = unsavedCount(key);
+  if (tab && count > 0) {
+    const choice = await askUnsaved(t("noteEdit.unsaved.close", { name: tabLabel(tab), count }), false);
+    if (choice === "stay") return;
+    if (choice === "save" && !await saveNotes(key, { reload: false })) return;
+  }
+  closeScoreTab(key);
+}
+
+/** An edit moving the file's tracks would lose the waiting note edits. */
+function refusedWithUnsavedNotes(): boolean {
+  const tab = activeScoreTab(tabs);
+  if (!tab || unsavedCount(tab.key) === 0) return false;
+  showToast("info", t("noteEdit.pending"), t("noteEdit.pending.detail"));
+  return true;
+}
+
+document.getElementById("note-edits-save")!.addEventListener("click", () => {
+  const tab = activeScoreTab(tabs);
+  if (tab) void saveNotes(tab.key);
+});
+document.getElementById("note-edits-discard")!.addEventListener("click", discardNotes);
+
+// The browser asks before the page, and the edits with it, goes.
+window.addEventListener("beforeunload", (event) => {
+  if (![...editHistories.keys()].some((key) => unsavedCount(key) > 0)) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
 
 editModeBtn.addEventListener("click", () => {
   toggleEditing();
@@ -7927,7 +8047,7 @@ async function showMergedTrack(result: MergeSaved, first: number, second: number
   if (result.backup) details.push(t("merge.done.backup"));
   details.push(...(result.warnings ?? []));
   // The two originals may go now (22.2), from the reloaded score.
-  const removeOriginals = { label: t("merge.removeOriginals"), run: () => removeTracksView.open([first, second]) };
+  const removeOriginals = { label: t("merge.removeOriginals"), run: () => { if (!refusedWithUnsavedNotes()) removeTracksView.open([first, second]); } };
   showToast("success", t("merge.done", { name: result.name }), details.join("\n"), 12000, removeOriginals);
 
   pendingRestore = findTab(tabs, tab.key) ?? null;
@@ -7960,7 +8080,7 @@ async function writeTrackOrder(): Promise<void> {
   const id = currentScoreId;
   const order = trackOrder;
   const buttons = orderWriteButtons();
-  if (!id || !order || !canEditScore() || buttons.some((button) => button.disabled)) return;
+  if (!id || !order || !canEditScore() || buttons.some((button) => button.disabled) || refusedWithUnsavedNotes()) return;
   const post = (path: string, body: object): Promise<Response> =>
     fetch(`/api/score/${id}${path}`, {
       method: "POST",
@@ -8052,7 +8172,7 @@ function trackMenuItems(index: number): TrackMenuItem[] {
     }
   }
   items.push(...chordMenuItems(index));
-  if (count >= 2) items.push({ label: t("trackMenu.remove"), run: () => removeTracksView.open([index]) });
+  if (count >= 2) items.push({ label: t("trackMenu.remove"), run: () => { if (!refusedWithUnsavedNotes()) removeTracksView.open([index]); } });
   return items;
 }
 
@@ -11236,7 +11356,7 @@ function persistTabs(): void {
 function renderTabs(): void {
   renderTabStrip(tabs, {
     activate: (tab) => void switchTo(tab),
-    close: closeScoreTab,
+    close: (key) => void requestCloseScoreTab(key),
   });
   showPage(tabs.active);
   // Playback stays reachable from every tab while a score is loaded.

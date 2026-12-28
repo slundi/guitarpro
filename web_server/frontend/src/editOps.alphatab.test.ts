@@ -192,3 +192,55 @@ it("numbers the durations from the whole note", () => {
   expect([1, 2, 3, 4, 5, 6, 7].map(durationOf)).toEqual([1, 2, 4, 8, 16, 32, 64]);
   expect(durationIndex(alphaTab.model.Duration.Eighth)).toBe(4);
 });
+
+/** A bar as `bar_notation` writes it (guitarpro/src/edit/notes.rs). */
+function barNotation(score: Score, bar: number): string[][] {
+  const voices = score.tracks[0].staves[0].bars[bar].voices.map((voice) => {
+    const written = voice.beats
+      .filter((beat) => beat.graceType === alphaTab.model.GraceType.None)
+      .map((beat) => {
+        if (beat.isEmpty) return "4 r";
+        const tuplet = beat.tupletNumerator > 0 ? `/${beat.tupletNumerator}:${beat.tupletDenominator}` : "";
+        const notes = [...beat.notes]
+          .sort((first, second) => first.string - second.string)
+          .map((note) => ` ${note.string}:${note.isDead ? "x" : note.fret}${note.isTieDestination ? "~" : ""}`);
+        return `${beat.duration}${".".repeat(beat.dots)}${tuplet}${notes.join("") || " r"}`;
+      });
+    return written.length > 0 ? written : ["4 r"];
+  });
+  while (voices.length > 0 && voices[voices.length - 1].join() === "4 r") voices.pop();
+  return voices;
+}
+
+/** The cases the server's apply runs too. */
+const shared = JSON.parse(readFileSync(new URL("../../../test/note_edits.json", import.meta.url), "utf8")) as {
+  name: string;
+  file: string;
+  ops: Op[];
+  bars: [number, string[][]][];
+}[];
+
+describe("the server's cases", () => {
+  it.each(shared)("$name", ({ file, ops, bars }) => {
+    const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(
+      new Uint8Array(readFileSync(new URL(`../../../test/${file}`, import.meta.url))),
+      settings,
+    );
+    const history = new EditHistory();
+    for (const op of ops) expect(history.apply(score, settings, op)).toBe(true);
+    for (const [bar, voices] of bars) expect(barNotation(score, bar), `bar ${bar}`).toEqual(voices);
+    expect(history.savedOps).toEqual(ops);
+  });
+});
+
+it("counts beats for the server without grace beats, and keeps clear of them", () => {
+  const score = fromTex(":8 3.3{gr} 5.3 7.3 r r");
+  const history = new EditHistory();
+  const apply = (op: Op) => history.apply(score, settings, op);
+  expect(apply({ kind: "fret", at: at(0, 0), string: 4, fret: 1, duration: 3 })).toBe(false);
+  expect(apply({ kind: "removeBeat", at: at(0, 1) })).toBe(false);
+  expect(apply({ kind: "insertBeat", at: at(0, 1), duration: 3, dots: 0 })).toBe(false);
+  expect(apply({ kind: "fret", at: at(0, 1), string: 4, fret: 2, duration: 3 })).toBe(true);
+  expect(history.savedOps[0].at.beat).toBe(0);
+  expect(history.ops[0].at.beat).toBe(1);
+});

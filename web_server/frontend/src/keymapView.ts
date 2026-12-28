@@ -86,6 +86,7 @@ const LABELS: Record<ShortcutId, MessageKey> = {
   editInsert: "shortcuts.editInsert",
   editUndo: "shortcuts.editUndo",
   editRedo: "shortcuts.editRedo",
+  editSave: "shortcuts.editSave",
 };
 
 /** The editor's digit keys: fixed, matched by their place on the keyboard. */

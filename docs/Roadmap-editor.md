@@ -4,8 +4,7 @@ Goal: enter and change notes on the standard staff and on tab, in the web
 viewer, mostly from the keyboard, with fewer keystrokes and fewer modes than
 existing software.
 
-Status (2026-12-28): phases 0 to 2 done, decisions settled. Next: phase 3
-(until then, edits are lost with the page).
+Status (2026-12-28): phases 0 to 3 done, decisions settled. Next: phase 4.
 
 ## What alphaTab gives (1.9)
 
@@ -82,6 +81,7 @@ like the rest), active only while edit mode is on.
 | Move                         | ←/→ beat, ↑/↓ string (tab), Ctrl+←/→ bar                  |
 | Delete / insert              | Delete, Backspace, Insert (beat before)                   |
 | Undo / redo                  | Ctrl+Z / Ctrl+Shift+Z                                     |
+| Save into the file           | Ctrl+S                                                    |
 
 Notes:
 
@@ -199,11 +199,25 @@ MIDI after a short pause in typing, not at each key.
 
 ## Phase 3 — Save
 
-- Send the operations to the server, apply them in Rust, through the 22.0
-  pipeline (rewrite loss shown, `.bak`, 409 stamp). Shared test cases so the
-  TypeScript preview and the Rust apply give the same result.
-- Leaving edit mode or closing the tab (or the page) with unsaved edits asks
-  first.
+**Done** (`guitarpro/src/edit/notes.rs`, `POST /api/score/{id}/notes[/check]`,
+`src/noteSave.ts`).
+
+- "Save notes (n)" / "Discard" above the tracks, and Ctrl+S in edit mode
+  (rebindable). The operations are applied to the song in Rust and saved
+  through the 22.0 pipeline: check, confirmation (what else the rewrite
+  changes, the edited track included), `.bak`, 409 if the file changed on
+  disk. A save is refused when an edited bar doesn't read back as edited.
+- After a save the score is loaded again; its undo history starts over.
+- Discard undoes every edit; redo still has them.
+- E, Esc or ✏ Edit with unsaved edits asks: Save / Discard / Keep for later /
+  Cancel. Game mode and showing several tracks leave silently, edits kept.
+  Closing the tab asks Save / Discard / Cancel; leaving the page, the browser's
+  own prompt.
+- Removing, reordering and merging tracks are refused while note edits wait.
+- Grace notes can't be edited, nor notes or beats removed or beats inserted
+  right after one (GP3–5 keep them on the note, GP6–7 as beats).
+- Only a track's first staff can be saved.
+- `test/note_edits.json` holds cases run by both `cargo test` and `pnpm test`.
 
 ## Phase 4 — Standard staff entry
 

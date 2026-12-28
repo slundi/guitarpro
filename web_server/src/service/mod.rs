@@ -35,6 +35,7 @@ pub mod moved_files;
 pub mod musicbrainz;
 pub mod names;
 pub mod notation;
+pub mod note_edit;
 pub mod organize;
 pub mod paths;
 pub mod presets;

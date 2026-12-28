@@ -1,0 +1,485 @@
+[
+  {
+    "name": "gp5: frets, a note removed, a duration, a tie that follows its note",
+    "file": "001_Funky_Guy.gp5",
+    "ops": [
+      {
+        "kind": "fret",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 0
+        },
+        "string": 3,
+        "fret": 7,
+        "duration": 3
+      },
+      {
+        "kind": "fret",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 1
+        },
+        "string": 2,
+        "fret": 12,
+        "duration": 3
+      },
+      {
+        "kind": "removeNote",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 2
+        },
+        "string": 4
+      },
+      {
+        "kind": "duration",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 3
+        },
+        "duration": 4,
+        "dots": 1
+      },
+      {
+        "kind": "tie",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 5
+        },
+        "string": 4,
+        "on": true,
+        "duration": 3
+      },
+      {
+        "kind": "fret",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 4
+        },
+        "string": 4,
+        "fret": 2,
+        "duration": 3
+      }
+    ],
+    "bars": [
+      [
+        0,
+        [
+          [
+            "4 2:3 3:7",
+            "4 2:12",
+            "8 r",
+            "8. 4:5",
+            "8 4:2",
+            "8 4:2~"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "name": "gp5: beats added, removed and made a rest",
+    "file": "001_Funky_Guy.gp5",
+    "ops": [
+      {
+        "kind": "insertBeat",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 6
+        },
+        "duration": 3,
+        "dots": 0
+      },
+      {
+        "kind": "insertBeat",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 0
+        },
+        "duration": 5,
+        "dots": 0
+      },
+      {
+        "kind": "removeBeat",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 1
+        }
+      },
+      {
+        "kind": "rest",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 1
+        },
+        "duration": 3
+      }
+    ],
+    "bars": [
+      [
+        0,
+        [
+          [
+            "16 r",
+            "4 r",
+            "8 4:5",
+            "8 4:5",
+            "8 4:3",
+            "8 4:5",
+            "4 r"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "name": "gp5: a tie's origin removed leaves a note; untied",
+    "file": "001_Funky_Guy.gp5",
+    "ops": [
+      {
+        "kind": "tie",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 1
+        },
+        "string": 2,
+        "on": true,
+        "duration": 3
+      },
+      {
+        "kind": "removeNote",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 0
+        },
+        "string": 2
+      },
+      {
+        "kind": "tie",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 3
+        },
+        "string": 4,
+        "on": true,
+        "duration": 3
+      },
+      {
+        "kind": "tie",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 3
+        },
+        "string": 4,
+        "on": false,
+        "duration": 3
+      }
+    ],
+    "bars": [
+      [
+        0,
+        [
+          [
+            "4 r",
+            "4 2:3",
+            "8 4:5",
+            "8 4:5",
+            "8 4:3",
+            "8 4:5"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "name": "gp5: a bar emptied, then typed in",
+    "file": "001_Funky_Guy.gp5",
+    "ops": [
+      {
+        "kind": "removeBeat",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 1,
+          "voice": 0,
+          "beat": 0
+        }
+      },
+      {
+        "kind": "removeBeat",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 1,
+          "voice": 0,
+          "beat": 0
+        }
+      },
+      {
+        "kind": "removeBeat",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 1,
+          "voice": 0,
+          "beat": 0
+        }
+      },
+      {
+        "kind": "removeBeat",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 1,
+          "voice": 0,
+          "beat": 0
+        }
+      },
+      {
+        "kind": "removeBeat",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 1,
+          "voice": 0,
+          "beat": 0
+        }
+      },
+      {
+        "kind": "removeBeat",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 1,
+          "voice": 0,
+          "beat": 0
+        }
+      },
+      {
+        "kind": "removeBeat",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 1,
+          "voice": 0,
+          "beat": 0
+        }
+      },
+      {
+        "kind": "removeBeat",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 1,
+          "voice": 0,
+          "beat": 0
+        }
+      },
+      {
+        "kind": "fret",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 1,
+          "voice": 0,
+          "beat": 0
+        },
+        "string": 1,
+        "fret": 1,
+        "duration": 5
+      }
+    ],
+    "bars": [
+      [
+        1,
+        [
+          [
+            "16 1:1"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "name": "barre.gp: strings from the lowest",
+    "file": "barre.gp",
+    "ops": [
+      {
+        "kind": "fret",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 3
+        },
+        "string": 6,
+        "fret": 10,
+        "duration": 3
+      },
+      {
+        "kind": "fret",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 0
+        },
+        "string": 1,
+        "fret": 3,
+        "duration": 3
+      },
+      {
+        "kind": "tie",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 1
+        },
+        "string": 1,
+        "on": true,
+        "duration": 3
+      },
+      {
+        "kind": "duration",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 2
+        },
+        "duration": 4,
+        "dots": 0
+      }
+    ],
+    "bars": [
+      [
+        0,
+        [
+          [
+            "4 1:3 4:5",
+            "4 1:3~ 4:5",
+            "8 4:5",
+            "4 6:10"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "name": "barre.gpx: strings from the lowest",
+    "file": "barre.gpx",
+    "ops": [
+      {
+        "kind": "fret",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 3
+        },
+        "string": 6,
+        "fret": 10,
+        "duration": 3
+      },
+      {
+        "kind": "fret",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 0
+        },
+        "string": 1,
+        "fret": 3,
+        "duration": 3
+      },
+      {
+        "kind": "tie",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 1
+        },
+        "string": 1,
+        "on": true,
+        "duration": 3
+      },
+      {
+        "kind": "duration",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 2
+        },
+        "duration": 4,
+        "dots": 0
+      }
+    ],
+    "bars": [
+      [
+        0,
+        [
+          [
+            "4 1:3 4:5",
+            "4 1:3~ 4:5",
+            "8 4:5",
+            "4 6:10"
+          ]
+        ]
+      ]
+    ]
+  }
+]

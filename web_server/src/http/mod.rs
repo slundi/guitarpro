@@ -31,6 +31,7 @@ mod lyrics_edit;
 mod merge;
 mod metadata;
 mod musicbrainz;
+mod note_edit;
 mod open;
 mod organize;
 mod presets;
@@ -143,6 +144,8 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/score/{id}/merge/preview", post(merge::preview))
         .route("/api/score/{id}/chords", post(chord_edit::save))
         .route("/api/score/{id}/chords/check", post(chord_edit::check))
+        .route("/api/score/{id}/notes", post(note_edit::save))
+        .route("/api/score/{id}/notes/check", post(note_edit::check))
         .route(
             "/api/score/{id}/lyrics/project",
             post(lyrics_edit::save_project),

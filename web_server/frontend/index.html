@@ -485,8 +485,13 @@
         <div id="track-order-bar" class="edit-only" hidden>
           <button type="button" id="track-order-write" title="Save the tracks in the order shown into the file itself (the whole file is written again)…" data-i18n-title="trackOrder.write.title">💾 <span data-i18n="trackOrder.write">Write this order into the file</span></button>
         </div>
+        <!-- Note edits not yet in the file -->
+        <div id="note-edits-bar" class="edit-only pending-bar" hidden>
+          <button type="button" id="note-edits-save">💾 <span id="note-edits-label">Save notes</span></button>
+          <button type="button" id="note-edits-discard" data-i18n="noteEdit.discard">Discard</button>
+        </div>
         <!-- Hand-edited chords waiting to be written into the file (22.6c) -->
-        <div id="chord-edits-bar" class="edit-only" hidden>
+        <div id="chord-edits-bar" class="edit-only pending-bar" hidden>
           <button type="button" id="chord-edits-save">💾 <span id="chord-edits-label">Save chords</span></button>
           <button type="button" id="chord-edits-discard" data-i18n="chordEdit.discard">Discard</button>
         </div>
@@ -1037,6 +1042,25 @@
           <button id="file-edit-alt" hidden></button>
           <button id="file-edit-cancel" data-i18n="common.cancel">Cancel</button>
           <button id="file-edit-save" class="meta-primary" data-i18n="fileEdit.save">Save into the file</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Unsaved note edits (docs/Roadmap-editor.md, phase 3) -->
+    <div id="unsaved-dialog" class="files-modal-overlay" role="alertdialog" aria-modal="true" aria-labelledby="unsaved-title" aria-describedby="unsaved-message">
+      <div class="files-modal-box file-edit-box">
+        <div class="files-modal-header">
+          <span class="files-modal-title" id="unsaved-title" data-i18n="noteEdit.unsaved.title">Unsaved note edits</span>
+          <div style="flex:1"></div>
+          <button id="unsaved-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+        </div>
+        <div class="meta-dialog-body" id="unsaved-message"></div>
+        <div class="file-edit-actions">
+          <div style="flex:1"></div>
+          <button type="button" data-choice="stay" data-i18n="common.cancel">Cancel</button>
+          <button type="button" data-choice="discard" data-i18n="noteEdit.discard">Discard</button>
+          <button type="button" data-choice="keep" id="unsaved-keep" data-i18n="noteEdit.unsaved.keep">Keep for later</button>
+          <button type="button" data-choice="save" class="meta-primary" data-i18n="noteEdit.unsaved.save">Save…</button>
         </div>
       </div>
     </div>

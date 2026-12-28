@@ -17,6 +17,7 @@
 //! version as `<name>.bak`, replaces the file, then what the server knows
 //! of it follows (index row, favorites, open sessions).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -70,6 +71,10 @@ pub struct Edited<T> {
     /// tracks, its index after (`None`: removed). The user's data kept by
     /// track index follows it once the file is saved.
     pub remap: Option<Vec<Option<usize>>>,
+    /// Bars (0-based) the edit rewrites in tracks it otherwise leaves alone,
+    /// by the track's index after: the edit checks them itself, the rest of
+    /// the track is checked against the file read back.
+    pub edited_bars: BTreeMap<usize, BTreeSet<usize>>,
 }
 
 impl<T> Edited<T> {
@@ -83,6 +88,7 @@ impl<T> Edited<T> {
             outcome,
             origins,
             remap: None,
+            edited_bars: BTreeMap::new(),
         }
     }
 
@@ -100,6 +106,7 @@ impl<T> Edited<T> {
             outcome,
             origins,
             remap: Some(remap),
+            edited_bars: BTreeMap::new(),
         }
     }
 }
@@ -284,7 +291,7 @@ fn follow_tracks(
 }
 
 /// Consecutive bars as ranges.
-fn bar_ranges(bars: &[u32]) -> Vec<BarRange> {
+pub(crate) fn bar_ranges(bars: &[u32]) -> Vec<BarRange> {
     let mut ranges: Vec<BarRange> = Vec::new();
     for &bar in bars {
         match ranges.last_mut() {
@@ -311,6 +318,7 @@ fn track_name(song: &Song, index: usize) -> String {
 fn changed_tracks(
     file: &LoadedFile,
     origins: &[Option<usize>],
+    edited_bars: &BTreeMap<usize, BTreeSet<usize>>,
     reread: &LoadedFile,
 ) -> (Vec<TrackChange>, bool) {
     // The session's song as the edit sees it: what its writer can say of
@@ -323,13 +331,16 @@ fn changed_tracks(
         .enumerate()
         .filter_map(|(new, old)| Some((new, (*old)?)))
         .filter_map(|(new, old)| {
-            let diff = match (before.tracks.get(old), after.tracks.get(new)) {
+            let mut diff = match (before.tracks.get(old), after.tracks.get(new)) {
                 (Some(was), Some(is)) => track_diff(&before, was, after, is),
                 _ => TrackDiff {
                     setup: true,
                     ..TrackDiff::default()
                 },
             };
+            if let Some(edited) = edited_bars.get(&new) {
+                diff.bars.retain(|&bar| !edited.contains(&(bar as usize)));
+            }
             (!diff.is_empty()).then(|| TrackChange {
                 track: old,
                 name: track_name(&file.song, old),
@@ -394,7 +405,8 @@ fn trial<E: FileEdit>(
     edit.verify(&edited.outcome, &reread).map_err(|reason| {
         ServiceError::Encode(format!("the edited file reads back wrong: {reason}"))
     })?;
-    let (changed, timeline_changed) = changed_tracks(file, &edited.origins, &reread);
+    let (changed, timeline_changed) =
+        changed_tracks(file, &edited.origins, &edited.edited_bars, &reread);
     Ok(Trial {
         outcome: edited.outcome,
         data,

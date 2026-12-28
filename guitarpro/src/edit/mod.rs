@@ -5,4 +5,5 @@
 pub mod chords;
 pub mod lyrics;
 pub mod merge_tracks;
+pub mod notes;
 pub mod tracks;

@@ -56,6 +56,7 @@ export const KEY_ACTIONS = [
   "editInsert",
   "editUndo",
   "editRedo",
+  "editSave",
 ] as const;
 export type KeyAction = (typeof KEY_ACTIONS)[number];
 
@@ -68,7 +69,7 @@ export type ShortcutId = KeyAction | RowAction;
 /** The actions of edit mode (Settings › Keyboard lists them apart). */
 export const EDITOR_ACTIONS = [
   "editLeft", "editRight", "editUp", "editDown", "editBarLeft", "editBarRight",
-  "editRest", "editDot", "editTie", "editDelete", "editBackspace", "editInsert", "editUndo", "editRedo",
+  "editRest", "editDot", "editTie", "editDelete", "editBackspace", "editInsert", "editUndo", "editRedo", "editSave",
 ] as const;
 export type EditorAction = (typeof EDITOR_ACTIONS)[number];
 
@@ -170,6 +171,7 @@ export const DEFAULT_KEYMAP: Keymap = {
     editInsert: [stroke("Insert", "Insert")],
     editUndo: [{ ...stroke("z", "KeyZ"), ctrl: true }],
     editRedo: [{ ...stroke("Z", "KeyZ", true), ctrl: true }],
+    editSave: [{ ...stroke("s", "KeyS"), ctrl: true }],
   },
   rows: {
     mixerSolo: { row: "digits", modifier: "none" },

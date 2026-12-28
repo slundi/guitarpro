@@ -1,0 +1,272 @@
+//! The web editor's note edits written into an open score's file
+//! (docs/Roadmap-editor.md, phase 3), through the file edit pipeline
+//! (`file_edit`): the operations the viewer previewed are applied to the
+//! song (`guitarpro::edit::notes`), the edited bars are read back as
+//! written, and what else the rewrite changes is shown before saving.
+//!
+//! Saving is off unless the server runs with `--allow-edit`.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use guitarpro::Song;
+use guitarpro::edit::notes::{GraceBeats, Op, apply_ops, bar_notation};
+use serde::{Deserialize, Serialize};
+
+use super::error::ServiceError;
+use super::file_edit::{self, Accepted, BarRange, EditCheck, EditSaved, Edited, FileEdit};
+use super::metadata::MetadataService;
+use super::score_file::LoadedFile;
+
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct NotesRequest {
+    /// The editor's operations, in the order made.
+    pub ops: Vec<Op>,
+    /// The changes beyond the edit the user agreed to, from a check.
+    #[serde(default)]
+    pub accept: Accepted,
+}
+
+/// The bars an edit writes in one track.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct TrackNotes {
+    pub track: usize,
+    pub name: String,
+    pub bars: Vec<BarRange>,
+}
+
+/// A bar as it must read back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ExpectedBar {
+    track: usize,
+    bar: usize,
+    voices: Vec<Vec<String>>,
+}
+
+/// What a note edit makes (in the check and the save).
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct NotesEdited {
+    /// The tracks it touches, in the file's order.
+    pub tracks: Vec<TrackNotes>,
+    #[serde(skip)]
+    expected: Vec<ExpectedBar>,
+}
+
+pub type NotesSaved = EditSaved<NotesEdited>;
+
+struct NotesEdit {
+    ops: Vec<Op>,
+}
+
+fn refused(reason: impl Into<String>) -> ServiceError {
+    ServiceError::invalid("Can't save these notes", reason.into())
+}
+
+/// How the viewer has the grace notes of a file of extension `ext`: GP3–5
+/// files are shown as they are, the others as GP6–7 ones (MuseScore
+/// converted to GPX).
+fn grace_beats(ext: &str) -> GraceBeats {
+    if matches!(ext, "gp3" | "gp4" | "gp5") {
+        GraceBeats::OnNotes
+    } else {
+        GraceBeats::AsBeats
+    }
+}
+
+impl FileEdit for NotesEdit {
+    type Outcome = NotesEdited;
+
+    fn apply(&self, song: &mut Song, ext: &str) -> Result<Edited<NotesEdited>, ServiceError> {
+        if self.ops.is_empty() {
+            return Err(refused("Nothing changes"));
+        }
+        let grace = grace_beats(ext);
+        let edited = apply_ops(song, &self.ops, grace).map_err(|err| refused(err.to_string()))?;
+        let mut tracks = Vec::with_capacity(edited.len());
+        let mut expected = Vec::new();
+        for (&track, bars) in &edited {
+            let Some(found) = song.tracks.get(track) else {
+                continue;
+            };
+            let numbers: Vec<u32> = bars
+                .iter()
+                .filter_map(|&bar| u32::try_from(bar).ok())
+                .collect();
+            tracks.push(TrackNotes {
+                track,
+                name: found.name.trim().to_owned(),
+                bars: file_edit::bar_ranges(&numbers),
+            });
+            expected.extend(bars.iter().map(|&bar| ExpectedBar {
+                track,
+                bar,
+                voices: bar_notation(found, bar, grace),
+            }));
+        }
+        let outcome = NotesEdited { tracks, expected };
+        let mut made = Edited::keeping(outcome, song.tracks.len(), song, &[]);
+        made.edited_bars = edited;
+        Ok(made)
+    }
+
+    fn verify(&self, outcome: &NotesEdited, reread: &LoadedFile) -> Result<(), String> {
+        let grace = grace_beats(&reread.ext);
+        for expected in &outcome.expected {
+            let read = reread
+                .song
+                .tracks
+                .get(expected.track)
+                .map(|track| bar_notation(track, expected.bar, grace));
+            if read.as_ref() != Some(&expected.voices) {
+                return Err(format!(
+                    "bar {} of track {} can't be kept in this format",
+                    expected.bar + 1,
+                    expected.track + 1
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What writing the notes into the session's file would do, without
+/// writing.
+pub async fn check(
+    metadata: &MetadataService,
+    root: &Path,
+    file: Arc<LoadedFile>,
+    request: NotesRequest,
+) -> Result<EditCheck<NotesEdited>, ServiceError> {
+    let edit = NotesEdit { ops: request.ops };
+    file_edit::check(metadata, root, file, edit).await
+}
+
+/// Write the notes into the session's file, over it.
+pub async fn save(
+    metadata: &MetadataService,
+    root: &Path,
+    file: Arc<LoadedFile>,
+    request: NotesRequest,
+) -> Result<NotesSaved, ServiceError> {
+    let edit = NotesEdit { ops: request.ops };
+    file_edit::save(metadata, root, file, request.accept, edit).await
+}
+
+#[cfg(test)]
+mod tests {
+    use guitarpro::edit::notes::Address;
+
+    use super::*;
+    use crate::service::edit_fixtures::{TestResult, setup_written};
+    use crate::service::score_file::load_file_from_disk;
+
+    fn at(bar: usize, beat: usize) -> Address {
+        Address {
+            track: 0,
+            staff: 0,
+            bar,
+            voice: 0,
+            beat,
+        }
+    }
+
+    fn some_edits() -> Vec<Op> {
+        vec![
+            Op::Fret {
+                at: at(0, 0),
+                string: 2,
+                fret: 7,
+                duration: 3,
+            },
+            Op::Tie {
+                at: at(0, 1),
+                string: 2,
+                on: true,
+                duration: 3,
+            },
+            Op::InsertBeat {
+                at: at(1, 0),
+                duration: 5,
+                dots: 1,
+            },
+            Op::Rest {
+                at: at(2, 0),
+                duration: 3,
+            },
+        ]
+    }
+
+    fn request(ops: Vec<Op>, accept: Accepted) -> NotesRequest {
+        NotesRequest { ops, accept }
+    }
+
+    fn agreed<T>(check: &EditCheck<T>) -> Accepted {
+        Accepted {
+            tracks: check.changed.iter().map(|change| change.track).collect(),
+            timeline: check.timeline_changed,
+        }
+    }
+
+    #[tokio::test]
+    async fn each_format_keeps_the_edited_bars() -> TestResult {
+        for ext in ["gp3", "gp4", "gp5", "gpx", "gp", "mscz"] {
+            let setup = setup_written(ext)?;
+            let file = || Arc::clone(&setup.file);
+            let ops = some_edits();
+            let checked = check(
+                &setup.metadata,
+                &setup.root,
+                file(),
+                request(ops.clone(), Accepted::default()),
+            )
+            .await
+            .map_err(|err| format!("{ext}: {err}"))?;
+            let [track] = checked.outcome.tracks.as_slice() else {
+                return Err(format!("{ext}: {:?}", checked.outcome.tracks).into());
+            };
+            assert_eq!(track.bars, [BarRange { first: 0, last: 2 }], "{ext}");
+            if matches!(ext, "gp4" | "gp5" | "gpx" | "gp") {
+                assert_eq!(checked.changed, [], "{ext}");
+            }
+            let accept = agreed(&checked);
+            save(
+                &setup.metadata,
+                &setup.root,
+                file(),
+                request(ops.clone(), accept),
+            )
+            .await?;
+            let reread = load_file_from_disk(&setup.path)?;
+            let grace = grace_beats(ext);
+            let mut song = setup.file.song.clone();
+            apply_ops(&mut song, &ops, grace)?;
+            for bar in 0..3 {
+                assert_eq!(
+                    bar_notation(&reread.song.tracks[0], bar, grace),
+                    bar_notation(&song.tracks[0], bar, grace),
+                    "{ext}: bar {bar}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn refusals() -> TestResult {
+        let setup = setup_written("gp5")?;
+        let nothing = Vec::new();
+        let nowhere = vec![Op::RemoveBeat { at: at(9999, 0) }];
+        for ops in [nothing, nowhere] {
+            let result = check(
+                &setup.metadata,
+                &setup.root,
+                Arc::clone(&setup.file),
+                request(ops, Accepted::default()),
+            )
+            .await;
+            assert!(matches!(result, Err(ServiceError::Invalid { .. })));
+        }
+        Ok(())
+    }
+}
