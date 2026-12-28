@@ -390,6 +390,10 @@ import {
   type IndexedBars,
   type RepeatsData,
   FINGER_COLORS,
+  DEFAULT_FINGER_COLORS,
+  PREF_FINGER_COLORS,
+  parseFingerColors,
+  setFingerColors,
   type FingeringStyle,
   PREF_FINGERING_STYLE,
   besideBadge,
@@ -569,6 +573,7 @@ import { midiFileName, midiRequest, singingTracks } from "./midiExport";
 import { EngineSwitch, PREF_SCORE_ENGINE, type ScoreEngineName, parseScoreEngine, viewChanges } from "./renderer/engine";
 import { ScoreRenderer, type ScoreSource } from "./renderer/scoreRenderer";
 import { shownChords } from "./renderer/chords";
+import { fingerMarks } from "./renderer/fingers";
 
 // Files checked for a batch edit, one selection per list (Part 15.4; wired
 // in "Editing files' info" below).
@@ -915,6 +920,11 @@ const engineNoticeText = document.getElementById("engine-notice-text")!;
 const ourRenderer = new ScoreRenderer({
   source: () => drawnSource,
   showGlyphs: (svg) => { document.getElementById("renderer-glyphs")!.innerHTML = svg; },
+  // The "Colored" fingering too.
+  fingering: () => (coloredNotes.size === 0 ? null : {
+    colors: FINGER_COLORS.slice(1).join(","),
+    marks: fingerMarks(coloredNotes.keys()),
+  }),
   // Detected chords and hand edits are only on the model.
   chords: (score) => shownChords(score, chordsMode !== "off" || ((currentScoreId && pendingChordsBySession.get(currentScoreId)?.count) || 0) > 0),
   failed: (error) => {
@@ -958,7 +968,6 @@ function showEngineNotice(): void {
     chordShapes: chordPicks.length > 0,
     bass: bassRemovals.length > 0,
     lyrics: lyricSources.size > 0,
-    fingerColors: coloredNotes.size > 0,
     scales: beatTexts.has("scale"),
     setups: beatTexts.has("setup"),
   });
@@ -1805,6 +1814,19 @@ function uncolorFingeringNotes(): boolean {
   }
   coloredNotes.clear();
   return true;
+}
+
+setFingerColors(parseFingerColors(readPref(PREF_FINGER_COLORS)));
+
+/** New colors from Settings: kept, and put on what shows fingers. The
+ * caller draws the score again. */
+function changeFingerColors(colors: string[]): void {
+  writePref(PREF_FINGER_COLORS, JSON.stringify(colors));
+  const colored = uncolorFingeringNotes();
+  setFingerColors(colors);
+  if (colored) colorFingeringNotes();
+  // The sidebar's swatches, when the analysis is shown.
+  if (hasFingering(fingeringData)) renderFindInfo();
 }
 
 /** Show the fingering as chosen (off, beside, colored) for the score now. */
@@ -10141,6 +10163,12 @@ const settingsHidePercussion = document.getElementById("settings-hide-percussion
 const settingsStyleThreshold = document.getElementById("settings-style-threshold") as HTMLInputElement;
 settingsStyleThreshold.min = String(MIN_STYLE_THRESHOLD_PCT);
 settingsStyleThreshold.max = String(MAX_STYLE_THRESHOLD_PCT);
+const settingsFingerColors = [1, 2, 3, 4].map(
+  (finger) => document.getElementById(`settings-finger-color-${finger}`) as HTMLInputElement,
+);
+document.getElementById("settings-finger-colors-default")!.addEventListener("click", () => {
+  settingsFingerColors.forEach((input, index) => { input.value = DEFAULT_FINGER_COLORS[index]; });
+});
 const settingsAsciiWidth = document.getElementById("settings-ascii-width") as HTMLInputElement;
 settingsAsciiWidth.min = String(MIN_ASCII_TAB_WIDTH);
 settingsAsciiWidth.max = String(MAX_ASCII_TAB_WIDTH);
@@ -10206,6 +10234,7 @@ function storedSettings(): DialogSettings {
     layout: layout in layoutModeMap ? layout : DEFAULT_LAYOUT,
     zoom: Math.round((isNaN(scale) ? 1 : scale) * 100),
     gameColors: gameColoring,
+    fingerColors: FINGER_COLORS.slice(1),
     styleIconsFrom: styleThreshold(),
     asciiTabWidth: asciiTabWidth(),
     hidePercussionOnOpen: loadFlag(browserStorage(), PREF_HIDE_PERCUSSION, false),
@@ -10227,6 +10256,7 @@ function defaultSettings(): DialogSettings {
     layout: DEFAULT_LAYOUT,
     zoom: Math.round(parseFloat(DEFAULT_SCALE) * 100),
     gameColors: parseNoteColoring(null),
+    fingerColors: [...DEFAULT_FINGER_COLORS],
     styleIconsFrom: DEFAULT_STYLE_THRESHOLD_PCT,
     asciiTabWidth: DEFAULT_ASCII_TAB_WIDTH,
     hidePercussionOnOpen: false,
@@ -10266,6 +10296,7 @@ function fillSettingsForm(values: DialogSettings): void {
   settingsZoomVal.textContent = `${values.zoom}%`;
   settingsSoundfont.value  = values.soundFont;
   settingsGameColors.value = values.gameColors;
+  settingsFingerColors.forEach((input, index) => { input.value = values.fingerColors[index]; });
   settingsStyleThreshold.value = String(values.styleIconsFrom);
   settingsAsciiWidth.value = String(values.asciiTabWidth);
   settingsHidePercussion.checked = values.hidePercussionOnOpen;
@@ -10286,6 +10317,7 @@ function readSettingsForm(): DialogSettings {
     layout: settingsLayout.value,
     zoom: isNaN(zoom) ? 100 : zoom,
     gameColors: settingsGameColors.value,
+    fingerColors: settingsFingerColors.map((input) => input.value),
     styleIconsFrom: clampStyleThreshold(settingsStyleThreshold.value),
     asciiTabWidth: clampAsciiTabWidth(settingsAsciiWidth.value),
     hidePercussionOnOpen: settingsHidePercussion.checked,
@@ -10628,6 +10660,7 @@ function applySettings(): void {
   writePref(PREF_SCORE_ENGINE, parseScoreEngine(settingsScoreEngine.value));
 
   setGameColoring(parseNoteColoring(settingsGameColors.value));
+  changeFingerColors(settingsFingerColors.map((input) => input.value));
   localStorage.setItem(PREF_STYLE_THRESHOLD, String(clampStyleThreshold(settingsStyleThreshold.value)));
   localStorage.setItem(PREF_ASCII_TAB_WIDTH, String(clampAsciiTabWidth(settingsAsciiWidth.value)));
   // Applies to the next fresh open, not to the scores open now.

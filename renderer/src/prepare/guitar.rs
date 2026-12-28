@@ -14,6 +14,7 @@ use guitarpro::model::optimized::note::{
 use super::spanners::{Endings, PlannedSlur, SlurEnd};
 use super::{BarContent, NoteRef, PlanBeat, PlannedBar, PlannedNote};
 use crate::options::ChordDisplay;
+use crate::scene::Rgb;
 
 /// A point of a bend or of the whammy bar.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -69,6 +70,9 @@ pub(crate) struct NoteMarks {
     pub slide_out: Option<bool>,
     pub harmonic: Option<HarmonicKind>,
     pub ghost: bool,
+    /// The finger coloring the note (1 index … 4 pinky) and its color.
+    pub finger: Option<u8>,
+    pub color: Option<Rgb>,
     /// Left-hand fingers (and string numbers), then right-hand ones.
     pub left: Vec<String>,
     pub right: Vec<String>,

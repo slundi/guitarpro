@@ -29,7 +29,7 @@ describe("score engine", () => {
   it("lists what the view changed", () => {
     const none = {
       transpose: false, chordShapes: false, bass: false, lyrics: false,
-      fingerColors: false, scales: false, setups: false,
+      scales: false, setups: false,
     };
     expect(viewChanges(none)).toEqual([]);
     expect(viewChanges({ ...none, lyrics: true, transpose: true })).toEqual(["transpose", "lyrics"]);

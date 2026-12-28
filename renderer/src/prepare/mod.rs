@@ -4,6 +4,7 @@
 //! across bars, the ties, slurs and lines; which staves are drawn.
 
 mod chords;
+mod fingers;
 mod groups;
 mod guitar;
 mod spanners;
@@ -405,6 +406,7 @@ pub(crate) fn plan_staff(
     let (shows_score, tab) = staves::shown_staves(score, track_index, track, options);
     let strings = tab.as_ref().map(|_| staves::string_count(score, track));
     chords::put(&mut bars, score, track_index, options, strings, flip);
+    fingers::put(&mut bars, score, track_index, options, flip);
     Ok(StaffPlan {
         track: track_index,
         bars,

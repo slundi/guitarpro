@@ -30,6 +30,9 @@ import {
   simileBars,
   simileHeading,
   simileLabel,
+  DEFAULT_FINGER_COLORS,
+  parseFingerColors,
+  setFingerColors
 } from "./analysis";
 
 function repeats(overrides: Partial<RepeatsData> = {}): RepeatsData {
@@ -305,5 +308,22 @@ describe("fingering styles", () => {
     expect(hexToRgb(" #E74C3C ")).toEqual([231, 76, 60]);
     expect(hexToRgb("blue")).toBeNull();
     expect(hexToRgb("#fff")).toBeNull();
+  });
+});
+
+describe("finger colors", () => {
+  it("reads four colors, else the defaults", () => {
+    const own = ["#000000", "#111111", "#222222", "#ABCDEF"];
+    expect(parseFingerColors(JSON.stringify(own))).toEqual(["#000000", "#111111", "#222222", "#abcdef"]);
+    for (const broken of [null, "nope", "[]", '["red","#111111","#222222","#333333"]']) {
+      expect(parseFingerColors(broken)).toEqual([...DEFAULT_FINGER_COLORS]);
+    }
+  });
+
+  it("colors the fingers with the ones set", () => {
+    setFingerColors(["#000000", "#111111", "#222222", "#333333"]);
+    expect([fingerColor(1), fingerColor(4)]).toEqual(["#000000", "#333333"]);
+    setFingerColors(DEFAULT_FINGER_COLORS);
+    expect(fingerColor(1)).toBe("#3498db");
   });
 });

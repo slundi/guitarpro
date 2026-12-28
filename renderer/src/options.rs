@@ -2,6 +2,7 @@
 
 use std::str::FromStr;
 
+use crate::scene::Rgb;
 use crate::smufl::SmuflError;
 
 /// Which staves a track shows.
@@ -174,6 +175,80 @@ pub struct ChordMark {
     pub first_fret: u8,
 }
 
+/// The colors of the four fretting fingers, from the index to the pinky.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct FingerColors(pub [Rgb; 4]);
+
+impl Default for FingerColors {
+    /// Blue, green, orange and red, as the web page's.
+    fn default() -> Self {
+        FingerColors([
+            Rgb(0x34, 0x98, 0xdb),
+            Rgb(0x2e, 0xcc, 0x71),
+            Rgb(0xe6, 0x7e, 0x22),
+            Rgb(0xe7, 0x4c, 0x3c),
+        ])
+    }
+}
+
+/// Four `#rrggbb` separated by commas.
+impl FromStr for FingerColors {
+    type Err = OptionParseError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let color = |text: &str| {
+            let hex = text.trim().strip_prefix('#')?;
+            if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return None;
+            }
+            let [_, red, green, blue] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+            Some(Rgb(red, green, blue))
+        };
+        let colors: Option<Vec<Rgb>> = value.split(',').map(color).collect();
+        colors
+            .and_then(|colors| <[Rgb; 4]>::try_from(colors).ok())
+            .map(FingerColors)
+            .ok_or_else(|| OptionParseError {
+                value: value.to_string(),
+                expected: "four #rrggbb colors separated by commas",
+            })
+    }
+}
+
+/// Whose fingers color the notes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum FingerSource {
+    /// The file's, and the fingering analysis for the notes it gives none.
+    #[default]
+    FileThenAnalysis,
+    /// The caller's; other notes keep what the file says, uncolored.
+    Given(Vec<FingerMark>),
+}
+
+/// The finger the caller gives a note.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct FingerMark {
+    /// The track's 0-based index.
+    pub track: usize,
+    /// The bar's 0-based index.
+    pub bar: u16,
+    /// Where its beat starts in the bar, at 960 ticks a quarter note.
+    pub onset: u32,
+    /// 1 = the lowest string.
+    pub string: u8,
+    pub fret: u8,
+    /// 1 index … 4 pinky.
+    pub finger: u8,
+}
+
+/// Fretted notes' heads and fret numbers in their finger's color, the
+/// finger's number beside the head.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FingerColoring {
+    pub colors: FingerColors,
+    pub source: FingerSource,
+}
+
 /// What [`render_svg`](crate::render_svg) draws.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderOptions {
@@ -204,6 +279,8 @@ pub struct RenderOptions {
     pub tab_line_spacing: f32,
     pub chords: ChordDisplay,
     pub chord_source: ChordSource,
+    /// Notes colored by finger; `None`: not.
+    pub fingering: Option<FingerColoring>,
     /// "H" and "P" over the tab's hammer-ons and pull-offs.
     pub hammer_letters: bool,
     /// On pages only: the title, artist and credits on the first one.
@@ -238,6 +315,7 @@ impl Default for RenderOptions {
             tab_line_spacing: DEFAULT_TAB_LINE_SPACING,
             chords: ChordDisplay::default(),
             chord_source: ChordSource::File,
+            fingering: None,
             hammer_letters: true,
             title: true,
             track_names: true,

@@ -333,8 +333,36 @@ export interface FingeringReport {
   }>;
 }
 
-/** Index 0 unused; 1 = index, 2 = middle, 3 = ring, 4 = pinky. */
-export const FINGER_COLORS = ["", "#3498db", "#2ecc71", "#e67e22", "#e74c3c"];
+/** localStorage key of the finger colors (Settings › Score & tabs). */
+export const PREF_FINGER_COLORS = "fingerColors";
+
+/** Index, middle, ring, pinky. */
+export const DEFAULT_FINGER_COLORS: readonly string[] = ["#3498db", "#2ecc71", "#e67e22", "#e74c3c"];
+
+/** The colors in use. Index 0 unused; 1 = index … 4 = pinky. */
+export const FINGER_COLORS = ["", ...DEFAULT_FINGER_COLORS];
+
+/** `value` as the four colors, `#rrggbb` in lower case; `undefined` for
+ * anything else. */
+export function fingerColorsFrom(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length !== DEFAULT_FINGER_COLORS.length) return undefined;
+  const valid = value.every((color) => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color));
+  return valid ? (value as string[]).map((color) => color.toLowerCase()) : undefined;
+}
+
+/** The stored colors; the defaults for none or a broken value. */
+export function parseFingerColors(stored: string | null): string[] {
+  try {
+    return fingerColorsFrom(JSON.parse(stored ?? "null")) ?? [...DEFAULT_FINGER_COLORS];
+  } catch {
+    return [...DEFAULT_FINGER_COLORS];
+  }
+}
+
+/** Use `colors` (index to pinky) from now on. */
+export function setFingerColors(colors: readonly string[]): void {
+  FINGER_COLORS.splice(1, DEFAULT_FINGER_COLORS.length, ...colors);
+}
 export const FINGER_NAMES = ["", "Index", "Middle", "Ring", "Pinky"];
 
 /** A finger's color; grey for one past the palette. */

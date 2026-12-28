@@ -307,6 +307,16 @@ impl RenderSettings {
             .map_err(|message| JsError::new(&message))
     }
 
+    /// Colors notes by finger: `colors` is four `#rrggbb` separated by
+    /// commas (index to pinky); `marks`, the page's fingers as JSON
+    /// (`renderer::FingerMark`), without which they are the file's and
+    /// the analysis's.
+    #[wasm_bindgen(js_name = setFingering)]
+    pub fn set_fingering(&mut self, colors: &str, marks: Option<String>) -> Result<(), JsError> {
+        self.fingering(colors, marks.as_deref())
+            .map_err(|message| JsError::new(&message))
+    }
+
     /// Whether the tab's hammer-ons and pull-offs have an "H" or "P".
     #[wasm_bindgen(js_name = setHammerLetters)]
     pub fn set_hammer_letters(&mut self, shown: bool) {
@@ -370,6 +380,20 @@ impl RenderSettings {
             .unwrap_or_else(|| LayoutFile::new(0, Vec::new()))
             .to_bytes()
             .map_err(|error| error.to_string())
+    }
+
+    fn fingering(&mut self, colors: &str, marks: Option<&str>) -> Result<(), String> {
+        let colors = colors
+            .parse()
+            .map_err(|error: renderer::OptionParseError| error.to_string())?;
+        let source = match marks {
+            Some(json) => renderer::FingerSource::Given(
+                serde_json::from_str(json).map_err(|error| error.to_string())?,
+            ),
+            None => renderer::FingerSource::FileThenAnalysis,
+        };
+        self.options.fingering = Some(renderer::FingerColoring { colors, source });
+        Ok(())
     }
 
     fn chord_marks(&mut self, json: &str) -> Result<(), String> {

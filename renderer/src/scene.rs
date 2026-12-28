@@ -3,8 +3,14 @@
 
 use crate::smufl::{BBox, Glyph, Path, Point, SmuflFont};
 
+/// A color of its own, where the rest is the current color.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Rgb(pub u8, pub u8, pub u8);
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
+    /// An item in a color.
+    Colored { color: Rgb, item: Box<Item> },
     /// A glyph with its origin at `at`.
     Glyph { glyph: Glyph, at: Point },
     /// A glyph drawn at `scale` (grace notes), its origin at `at`.
@@ -159,6 +165,25 @@ pub(crate) fn glyph_item(glyph: Glyph, at: Point, scale: f32) -> Item {
 }
 
 impl Item {
+    /// The item in `color`, when there is one.
+    pub(crate) fn colored(self, color: Option<Rgb>) -> Item {
+        match color {
+            Some(color) => Item::Colored {
+                color,
+                item: Box::new(self),
+            },
+            None => self,
+        }
+    }
+
+    /// The item without its color.
+    pub fn plain(&self) -> &Item {
+        match self {
+            Item::Colored { item, .. } => item.plain(),
+            other => other,
+        }
+    }
+
     /// Moves the item right by `dx`.
     pub fn shift_x(&mut self, dx: f32) {
         self.shift(dx, 0.0);
@@ -167,6 +192,7 @@ impl Item {
     /// Moves the item by (`dx`, `dy`).
     pub fn shift(&mut self, dx: f32, dy: f32) {
         match self {
+            Item::Colored { item, .. } => item.shift(dx, dy),
             Item::Glyph { at, .. } | Item::Scaled { at, .. } => {
                 at.x += dx;
                 at.y += dy;
@@ -207,6 +233,7 @@ impl Item {
             None => point(at),
         };
         match self {
+            Item::Colored { item, .. } => item.bounds(font),
             Item::Glyph { glyph, at } => glyph_box(*glyph, *at, 1.0),
             Item::Scaled { glyph, at, scale } => glyph_box(*glyph, *at, *scale),
             Item::Line {

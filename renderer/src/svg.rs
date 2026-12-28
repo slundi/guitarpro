@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use crate::scene::{Item, Page, Scene, SystemScene, TextAnchor, TextStyle};
+use crate::scene::{Item, Page, Rgb, Scene, SystemScene, TextAnchor, TextStyle};
 #[cfg(feature = "export")]
 use crate::smufl::Point;
 use crate::smufl::{Glyph, Path, PathCommand, SmuflError, SmuflFont};
@@ -91,6 +91,12 @@ fn escape(text: &str) -> String {
 
 fn write_item(out: &mut String, item: &Item, indent: &str) {
     let _ = match item {
+        Item::Colored { color, item } => {
+            let Rgb(red, green, blue) = color;
+            let _ = writeln!(out, "{indent}<g fill=\"#{red:02x}{green:02x}{blue:02x}\">");
+            write_item(out, item, &format!("{indent}  "));
+            writeln!(out, "{indent}</g>")
+        }
         Item::Glyph { glyph, at } => writeln!(
             out,
             "{indent}<use href=\"#{ID_PREFIX}{}\" x=\"{}\" y=\"{}\"/>",
@@ -242,9 +248,9 @@ fn write_glyphs(
                 .iter()
                 .chain(system.bars.iter().flat_map(|bar| &bar.items))
         })
-        .filter_map(|item| match item {
+        .filter_map(|item| match item.plain() {
             Item::Glyph { glyph, .. } | Item::Scaled { glyph, .. } => Some(*glyph),
-            Item::Line { .. } | Item::Shape { .. } | Item::Text { .. } => None,
+            _ => None,
         })
         .collect();
     out.push_str("<defs>\n");

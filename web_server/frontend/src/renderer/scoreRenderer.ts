@@ -4,11 +4,12 @@
 // pieces it's handed; the drawing and every position come from here.
 //
 // The file is what's drawn, as saved: what the page changes in alphaTab's
-// model (a transposition…) isn't in it, except the chords (chords.ts).
+// model (a transposition…) isn't in it, except the chords and finger colors (chords.ts, fingers.ts).
 
 import * as alphaTab from "@coderline/alphatab";
 import { buildBounds } from "./bounds";
 import type { ShownChords } from "./chords";
+import type { ShownFingering } from "./fingers";
 import { type Drawing, type LoadedRenderer, type Score, loadRenderer } from "./module";
 import type { SystemPlace } from "./places";
 
@@ -73,6 +74,8 @@ export interface RendererDeps {
   failed: (error: unknown) => void;
   /** The chords to draw over the score; without it, the file's names. */
   chords?: (score: alphaTab.model.Score) => ShownChords;
+  /** The fingers to color; null: none. */
+  fingering?: () => ShownFingering | null;
   /** The module (tests give their own). */
   load?: () => Promise<LoadedRenderer>;
 }
@@ -193,7 +196,7 @@ export class ScoreRenderer {
         this.file?.score.free();
         this.file = { key: source.key, score: read };
       }
-      const drawn = this.layOut(loaded, this.file, drawChoices(settings, this.tracks, this.width), this.deps.chords?.(score));
+      const drawn = this.layOut(loaded, this.file, drawChoices(settings, this.tracks, this.width), this.deps.chords?.(score), this.deps.fingering?.() ?? null);
       this.show(score, drawn, resize);
     } catch (error) {
       if (turn !== this.turn) return;
@@ -207,8 +210,9 @@ export class ScoreRenderer {
     file: { key: string; score: Score },
     choices: DrawChoices,
     chords: ShownChords | undefined,
+    fingering: ShownFingering | null,
   ): Drawn {
-    const key = JSON.stringify([file.key, choices, chords]);
+    const key = JSON.stringify([file.key, choices, chords, fingering]);
     if (this.drawn?.key === key) return this.drawn;
     const settings = new loaded.wasm.RenderSettings();
     try {
@@ -221,6 +225,7 @@ export class ScoreRenderer {
         settings.setChords(chords.mode);
         if (chords.marks) settings.setChordMarks(JSON.stringify(chords.marks));
       }
+      if (fingering) settings.setFingering(fingering.colors, JSON.stringify(fingering.marks));
       const drawing = file.score.draw(loaded.font, settings);
       const systems = JSON.parse(drawing.places(loaded.font)) as SystemPlace[];
       this.drawn?.drawing.free();

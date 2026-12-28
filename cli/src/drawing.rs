@@ -10,8 +10,8 @@ use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 use guitarpro::model::optimized::LoadedScore;
 use guitarpro::model::optimized::display::{DisplayHintKind, LayoutFile, layout_checksum};
 use renderer::{
-    ChordDisplay, ChordSource, PageSize, RenderOptions, StaffChoice, TAB_LINE_SPACING_RANGE,
-    TabRhythm, TabStems,
+    ChordDisplay, ChordSource, FingerColoring, FingerColors, FingerSource, PageSize, RenderOptions,
+    StaffChoice, TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
 };
 
 use crate::loader::load_song_and_score;
@@ -88,6 +88,16 @@ pub struct DrawArgs {
     /// Show the chords the notes make, instead of the file's ones
     #[bpaf(long("detect-chords"))]
     pub detect_chords: bool,
+
+    /// Color the notes by fretting finger (the file's, else worked out),
+    /// the finger's number beside each head
+    #[bpaf(long)]
+    pub fingering: bool,
+
+    /// The colors of the index, middle, ring and pinky, as #rrggbb
+    /// separated by commas (implies --fingering)
+    #[bpaf(long("finger-colors"), argument("COLORS"), optional)]
+    pub finger_colors: Option<FingerColors>,
 
     /// Leave out the "H" and "P" of hammer-ons and pull-offs on the tab
     #[bpaf(long("no-hammer-letters"))]
@@ -180,6 +190,10 @@ pub fn options(args: &DrawArgs, loaded: &LoadedScore) -> anyhow::Result<RenderOp
         } else {
             ChordSource::File
         },
+        fingering: (args.fingering || args.finger_colors.is_some()).then(|| FingerColoring {
+            colors: args.finger_colors.unwrap_or_default(),
+            source: FingerSource::FileThenAnalysis,
+        }),
         hammer_letters: !args.no_hammer_letters,
         title: !args.no_title,
         track_names: !args.no_track_names,
@@ -277,6 +291,8 @@ pub mod tests {
             tab_spacing: 1.5,
             chords: ChordDisplay::Names,
             detect_chords: false,
+            fingering: false,
+            finger_colors: None,
             no_hammer_letters: false,
             no_title: false,
             no_track_names: false,

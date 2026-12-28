@@ -14,7 +14,8 @@ use crate::options::{RenderOptions, TAB_LINE_SPACING_RANGE, TabStems};
 use crate::prepare::{PlannedNote, PlannedTuplet};
 use crate::prepare::{TabPlan, flag_count};
 use crate::scene::{
-    Item, StaffKind, StaffPlace, TEXT_CAP_HEIGHT, TextAnchor, TextStyle, glyph_item, text_width,
+    Item, Rgb, StaffKind, StaffPlace, TEXT_CAP_HEIGHT, TextAnchor, TextStyle, glyph_item,
+    text_width,
 };
 use crate::smufl::{Glyph, Point, SmuflFont};
 
@@ -165,6 +166,27 @@ pub(crate) fn time(
 pub(crate) struct Number {
     pub string: u8,
     pub text: String,
+    pub color: Option<Rgb>,
+}
+
+impl From<(u8, String)> for Number {
+    fn from((string, text): (u8, String)) -> Self {
+        Number {
+            string,
+            text,
+            color: None,
+        }
+    }
+}
+
+impl From<(u8, String, Option<Rgb>)> for Number {
+    fn from((string, text, color): (u8, String, Option<Rgb>)) -> Self {
+        Number {
+            string,
+            text,
+            color,
+        }
+    }
 }
 
 /// A fret as the tab writes it: a dead note's cross, a harmonic in angle
@@ -185,11 +207,11 @@ pub(crate) fn fret_text(note: &PlannedNote, fret: u8, tied: bool) -> String {
 }
 
 /// The fret numbers of a column, one per string (the first wins).
-pub(crate) fn numbers(frets: impl IntoIterator<Item = (u8, String)>) -> Vec<Number> {
+pub(crate) fn numbers(frets: impl IntoIterator<Item = impl Into<Number>>) -> Vec<Number> {
     let mut numbers: Vec<Number> = Vec::new();
-    for (string, text) in frets {
-        if !numbers.iter().any(|number| number.string == string) {
-            numbers.push(Number { string, text });
+    for new in frets.into_iter().map(Into::into) {
+        if !numbers.iter().any(|number| number.string == new.string) {
+            numbers.push(new);
         }
     }
     numbers
@@ -214,13 +236,14 @@ pub(crate) fn draw_numbers(
     for number in numbers {
         let y = geometry.string_y(number.string);
         let half = text_width(&number.text, geometry.size, TextStyle::Digits) / 2.0;
-        items.push(Item::Text {
+        let text = Item::Text {
             text: number.text.clone(),
             at: Point::new(x, y + TEXT_CAP_HEIGHT * geometry.size / 2.0),
             size: geometry.size,
             style: TextStyle::Digits,
             anchor: TextAnchor::Middle,
-        });
+        };
+        items.push(text.colored(number.color));
         gaps.push(LineGap {
             string: number.string,
             from: x - half - NUMBER_PAD,
@@ -440,11 +463,13 @@ mod tests {
             vec![
                 Number {
                     string: 1,
-                    text: "3".to_string()
+                    text: "3".to_string(),
+                    color: None,
                 },
                 Number {
                     string: 2,
-                    text: "(12)".to_string()
+                    text: "(12)".to_string(),
+                    color: None,
                 }
             ]
         );
@@ -496,6 +521,7 @@ mod tests {
         let numbers = vec![Number {
             string: 2,
             text: "5".to_string(),
+            color: None,
         }];
         let below = geometry(TabStems::Below);
         let stem_below = stem(&font, &below, NoteValue::Quarter, 1.0, &numbers);

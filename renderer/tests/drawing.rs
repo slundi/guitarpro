@@ -7,8 +7,9 @@ mod common;
 use common::{TestResult, base, musicxml, score};
 use guitarpro::model::optimized::LoadedScore;
 use renderer::{
-    Area, ChordDisplay, ChordMark, ChordSource, LayoutMode, RenderOptions, ScoreDrawing, SmuflFont,
-    StaffChoice, SystemPlaces, draw_score, render_svg,
+    Area, ChordDisplay, ChordMark, ChordSource, FingerColoring, FingerMark, FingerSource,
+    LayoutMode, RenderOptions, ScoreDrawing, SmuflFont, StaffChoice, SystemPlaces, draw_score,
+    render_svg,
 };
 
 const SCALE: f32 = 10.0;
@@ -203,5 +204,39 @@ fn detected_and_given_chords_replace_the_files() -> TestResult {
     };
     let given = svg(ChordSource::Given(vec![mark]), ChordDisplay::Names)?;
     assert!(given.contains(">Xyz</text>") && !given.contains(">C5</text>"));
+    Ok(())
+}
+
+#[test]
+fn notes_are_colored_by_finger() -> TestResult {
+    let font = SmuflFont::bravura()?;
+    let score = score("Demo v5.gp5")?;
+    let svg = |fingering: Option<FingerColoring>| {
+        let options = RenderOptions {
+            fingering,
+            staves: StaffChoice::Both,
+            bar_count: Some(4),
+            ..RenderOptions::default()
+        };
+        render_svg(&score, &font, &options).map(|pages| pages.concat())
+    };
+    assert!(!svg(None)?.contains("<g fill="));
+    // The opening C5 power chord: index on the A string, then ring, pinky.
+    let computed = svg(Some(FingerColoring::default()))?;
+    assert!(computed.contains("<g fill=\"#3498db\">"), "{computed}");
+    let colors = "#010203,#040506,#070809,#0a0b0c".parse()?;
+    let mark = FingerMark {
+        track: 0,
+        bar: 0,
+        onset: 0,
+        string: 2,
+        fret: 3,
+        finger: 2,
+    };
+    let given = svg(Some(FingerColoring {
+        colors,
+        source: FingerSource::Given(vec![mark]),
+    }))?;
+    assert!(given.contains("<g fill=\"#040506\">") && !given.contains("#010203"));
     Ok(())
 }

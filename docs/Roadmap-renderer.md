@@ -163,7 +163,8 @@ open decisions at the end must be settled before the phase that needs them.
     saved file: a notice lists them, with a button back to alphaTab. Chords are the
     exception: the page hands the renderer those on alphaTab's model
     (detected, edited by hand), and draws the file's with diagrams when
-    alphaTab has them in the score.
+    alphaTab has them in the score. Finger colors
+    are passed the same way.
 48. **Module**: built by hand (`just renderer-web`) and committed with the
     frontend, fetched only when the setting is on.
 49. **PDF fonts**: Liberation Serif (regular, italic) and Sans (SIL OFL) are
@@ -184,6 +185,14 @@ open decisions at the end must be settled before the phase that needs them.
 54. **Shared analysis**: the clef rule, tunings, texts over the bars and
     credits moved from the renderer to `guitarpro::analysis`, so the
     drawing and LilyPond agree.
+
+55. **Finger colors** (`RenderOptions::fingering`, off by default): the note
+    head, tab fret number and finger number (left of the head) of fretted
+    notes in the finger's color. CLI `--fingering`, `--finger-colors` (four
+    `#rrggbb`, index to pinky): the file's finger, else the analysis's
+    (thumb and 0 written in the file stay uncolored). Web: the page's
+    "Colored" fingering; colors set in Settings. Defaults blue, green,
+    orange, red. LilyPond has no colors.
 
 ## Crates
 
@@ -529,7 +538,6 @@ later. They are handled the same way:
      unmaintained (no vulnerability). No release of it avoids them yet, so
      `deny.toml` ignores the two notices.
 
-## Testing
 
 - Snapshot SVGs for small handmade scores, one feature each.
 - Render every file in `test/` (every track, on A4 pages): no panic, no

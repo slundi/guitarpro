@@ -7,7 +7,7 @@ use guitarpro::model::optimized::track::Clef;
 
 use super::signs::{glyph_width, line_y};
 use crate::prepare::{PlannedNote, ShownAccidental, flag_count};
-use crate::scene::{Item, glyph_item};
+use crate::scene::{Item, Rgb, TEXT_CAP_HEIGHT, TextAnchor, TextStyle, glyph_item, text_width};
 use crate::smufl::{Anchor, Glyph, Point, SmuflFont};
 
 /// The size of grace notes.
@@ -298,6 +298,8 @@ struct Head {
     x: f32,
     accidental: Option<ShownAccidental>,
     ghost: bool,
+    color: Option<Rgb>,
+    finger: Option<u8>,
 }
 
 /// A chord's heads, accidentals, ledger lines and dots around x = 0, and
@@ -314,6 +316,8 @@ pub(crate) fn chord(font: &SmuflFont, input: &ChordInput) -> ChordLayout {
             x: 0.0,
             accidental: note.accidental,
             ghost: note.marks.ghost,
+            color: note.marks.color,
+            finger: note.marks.finger,
         })
         .collect();
     let ys: Vec<f32> = heads.iter().map(|head| head.y).collect();
@@ -362,7 +366,8 @@ pub(crate) fn chord(font: &SmuflFont, input: &ChordInput) -> ChordLayout {
 
     for head in &heads {
         if let Some(glyph) = head.glyph {
-            items.push(glyph_item(glyph, Point::new(head.x, head.y), scale));
+            let item = glyph_item(glyph, Point::new(head.x, head.y), scale);
+            items.push(item.colored(head.color));
         }
     }
 
@@ -386,6 +391,7 @@ pub(crate) fn chord(font: &SmuflFont, input: &ChordInput) -> ChordLayout {
     }
 
     let accidentals_left = accidentals(font, &heads, leftmost, scale, &mut items);
+    let fingers_left = finger_numbers(&heads, leftmost - accidentals_left, scale, &mut items);
 
     let flags = flag_count(input.value);
     let stem = (input.has_stem && !heads.is_empty())
@@ -413,7 +419,7 @@ pub(crate) fn chord(font: &SmuflFont, input: &ChordInput) -> ChordLayout {
 
     ChordLayout {
         items,
-        left: -leftmost + accidentals_left,
+        left: -leftmost + accidentals_left + fingers_left,
         right: right.max(rightmost + dots),
         heads: heads
             .iter()
@@ -426,6 +432,41 @@ pub(crate) fn chord(font: &SmuflFont, input: &ChordInput) -> ChordLayout {
         stem,
     }
 }
+
+/// Each colored head's finger number left of `edge`, in its color; numbers
+/// too close in height go further left. Returns the room they take.
+fn finger_numbers(heads: &[Head], edge: f32, scale: f32, items: &mut Vec<Item>) -> f32 {
+    let size = FINGER_NUMBER_SIZE * scale;
+    let step = text_width("0", size, TextStyle::Digits) + FINGER_NUMBER_GAP * scale;
+    // The y of the last number in each column, from the heads outwards.
+    let mut columns: Vec<f32> = Vec::new();
+    for head in heads {
+        let Some(finger) = head.finger else {
+            continue;
+        };
+        let apart = |y: &f32| (*y - head.y).abs() >= size * TEXT_CAP_HEIGHT;
+        let column = columns.iter().position(apart).unwrap_or(columns.len());
+        match columns.get_mut(column) {
+            Some(last) => *last = head.y,
+            None => columns.push(head.y),
+        }
+        let item = Item::Text {
+            text: finger.to_string(),
+            at: Point::new(
+                edge - column as f32 * step - FINGER_NUMBER_GAP * scale,
+                head.y + TEXT_CAP_HEIGHT * size / 2.0,
+            ),
+            size,
+            style: TextStyle::Digits,
+            anchor: TextAnchor::End,
+        };
+        items.push(item.colored(head.color));
+    }
+    columns.len() as f32 * step
+}
+
+const FINGER_NUMBER_SIZE: f32 = 1.1;
+const FINGER_NUMBER_GAP: f32 = 0.15;
 
 /// Ledger lines above and below the staff, spanning the heads.
 fn ledger_lines(

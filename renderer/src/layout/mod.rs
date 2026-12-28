@@ -37,7 +37,9 @@ use crate::prepare::{
     BarContent, BreakKind, Join, NoteRef, PlannedBar, PlannedBeat, PlannedGrace, PlannedNote,
     PlannedTuplet, PlannedVoice, Roll, StaffPlan,
 };
-use crate::scene::{BarScene, Item, NotePlace, Page, Scene, StaffKind, StaffPlace, SystemScene};
+use crate::scene::{
+    BarScene, Item, NotePlace, Page, Rgb, Scene, StaffKind, StaffPlace, SystemScene,
+};
 use crate::smufl::{Glyph, Point, SmuflFont};
 
 /// Space around the music in a continuous layout, in staff spaces.
@@ -1904,7 +1906,7 @@ fn tab_cell(
             .and_then(|voice| voice.beats.get(beat_index))
     };
     let mut notes: Vec<(NoteRef, u8, bool)> = Vec::new();
-    let mut texts: Vec<(usize, u8, String)> = Vec::new();
+    let mut texts: Vec<(usize, u8, String, Option<Rgb>)> = Vec::new();
     for (voice, beat) in members.iter().copied() {
         let planned = beat_at(voice, beat)
             .into_iter()
@@ -1930,6 +1932,7 @@ fn tab_cell(
                     voice,
                     string,
                     tab::fret_text(planned, fret, planned.tie_end),
+                    planned.marks.color,
                 ));
             }
         }
@@ -1939,7 +1942,7 @@ fn tab_cell(
             texts
                 .iter()
                 .filter(|(voice, ..)| only.is_none_or(|only| *voice == only))
-                .map(|(_, string, text)| (*string, text.clone())),
+                .map(|(_, string, text, color)| (*string, text.clone(), *color)),
         )
     };
     let numbers = numbers_of(None);
@@ -2007,7 +2010,8 @@ impl TabCell {
         let numbers_of = |grace: &PlannedGrace| {
             tab::numbers(grace.notes.iter().filter_map(|note| {
                 let fret = note.fret?;
-                Some((note.string?, tab::fret_text(note, fret, false)))
+                let text = tab::fret_text(note, fret, false);
+                Some((note.string?, text, note.marks.color))
             }))
         };
         for beat in beats {

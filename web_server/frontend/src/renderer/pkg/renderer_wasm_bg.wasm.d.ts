@@ -25,6 +25,7 @@ export const rendersettings_setBars: (a: number, b: number, c: number) => void;
 export const rendersettings_setBarsPerLine: (a: number, b: number) => void;
 export const rendersettings_setChordMarks: (a: number, b: number, c: number) => [number, number];
 export const rendersettings_setChords: (a: number, b: number, c: number) => [number, number];
+export const rendersettings_setFingering: (a: number, b: number, c: number, d: number, e: number) => [number, number];
 export const rendersettings_setHammerLetters: (a: number, b: number) => void;
 export const rendersettings_setLayout: (a: number, b: number, c: number) => [number, number];
 export const rendersettings_setLayoutFile: (a: number, b: number, c: number) => [number, number];

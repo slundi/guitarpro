@@ -5,7 +5,7 @@
 //   { "format": "guitar-io-settings", "version": 1,
 //     "ui": { "language", "uiTheme" },
 //     "score": { "scoreTheme", "scoreEngine", "notation", "layout", "zoom",
-//                "gameColors", "styleIconsFrom", "asciiTabWidth",
+//                "fingerColors", "gameColors", "styleIconsFrom", "asciiTabWidth",
 //                "hidePercussionOnOpen", "chords", "soundFont" },
 //     "library": { "renamePattern" },
 //     "keys": { "playPause": [{ "key", "code", "ctrl", "alt", "shift" }], …,
@@ -16,6 +16,7 @@
 // of range), gets its default; keys the dialog doesn't know are ignored.
 // Both are listed, for the toast. Pure functions: no DOM, no storage.
 
+import { fingerColorsFrom } from "./analysis";
 import { type ChordRules, chordRulesFrom } from "./chords";
 import { type Keymap, SHORTCUT_IDS, keymapFromJson, keymapToJson } from "./keymap";
 
@@ -35,6 +36,8 @@ export interface DialogSettings {
   /** Percent. */
   zoom: number;
   gameColors: string;
+  /** Index, middle, ring, pinky, as `#rrggbb`. */
+  fingerColors: string[];
   /** Percent of a track. */
   styleIconsFrom: number;
   /** Characters a line of Copy as ASCII tab may take. */
@@ -79,6 +82,7 @@ export function exportSettings(settings: DialogSettings): string {
         layout: settings.layout,
         zoom: settings.zoom,
         gameColors: settings.gameColors,
+        fingerColors: settings.fingerColors,
         styleIconsFrom: settings.styleIconsFrom,
         asciiTabWidth: settings.asciiTabWidth,
         hidePercussionOnOpen: settings.hidePercussionOnOpen,
@@ -113,7 +117,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const SECTION_KEYS: Record<string, readonly string[]> = {
   ui: ["language", "uiTheme"],
-  score: ["scoreTheme", "scoreEngine", "notation", "layout", "zoom", "gameColors", "styleIconsFrom", "asciiTabWidth", "hidePercussionOnOpen", "chords", "soundFont"],
+  score: ["scoreTheme", "scoreEngine", "notation", "layout", "zoom", "gameColors", "fingerColors", "styleIconsFrom", "asciiTabWidth", "hidePercussionOnOpen", "chords", "soundFont"],
   library: ["renamePattern"],
   keys: SHORTCUT_IDS,
 };
@@ -175,6 +179,7 @@ export function importSettings(
         ? zoom.min + Math.round((value - zoom.min) / zoom.step) * zoom.step
         : undefined),
     gameColors: read("score", "gameColors", defaults.gameColors, oneOf(choices.gameColors)),
+    fingerColors: read("score", "fingerColors", defaults.fingerColors, fingerColorsFrom),
     styleIconsFrom: read("score", "styleIconsFrom", defaults.styleIconsFrom, (value) =>
       typeof value === "number" && Number.isInteger(value) && value >= styles.min && value <= styles.max ? value : undefined),
     asciiTabWidth: read("score", "asciiTabWidth", defaults.asciiTabWidth, (value) =>

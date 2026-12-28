@@ -103,6 +103,13 @@ export class RenderSettings {
      */
     setChords(what: string): void;
     /**
+     * Colors notes by finger: `colors` is four `#rrggbb` separated by
+     * commas (index to pinky); `marks`, the page's fingers as JSON
+     * (`renderer::FingerMark`), without which they are the file's and
+     * the analysis's.
+     */
+    setFingering(colors: string, marks?: string | null): void;
+    /**
      * Whether the tab's hammer-ons and pull-offs have an "H" or "P".
      */
     setHammerLetters(shown: boolean): void;
@@ -223,6 +230,7 @@ export interface InitOutput {
     readonly rendersettings_setBarsPerLine: (a: number, b: number) => void;
     readonly rendersettings_setChordMarks: (a: number, b: number, c: number) => [number, number];
     readonly rendersettings_setChords: (a: number, b: number, c: number) => [number, number];
+    readonly rendersettings_setFingering: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly rendersettings_setHammerLetters: (a: number, b: number) => void;
     readonly rendersettings_setLayout: (a: number, b: number, c: number) => [number, number];
     readonly rendersettings_setLayoutFile: (a: number, b: number, c: number) => [number, number];

@@ -339,6 +339,31 @@ export class RenderSettings {
         }
     }
     /**
+     * Colors notes by finger: `colors` is four `#rrggbb` separated by
+     * commas (index to pinky); `marks`, the page's fingers as JSON
+     * (`renderer::FingerMark`), without which they are the file's and
+     * the analysis's.
+     * @param {string} colors
+     * @param {string | null} [marks]
+     */
+    setFingering(colors, marks) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(colors, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(marks) ? 0 : passStringToWasm0(marks, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.rendersettings_setFingering(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Whether the tab's hammer-ons and pull-offs have an "H" or "P".
      * @param {boolean} shown
      */

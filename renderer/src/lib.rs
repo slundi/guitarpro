@@ -28,10 +28,10 @@ pub use drawing::{Area, BarPlace, NoteArea, ScoreDrawing, StaffArea, SystemPlace
 pub use export::{Document, DocumentFormat, export_document, render_pdf};
 pub use options::{
     ChordDisplay, ChordMark, ChordSource, DEFAULT_STAFF_SPACE_MM, DEFAULT_TAB_LINE_SPACING,
-    LayoutMode, OptionParseError, PageSize, RenderError, RenderOptions, StaffChoice,
-    TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
+    FingerColoring, FingerColors, FingerMark, FingerSource, LayoutMode, OptionParseError, PageSize,
+    RenderError, RenderOptions, StaffChoice, TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
 };
-pub use scene::{Page, Scene};
+pub use scene::{Page, Rgb, Scene};
 pub use smufl::{
     Anchor, BBox, EngravingDefaults, FontMetadata, Glyph, Path, PathCommand, Point, SmuflError,
     SmuflFont,
