@@ -9,6 +9,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use super::favorites::favorite_info;
+use super::tune_path;
 use crate::service::error::ServiceError;
 use crate::store::index::LibraryIndex;
 use crate::store::index::store::{IndexedFingerprint, fingerprints_of, fingerprints_with};
@@ -125,7 +126,7 @@ fn follow_moved(
         .files
         .under(conn, root)?
         .into_iter()
-        .partition(|file| Path::new(&file.path).is_file());
+        .partition(|file| tune_path::exists(&file.path));
     refresh(conn, index, kept.files, &present)?;
 
     // Scores without a note all look the same: nothing to tell them by.
@@ -143,7 +144,7 @@ fn follow_moved(
     let hashes: Vec<u64> = wanted.iter().map(|(_, hash)| *hash).collect();
     let same_notes: Vec<IndexedFingerprint> = fingerprints_with(index, root, &hashes)?
         .into_iter()
-        .filter(|file| file.fingerprint.path.is_file())
+        .filter(|file| tune_path::exists(&file.fingerprint.path))
         .collect();
     let mut busy: HashSet<String> = present.into_iter().map(|file| file.path).collect();
     let mut moved = 0;

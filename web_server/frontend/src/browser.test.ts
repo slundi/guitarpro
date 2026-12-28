@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { breadcrumbs, entryIcon, filesUrl } from "./browser";
+import { breadcrumbs, entryIcon, filesUrl, tuneLabel } from "./browser";
 
 describe("filesUrl", () => {
   it("lists the root without a path", () => {
@@ -56,5 +56,13 @@ describe("entryIcon", () => {
     const entry = { name: "x", path: "/x", size: 0, modified: 0, is_dir: true };
     expect(entryIcon(entry)).toBe("📁");
     expect(entryIcon({ ...entry, is_dir: false })).toBe("🎵");
+  });
+});
+
+describe("tuneLabel", () => {
+  it("numbers the title, when there is one", () => {
+    expect(tuneLabel({ path: "a.abc#3", number: "3", title: "Reel" })).toBe("3. Reel");
+    expect(tuneLabel({ path: "a.abc#3", number: "3", title: "" })).toBe("3.");
+    expect(tuneLabel({ path: "a.abc#@1", number: "", title: "Jig" })).toBe("Jig");
   });
 });

@@ -166,3 +166,16 @@ fn malformed_input_warns_or_errors_without_panicking() {
         let _ = abc_to_loaded_score(&text[..end]);
     }
 }
+
+#[test]
+fn tunes_are_told_apart_and_read_alone() {
+    let book = "%%file header\n\nX:4\nT:First\nT:Other name\nK:D\nD2|\n\nX:9\nK:G\nG2|\n";
+    let heads = guitarpro::convert::abc::abc_tunes(book.as_bytes());
+    let told: Vec<(&str, &str)> = heads
+        .iter()
+        .map(|head| (head.number.as_str(), head.title.as_str()))
+        .collect();
+    assert_eq!(told, [("4", "First"), ("9", "")]);
+    assert_eq!(heads[1].text, "X:9\nK:G\nG2|\n");
+    assert!(guitarpro::convert::abc::abc_tunes(b"not abc").is_empty());
+}

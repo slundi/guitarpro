@@ -16,6 +16,7 @@ use super::favorites::{
 };
 use super::paths::RootedPath;
 use super::score_file::{load_file_from_disk, parse_song, read_score_file};
+use super::tune_path;
 use crate::store::index::store::{AlbumYear, fingerprints_under};
 use crate::store::userdata::favorites::FavoriteInfo;
 use crate::store::userdata::licks::{self, Lick, LickKind, LickPlace};
@@ -75,7 +76,7 @@ pub struct LickView {
 /// `details`: the album from the index (empty when unknown).
 fn lick_view(lick: Lick, has_index: bool, details: AlbumYear) -> LickView {
     LickView {
-        exists: Path::new(&lick.place.path).is_file(),
+        exists: tune_path::exists(&lick.place.path),
         can_find: has_index && lick.fingerprint.is_some(),
         id: lick.id,
         kind: lick.kind,

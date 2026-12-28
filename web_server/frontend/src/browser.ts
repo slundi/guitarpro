@@ -7,6 +7,24 @@
 import { pathParts, pathRoot, rootLabel, separatorOf } from "./paths";
 import type { NamedStyle } from "./tracks";
 
+/** One tune of a listed file. */
+export interface TuneEntry {
+  /** What opens, stars and tags it. */
+  path: string;
+  /** Its `X:` number, as written. */
+  number: string;
+  /** `""` without a title. */
+  title: string;
+}
+
+/** A tune row's text: "3. The Reel", the number alone without a title. */
+export function tuneLabel(tune: TuneEntry): string {
+  const number = tune.number.trim();
+  const title = tune.title.trim();
+  if (!number) return title;
+  return title ? `${number}. ${title}` : `${number}.`;
+}
+
 /** An entry of `GET /api/files`. */
 export interface FileEntry {
   name: string;
@@ -18,6 +36,8 @@ export interface FileEntry {
   /** The tracks' playing styles (drums and silent tracks left out), when
    * the file is indexed as it is now; absent otherwise. */
   tracks?: NamedStyle[];
+  /** Of an ABC file holding several tunes: each of them. */
+  tunes?: TuneEntry[];
 }
 
 export interface Listing {

@@ -10,6 +10,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+use bytes::Bytes;
 use rayon::prelude::*;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -17,10 +18,11 @@ use serde::Serialize;
 use super::record::build_entry;
 use super::walk::{Candidate, walk};
 use crate::service::score_file::is_score_file;
+use crate::service::tune_path;
 use crate::store::index::record::IndexEntry;
 use crate::store::index::store::{
-    IndexedFile, added_dates, counts_under, has_files_under, known_of, known_under, remove_paths,
-    set_last_run, write_entry_added,
+    IndexedFile, added_dates, counts_under, has_files_under, known_of, known_tunes, known_under,
+    remove_paths, set_last_run, write_entry_added,
 };
 use crate::store::index::{IndexError, unix_now};
 
@@ -43,6 +45,26 @@ pub struct RunSummary {
     /// Files new to the library: not moved from elsewhere in it, and not
     /// found by the first run (the library already there).
     pub added: usize,
+}
+
+/// A file of several tunes is indexed a tune at a time, under each one's
+/// name (see [`tune_path`]); the others stay as they are.
+fn each_tune(candidates: Vec<Candidate>) -> Vec<Candidate> {
+    candidates
+        .into_iter()
+        .flat_map(|candidate| match tune_path::heads_of(&candidate.path) {
+            Some(heads) if heads.len() > 1 => tune_path::ids(&heads)
+                .into_iter()
+                .zip(heads)
+                .map(|(id, head)| Candidate {
+                    path: tune_path::join(&candidate.path, id),
+                    tune_text: Some(Bytes::from(head.text)),
+                    ..candidate.clone()
+                })
+                .collect(),
+            _ => vec![candidate],
+        })
+        .collect()
 }
 
 /// The files to parse: all of them on a full run, else the new and changed
@@ -155,7 +177,7 @@ pub fn run_index(
     full: bool,
     mut on_progress: impl FnMut(&Path, usize, usize),
 ) -> Result<RunSummary, IndexError> {
-    let candidates = walk(root)?;
+    let candidates = each_tune(walk(root)?);
     let known = known_under(conn, root)?;
     let vanished = vanished_from(&known, &candidates);
     let changes = Changes {
@@ -201,28 +223,36 @@ pub fn index_changes(
     mut on_progress: impl FnMut(&Path, usize, usize),
 ) -> Result<RunSummary, IndexError> {
     let first = !has_files_under(conn, root)?;
-    let paths: BTreeSet<&PathBuf> = changed.iter().filter(|path| watched(root, path)).collect();
+    // A tune's name stands for its file.
+    let paths: BTreeSet<PathBuf> = changed
+        .iter()
+        .map(|path| tune_path::split(path).0.into_owned())
+        .filter(|path| watched(root, path))
+        .collect();
     let mut candidates = Vec::new();
     let mut known = HashMap::new();
     let mut files = Vec::new();
     for path in paths {
         // A folder there or gone: what the index has under it.
-        known.extend(known_under(conn, path)?);
+        known.extend(known_under(conn, &path)?);
+        known.extend(known_tunes(conn, &path)?);
         if path.is_dir() {
             if !path.is_symlink() {
                 // An unreadable folder: as if empty.
-                candidates.extend(walk(path).unwrap_or_default());
+                candidates.extend(walk(&path).unwrap_or_default());
             }
         } else {
-            files.extend(path.to_str());
-            if is_score_file(path)
-                && let Ok(candidate) = Candidate::stat(path)
+            files.extend(path.to_str().map(str::to_owned));
+            if is_score_file(&path)
+                && let Ok(candidate) = Candidate::stat(&path)
             {
                 candidates.push(candidate);
             }
         }
     }
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
     known.extend(known_of(conn, &files)?);
+    let mut candidates = each_tune(candidates);
     candidates.sort_by(|left, right| left.path.cmp(&right.path));
     candidates.dedup_by(|left, right| left.path == right.path);
     let vanished = vanished_from(&known, &candidates);
@@ -454,5 +484,53 @@ mod tests {
             |_, _, _| {},
         );
         assert!(matches!(result, Err(IndexError::Io(_))));
+    }
+
+    #[test]
+    fn a_book_of_tunes_is_indexed_a_tune_at_a_time() -> Result<(), IndexError> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let book = root.join("book.abc");
+        fs::write(&book, "X:1\nT:Reel\nK:D\nD2|\n\nX:2\nT:Jig\nK:G\nG2|\n")?;
+        let mut conn = memory_db();
+        let titles = |conn: &Connection| -> rusqlite::Result<Vec<(String, String)>> {
+            let mut statement = conn.prepare("SELECT path, title FROM files ORDER BY path")?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect()
+        };
+        let name = |suffix: &str| format!("{}{suffix}", book.to_string_lossy());
+
+        let first = run_index(&mut conn, root, false, |_, _, _| {})?;
+        assert_eq!((first.files, first.indexed), (2, 2));
+        assert_eq!(
+            titles(&conn)?,
+            [
+                (name("#1"), "Reel".to_owned()),
+                (name("#2"), "Jig".to_owned())
+            ]
+        );
+        let again = run_index(&mut conn, root, false, |_, _, _| {})?;
+        assert_eq!((again.indexed, again.removed), (0, 0));
+
+        // The watcher, told of the file: a tune gone takes its row along.
+        fs::write(&book, "X:2\nT:Jig\nK:G\nG2|\n\nX:3\nT:Waltz\nK:G\nB2|\n")?;
+        let changed = index_changes(&mut conn, root, std::slice::from_ref(&book), |_, _, _| {})?;
+        assert_eq!((changed.indexed, changed.removed), (2, 1));
+        assert_eq!(
+            titles(&conn)?,
+            [
+                (name("#2"), "Jig".to_owned()),
+                (name("#3"), "Waltz".to_owned())
+            ]
+        );
+
+        // Down to one tune, it goes by its plain path; then gone.
+        fs::write(&book, "X:3\nT:Waltz\nK:G\nB2|\n")?;
+        index_changes(&mut conn, root, std::slice::from_ref(&book), |_, _, _| {})?;
+        assert_eq!(titles(&conn)?, [(name(""), "Waltz".to_owned())]);
+        fs::remove_file(&book)?;
+        index_changes(&mut conn, root, std::slice::from_ref(&book), |_, _, _| {})?;
+        assert!(titles(&conn)?.is_empty());
+        Ok(())
     }
 }

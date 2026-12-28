@@ -338,6 +338,7 @@ export const en = {
   "abc.paste.label": "Paste ABC",
   "abc.paste.open": "Open",
   "abc.paste.placeholder": "X:1\nT:Title\nK:D\n…",
+  "browse.tunes": { one: "{count} tune", other: "{count} tunes" },
   "abc.loss.tab": "Tablature",
   "abc.loss.tuning": "Tuning",
   "abc.loss.capo": "Capo (notes written as they sound)",

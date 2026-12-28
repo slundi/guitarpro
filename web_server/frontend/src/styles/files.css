@@ -312,6 +312,8 @@
 
 .file-entry-icon { flex-shrink: 0; }
 .file-entry-name { overflow: hidden; text-overflow: ellipsis; }
+.file-entry-count { color: var(--text-muted); font-size: 0.75rem; flex-shrink: 0; }
+.book-tunes .file-entry { padding-left: 42px; }
 .file-entry-styles {
   margin-left: auto; flex-shrink: 0; display: flex; gap: 2px;
   font-size: 0.72rem; color: var(--style-text);

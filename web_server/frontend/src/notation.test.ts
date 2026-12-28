@@ -13,3 +13,10 @@ describe("notation-only scores", () => {
     expect(isReadOnlyFile("/music/abc.gp5")).toBe(false);
   });
 });
+
+describe("a tune of a book", () => {
+  it("is read-only like its file", () => {
+    expect(isReadOnlyFile("/m/book.ABC#12")).toBe(true);
+    expect(isReadOnlyFile("/m/book.abc#@2")).toBe(true);
+  });
+});

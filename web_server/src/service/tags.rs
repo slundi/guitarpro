@@ -13,6 +13,7 @@ use super::favorites::{Candidate, find_candidates, path_text};
 use super::moved_files::infos_of;
 use super::names::clean_name;
 use super::paths::RootedPath;
+use super::tune_path;
 use crate::service::error::ServiceError;
 use crate::store::index::LibraryIndex;
 use crate::store::index::search::{GroupBy, SearchParams, TaggedPaths, fold};
@@ -387,7 +388,7 @@ impl TagService {
             let gone: Vec<KnownFile> = TAGGED
                 .under(&conn, &root)?
                 .into_iter()
-                .filter(|file| !Path::new(&file.path).is_file())
+                .filter(|file| !tune_path::exists(&file.path))
                 .collect();
             let paths: Vec<String> = gone.iter().map(|file| file.path.clone()).collect();
             let mut of_files = tags::of_files(&conn, &paths)?;

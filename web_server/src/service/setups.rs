@@ -18,6 +18,7 @@ use super::gear::{ControlValue, GearView, all_gear};
 use super::paths::RootedPath;
 use super::presets::{PresetView, all_presets};
 use super::score_file::{parse_song, read_score_file};
+use super::tune_path;
 use crate::service::error::ServiceError;
 use crate::store::index::LibraryIndex;
 use crate::store::index::search::fold;
@@ -406,7 +407,7 @@ impl SetupService {
                 .filter(|file| Path::new(&file.path).starts_with(&root))
                 .map(|file| SetupFileView {
                     title: file_title(Some(&file), &file.path),
-                    exists: Path::new(&file.path).is_file(),
+                    exists: tune_path::exists(&file.path),
                     can_find: has_index && file.fingerprint.is_some(),
                     setups: by_path.remove(&file.path).unwrap_or_default(),
                     artist: file.artist,

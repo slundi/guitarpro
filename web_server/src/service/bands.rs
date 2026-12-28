@@ -16,6 +16,7 @@ use super::moved_files::infos_of;
 use super::names::clean_name;
 use super::paths::RootedPath;
 use super::score_file::{parse_song, read_score_file};
+use super::tune_path;
 use crate::service::error::ServiceError;
 use crate::store::index::LibraryIndex;
 use crate::store::index::search::SearchParams;
@@ -337,7 +338,7 @@ fn views(songs: Vec<bands::Song>, files: Vec<KnownFile>, has_index: bool) -> Vec
         .into_iter()
         .map(|file| {
             let of_file = Known {
-                exists: Path::new(&file.path).is_file(),
+                exists: tune_path::exists(&file.path),
                 can_find: has_index && file.fingerprint.is_some(),
                 title: file.title,
                 artist: file.artist,

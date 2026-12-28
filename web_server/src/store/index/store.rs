@@ -91,6 +91,24 @@ pub fn known_of(
     )
 }
 
+/// The indexed tunes of the file at `path` (`book.abc#3`), by path.
+pub fn known_tunes(
+    conn: &Connection,
+    path: &Path,
+) -> Result<HashMap<String, IndexedFile>, IndexError> {
+    let file = path.to_string_lossy();
+    // `$` follows `#`: every name starting `file#`.
+    known_where(
+        conn,
+        "f.path >= ?2 AND f.path < ?3",
+        params![
+            NOTATION_HASH_VERSION,
+            format!("{file}#"),
+            format!("{file}$")
+        ],
+    )
+}
+
 fn known_where(
     conn: &Connection,
     condition: &str,
@@ -835,6 +853,7 @@ pub(crate) mod tests {
                 path: PathBuf::from(path),
                 size: 100,
                 mtime: 5,
+                tune_text: None,
             },
             format: "gp5".to_owned(),
             outcome: Ok(FileRecord {
@@ -873,6 +892,7 @@ pub(crate) mod tests {
                 path: PathBuf::from(path),
                 size: 1,
                 mtime: 1,
+                tune_text: None,
             },
             format: "gp5".to_owned(),
             outcome: Err("bad header".to_owned()),

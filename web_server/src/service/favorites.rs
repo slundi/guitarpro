@@ -10,6 +10,7 @@ use super::blocking;
 use super::fingerprint::{Fingerprint, similarity};
 use super::paths::RootedPath;
 use super::score_file::{parse_song, read_score_file};
+use super::tune_path;
 use crate::service::error::ServiceError;
 use crate::store::index::LibraryIndex;
 use crate::store::index::store::{
@@ -333,7 +334,7 @@ fn favorite_view(
     tracks: Vec<FavoriteTrack>,
 ) -> FavoriteView {
     FavoriteView {
-        exists: Path::new(&favorite.path).is_file(),
+        exists: tune_path::exists(&favorite.path),
         can_find: has_index && favorite.fingerprint.is_some(),
         path: favorite.path,
         title: favorite.title,
@@ -351,7 +352,7 @@ fn favorite_view(
 
 fn recent_view(recent: Recent) -> RecentView {
     RecentView {
-        exists: Path::new(&recent.path).is_file(),
+        exists: tune_path::exists(&recent.path),
         path: recent.path,
         title: recent.title,
         artist: recent.artist,
@@ -403,7 +404,7 @@ pub fn find_candidates(
         .into_iter()
         .filter_map(|file| {
             let path = file.fingerprint.path.to_str()?.to_owned();
-            if path == own_path || !file.fingerprint.path.is_file() {
+            if path == own_path || !tune_path::exists(&file.fingerprint.path) {
                 return None;
             }
             let score = similarity(target, &file.fingerprint);

@@ -91,3 +91,11 @@ describe("separatorOf / rootLabel", () => {
     expect(rootLabel("\\\\?\\UNC\\nas\\tabs\\")).toBe("\\\\nas\\tabs");
   });
 });
+
+describe("tunes of a book", () => {
+  it("sets the number apart", () => {
+    expect(displayPath("/m/book.abc#3")).toBe("/m/book.abc #3");
+    expect(baseName("/m/book.abc#@2")).toBe("book.abc #@2");
+    expect(displayPath("/m/C#1.gp5")).toBe("/m/C#1.gp5");
+  });
+});

@@ -1,6 +1,7 @@
 //! Paths sent by the client, checked once: canonical (symlinks and `..`
 //! resolved) and under the root the server was started with.
 
+use crate::service::tune_path;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
@@ -16,13 +17,17 @@ impl RootedPath {
     /// canonical, as `main` makes it).
     pub fn resolve(root: &Path, raw: impl AsRef<Path>) -> Result<Self, ServiceError> {
         let raw = raw.as_ref();
-        let path = raw
+        let (file, tune) = tune_path::split(raw);
+        let path = file
             .canonicalize()
             .map_err(|_| ServiceError::InvalidPath(raw.to_string_lossy().into_owned()))?;
         if !path.starts_with(root) {
             return Err(ServiceError::OutsideRoot);
         }
-        Ok(Self(path))
+        Ok(Self(match tune {
+            Some(id) => tune_path::join(&path, id),
+            None => path,
+        }))
     }
 
     /// Like [`Self::resolve`], for a folder.
@@ -37,7 +42,7 @@ impl RootedPath {
     /// Like [`Self::resolve`], for a file with a score extension.
     pub fn score_file(root: &Path, raw: impl AsRef<Path>) -> Result<Self, ServiceError> {
         let path = Self::resolve(root, raw.as_ref())?;
-        if !is_score_file(&path) || !path.is_file() {
+        if !is_score_file(&path) || !tune_path::split(&path).0.is_file() {
             return Err(ServiceError::NotAScore(
                 raw.as_ref().to_string_lossy().into_owned(),
             ));

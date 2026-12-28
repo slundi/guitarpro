@@ -9,7 +9,10 @@ use super::family::{instrument_family, instrument_name};
 use super::melody;
 use crate::service::fingerprint::Fingerprint;
 use crate::service::notation::file_notation;
-use crate::service::score_file::{LoadedFile, catch_parser_panic, load_file_from_disk};
+use crate::service::score_file::{
+    LoadedFile, catch_parser_panic, load_file_from_disk, session_from_bytes, session_name,
+};
+use crate::service::tune_path;
 use crate::service::{track_info, track_style};
 use crate::store::index::effort::{self, TrackEffort};
 pub use crate::store::index::record::{Candidate, FileRecord, IndexEntry, TrackRecord};
@@ -17,8 +20,8 @@ pub use crate::store::index::record::{Candidate, FileRecord, IndexEntry, TrackRe
 /// Read a file and gather what the index keeps; a failure is kept as the
 /// entry's error, never returned.
 pub fn build_entry(candidate: Candidate) -> IndexEntry {
-    let format = candidate
-        .path
+    let format = tune_path::split(&candidate.path)
+        .0
         .extension()
         .and_then(|ext| ext.to_str())
         .map(str::to_lowercase)
@@ -26,7 +29,11 @@ pub fn build_entry(candidate: Candidate) -> IndexEntry {
     // A parser or converter panic is kept as this file's error: never
     // recorded otherwise, the file would break every later run.
     let outcome = catch_parser_panic(|| {
-        load_file_from_disk(&candidate.path).map(|loaded| record_from_loaded(&loaded, &candidate))
+        let loaded = match &candidate.tune_text {
+            Some(text) => session_from_bytes(text.clone(), session_name(&candidate.path)),
+            None => load_file_from_disk(&candidate.path),
+        };
+        loaded.map(|loaded| record_from_loaded(&loaded, &candidate))
     })
     .map_err(|err| format!("{err:#}"));
     IndexEntry {

@@ -434,7 +434,7 @@ import {
   thresholdText,
   totalText,
 } from "./duplicates";
-import { type FileEntry, type Listing, breadcrumbs as breadcrumbTrail, entryIcon, filesUrl } from "./browser";
+import { type FileEntry, type Listing, breadcrumbs as breadcrumbTrail, entryIcon, filesUrl, tuneLabel, type TuneEntry } from "./browser";
 import { postEventStream } from "./eventStream";
 import { type LibraryEvent, followLibraryEvents } from "./libraryEvents";
 import { RECENTLY_ADDED_LIMIT, groupByDay, mergedNewCount, recentlyAddedQuery } from "./recentlyAdded";
@@ -5491,9 +5491,66 @@ function renderBreadcrumbs(current: string): void {
   }
 }
 
+/** The books of tunes shown unfolded. */
+const openBooks = new Set<string>();
+
+/** A file of several tunes: a row that unfolds into one per tune. */
+function bookRow(entry: FileEntry, tunes: TuneEntry[]): HTMLElement[] {
+  const btn = document.createElement("button");
+  btn.className = "file-entry";
+  const icon = document.createElement("span");
+  icon.className = "file-entry-icon";
+  const name = document.createElement("span");
+  name.className = "file-entry-name";
+  name.textContent = entry.name;
+  name.title = displayPath(entry.path);
+  const count = document.createElement("span");
+  count.className = "file-entry-count";
+  count.textContent = t("browse.tunes", { count: tunes.length });
+  btn.append(icon, name, count);
+  const row = document.createElement("div");
+  row.className = "file-row";
+  row.append(btn);
+
+  const list = document.createElement("div");
+  list.className = "book-tunes";
+  const show = (open: boolean) => {
+    btn.setAttribute("aria-expanded", String(open));
+    icon.textContent = open ? "▾" : "▸";
+    list.hidden = !open;
+    // Built when first needed: a book can hold hundreds.
+    if (open && list.childElementCount === 0) list.append(...tunes.map(tuneRow));
+  };
+  btn.addEventListener("click", () => {
+    const open = !openBooks.has(entry.path);
+    if (open) openBooks.add(entry.path);
+    else openBooks.delete(entry.path);
+    show(open);
+  });
+  show(openBooks.has(entry.path));
+  return [row, list];
+}
+
+function tuneRow(tune: TuneEntry): HTMLDivElement {
+  const btn = document.createElement("button");
+  btn.className = "file-entry";
+  const name = document.createElement("span");
+  name.className = "file-entry-name";
+  name.textContent = tuneLabel(tune);
+  name.title = displayPath(tune.path);
+  btn.append(name, tagChips(tagStore, tune.path));
+  btn.addEventListener("click", () => void openFilePath(tune.path));
+  const row = document.createElement("div");
+  row.className = "file-row";
+  row.append(btn, tagButton(tagStore, tune.path));
+  if (userdataAvailable) row.append(buildStarButton(tune.path));
+  return row;
+}
+
 function renderFileList(entries: FileEntry[]): void {
   fileList.innerHTML = "";
-  browseFilesShown = entries.filter((entry) => !entry.is_dir).map((entry) => entry.path);
+  // Books of tunes are not picked as a whole.
+  browseFilesShown = entries.filter((entry) => !entry.is_dir && !entry.tunes).map((entry) => entry.path);
   if (entries.length === 0) {
     const p = document.createElement("p");
     p.style.cssText = "padding: 12px 14px; color: var(--text-faint); font-size: 0.8rem;";
@@ -5503,6 +5560,10 @@ function renderFileList(entries: FileEntry[]): void {
   }
 
   for (const entry of entries) {
+    if (entry.tunes) {
+      fileList.append(...bookRow(entry, entry.tunes));
+      continue;
+    }
     const btn = document.createElement("button");
     btn.className = "file-entry";
 

@@ -11,5 +11,6 @@ export function isNotationOnly(score: { instructions: string } | null | undefine
 
 /** Whether the file at `path` is one the server reads but never writes. */
 export function isReadOnlyFile(path: string): boolean {
-  return path.toLowerCase().endsWith(".abc");
+  // A file of several names each tune `book.abc#3`.
+  return /\.abc(#@?\d+)?$/i.test(path);
 }

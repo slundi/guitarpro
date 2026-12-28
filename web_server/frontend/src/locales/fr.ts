@@ -337,6 +337,7 @@ export const fr: Translations = {
   "abc.paste.label": "Coller de l'ABC",
   "abc.paste.open": "Ouvrir",
   "abc.paste.placeholder": "X:1\nT:Titre\nK:D\n…",
+  "browse.tunes": { one: "{count} air", other: "{count} airs" },
   "abc.loss.tab": "Tablature",
   "abc.loss.tuning": "Accordage",
   "abc.loss.capo": "Capodastre (notes écrites comme elles sonnent)",

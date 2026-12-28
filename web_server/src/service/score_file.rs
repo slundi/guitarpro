@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use guitarpro::Song;
 use guitarpro::audio::midi_export::{MidiExportError, MidiExportOptions, score_to_midi};
-use guitarpro::convert::abc::{read_abc_tune, to_legacy_song};
+use guitarpro::convert::abc::{abc_tunes, read_abc_tune, to_legacy_song};
 use guitarpro::convert::legacy::loaded_score_to_legacy_song;
 use guitarpro::convert::lilypond::score_to_lilypond;
 use guitarpro::convert::mscz::{loaded_score_to_mscx, mscx_to_loaded_score};
@@ -23,6 +23,7 @@ use renderer::{RenderOptions, SmuflFont, render_pdf};
 use serde::Deserialize;
 
 use crate::service::error::ServiceError;
+use crate::service::tune_path;
 
 /// Legacy per-file cap for GP3/GP4/GP5/GP/GPX inputs.
 pub const MAX_FILE_SIZE: usize = 16 * 1024 * 1024; // 16 MB
@@ -47,8 +48,8 @@ pub fn max_size_for(ext: &str) -> usize {
 /// The lowercase extension of `name` (a path or a file name), when it's a
 /// supported score format.
 pub fn score_extension(name: impl AsRef<Path>) -> Result<String, ServiceError> {
-    let ext = name
-        .as_ref()
+    let (file, _) = tune_path::split(name.as_ref());
+    let ext = file
         .extension()
         .and_then(|ext| ext.to_str())
         .map(str::to_lowercase)
@@ -86,8 +87,12 @@ pub fn check_size(ext: &str, size: usize) -> Result<(), ServiceError> {
 /// file named `film.mscz` isn't loaded into memory). The read itself stops
 /// one byte past the cap, so a file growing after the check can't get
 /// through either.
+/// Of a tune of a file (`book.abc#3`, see [`tune_path`]), the bytes of
+/// that tune alone.
 pub fn read_score_file(path: &Path) -> Result<(String, Bytes), ServiceError> {
     let ext = score_extension(path)?;
+    let (path, tune) = tune_path::split(path);
+    let path = path.as_ref();
     let read_error = |source| ServiceError::Read {
         path: path.to_path_buf(),
         source,
@@ -108,6 +113,12 @@ pub fn read_score_file(path: &Path) -> Result<(String, Bytes), ServiceError> {
         .read_to_end(&mut bytes)
         .map_err(read_error)?;
     check_size(&ext, bytes.len())?;
+    if let Some(id) = tune {
+        let heads = abc_tunes(&bytes);
+        let head = tune_path::find(&heads, id)
+            .ok_or_else(|| ServiceError::NotFound(format!("No tune {id} in this file")))?;
+        return Ok((ext, Bytes::from(head.text.clone())));
+    }
     Ok((ext, Bytes::from(bytes)))
 }
 
@@ -365,12 +376,21 @@ pub fn session_from_bytes(bytes: Bytes, file_name: String) -> Result<LoadedFile,
 /// Used by the CLI preload, `/api/score/open` and the library index.
 pub fn load_file_from_disk(path: &Path) -> Result<LoadedFile, ServiceError> {
     let (_, bytes) = read_score_file(path)?;
-    let file_name = path
+    session_from_bytes(bytes, session_name(path))
+}
+
+/// The name a session of `path` goes by; a tune's keeps the file's
+/// extension, its number before it: `book #3.abc`.
+pub fn session_name(path: &Path) -> String {
+    let (file, tune) = tune_path::split(path);
+    let name = file
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or("unknown")
-        .to_string();
-    session_from_bytes(bytes, file_name)
+        .unwrap_or("unknown");
+    match (tune, name.rsplit_once('.')) {
+        (Some(id), Some((stem, ext))) => format!("{stem} #{id}.{ext}"),
+        _ => name.to_owned(),
+    }
 }
 
 // ── Export ────────────────────────────────────────────────────────────────────

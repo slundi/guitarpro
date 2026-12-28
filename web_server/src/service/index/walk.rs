@@ -24,6 +24,7 @@ impl Candidate {
             path: path.to_path_buf(),
             size: metadata.len(),
             mtime,
+            tune_text: None,
         })
     }
 }

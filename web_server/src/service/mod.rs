@@ -39,6 +39,7 @@ pub mod paths;
 pub mod presets;
 pub mod score_file;
 pub mod score_info;
+
 pub mod scores;
 pub mod sessions;
 pub mod settings;
@@ -50,6 +51,7 @@ pub mod track_info;
 pub mod track_order;
 pub mod track_style;
 pub mod transfer;
+pub mod tune_path;
 
 pub use analysis::AnalysisService;
 pub use bands::BandService;

@@ -5,6 +5,8 @@
 
 use std::path::PathBuf;
 
+use bytes::Bytes;
+
 use serde::Serialize;
 
 use super::effort::TrackEffort;
@@ -19,6 +21,8 @@ pub struct Candidate {
     pub size: u64,
     /// Nanoseconds since the Unix epoch (0 when unknown).
     pub mtime: i64,
+    /// Of a tune among others in its file: its text, read once.
+    pub tune_text: Option<Bytes>,
 }
 
 impl Candidate {

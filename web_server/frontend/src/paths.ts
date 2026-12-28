@@ -32,12 +32,20 @@ export function separatorOf(path: string): "/" | "\\" {
   return !isPosix(path) && path.includes("\\") ? "\\" : "/";
 }
 
+/** A tune of a file holding several (`book.abc#3`): the file and number. */
+const TUNE = /(\.abc)#(@?\d+)$/i;
+
+/** `text` with a tune's number set apart: `book.abc #3`. */
+function tuneApart(text: string): string {
+  return text.replace(TUNE, "$1 #$2");
+}
+
 /** `path` as a person reads it: without the `\\?\` prefix of a canonical
  * Windows path (`\\?\UNC\server\share` becomes `\\server\share`). */
 export function displayPath(path: string): string {
-  if (path.startsWith(VERBATIM_UNC)) return "\\\\" + path.slice(VERBATIM_UNC.length);
-  if (path.startsWith(VERBATIM)) return path.slice(VERBATIM.length);
-  return path;
+  if (path.startsWith(VERBATIM_UNC)) return "\\\\" + tuneApart(path.slice(VERBATIM_UNC.length));
+  if (path.startsWith(VERBATIM)) return tuneApart(path.slice(VERBATIM.length));
+  return tuneApart(path);
 }
 
 /** The root of `path` as written ("/", "C:\", "\\?\C:\", "\\server\share\"),
@@ -56,7 +64,8 @@ export function pathParts(path: string): string[] {
 /** The last part of `path` ("One.gp5"); the root, shown, for a root. */
 export function baseName(path: string): string {
   const parts = pathParts(path);
-  return parts[parts.length - 1] ?? displayPath(path);
+  const last = parts[parts.length - 1];
+  return last === undefined ? displayPath(path) : tuneApart(last);
 }
 
 /** The folder holding `path`, written like it (`\\?\` kept, so it can be

@@ -15,6 +15,7 @@ use super::blocking;
 use super::duplicates::{self, DupGroup, ScanOptions};
 use super::paths::RootedPath;
 use super::score_file::{is_score_file, read_score_file};
+use super::tune_path;
 use crate::service::error::ServiceError;
 use crate::store::index::LibraryIndex;
 use crate::store::index::store::{Known, TrackStyle, styles_of};
@@ -35,6 +36,37 @@ pub struct FileEntry {
     /// from the index; absent when the file isn't indexed as it is now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tracks: Option<Vec<TrackStyle>>,
+    /// Of an ABC file holding several tunes: each of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tunes: Option<Vec<TuneEntry>>,
+}
+
+/// One tune of a listed file.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct TuneEntry {
+    /// What opens, stars and tags it (see [`tune_path`]).
+    pub path: String,
+    /// Its `X:` number, as written.
+    pub number: String,
+    /// `""` without a `T:`.
+    pub title: String,
+}
+
+/// The tunes of the file at `file`, listed as `listed`, when it holds
+/// several.
+fn tunes_of(file: &Path, listed: &Path) -> Option<Vec<TuneEntry>> {
+    let heads = tune_path::heads_of(file).filter(|heads| heads.len() > 1)?;
+    let ids = tune_path::ids(&heads);
+    Some(
+        ids.into_iter()
+            .zip(heads)
+            .map(|(id, head)| TuneEntry {
+                path: tune_path::join(listed, id).to_string_lossy().into_owned(),
+                number: head.number,
+                title: head.title,
+            })
+            .collect(),
+    )
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -186,10 +218,13 @@ fn list_dir(root: &Path, path: Option<&str>) -> Result<Listing, ServiceError> {
                 .and_then(|elapsed| i64::try_from(elapsed.as_nanos()).ok())
                 .unwrap_or(0),
             tracks: None,
+            tunes: None,
         };
         if file_entry.is_dir {
             dirs.push(file_entry);
         } else if is_score_file(&resolved) {
+            let mut file_entry = file_entry;
+            file_entry.tunes = tunes_of(&resolved, Path::new(&file_entry.path));
             files.push(file_entry);
         }
     }
@@ -467,6 +502,42 @@ mod tests {
             }
         ));
         assert!(matches!(&seen[2], ScanEvent::Result { groups } if groups.len() == 1));
+        Ok(())
+    }
+
+    #[test]
+    fn a_book_of_tunes_lists_each() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        fs::write(root.join("one.abc"), "X:1\nT:Solo\nK:C\nC|\n")?;
+        fs::write(
+            root.join("two.abc"),
+            "X:4\nT:First\nK:C\nC|\n\nX:9\nK:C\nD|\n",
+        )?;
+        let listing = list_dir(&root, None)?;
+        let tunes: Vec<Option<Vec<(String, String)>>> = listing
+            .entries
+            .iter()
+            .map(|entry| {
+                entry.tunes.as_ref().map(|tunes| {
+                    tunes
+                        .iter()
+                        .map(|tune| (tune.path.clone(), tune.title.clone()))
+                        .collect()
+                })
+            })
+            .collect();
+        let book = root.join("two.abc").to_string_lossy().into_owned();
+        assert_eq!(
+            tunes,
+            [
+                None,
+                Some(vec![
+                    (format!("{book}#4"), "First".to_owned()),
+                    (format!("{book}#9"), String::new()),
+                ])
+            ]
+        );
         Ok(())
     }
 }

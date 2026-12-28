@@ -121,6 +121,45 @@ fn tunes(text: &str) -> Vec<Vec<(usize, &str)>> {
     found
 }
 
+/// One tune's place in a file, told apart without reading its music.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbcHead {
+    /// The `X:` value, as written.
+    pub number: String,
+    /// The first `T:`, `""` without one.
+    pub title: String,
+    /// The tune's own lines: what reads as this tune alone.
+    pub text: String,
+}
+
+/// Every tune of a file's bytes (see [`decode`]), in its order.
+pub fn abc_tunes(data: &[u8]) -> Vec<AbcHead> {
+    let (text, _) = decode(data);
+    tunes(&text)
+        .into_iter()
+        .map(|lines| {
+            let value = |wanted: char| {
+                lines
+                    .iter()
+                    .filter_map(|(_, line)| field_line(line))
+                    .find(|&(letter, _)| letter == wanted)
+                    .map_or_else(String::new, |(_, value)| value.to_string())
+            };
+            let mut text = lines
+                .iter()
+                .map(|(_, line)| *line)
+                .collect::<Vec<_>>()
+                .join("\n");
+            text.push('\n');
+            AbcHead {
+                number: value('X'),
+                title: value('T'),
+                text,
+            }
+        })
+        .collect()
+}
+
 /// How many tunes `text` holds.
 pub fn tune_count(text: &str) -> usize {
     tunes(text).len()
