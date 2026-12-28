@@ -4,7 +4,7 @@ Goal: enter and change notes on the standard staff and on tab, in the web
 viewer, mostly from the keyboard, with fewer keystrokes and fewer modes than
 existing software.
 
-Status (2026-12-28): phases 0 to 3 done, decisions settled. Next: phase 4.
+Status (2026-12-28): phases 0 to 4 done, decisions settled. Next: phase 5.
 
 ## What alphaTab gives (1.9)
 
@@ -216,14 +216,29 @@ MIDI after a short pause in typing, not at each key.
 - Removing, reordering and merging tracks are refused while note edits wait.
 - Grace notes can't be edited, nor notes or beats removed or beats inserted
   right after one (GP3–5 keep them on the note, GP6–7 as beats).
-- Only a track's first staff can be saved.
+- A file with a track of several staves (a piano) can't be written, by this or
+  any other file edit: the song model keeps one staff per track.
 - `test/note_edits.json` holds cases run by both `cargo test` and `pnpm test`.
 
 ## Phase 4 — Standard staff entry
 
-- Letters, accidentals, relative octave, string picked by the fingering
-  code; Alt+↑/↓ to change string.
-- Works on staves without tab (piano, voice).
+**Done** (`src/editPitch.ts`, `src/editorView.ts`).
+
+- A–G enters a note, Shift+letter adds one to the chord (Shift+E is a note
+  while editing; leave with Esc or ✏ Edit). The cursor stays on the beat.
+- Octave: the closest on the staff to the note before (in a chord, to the note
+  just entered). Accidental: the key signature's, or an earlier one of the bar
+  on the same line.
+- `#` / `-` a semitone, `'` / `,` (or Ctrl+↑/↓) an octave, Alt+↑/↓ the
+  same pitch on another string. On a standard staff these keys win over the
+  digits (AZERTY's `-` and `'`); durations there are then Alt+digit.
+- String: picked in the browser, not by the server's fingering code — of the
+  free strings, the fret closest to the frets just before.
+- Staves without a tab work when their track has strings. A staff without any
+  (and percussion) takes no letters.
+- Spelling follows the key signature as alphaTab draws it: a B flat typed in C
+  major shows as A sharp. The song model keeps no spelling.
+- New operation `moveNote` (a note to another string), in both applies.
 
 ## Phase 5 — Structure
 
@@ -231,6 +246,12 @@ MIDI after a short pause in typing, not at each key.
   format lacks them, and say so in the dialog), triplets, voices 1–4.
 - Later: voltas, time / key signature and tempo changes, insert / remove
   bars.
+
+## Later
+
+- Several staves per track in the song model, its GP6–7 reader and writers:
+  until then such files are refused on save, and the server's analyses see the
+  first staff only (and, after a two-staff track, the wrong bars).
 
 ## Phase 6 — New score
 

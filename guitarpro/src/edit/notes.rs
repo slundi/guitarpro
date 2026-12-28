@@ -57,6 +57,14 @@ pub enum Op {
         at: Address,
         string: u8,
     },
+    /// The note on `string` played on string `to`, which has none, at
+    /// `fret`: the same pitch elsewhere, or another one.
+    MoveNote {
+        at: Address,
+        string: u8,
+        to: u8,
+        fret: u8,
+    },
     /// The beat becomes a rest; an empty one, a rest of `duration`.
     Rest {
         at: Address,
@@ -90,6 +98,7 @@ impl Op {
         match *self {
             Op::Fret { at, .. }
             | Op::RemoveNote { at, .. }
+            | Op::MoveNote { at, .. }
             | Op::Rest { at, .. }
             | Op::Duration { at, .. }
             | Op::Tie { at, .. }
@@ -359,6 +368,34 @@ impl Edit<'_> {
         }
     }
 
+    /// The note on `string` goes to string `to`, when that one is free; what
+    /// was linked to it stays on the old string.
+    fn move_note(&mut self, string: i8, to: i8, value: i16) -> Result<(), NoteEditError> {
+        let beat = self.beat_mut()?;
+        let Some(found) = note_on(beat, string) else {
+            return Ok(());
+        };
+        if note_on(beat, to).is_some() {
+            return Ok(());
+        }
+        let mut note = beat.notes.remove(found);
+        self.unlink(string, note.value);
+        if note.kind == NoteType::Tie {
+            note.kind = NoteType::Normal;
+        }
+        note.effect.hammer = false;
+        (note.string, note.value) = (to, value);
+        let beat = self.beat_mut()?;
+        beat.notes.retain(|other| other.string != to);
+        let place = beat
+            .notes
+            .iter()
+            .position(|other| other.string > to)
+            .unwrap_or(beat.notes.len());
+        beat.notes.insert(place, note);
+        Ok(())
+    }
+
     /// Take the beat's notes on `strings` off; one left without any is a
     /// rest with nothing to strike.
     fn remove_notes(&mut self, strings: &[i8]) -> Result<(), NoteEditError> {
@@ -456,6 +493,16 @@ impl Edit<'_> {
             Op::RemoveNote { string, .. } => {
                 let string = track_string(self.track, index, string)?;
                 self.remove_notes(&[string])?;
+            }
+            Op::MoveNote {
+                string, to, fret, ..
+            } => {
+                let string = track_string(self.track, index, string)?;
+                let to = track_string(self.track, index, to)?;
+                if fret > MAX_FRET {
+                    return Err(NoteEditError::Fret(fret));
+                }
+                self.move_note(string, to, i16::from(fret))?;
             }
             Op::Rest { duration, .. } => {
                 self.fill(duration)?;

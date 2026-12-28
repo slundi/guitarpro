@@ -34,6 +34,9 @@ export type Op =
    * beat takes `duration`. */
   | { kind: "fret"; at: BeatRef; string: number; fret: number; duration: DurationIndex }
   | { kind: "removeNote"; at: BeatRef; string: number }
+  /** The note on `string` played on string `to`, which has none, at `fret`:
+   * the same pitch elsewhere, or another one. */
+  | { kind: "moveNote"; at: BeatRef; string: number; to: number; fret: number }
   /** The beat becomes a rest; an empty one, a rest of `duration`. */
   | { kind: "rest"; at: BeatRef; duration: DurationIndex }
   | { kind: "duration"; at: BeatRef; duration: DurationIndex; dots: number }
@@ -74,7 +77,7 @@ const BEAT_FIELDS = [
   "slap", "pop", "tap", "vibrato", "pickStroke", "brushType", "deadSlapped",
 ] as const;
 const NOTE_FIELDS = [
-  "fret", "octave", "tone", "bendType", "slideOutType", "slideTarget", "slideOrigin",
+  "string", "fret", "octave", "tone", "bendType", "slideOutType", "slideTarget", "slideOrigin",
   "isTieDestination", "tieOrigin", "tieDestination",
   "isHammerPullOrigin", "hammerPullOrigin", "hammerPullDestination",
   "slurOrigin", "slurDestination", "isSlurDestination",
@@ -242,6 +245,20 @@ function change(voice: Voice, op: Op): void {
     case "removeNote": {
       const note = noteOn(beat, op.string);
       if (note) removeNotes(beat, [note]);
+      return;
+    }
+    case "moveNote": {
+      const note = noteOn(beat, op.string);
+      if (!note || noteOn(beat, op.to)) return;
+      unlink(note);
+      // It leaves what it was linked to on its old string.
+      Object.assign(note, {
+        tieOrigin: null, tieDestination: null, isTieDestination: false,
+        hammerPullOrigin: null, hammerPullDestination: null, isHammerPullOrigin: false,
+        slurOrigin: null, slurDestination: null, isSlurDestination: false,
+        slideOrigin: null, slideTarget: null,
+        string: op.to, fret: op.fret,
+      });
       return;
     }
     case "rest":

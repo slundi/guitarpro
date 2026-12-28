@@ -1,4 +1,5 @@
 import type { Direction } from "./editCursor";
+import type { Letter } from "./editPitch";
 import { EditHistory } from "./editOps";
 import { saveNoteEdits } from "./noteSave";
 import { askUnsaved } from "./unsavedDialog";
@@ -237,6 +238,7 @@ import {
   type Keymap,
   type KeyEventLike,
   actionFor,
+  isEditorAction,
   keymapFromJson,
   keymapToJson,
   rowFor,
@@ -5542,8 +5544,14 @@ document.addEventListener("keydown", (e) => {
   // Edit mode's digits, by their place on the keyboard (AZERTY's digit row
   // needs no Shift): frets, and durations with Alt.
   const digit = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
+  // On a standard staff, a key the editor has an action on is that action,
+  // not a digit (AZERTY's `-` and `'` are on the digit row).
+  const own = editingHere ? actionFor(keymap, pressed, true) : null;
+  const taken = editor.row() === "score" && !e.altKey && !!e.code.startsWith("Digit") && own !== null && isEditorAction(own);
   if (
-    editingHere && digit && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.getModifierState("AltGraph") &&
+    editingHere && digit && !taken && !e.ctrlKey && !e.metaKey && !e.getModifierState("AltGraph") &&
+    // Shift only where it is what types the digit.
+    (!e.shiftKey || /^[0-9]$/.test(e.key)) &&
     // The numpad without NumLock is arrows and Delete.
     (e.code.startsWith("Digit") || e.key.length === 1)
   ) {
@@ -5567,6 +5575,16 @@ document.addEventListener("keydown", (e) => {
   // The keys are the user's (Settings › Keyboard, keymap.ts). The editor's
   // only count on the score being edited.
   const action = actionFor(keymap, pressed, editingHere);
+  // Note letters come after the editor's own keys and before the viewer's
+  // (Shift+E is an E while editing).
+  if (
+    editingHere && /^[a-g]$/i.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey &&
+    !(action !== null && isEditorAction(action))
+  ) {
+    e.preventDefault();
+    editor.letter(e.key.toLowerCase() as Letter, e.shiftKey);
+    return;
+  }
   switch (action) {
     case "editRest":
     case "editDot":
@@ -5576,6 +5594,12 @@ document.addEventListener("keydown", (e) => {
     case "editInsert":
     case "editUndo":
     case "editRedo":
+    case "editSharp":
+    case "editFlat":
+    case "editOctaveUp":
+    case "editOctaveDown":
+    case "editStringUp":
+    case "editStringDown":
       e.preventDefault();
       editor.command(EDITOR_COMMANDS[action]);
       return;
@@ -5725,6 +5749,12 @@ const EDITOR_COMMANDS = {
   editInsert: "insert",
   editUndo: "undo",
   editRedo: "redo",
+  editSharp: "sharp",
+  editFlat: "flat",
+  editOctaveUp: "octaveUp",
+  editOctaveDown: "octaveDown",
+  editStringUp: "stringUp",
+  editStringDown: "stringDown",
 } as const satisfies Partial<Record<EditorAction, EditCommand>>;
 
 const editDurationOutput = document.getElementById("edit-duration") as HTMLOutputElement;
@@ -5823,6 +5853,10 @@ const editor = initEditor({
     if (playerPlaying) return;
     try { api.playBeat(beat); }
     catch (err) { console.warn("[edit] the beat can't be played", err); }
+  },
+  refused: (why) => {
+    if (why === "noStrings") showToast("info", t("editor.noStrings"), t("editor.noStrings.detail"));
+    else showToast("info", t("editor.outOfRange"));
   },
   duration: (index) => {
     editDurationOutput.textContent = `1/${2 ** (index - 1)}`;

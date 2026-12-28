@@ -158,8 +158,9 @@ mod tests {
     use guitarpro::edit::notes::Address;
 
     use super::*;
-    use crate::service::edit_fixtures::{TestResult, setup_written};
+    use crate::service::edit_fixtures::{TestResult, setup, setup_with, setup_written};
     use crate::service::score_file::load_file_from_disk;
+    use guitarpro::io::mscz::{read_mscz_bytes, write_mscz};
 
     fn at(bar: usize, beat: usize) -> Address {
         Address {
@@ -248,6 +249,40 @@ mod tests {
                     "{ext}: bar {bar}"
                 );
             }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_track_with_two_staves_is_not_written() -> TestResult {
+        // MuseScore: a second staff in the first track's part, which our
+        // writer can't make.
+        let mscz = {
+            let setup = setup_written("mscz")?;
+            let mut file = read_mscz_bytes(&std::fs::read(&setup.path)?)?;
+            let second = "</Staff>\n      <Staff id=\"99\"></Staff>";
+            file.mscx.raw_xml = file.mscx.raw_xml.replacen("</Staff>", second, 1);
+            setup_with("piano.mscz", &write_mscz(&file)?)?
+        };
+        assert_eq!(mscz.file.score.score.tracks[0].staves.len(), 2);
+        let others = [
+            setup("chordnames_keyboard.gp")?,
+            setup("chordnames_keyboard.gpx")?,
+        ];
+        for setup in others.iter().chain([&mscz]) {
+            let before = std::fs::read(&setup.path)?;
+            let result = save(
+                &setup.metadata,
+                &setup.root,
+                Arc::clone(&setup.file),
+                request(some_edits(), Accepted::default()),
+            )
+            .await;
+            let Err(ServiceError::Invalid { detail, .. }) = result else {
+                return Err(format!("{}: {result:?}", setup.path.display()).into());
+            };
+            assert!(detail.contains("two staves"), "{detail}");
+            assert_eq!(std::fs::read(&setup.path)?, before);
         }
         Ok(())
     }

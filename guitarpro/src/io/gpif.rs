@@ -1,5 +1,18 @@
 use serde::Deserialize;
 
+impl Gpif {
+    /// Whether a track has more than one staff (a piano's two): a bar then
+    /// names more bars than there are tracks. [`Song`](crate::Song) keeps one
+    /// staff per track, so writing such a file again from it loses the rest.
+    pub fn has_several_staves(&self) -> bool {
+        let tracks = self.tracks.tracks.len();
+        self.master_bars
+            .master_bars
+            .iter()
+            .any(|bar| bar.bars.split_whitespace().count() > tracks)
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Gpif {
     /// GP7 uses "GPVersion", GP6 uses "GPRevision"

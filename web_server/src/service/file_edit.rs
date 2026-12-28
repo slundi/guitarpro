@@ -25,6 +25,7 @@ use bytes::Bytes;
 use guitarpro::Song;
 use guitarpro::analysis::notation::{TrackDiff, timeline_hash, track_diff};
 use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
+use guitarpro::io::gpx::{read_gp, read_gpx};
 use serde::{Deserialize, Serialize};
 
 use super::blocking;
@@ -354,6 +355,24 @@ fn changed_tracks(
     (changed, timeline_hash(&before) != timeline_hash(after))
 }
 
+/// Whether `file` has a track of several staves, which the song keeps only
+/// the first of: written from it, the others would be gone, and the check of
+/// untouched tracks (song against song) wouldn't see it.
+fn has_several_staves(file: &LoadedFile) -> Result<bool, ServiceError> {
+    let gpif = match file.ext.as_str() {
+        "gp" => read_gp(&file.bytes),
+        "gpx" => read_gpx(&file.bytes),
+        // Its score is read from the file, not from the song.
+        "mscz" => {
+            let tracks = &file.score.score.tracks;
+            return Ok(tracks.iter().any(|track| track.staves.len() > 1));
+        }
+        _ => return Ok(false),
+    };
+    let gpif = gpif.map_err(|err| ServiceError::Parse(err.to_string()))?;
+    Ok(gpif.has_several_staves())
+}
+
 fn trial<E: FileEdit>(
     file: &LoadedFile,
     path: &Path,
@@ -365,6 +384,12 @@ fn trial<E: FileEdit>(
             "{} changed on disk since it was opened: reload it",
             path.display()
         )));
+    }
+    if has_several_staves(file)? {
+        return Err(ServiceError::invalid(
+            "This file can't be written",
+            "A track has two staves (a piano, for example), and only the first would be kept",
+        ));
     }
     let mut song = file.song.clone();
     let edited = edit.apply(&mut song, &file.ext)?;

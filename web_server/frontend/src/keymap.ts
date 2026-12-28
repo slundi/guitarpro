@@ -57,6 +57,12 @@ export const KEY_ACTIONS = [
   "editUndo",
   "editRedo",
   "editSave",
+  "editSharp",
+  "editFlat",
+  "editOctaveUp",
+  "editOctaveDown",
+  "editStringUp",
+  "editStringDown",
 ] as const;
 export type KeyAction = (typeof KEY_ACTIONS)[number];
 
@@ -70,6 +76,7 @@ export type ShortcutId = KeyAction | RowAction;
 export const EDITOR_ACTIONS = [
   "editLeft", "editRight", "editUp", "editDown", "editBarLeft", "editBarRight",
   "editRest", "editDot", "editTie", "editDelete", "editBackspace", "editInsert", "editUndo", "editRedo", "editSave",
+  "editSharp", "editFlat", "editOctaveUp", "editOctaveDown", "editStringUp", "editStringDown",
 ] as const;
 export type EditorAction = (typeof EDITOR_ACTIONS)[number];
 
@@ -172,6 +179,12 @@ export const DEFAULT_KEYMAP: Keymap = {
     editUndo: [{ ...stroke("z", "KeyZ"), ctrl: true }],
     editRedo: [{ ...stroke("Z", "KeyZ", true), ctrl: true }],
     editSave: [{ ...stroke("s", "KeyS"), ctrl: true }],
+    editSharp: [stroke("#", "Digit3", true)],
+    editFlat: [stroke("-", "Minus")],
+    editOctaveUp: [stroke("'", "Quote"), { ...stroke("ArrowUp", "ArrowUp"), ctrl: true }],
+    editOctaveDown: [stroke(",", "Comma"), { ...stroke("ArrowDown", "ArrowDown"), ctrl: true }],
+    editStringUp: [{ ...stroke("ArrowUp", "ArrowUp"), alt: true }],
+    editStringDown: [{ ...stroke("ArrowDown", "ArrowDown"), alt: true }],
   },
   rows: {
     mixerSolo: { row: "digits", modifier: "none" },

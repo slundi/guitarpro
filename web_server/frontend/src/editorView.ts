@@ -1,14 +1,16 @@
 // Edit mode (docs/Roadmap-editor.md, phases 1 and 2): one track of the open
 // score, drawn by alphaTab, with a cursor moved by the keyboard or a click,
-// and notes typed on its tab. The moves are in `editCursor.ts`, the drawing
-// places in `editGeometry.ts`, the typing in `editEntry.ts` and the changes to
-// the score in `editOps.ts`.
+// and notes typed on its tab (frets) or by their letters. The moves are in
+// `editCursor.ts`, the drawing places in `editGeometry.ts`, the typing in
+// `editEntry.ts` and `editPitch.ts`, and the changes to the score in
+// `editOps.ts`.
 
 import * as alphaTab from "@coderline/alphatab";
 
-import { type Direction, type Place, type Row, type Sheet, fit, move, placeAt } from "./editCursor";
+import { type Direction, type Place, type Row, type RowKind, type Sheet, fit, move, placeAt } from "./editCursor";
 import { type BarFill, type Typed, barFill, typeDigit } from "./editEntry";
 import { type RowBox, cursorBox, lineAt, rowAt, rowOrder } from "./editGeometry";
+import { type Letter, type OpenString, type Placed, nextString, placePitch, typedPitch } from "./editPitch";
 import { type BeatRef, type DurationIndex, type EditHistory, type Op, durationIndex, noteOn, tieSource } from "./editOps";
 
 export interface EditState {
@@ -23,7 +25,13 @@ export interface EditState {
 }
 
 /** A key of the editor other than a move or a digit. */
-export type EditCommand = "rest" | "dot" | "tie" | "delete" | "backspace" | "insert" | "undo" | "redo";
+export type EditCommand =
+  | "rest" | "dot" | "tie" | "delete" | "backspace" | "insert" | "undo" | "redo"
+  | "sharp" | "flat" | "octaveUp" | "octaveDown" | "stringUp" | "stringDown";
+
+/** Why a note couldn't be entered: the staff has no strings to put it on, or
+ * no free one plays it. */
+export type Refusal = "noStrings" | "outOfRange";
 
 export interface EditorDeps {
   api: alphaTab.AlphaTabApi;
@@ -42,6 +50,7 @@ export interface EditorDeps {
   sound(beat: alphaTab.model.Beat): void;
   /** The duration new beats get changed. */
   duration(index: DurationIndex): void;
+  refused(why: Refusal): void;
 }
 
 export interface Editor {
@@ -63,6 +72,10 @@ export interface Editor {
   move(direction: Direction): void;
   /** A digit: a fret on the tab, a duration on the staff or with `alt`. */
   digit(digit: number, alt: boolean): void;
+  /** A note letter: the beat's note, or with `add` one more in its chord. */
+  letter(letter: Letter, add: boolean): void;
+  /** The staff the cursor is on, `null` outside edit mode. */
+  row(): RowKind | null;
   command(command: EditCommand): void;
   /** End a fret waiting for its second digit; whether one was. */
   commit(): boolean;
@@ -76,6 +89,58 @@ function beatsOf(score: alphaTab.model.Score, track: number, staff: number, bar:
 
 const isGrace = (beat: alphaTab.model.Beat): boolean => beat.graceType !== alphaTab.model.GraceType.None;
 
+/** Semitones an ottava sign (15ma … 15mb) takes a written pitch from its
+ * sound, by alphaTab's `Ottavia`. */
+const OTTAVA = [-24, -12, 0, 12, 24];
+
+/** The pitch in the middle of an empty staff, by clef: where the first
+ * note's octave is taken from. */
+const MIDDLE_PITCH: Record<alphaTab.model.Clef, number> = {
+  [alphaTab.model.Clef.G2]: 71,
+  [alphaTab.model.Clef.F4]: 50,
+  [alphaTab.model.Clef.C3]: 60,
+  [alphaTab.model.Clef.C4]: 57,
+  [alphaTab.model.Clef.Neutral]: 71,
+};
+
+/** Beats looked back at for where the hand is. */
+const HAND_REACH = 4;
+
+/** The written pitch of each string's open fret under `beat`. */
+function openStrings(beat: alphaTab.model.Beat): OpenString[] {
+  const bar = beat.voice.bar;
+  const staff = bar.staff;
+  const shift = staff.capo - staff.transpositionPitch - staff.displayTranspositionPitch +
+    OTTAVA[beat.ottava] + OTTAVA[bar.clefOttava];
+  // alphaTab lists the tuning from the highest string.
+  return [...staff.tuning].reverse().map((tuning, index) => ({ string: index + 1, base: tuning + shift }));
+}
+
+/** The notes of the last beat with some before `beat` in its voice. */
+function notesBefore(beat: alphaTab.model.Beat): alphaTab.model.Note[] {
+  const voice = beat.voice;
+  for (let bar: alphaTab.model.Bar | null = voice.bar; bar; bar = bar.previousBar) {
+    const beats = bar.voices[voice.index]?.beats ?? [];
+    for (let index = (bar === voice.bar ? beat.index : beats.length) - 1; index >= 0; index--) {
+      if (beats[index].notes.length > 0) return beats[index].notes;
+    }
+  }
+  return [];
+}
+
+/** The written pitches of the bar's notes before `beat`. */
+function pitchesInBar(beat: alphaTab.model.Beat): number[] {
+  return beat.voice.beats.slice(0, beat.index).flatMap((each) => each.notes.map((note) => note.displayValueWithoutBend));
+}
+
+/** The frets fretted around `beat`: its own and the few beats' before. */
+function handAround(beat: alphaTab.model.Beat, but: alphaTab.model.Note | null): number[] {
+  const own = beat.notes.filter((note) => note !== but);
+  const earlier = beat.voice.beats.slice(Math.max(0, beat.index - HAND_REACH), beat.index).flatMap((each) => each.notes);
+  const near = earlier.length > 0 ? earlier : notesBefore(beat);
+  return [...own, ...near].map((note) => note.fret);
+}
+
 export function initEditor(deps: EditorDeps): Editor {
   const { api, container } = deps;
   let state: EditState | null = null;
@@ -83,6 +148,9 @@ export function initEditor(deps: EditorDeps): Editor {
   let pressed: { x: number; y: number } | null = null;
   /** A fret waiting for its second digit, and whether it changed anything. */
   let typed: (Typed & { recorded: boolean }) | null = null;
+  /** The string of the note just entered or changed: the one `#`, `'`…
+   * work on. */
+  let selected: number | null = null;
   /** The score changed and isn't drawn yet. */
   let stale = false;
   /** Bring the cursor into view once it is. */
@@ -242,6 +310,7 @@ export function initEditor(deps: EditorDeps): Editor {
     if (state === null) return;
     stale = false;
     settle();
+    aim();
     draw(follow);
     follow = false;
     drawMarks();
@@ -263,6 +332,7 @@ export function initEditor(deps: EditorDeps): Editor {
     const row = rowAt(rowBoxes(bar).filter((candidate) => candidate.row.staff === staff), pressed.y);
     if (!row) return;
     typed = null;
+    selected = null;
     state.place = {
       staff,
       bar,
@@ -273,6 +343,119 @@ export function initEditor(deps: EditorDeps): Editor {
     };
     draw(false);
   });
+
+  /** The drawn note heads of a beat on its standard staff, with their line. */
+  function headsAt(place: Place, beat: alphaTab.model.Beat): { string: number; line: number }[] {
+    const row = rowBoxes(place.bar).find((candidate) => candidate.row.staff === place.staff && candidate.row.kind === "score");
+    if (!row) return [];
+    return beatBounds(place, beat)
+      .flatMap((bounds) => bounds.notes ?? [])
+      .map((bounds) => ({ string: bounds.note.string, head: bounds.noteHeadBounds }))
+      // The tab's numbers are far below the staff.
+      .filter(({ head }) => head.y > row.box.y - row.box.h && head.y < row.box.y + 2 * row.box.h)
+      .map(({ string, head }) => ({ string, line: lineAt(row, head.y + head.h / 2) }));
+  }
+
+  /** Put the cursor on the selected note's head, once it is drawn. */
+  function aim(): void {
+    const place = state?.place;
+    if (!place || place.kind !== "score" || selected === null) return;
+    const beat = beatOf(place);
+    const head = beat && headsAt(place, beat).find((each) => each.string === selected);
+    if (head) place.line = head.line;
+  }
+
+  /** The note under the cursor: on the tab's string, or on the staff the
+   * selected one, else the one on the cursor's line. */
+  function noteAtCursor(place: Place, beat: alphaTab.model.Beat): alphaTab.model.Note | null {
+    if (place.kind === "tab") return noteOn(beat, place.line);
+    const string = selected ?? headsAt(place, beat).find((head) => head.line === place.line)?.string;
+    return string === undefined ? null : noteOn(beat, string);
+  }
+
+  /** The note a change of pitch works on: under the cursor, else the beat's
+   * only one. */
+  function target(place: Place, beat: alphaTab.model.Beat): alphaTab.model.Note | null {
+    return noteAtCursor(place, beat) ?? (beat.notes.length === 1 ? beat.notes[0] : null);
+  }
+
+  /** Select the note on `string`: the cursor goes to it. */
+  function select(string: number): void {
+    selected = string;
+    if (state?.place?.kind === "tab") state.place = { ...state.place, line: string };
+  }
+
+  /** The note on `from` (`null`: a new one) played at `to`. */
+  function put(place: Place, from: number | null, to: Placed): void {
+    if (state === null) return;
+    const at = refOf(place);
+    const op: Op = from === null || from === to.string
+      ? { kind: "fret", at, string: to.string, fret: to.fret, duration: state.duration }
+      : { kind: "moveNote", at, string: from, to: to.string, fret: to.fret };
+    const changed = apply(op);
+    if (changed || noteOn(beatOf(place)!, to.string)) select(to.string);
+    if (changed) redraw(place.bar);
+    sound();
+  }
+
+  /** The strings of the beat free for a note, `but` counting as free. */
+  function freeStrings(beat: alphaTab.model.Beat, but: alphaTab.model.Note | null): OpenString[] {
+    return openStrings(beat).filter((open) => {
+      const note = noteOn(beat, open.string);
+      return note === null || note === but;
+    });
+  }
+
+  function typeLetter(letter: Letter, add: boolean): void {
+    const place = state?.place;
+    const beat = place ? beatOf(place) : null;
+    if (!place || !beat || isGrace(beat)) return;
+    const staff = beat.voice.bar.staff;
+    if (staff.isPercussion || staff.tuning.length === 0) {
+      deps.refused("noStrings");
+      return;
+    }
+    const replaced = add ? null : target(place, beat);
+    // The octave: by the note before; in a chord, by the one just entered.
+    const own = add ? (target(place, beat) ?? beat.notes[beat.notes.length - 1]) : undefined;
+    const before = notesBefore(beat).map((note) => note.displayValueWithoutBend);
+    const reference = own?.displayValueWithoutBend ??
+      (before.length > 0 ? Math.min(...before) : replaced?.displayValueWithoutBend ?? MIDDLE_PITCH[beat.voice.bar.clef]);
+    const written = [...pitchesInBar(beat), ...(replaced ? [replaced.displayValueWithoutBend] : [])];
+    let pitch = typedPitch(letter, beat.voice.bar.keySignature, reference, add ? written : pitchesInBar(beat));
+    // A chord has each pitch once: the next one up.
+    while (add && beat.notes.some((note) => note.displayValueWithoutBend === pitch)) pitch += 12;
+    const to = placePitch(pitch, freeStrings(beat, replaced), handAround(beat, replaced));
+    if (!to) {
+      deps.refused("outOfRange");
+      return;
+    }
+    put(place, replaced?.string ?? null, to);
+  }
+
+  /** `#`, `-`, `'`, `,`: the note a semitone or an octave away. */
+  function shift(place: Place, beat: alphaTab.model.Beat, semitones: number): void {
+    const note = target(place, beat);
+    if (!note || !note.isStringed) return;
+    const pitch = note.displayValueWithoutBend + semitones;
+    const free = freeStrings(beat, note);
+    // A semitone stays on its string when it can.
+    const same = Math.abs(semitones) === 1 ? free.filter((open) => open.string === note.string) : [];
+    const around = handAround(beat, note);
+    const to = placePitch(pitch, same, around) ?? placePitch(pitch, free, around);
+    if (!to) {
+      deps.refused("outOfRange");
+      return;
+    }
+    put(place, note.string, to);
+  }
+
+  function changeString(place: Place, beat: alphaTab.model.Beat, up: boolean): void {
+    const note = target(place, beat);
+    if (!note || !note.isStringed) return;
+    const to = nextString(note.displayValueWithoutBend, freeStrings(beat, note), note.string, up);
+    if (to) put(place, note.string, to);
+  }
 
   function refOf(place: Place): BeatRef {
     return { track: state?.track ?? 0, staff: place.staff, bar: place.bar, voice: place.voice, beat: place.beat };
@@ -334,6 +517,7 @@ export function initEditor(deps: EditorDeps): Editor {
     const durations = beats.filter((each) => !isGrace(each)).map((each) => each.displayDuration);
     if (barFill(durations, master.calculateDuration()) !== "incomplete") return false;
     const at = { ...refOf(place), beat: place.beat + 1 };
+    selected = null;
     if (!apply({ kind: "insertBeat", at, duration: state.duration, dots: 0 })) return false;
     state.place = { ...place, beat: at.beat };
     redraw(place.bar);
@@ -371,9 +555,12 @@ export function initEditor(deps: EditorDeps): Editor {
       deps.showTracks([at.track]);
     }
     const current = sheet();
+    selected = null;
     if (current && state.place) {
-      const line = "string" in op ? op.string : state.place.line;
-      const kind = "string" in op ? "tab" : state.place.kind;
+      // On a tab, the cursor goes to the string that changed.
+      const onString = "string" in op && state.place.kind === "tab";
+      const line = onString ? (op.kind === "moveNote" && direction === "redo" ? op.to : op.string) : state.place.line;
+      const kind = state.place.kind;
       state.place = fit(current, { staff: at.staff, bar: at.bar, voice: at.voice, beat: at.beat, kind, line });
     }
     redraw(at.bar);
@@ -391,8 +578,20 @@ export function initEditor(deps: EditorDeps): Editor {
     const beat = beatOf(place);
     if (!beat) return;
     const at = refOf(place);
-    const string = place.kind === "tab" ? place.line : null;
+    const note = noteAtCursor(place, beat);
     switch (name) {
+      case "sharp":
+      case "flat":
+        shift(place, beat, name === "sharp" ? 1 : -1);
+        return;
+      case "octaveUp":
+      case "octaveDown":
+        shift(place, beat, name === "octaveUp" ? 12 : -12);
+        return;
+      case "stringUp":
+      case "stringDown":
+        changeString(place, beat, name === "stringUp");
+        return;
       case "rest":
         if (apply({ kind: "rest", at, duration: state.duration })) redraw(place.bar);
         return;
@@ -401,19 +600,22 @@ export function initEditor(deps: EditorDeps): Editor {
         if (apply({ kind: "duration", at, duration: durationIndex(beat.duration), dots: beat.dots > 0 ? 0 : 1 })) redraw(place.bar);
         return;
       case "tie": {
-        if (string === null) return;
-        const note = noteOn(beat, string);
-        const on = !note?.isTieDestination;
+        // On an empty spot of the staff: the note before, held.
+        const string = place.kind === "tab" ? place.line : (note ?? (beat.notes.length === 0 ? notesBefore(beat)[0] : target(place, beat)))?.string;
+        if (string === undefined) return;
+        const on = !noteOn(beat, string)?.isTieDestination;
         if (on && !tieSource(score, at, string)) return;
         if (!apply({ kind: "tie", at, string, on, duration: state.duration })) return;
+        select(string);
         redraw(place.bar);
         sound();
         return;
       }
-      // The note on the cursor's string; on a rest, the beat.
+      // The note under the cursor; on a rest, the beat.
       case "delete": {
-        const onString = string !== null && noteOn(beat, string) !== null;
-        const op: Op | null = onString ? { kind: "removeNote", at, string } : beat.isRest ? { kind: "removeBeat", at } : null;
+        const gone = place.kind === "tab" ? note : target(place, beat);
+        const op: Op | null = gone ? { kind: "removeNote", at, string: gone.string } : beat.isRest ? { kind: "removeBeat", at } : null;
+        selected = null;
         if (op && apply(op)) redraw(place.bar);
         return;
       }
@@ -432,6 +634,7 @@ export function initEditor(deps: EditorDeps): Editor {
   function start(next: EditState, beat: alphaTab.model.Beat | null): void {
     state = next;
     typed = null;
+    selected = null;
     stale = false;
     deps.changed(true);
     const current = sheet();
@@ -481,8 +684,14 @@ export function initEditor(deps: EditorDeps): Editor {
       state.place = null;
       typed = null;
     },
+    row: () => state?.place?.kind ?? null,
+    letter(letter, add) {
+      typed = null;
+      typeLetter(letter, add);
+    },
     move(direction) {
       typed = null;
+      selected = null;
       const current = sheet();
       if (!current || state === null || !state.place) return;
       const before = state.place;
@@ -498,6 +707,7 @@ export function initEditor(deps: EditorDeps): Editor {
     digit(digit, alt) {
       const place = state?.place;
       if (!place) return;
+      selected = null;
       if (!alt && place.kind === "tab") {
         typeFret(place, digit);
         return;

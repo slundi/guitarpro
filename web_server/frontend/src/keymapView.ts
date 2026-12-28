@@ -87,16 +87,27 @@ const LABELS: Record<ShortcutId, MessageKey> = {
   editUndo: "shortcuts.editUndo",
   editRedo: "shortcuts.editRedo",
   editSave: "shortcuts.editSave",
+  editSharp: "shortcuts.editSharp",
+  editFlat: "shortcuts.editFlat",
+  editOctaveUp: "shortcuts.editOctaveUp",
+  editOctaveDown: "shortcuts.editOctaveDown",
+  editStringUp: "shortcuts.editStringUp",
+  editStringDown: "shortcuts.editStringDown",
 };
 
-/** The editor's digit keys: fixed, matched by their place on the keyboard. */
-const FIXED_DIGITS = {
+/** The editor's digit and letter keys: fixed. Digits are matched by their
+ * place on the keyboard, letters by what they type. */
+const FIXED_KEYS = {
+  editLetters: { label: "shortcuts.editLetters", keys: ["A–G"] },
+  editChord: { label: "shortcuts.editChord", keys: ["keys.name.shift", "A–G"] },
   editFrets: { label: "shortcuts.editFrets", keys: ["0–9"] },
   editDurations: { label: "shortcuts.editDurations", keys: ["keys.name.alt", "1–7"] },
 } as const;
 
+const isFixedKey = (id: string): id is keyof typeof FIXED_KEYS => id in FIXED_KEYS;
+
 /** The list's order; "escape" is the fixed Esc line. */
-const ORDER: readonly (ShortcutId | "escape" | "editorHeading" | keyof typeof FIXED_DIGITS)[] = [
+const ORDER: readonly (ShortcutId | "escape" | "editorHeading" | keyof typeof FIXED_KEYS)[] = [
   "playPause",
   "escape",
   "jump",
@@ -128,6 +139,8 @@ const ORDER: readonly (ShortcutId | "escape" | "editorHeading" | keyof typeof FI
   "editorHeading",
   "editFrets",
   "editDurations",
+  "editLetters",
+  "editChord",
   ...EDITOR_ACTIONS,
 ];
 
@@ -382,15 +395,15 @@ export function initKeymapView(deps: KeymapDeps): KeymapView {
         line.append(label);
         return line;
       }
-      if (id === "editFrets" || id === "editDurations") {
+      if (isFixedKey(id)) {
         line.className = "edit-only";
-        label.textContent = t(FIXED_DIGITS[id].label);
+        label.textContent = t(FIXED_KEYS[id].label);
         const keys = document.createElement("td");
         keys.className = "key-cell";
         const fixed = document.createElement("span");
         fixed.className = "key-fixed";
         fixed.textContent = t("keys.fixed");
-        keys.append(kbd(FIXED_DIGITS[id].keys.map((key) => (key === "keys.name.alt" ? t(key) : key))), fixed);
+        keys.append(kbd((FIXED_KEYS[id].keys as readonly string[]).map((key) => (key === "keys.name.alt" || key === "keys.name.shift" ? t(key) : key))), fixed);
         line.append(label, keys);
         return line;
       }

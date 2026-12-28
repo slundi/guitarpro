@@ -481,5 +481,110 @@
         ]
       ]
     ]
+  },
+  {
+    "name": "gp5: a note moved to another string, its tie left behind",
+    "file": "001_Funky_Guy.gp5",
+    "ops": [
+      {
+        "kind": "tie",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 1
+        },
+        "string": 2,
+        "on": true,
+        "duration": 3
+      },
+      {
+        "kind": "moveNote",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 0
+        },
+        "string": 2,
+        "to": 3,
+        "fret": 2
+      },
+      {
+        "kind": "fret",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 0
+        },
+        "string": 2,
+        "fret": 9,
+        "duration": 3
+      },
+      {
+        "kind": "moveNote",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 0
+        },
+        "string": 3,
+        "to": 4,
+        "fret": 0
+      }
+    ],
+    "bars": [
+      [
+        0,
+        [
+          [
+            "4 2:9 4:0",
+            "4 2:3",
+            "8 4:5",
+            "8 4:5",
+            "8 4:3",
+            "8 4:5"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "name": "barre.gp: a note moved, strings from the lowest",
+    "file": "barre.gp",
+    "ops": [
+      {
+        "kind": "moveNote",
+        "at": {
+          "track": 0,
+          "staff": 0,
+          "bar": 0,
+          "voice": 0,
+          "beat": 0
+        },
+        "string": 4,
+        "to": 5,
+        "fret": 1
+      }
+    ],
+    "bars": [
+      [
+        0,
+        [
+          [
+            "4 5:1",
+            "4 4:5",
+            "4 4:5",
+            "4 r"
+          ]
+        ]
+      ]
+    ]
   }
 ]

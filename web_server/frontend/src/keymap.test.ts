@@ -305,3 +305,25 @@ describe("editor keys", () => {
     expect(taken.taken).toEqual(["editToggle"]);
   });
 });
+
+describe("the editor's pitch keys", () => {
+  const press = (key: string, code: string, modifiers: { shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean } = {}) => ({
+    key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...modifiers,
+  });
+
+  it("works in edit mode only", () => {
+    const cases = [
+      [press("#", "Digit3", { shiftKey: true }), "editSharp"],
+      [press("-", "Digit6"), "editFlat"],
+      [press("'", "Digit4"), "editOctaveUp"],
+      [press(",", "KeyM"), "editOctaveDown"],
+      [press("ArrowUp", "ArrowUp", { ctrlKey: true }), "editOctaveUp"],
+      [press("ArrowUp", "ArrowUp", { altKey: true }), "editStringUp"],
+      [press("ArrowDown", "ArrowDown", { altKey: true }), "editStringDown"],
+    ] as const;
+    for (const [event, action] of cases) {
+      expect(actionFor(DEFAULT_KEYMAP, event, true)).toBe(action);
+      expect(actionFor(DEFAULT_KEYMAP, event)).not.toBe(action);
+    }
+  });
+});
