@@ -4,6 +4,12 @@ Score and tab renderer for the `guitarpro` optimized model, drawn with SMuFL mus
 status: [`docs/Roadmap-renderer.md`](../docs/Roadmap-renderer.md). The WebAssembly binding is
 [`renderer_wasm`](../renderer_wasm).
 
+Phase 8 (done): exports, with the `export` feature (`export` module): a PDF of the pages, or a Typst
+or LaTeX document with an image per line of music. Pages now have a heading: title, artist, credits,
+track names and tunings, bar numbers and page numbers, each with an option to leave it out. LilyPond
+is written from the model by `guitarpro::convert::lilypond`. From the command line: `export-pdf`,
+`export-typst`, `export-latex`, `export-lilypond`.
+
 Phase 7 (done): the web viewer. `draw_score` lays a score out for a screen: a `ScoreDrawing` gives
 each system's SVG when asked for, the glyphs they share, and where the systems, bars, beats and
 notes are (`places`). The frontend draws with it instead of alphaTab when Settings › Score & tabs ›
@@ -59,15 +65,19 @@ Phase 0 (done): SMuFL font access.
 
 ## Assets
 
-| File                           | Source                                                                                                         |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `assets/Bravura.otf`           | [steinbergmedia/bravura](https://github.com/steinbergmedia/bravura) `redist/otf/Bravura.otf`, commit `37b1943` |
-| `assets/bravura_metadata.json` | same commit, `redist/Bravura.json` (font version 1.482), minified with `jq -c`                                 |
-| `assets/Bravura-OFL.txt`       | same commit, `redist/OFL.txt`                                                                                  |
-| `assets/glyphnames.json`       | [w3c/smufl](https://github.com/w3c/smufl) `gh-pages` branch, `metadata/glyphnames.json`, commit `60d1350`      |
+| File                             | Source                                                                                                         |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `assets/Bravura.otf`             | [steinbergmedia/bravura](https://github.com/steinbergmedia/bravura) `redist/otf/Bravura.otf`, commit `37b1943` |
+| `assets/bravura_metadata.json`   | same commit, `redist/Bravura.json` (font version 1.482), minified with `jq -c`                                 |
+| `assets/Bravura-OFL.txt`         | same commit, `redist/OFL.txt`                                                                                  |
+| `assets/glyphnames.json`         | [w3c/smufl](https://github.com/w3c/smufl) `gh-pages` branch, `metadata/glyphnames.json`, commit `60d1350`      |
+| `assets/text/Liberation*.ttf`    | [Liberation fonts](https://github.com/liberationfonts/liberation-fonts), for the text of PDF files             |
+| `assets/text/Liberation-OFL.txt` | their license                                                                                                  |
 
 Bravura is © Steinberg Media Technologies GmbH, under the
-[SIL Open Font License 1.1](assets/Bravura-OFL.txt). The renderer's code is MIT.
+[SIL Open Font License 1.1](assets/Bravura-OFL.txt). The Liberation fonts are under the
+same license ([text](assets/text/Liberation-OFL.txt)), embedded only with the `export` feature. The
+renderer's code is MIT.
 
 `assets/` is left out of dprint, typos and the large-file pre-commit hook.
 
@@ -80,7 +90,8 @@ Guitar Pro, MuseScore and MusicXML file in `test/`; `tests/notation.rs` checks b
 grace notes, tuplets, key cancels, barlines and Guitar Pro clefs on chosen files; `tests/tab.rs`
 the staves shown, fret numbers, tied notes and the tab's rhythm; `tests/layout.rs` breaking,
 justification, pages, continuous layouts, layout-file breaks and several tracks; `tests/groups.rs`
-beams across barlines, nested tuplets and three or four voices.
+beams across barlines, nested tuplets and three or four voices; `tests/heading.rs` and
+`tests/export.rs` (feature `export`) the page heading, PDF, Typst and LaTeX.
 
 ## Updating
 

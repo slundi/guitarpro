@@ -238,7 +238,13 @@ fn pages_fill_down_then_start_a_new_one() -> TestResult {
         let systems = &scene.systems[page.systems.clone()];
         let first = systems.first().ok_or("an empty page")?;
         let (top, _) = first.vertical_extent(&font);
-        assert!((first.origin.y + top - 15.0 / DEFAULT_STAFF_SPACE_MM).abs() < 0.01);
+        let above = first.origin.y + top - 15.0 / DEFAULT_STAFF_SPACE_MM;
+        if page.systems.start == 0 {
+            // Under the title and the track's tuning.
+            assert!(above > 1.0);
+        } else {
+            assert!(above.abs() < 0.01);
+        }
         if systems.len() > 1 {
             let last = systems.last().ok_or("an empty page")?;
             let (_, bottom) = last.vertical_extent(&font);

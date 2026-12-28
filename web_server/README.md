@@ -42,7 +42,7 @@ Reads `.gp3`, `.gp4`, `.gp5`, `.gpx` (Guitar Pro 6), `.gp` (Guitar Pro 7+) and
 - **Editing** (opt-in): write title, artist, album… into the files, rename them,
   organize the library into `<letter>/<artist>/<title>` folders
 - Export a track selection or the whole score as GP5 / GPX / MIDI, or a track as
-  ASCII tab (.txt or copied)
+  ASCII tab (.txt or copied); the tracks shown as PDF or LilyPond
 - UI in English and French, dark and light themes
 - Score drawn by alphaTab, or by our own renderer (beta, Settings › Score & tabs)
 

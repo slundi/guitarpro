@@ -105,8 +105,8 @@ fn written(
 }
 
 /// Apply `pairs` to `song` before it's written as `format` with the tracks
-/// `keep` flags (by original index, before they're dropped). MIDI exports
-/// use [`midi_song`] instead.
+/// `keep` flags (by original index, before they're dropped). MIDI, PDF
+/// and LilyPond exports use [`midi_song`] instead.
 pub fn apply_to_song(
     song: &mut Song,
     pairs: &[LyricsFrom],
@@ -120,7 +120,10 @@ pub fn apply_to_song(
         return Ok(notice);
     }
     match format {
-        ExportFormat::Mscz | ExportFormat::Mid => notice.unsupported = true,
+        // MIDI, PDF and LilyPond take [`midi_song`]'s way.
+        ExportFormat::Mscz | ExportFormat::Mid | ExportFormat::Pdf | ExportFormat::Ly => {
+            notice.unsupported = true;
+        }
         ExportFormat::Gpx => {
             for stats in project_tracks(song, &pairs).map_err(refused)? {
                 notice.add(&stats);
@@ -142,7 +145,7 @@ pub fn apply_to_song(
     Ok(notice)
 }
 
-/// A copy of `song` to write as MIDI with the tracks `picked`: `pairs`
+/// A copy of `song` to write as MIDI (or PDF, or for LilyPond) with the tracks `picked`: `pairs`
 /// applied, and the lyrics of a source whose target is picked taken off it
 /// (unless it shows another track's itself), so each syllable sings once.
 pub fn midi_song(

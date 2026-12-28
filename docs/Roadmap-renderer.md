@@ -159,6 +159,24 @@ open decisions at the end must be settled before the phase that needs them.
     saved file: a notice lists them, with a button back to alphaTab.
 48. **Module**: built by hand (`just renderer-web`) and committed with the
     frontend, fetched only when the setting is on.
+49. **PDF fonts**: Liberation Serif (regular, italic) and Sans (SIL OFL) are
+    embedded with the `export` feature, for the texts the SVG only asks for
+    as "serif" and "sans-serif". The machine's fonts serve only for letters
+    they lack. The web module doesn't have them.
+50. **Page heading**: title, artist, credits, track name and tuning, bar
+    number at each line, page numbers: on pages (SVG and PDF), each with an
+    option to leave it out. Continuous layouts (the web view) have none.
+51. **Where**: PDF, Typst, LaTeX and LilyPond from the CLI; PDF and LilyPond
+    also in the web page's ⋯ menu (and the desktop app), made by the
+    server.
+52. **Typst and LaTeX**: a document ready to compile, and one image per line
+    of music (SVG for Typst, PDF for LaTeX) in a folder beside it.
+53. **LilyPond** is written from the model, not from the drawing: staff,
+    `TabStaff`, `DrumStaff`, chord names, lyrics. What can't be written is
+    counted in a `LossReport` and listed at the top of the file.
+54. **Shared analysis**: the clef rule, tunings, texts over the bars and
+    credits moved from the renderer to `guitarpro::analysis`, so the
+    drawing and LilyPond agree.
 
 ## Crates
 
@@ -170,10 +188,13 @@ open decisions at the end must be settled before the phase that needs them.
     spanners (see below), shown tracks and staves.
   - `layout` — horizontal spacing, system and page breaking, vertical
     placement, stems, beams, accidentals, spanner segments.
+  - `heading` — the texts of a page's heading.
   - `svg` — laid-out elements → SVG string.
+  - `export` (feature `export`) — PDF, Typst and LaTeX.
 - `renderer_wasm/` — `wasm-bindgen` wrapper: score in, SVG out, plus the
   note/beat/bar boxes for hit-testing.
-- `cli` — a `render-svg` subcommand, to test without the browser.
+- `cli` — `render-svg`, `export-pdf`, `export-typst`, `export-latex` and
+  `export-lilypond`.
 
 All layout is in **staff spaces** (`f32`); millimetres (pages) or pixels
 (continuous) only at output.
@@ -481,9 +502,24 @@ later. They are handled the same way:
    - Not drawn yet, alphaTab does: bar numbers, title and credits, track
      names, tuning, the chord diagrams' list on top, paler later voices.
      Print, image export and chord editing are alphaTab's.
-8. **Exports**: PDF (`svg2pdf` + `usvg`), Typst and LaTeX (include the SVG
-   or PDF), LilyPond (from the model, in `guitarpro::convert`, with
-   `TabStaff`).
+8. **Exports** — done 2026-12-27 (decisions 49–54): PDF (`svg2pdf`), Typst,
+   LaTeX and LilyPond.
+   - Entry points: `renderer::export` (feature `export`);
+     `guitarpro::convert::lilypond::score_to_lilypond(&score, &tracks)`;
+     `score_tool export-pdf | export-typst | export-latex |
+     export-lilypond`; `GET /api/score/:id/download?format=pdf|ly
+     [&tracks=2,0]` (the web page sends the tracks shown, in their order).
+   - LilyPond: `\version "2.24.0"`, tried on 2.26 only. Repeats are drawn
+     as the file has them (`Score.repeatCommands`), so LilyPond's own MIDI
+     doesn't replay them. Bends, whammy bar and vibrato are words; bar
+     repeats are written out; slides into or out of a note and chord
+     diagrams are left out; drums outside General MIDI are snares.
+   - The files hold the saved score: the web page's transposition and other
+     view-only changes aren't in them.
+   - Not done: drums drawn as drums by our renderer (still pitched notes,
+     so in PDF, Typst and LaTeX too); MusicXML input in the CLI.
+   - Audit: `svg2pdf` brings `rustybuzz` and `ttf-parser`, both flagged
+     unmaintained (no vulnerability). No release of it avoids them yet.
 
 ## Testing
 
@@ -498,6 +534,13 @@ later. They are handled the same way:
 - `tests/spanners.rs`: every phase 5 mark, across bars and system breaks.
 - `tests/guitar.rs`: every phase 6 mark, its options, and the same tab from
   GP5, GP6 and GP7 files.
+- `tests/heading.rs` and `tests/export.rs`: the page heading and its
+  options, PDF, Typst and LaTeX.
+- `guitarpro/src/tests/lilypond.rs`: each mark, and every test file written
+  and checked for structure. LilyPond itself isn't run by the tests; on
+  2026-12-27 version 2.26 engraved the 244 Guitar Pro and MuseScore files and
+  154 of the 155 MusicXML ones (the last needs a Chinese/Japanese font it
+  couldn't embed).
 - Visual checks with the headless Firefox harness (SVG → screenshot).
 - Benchmark: time to render the largest test files, page and continuous.
 
@@ -534,7 +577,8 @@ later. They are handled the same way:
 4. ~~Continuous layout~~: settled, both: wrapped to a width, or one line
    (decision 22).
 5. ~~Text~~: settled, SVG `<text>` with estimated widths (decisions 19 and
-   38). Shaped outlines (`harfrust`) may come with PDF (phase 8).
+   38). The PDF embeds its fonts
+   (decision 49).
 6. ~~Rhythm on tab~~: settled, a render option, `Auto` by default
    (decision 16).
 7. ~~Snapshot tests~~: settled, `insta` (decision 10).

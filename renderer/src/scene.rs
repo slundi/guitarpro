@@ -44,6 +44,7 @@ pub enum TextStyle {
 pub enum TextAnchor {
     Start,
     Middle,
+    End,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -112,6 +113,8 @@ impl StaffPlace {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SystemScene {
+    /// The layout file starts a page with it.
+    pub new_page: bool,
     /// Where the system's origin is on the page.
     pub origin: Point,
     pub width: f32,
@@ -131,6 +134,8 @@ pub struct Page {
     pub height: f32,
     /// Its systems, by index in [`Scene::systems`].
     pub systems: std::ops::Range<usize>,
+    /// What it says around them: title, credits, page number.
+    pub items: Vec<Item>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -227,6 +232,7 @@ impl Item {
                 let left = match anchor {
                     TextAnchor::Start => at.x,
                     TextAnchor::Middle => at.x - width / 2.0,
+                    TextAnchor::End => at.x - width,
                 };
                 let descent = match style {
                     TextStyle::Digits => 0.0,

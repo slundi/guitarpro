@@ -281,11 +281,12 @@ fn every_test_file_renders() -> TestResult {
             }
         }
         let svg = render_svg(&loaded, &font, &options)?.concat();
-        assert!(
-            !svg.contains("NaN") && !svg.contains("inf"),
-            "{}",
-            path.display()
-        );
+        // In the tags only: a heading may hold "inf" in a word.
+        let odd = svg.split('<').any(|part| {
+            let tag = part.split('>').next().unwrap_or_default();
+            tag.contains("NaN") || tag.contains("inf")
+        });
+        assert!(!odd, "{}", path.display());
         rendered += 1;
     }
     assert!(rendered > 300, "only {rendered} files rendered");

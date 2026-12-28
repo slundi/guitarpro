@@ -1,4 +1,4 @@
-// Saving files: exports, extracted tracks, "Download as GP5/GPX".
+// Saving files: exports, extracted tracks, "Download as GP5/GPX/PDF/LilyPond".
 //
 // In a browser: a download link, clicked. The desktop app's webview can't
 // download anything its custom scheme serves (blob links included), so
@@ -77,6 +77,21 @@ export function trackFileName(title: string, trackName: string, extension: strin
 export function fileNameFromDisposition(header: string | null, fallback: string): string {
   const match = header?.match(/filename="([^"]+)"/);
   return match ? match[1] : fallback;
+}
+
+/** The link that downloads a score as `format`: with `tracks` (score track
+ * indexes, in that order; none: all of them), and lyrics on other tracks
+ * (`target:source` pairs). */
+export function downloadUrl(
+  scoreId: string,
+  format: "gp5" | "gpx" | "pdf" | "ly",
+  tracks: readonly number[] = [],
+  lyricsFrom = "",
+): string {
+  const query = new URLSearchParams({ format });
+  if (tracks.length > 0) query.set("tracks", tracks.join(","));
+  if (lyricsFrom) query.set("lyrics_from", lyricsFrom);
+  return `/api/score/${scoreId}/download?${query}`;
 }
 
 /** Fetch `url` and save the answer under the name the server gives (else

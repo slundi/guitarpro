@@ -31,6 +31,7 @@ use self::spanners::{
 };
 use self::tab::{LineGap, RhythmBeat, TabGeometry};
 use self::ties::{Arc, PlacedHead, SystemFrame, arc_shape, draw_tie_ins, draw_ties, tie_above};
+use crate::heading::Headings;
 use crate::options::RenderOptions;
 use crate::prepare::{
     BarContent, BreakKind, Join, NoteRef, PlannedBar, PlannedBeat, PlannedGrace, PlannedNote,
@@ -129,7 +130,11 @@ pub(crate) fn layout(
     options: &RenderOptions,
     frame: &Frame,
     breaks: &BTreeMap<usize, BreakKind>,
+    headings: &Headings,
 ) -> Scene {
+    let indent = frame
+        .line_width()
+        .map_or(0.0, |width| headings.indent(width));
     let setup = Setup::new(font, plans, options);
     let bar_count = plans.first().map_or(0, |plan| plan.bars.len());
     let systems = break_systems(
@@ -139,6 +144,7 @@ pub(crate) fn layout(
         options.bars_per_system,
         breaks,
         bar_count,
+        indent,
     );
     let line_width = frame.line_width();
     let mut heads: Vec<HashMap<NoteRef, PlacedHead>> = vec![HashMap::new(); plans.len()];
@@ -147,7 +153,8 @@ pub(crate) fn layout(
     for (index, planned) in systems.iter().enumerate() {
         let mut springs = Vec::new();
         let mut draft = layout_system(&setup, plans, planned, index, 1.0, &mut heads, &mut springs);
-        if let Some(target) = line_width {
+        let room = if index == 0 { indent } else { 0.0 };
+        if let Some(target) = line_width.map(|width| width - room) {
             let natural = draft.width;
             if natural < target && (index < last || natural >= LAST_SYSTEM_FILL * target) {
                 let stretch = stretch_for(&springs, natural, target);
@@ -225,13 +232,29 @@ pub(crate) fn layout(
         );
     }
 
-    let scenes: Vec<SystemScene> = drafts
+    let mut scenes: Vec<SystemScene> = drafts
         .into_iter()
         .zip(&systems)
         .map(|(draft, planned)| place_system(&setup, plans, &heads, planned.bars.start, draft))
         .collect();
+    for (scene, planned) in scenes.iter_mut().zip(&systems) {
+        scene.new_page = planned.new_page;
+        headings.number_bars(scene, font);
+    }
+    if let Some(first) = scenes.first_mut() {
+        let tracks: Vec<usize> = plans.iter().map(|plan| plan.track).collect();
+        headings.name_tracks(first, &tracks, indent);
+    }
     let new_pages: Vec<bool> = systems.iter().map(|planned| planned.new_page).collect();
-    arrange(font, frame, scenes, &new_pages, plans.len() > 1)
+    arrange(
+        font,
+        frame,
+        scenes,
+        &new_pages,
+        plans.len() > 1,
+        headings,
+        indent,
+    )
 }
 
 /// A run of a beam across barlines within one system.
@@ -358,13 +381,16 @@ fn arrange(
     systems: Vec<SystemScene>,
     new_pages: &[bool],
     several: bool,
+    headings: &Headings,
+    indent: f32,
 ) -> Scene {
     let mut scene = Scene::default();
     match frame {
         Frame::Pages(page) => {
             scene.millimetres_per_space = Some(page.millimetres);
-            let limit = page.height - page.bottom;
-            let mut stack = Stack::new(page.top, several);
+            let limit = headings.limit(page);
+            let (mut items, top_of_music) = headings.top(page);
+            let mut stack = Stack::new(top_of_music, several);
             let mut first = 0;
             for (index, mut system) in systems.into_iter().enumerate() {
                 let (top, bottom) = system.vertical_extent(font);
@@ -375,19 +401,23 @@ fn arrange(
                         width: page.width,
                         height: page.height,
                         systems: first..index,
+                        items: std::mem::take(&mut items),
                     });
                     first = index;
                     stack = Stack::new(page.top, several);
                     y = stack.origin_y(&system, top);
                 }
-                stack.place(&mut system, page.left, y, bottom);
+                let left = page.left + if index == 0 { indent } else { 0.0 };
+                stack.place(&mut system, left, y, bottom);
                 scene.systems.push(system);
             }
             scene.pages.push(Page {
                 width: page.width,
                 height: page.height,
                 systems: first..scene.systems.len(),
+                items,
             });
+            headings.bottom(&mut scene.pages, page);
         }
         Frame::Wrapped(_) | Frame::Line => {
             let mut width: f32 = match frame {
@@ -406,6 +436,7 @@ fn arrange(
                 width,
                 height: stack.cursor - SYSTEM_GAP + PAGE_MARGIN,
                 systems: 0..scene.systems.len(),
+                items: Vec::new(),
             });
         }
     }
@@ -430,6 +461,7 @@ fn break_systems(
     fixed: Option<u16>,
     breaks: &BTreeMap<usize, BreakKind>,
     bar_count: usize,
+    indent: f32,
 ) -> Vec<SystemPlan> {
     let pages = matches!(frame, Frame::Pages(_));
     let mut systems = Vec::new();
@@ -458,7 +490,9 @@ fn break_systems(
             let mut width = opener(0);
             for position in 1..bar_count {
                 let more = measure_bar(setup, plans, position, false);
-                if breaks.contains_key(&position) || width + more > line {
+                if breaks.contains_key(&position)
+                    || width + more > line - if start == 0 { indent } else { 0.0 }
+                {
                     push(start..position);
                     start = position;
                     width = opener(position);

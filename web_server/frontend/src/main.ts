@@ -496,7 +496,7 @@ import {
   t,
   translateKey,
 } from "./i18n";
-import { fileNameFromDisposition, inDesktopApp, saveBlob, saveFromUrl, trackFileName } from "./save";
+import { downloadUrl, fileNameFromDisposition, inDesktopApp, saveBlob, saveFromUrl, trackFileName } from "./save";
 import { readLangMirror, saveLanguage } from "./serverSettings";
 import {
   parseSettingsSection,
@@ -9715,6 +9715,8 @@ api.scoreLoaded.on(closeTabDialog);
 // Links in the score bar's ⋯ menu, pointed at the open score.
 const saveasGp5      = document.getElementById("saveas-gp5") as HTMLAnchorElement;
 const saveasGpx      = document.getElementById("saveas-gpx") as HTMLAnchorElement;
+const saveasPdf      = document.getElementById("saveas-pdf") as HTMLAnchorElement;
+const saveasLy       = document.getElementById("saveas-ly") as HTMLAnchorElement;
 const saveasLyricsFrom = document.getElementById("saveas-lyrics-from") as HTMLInputElement;
 
 /** Point the links at the open score, with the lyrics as shown when its
@@ -9722,15 +9724,19 @@ const saveasLyricsFrom = document.getElementById("saveas-lyrics-from") as HTMLIn
 function updateSaveasLinks(): void {
   if (!currentScoreId) return;
   const pairs = lyricsFromQuery(exportLyricsFrom("saveas-lyrics-from"));
-  const lyrics = pairs ? `&lyrics_from=${encodeURIComponent(pairs)}` : "";
-  saveasGp5.href = `/api/score/${currentScoreId}/download?format=gp5${lyrics}`;
-  saveasGpx.href = `/api/score/${currentScoreId}/download?format=gpx${lyrics}`;
+  saveasGp5.href = downloadUrl(currentScoreId, "gp5", [], pairs);
+  saveasGpx.href = downloadUrl(currentScoreId, "gpx", [], pairs);
+  const shown = api.tracks.map((track) => track.index);
+  saveasPdf.href = downloadUrl(currentScoreId, "pdf", shown, pairs);
+  saveasLy.href = downloadUrl(currentScoreId, "ly", shown, pairs);
 }
 saveasLyricsFrom.addEventListener("change", updateSaveasLinks);
+// The PDF and the LilyPond file have the tracks shown at that time.
+document.getElementById("actions-menu")!.addEventListener("toggle", updateSaveasLinks);
 
 // The desktop app's webview can't download a link: fetch the file and
 // have the app save it.
-for (const link of [saveasGp5, saveasGpx]) {
+for (const link of [saveasGp5, saveasGpx, saveasPdf, saveasLy]) {
   link.addEventListener("click", (event) => {
     if (!inDesktopApp() || link.getAttribute("href") === "#") return;
     event.preventDefault();

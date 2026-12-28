@@ -11,6 +11,9 @@
 //! screen, system by system, with where everything is ([`draw_score`]).
 
 mod drawing;
+#[cfg(feature = "export")]
+mod export;
+mod heading;
 mod layout;
 mod options;
 mod prepare;
@@ -21,6 +24,8 @@ mod svg;
 use guitarpro::model::optimized::LoadedScore;
 
 pub use drawing::{Area, BarPlace, NoteArea, ScoreDrawing, StaffArea, SystemPlaces};
+#[cfg(feature = "export")]
+pub use export::{Document, DocumentFormat, export_document, render_pdf};
 pub use options::{
     ChordDisplay, DEFAULT_STAFF_SPACE_MM, DEFAULT_TAB_LINE_SPACING, LayoutMode, OptionParseError,
     PageSize, RenderError, RenderOptions, StaffChoice, TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
@@ -48,7 +53,10 @@ pub fn layout_scene(
         .map(|plan| prepare::break_hints(score, &tracks, &plan.bars))
         .unwrap_or_default();
     let frame = frame(score, options)?;
-    Ok(layout::layout(&plans, font, options, &frame, &breaks))
+    let headings = heading::Headings::new(&score.score, &tracks, options);
+    Ok(layout::layout(
+        &plans, font, options, &frame, &breaks, &headings,
+    ))
 }
 
 /// Draws the tracks and bars in `options` as SVG documents: one per page,
@@ -99,18 +107,23 @@ fn staff_space_mm(score: &LoadedScore, options: &RenderOptions) -> f32 {
         .unwrap_or(DEFAULT_STAFF_SPACE_MM)
 }
 
+/// The page: the options', the file's or A4.
+fn page_size(score: &LoadedScore, options: &RenderOptions) -> PageSize {
+    options
+        .page
+        .or_else(|| {
+            let defaults = score.score.defaults.as_ref()?;
+            PageSize::from_file(defaults.page_layout.as_ref()?, defaults.scaling.as_ref()?)
+        })
+        .unwrap_or(PageSize::A4)
+}
+
 /// Where the systems go, from the layout mode: the page (the options', the
 /// file's or A4) in staff spaces, or a continuous width.
 fn frame(score: &LoadedScore, options: &RenderOptions) -> Result<layout::Frame, RenderError> {
     match options.layout {
         LayoutMode::Pages => {
-            let page = options
-                .page
-                .or_else(|| {
-                    let defaults = score.score.defaults.as_ref()?;
-                    PageSize::from_file(defaults.page_layout.as_ref()?, defaults.scaling.as_ref()?)
-                })
-                .unwrap_or(PageSize::A4);
+            let page = page_size(score, options);
             if !page.has_room() {
                 return Err(RenderError::PageTooSmall {
                     width: page.content_width(),

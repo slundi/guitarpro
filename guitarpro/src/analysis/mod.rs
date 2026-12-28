@@ -1,6 +1,7 @@
 pub mod alternatives;
 pub mod bars;
 pub mod chords;
+pub mod credits;
 pub mod effort;
 pub mod fingering;
 pub mod form;
@@ -9,3 +10,6 @@ pub mod positions;
 pub mod repeats;
 pub mod scales;
 pub mod section_form;
+pub mod staves;
+pub mod texts;
+pub mod tuning;

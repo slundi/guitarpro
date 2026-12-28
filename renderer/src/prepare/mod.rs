@@ -7,7 +7,6 @@ mod groups;
 mod guitar;
 mod spanners;
 mod staves;
-mod texts;
 mod ties;
 
 use std::collections::{BTreeMap, HashMap};
@@ -17,24 +16,21 @@ use guitarpro::model::optimized::beat::{
     BeamKind, Beat, Dynamic, TupletMark, TupletNumberShown, Voice,
 };
 use guitarpro::model::optimized::display::DisplayHintKind;
-use guitarpro::model::optimized::global::{InstrumentKind, MeasureIndex, Score};
+use guitarpro::model::optimized::global::{MeasureIndex, Score};
 use guitarpro::model::optimized::metadata::TimeSignature;
 use guitarpro::model::optimized::note::{
-    AccidentalDisplay, Note, NoteValue, Notehead, Pitch, PitchStep, StemDirection,
+    AccidentalDisplay, Note, NoteValue, Notehead, Pitch, StemDirection,
 };
 use guitarpro::model::optimized::spans::BeatRef;
-use guitarpro::model::optimized::timeline::{BarlineStyle, JumpKind, MeasureDef};
-use guitarpro::model::optimized::track::{
-    Clef, MeasureData, MeasureRepeatKind, StaffDisplay, Track,
-};
+use guitarpro::model::optimized::timeline::{BarlineStyle, DEFAULT_QUARTER, JumpKind, MeasureDef};
+use guitarpro::model::optimized::track::{Clef, MeasureData, MeasureRepeatKind};
 
 pub(crate) use groups::flag_count;
 pub(crate) use guitar::{BeatMarks, BendStep, Diagram, Join, Link, NoteMarks, PlannedChord, Roll};
-pub(crate) use spanners::{
-    LineKind, LineMarks, PlanBeat, PlannedSlur, Position, SlurEnd, Spanners, Stretch,
-};
+use guitarpro::analysis::texts;
+pub(crate) use guitarpro::analysis::texts::{Directions, Position, Syllable, TempoMark};
+pub(crate) use spanners::{LineKind, LineMarks, PlanBeat, PlannedSlur, SlurEnd, Spanners, Stretch};
 pub(crate) use staves::TabPlan;
-pub(crate) use texts::{Headings, Syllable, TempoMark};
 pub(crate) use ties::{NoteRef, PlannedTie};
 
 use crate::options::{ChordDisplay, RenderError, RenderOptions};
@@ -53,7 +49,7 @@ pub(crate) struct StaffPlan {
     pub spanners: Spanners,
     /// Notes joined to the next one: hammer-ons, pull-offs, slides.
     pub links: Vec<Link>,
-    pub headings: Headings,
+    pub headings: Directions,
     /// The syllables under the staff, a row per verse.
     pub lyrics: Vec<Vec<Syllable>>,
     /// The standard staff is drawn.
@@ -207,9 +203,6 @@ const DEFAULT_TIME: TimeSignature = TimeSignature {
     denominator: 4,
 };
 
-/// Ticks per quarter when a bar doesn't say.
-const DEFAULT_QUARTER: u32 = 960;
-
 /// Steps sharpened by a key, in order (F C G D A E B), as step indices.
 pub(crate) const SHARP_ORDER: [i32; 7] = [3, 0, 4, 1, 5, 2, 6];
 /// Steps flattened by a key, in order (B E A D G C F).
@@ -328,12 +321,12 @@ pub(crate) fn plan_staff(
     });
 
     let octaves = spanners::octave_shifts(track, |measure| quarter_of(&score.timeline, measure));
-    let rule = clef_rule(score, track_index, track);
-    let mut clef = rule.apply(staff_clef(score, track));
+    let rule = staves::clef_rule(score, track_index, track);
+    let mut clef = rule.apply(staves::staff_clef(score, track));
     let mut key_fifths = 0;
     let mut time = DEFAULT_TIME;
     let mut gp_beams: Option<[u8; 4]> = None;
-    let flip = guitar::strings_from_lowest(score, track);
+    let flip = staves::strings_from_lowest(score, track);
     let look = Look {
         strings: flip.then(|| staves::string_count(score, track)),
         chords: options.chords,
@@ -359,7 +352,7 @@ pub(crate) fn plan_staff(
         if position < first {
             continue;
         }
-        let quarter = measure_quarter(measure);
+        let quarter = measure.quarter();
         let length = quarter * 4 * u32::from(time.numerator) / u32::from(time.denominator.max(1));
         let bounds = groups::meter_bounds(time, gp_beams, quarter, length);
         let flats = key_fifths < 0;
@@ -412,7 +405,7 @@ pub(crate) fn plan_staff(
         tie_ins,
         spanners,
         links,
-        headings: texts::headings(score, first, end - first),
+        headings: texts::directions(score, first, end - first),
         lyrics: texts::lyrics(score, track_index, first, end - first),
         score: shows_score,
         tab,
@@ -469,152 +462,11 @@ fn add_fermatas(measures: &[MeasureDef], bars: &mut [PlannedBar]) {
     }
 }
 
-/// Ticks per quarter note in a measure's beat positions.
-fn measure_quarter(measure: &MeasureDef) -> u32 {
-    match u32::from(measure.tick_resolution) {
-        0 => DEFAULT_QUARTER,
-        resolution => resolution,
-    }
-}
-
 /// [`measure_quarter`] by index.
 fn quarter_of(timeline: &[MeasureDef], measure: MeasureIndex) -> u32 {
     timeline
         .get(usize::from(measure.0))
-        .map_or(DEFAULT_QUARTER, measure_quarter)
-}
-
-/// The clef of the track's first standard staff, else of its first staff.
-fn staff_clef(score: &Score, track: &Track) -> Clef {
-    let defs: Vec<_> = track
-        .staves
-        .iter()
-        .filter_map(|staff| score.staves.get(usize::from(staff.0)))
-        .collect();
-    defs.iter()
-        .find(|staff| staff.display != StaffDisplay::Tab && staff.clef != Clef::Tab)
-        .or(defs.first())
-        .map_or(Clef::Treble, |staff| staff.clef)
-}
-
-/// The MIDI pitch of a fretted instrument's lowest string.
-fn lowest_string(score: &Score, track: &Track) -> Option<i32> {
-    score
-        .instruments
-        .get(usize::from(track.instrument.0))
-        .and_then(|instrument| match &instrument.kind {
-            InstrumentKind::Stringed { tuning, .. } => {
-                tuning.iter().map(|pitch| pitch.midi()).min()
-            }
-            _ => None,
-        })
-}
-
-/// How a track's clefs are shown.
-#[derive(Copy, Clone, Debug, PartialEq)]
-enum ClefRule {
-    /// As the file gives them.
-    AsGiven,
-    /// With the track's own octave transposition (GP6–7: −1 for guitars
-    /// and basses, written an octave above their sound).
-    Octaves(i8),
-    /// A fretted instrument in a plain clef, by its lowest string (see
-    /// [`shown_clef`]).
-    Fretted(i32),
-}
-
-impl ClefRule {
-    fn apply(self, clef: Clef) -> Clef {
-        match self {
-            ClefRule::AsGiven => clef,
-            ClefRule::Octaves(octaves) => with_octaves(clef, octaves),
-            ClefRule::Fretted(lowest) => shown_clef(clef, Some(lowest)),
-        }
-    }
-}
-
-/// MIDI programs of guitars and basses.
-const FRETTED_PROGRAMS: std::ops::RangeInclusive<u8> = 24..=39;
-
-/// GP6–7 tracks (clefs on their bars, a GP octave transposition) take
-/// their octave transposition; GP3–5 tracks (no clefs) the fretted rule
-/// for guitar and bass sounds only, as every GP track has strings; other
-/// formats' stringed instruments the fretted rule.
-fn clef_rule(score: &Score, track_index: usize, track: &Track) -> ClefRule {
-    let key = format!("gp.track.{track_index}.transpose_octave");
-    let gp_octaves = score
-        .metadata
-        .identification
-        .as_ref()
-        .and_then(|identification| {
-            identification
-                .miscellaneous
-                .iter()
-                .find(|(name, _)| *name == key)
-        })
-        .map(|(_, value)| value.parse::<i8>().unwrap_or(0));
-    let clefs_given = track
-        .measures
-        .values()
-        .next()
-        .is_some_and(|data| data.clef.is_some());
-    let fretted_sound = score
-        .instruments
-        .get(usize::from(track.instrument.0))
-        .is_some_and(|instrument| FRETTED_PROGRAMS.contains(&instrument.midi_program));
-    match (gp_octaves, lowest_string(score, track)) {
-        (Some(octaves), _) if clefs_given => ClefRule::Octaves(octaves),
-        (Some(_), Some(lowest)) if fretted_sound => ClefRule::Fretted(lowest),
-        (None, Some(lowest)) => ClefRule::Fretted(lowest),
-        _ => ClefRule::AsGiven,
-    }
-}
-
-/// A treble or bass clef moved by `octaves` (as far as 15ma / 15mb); a tab
-/// clef reads as treble, the others stay.
-fn with_octaves(clef: Clef, octaves: i8) -> Clef {
-    let bass = matches!(
-        clef,
-        Clef::Bass | Clef::Bass8vb | Clef::Bass8va | Clef::Bass15mb | Clef::Bass15ma
-    );
-    let treble = matches!(
-        clef,
-        Clef::Treble
-            | Clef::Treble8vb
-            | Clef::Treble8va
-            | Clef::Treble15mb
-            | Clef::Treble15ma
-            | Clef::Tab
-    );
-    if !bass && !treble {
-        return clef;
-    }
-    match (bass, (clef.octave_change() + octaves).clamp(-2, 2)) {
-        (true, -2) => Clef::Bass15mb,
-        (true, -1) => Clef::Bass8vb,
-        (true, 0) => Clef::Bass,
-        (true, 1) => Clef::Bass8va,
-        (true, _) => Clef::Bass15ma,
-        (false, -2) => Clef::Treble15mb,
-        (false, -1) => Clef::Treble8vb,
-        (false, 0) => Clef::Treble,
-        (false, 1) => Clef::Treble8va,
-        (false, _) => Clef::Treble15ma,
-    }
-}
-
-/// A fretted instrument in a plain treble or bass clef (as Guitar Pro
-/// files give) is shown the way its music is written, an octave above its
-/// sound: a guitar's lowest string is below C3, a bass guitar's below C2.
-fn shown_clef(clef: Clef, lowest_string: Option<i32>) -> Clef {
-    match (clef, lowest_string) {
-        (Clef::Tab, Some(lowest)) | (Clef::Treble | Clef::Bass, Some(lowest)) if lowest < 36 => {
-            Clef::Bass8vb
-        }
-        (Clef::Tab, Some(lowest)) | (Clef::Treble, Some(lowest)) if lowest < 48 => Clef::Treble8vb,
-        (Clef::Tab, _) => Clef::Treble,
-        _ => clef,
-    }
+        .map_or(DEFAULT_QUARTER, MeasureDef::quarter)
 }
 
 fn right_barline(measure: &MeasureDef, data: Option<&MeasureData>) -> BarlineStyle {
@@ -941,7 +793,7 @@ fn fret_grace(beat: &Beat, flats: bool) -> Option<RawGrace> {
             slash &= !grace.is_on_beat;
             let midi = pitch.midi() - i32::from(fret) + i32::from(grace.fret);
             Some(RawPitch {
-                pitch: spell(midi, flats),
+                pitch: Pitch::spelled(midi, flats),
                 octaves: 0,
                 display: None,
                 head: if grace.is_dead {
@@ -972,46 +824,6 @@ fn fret_grace(beat: &Beat, flats: bool) -> Option<RawGrace> {
         slash,
         after: false,
     })
-}
-
-/// A MIDI pitch spelled with sharps, or flats.
-pub(crate) fn spell(midi: i32, flats: bool) -> Pitch {
-    // (step, alter) per pitch class, from C.
-    const SHARPS: [(i32, i8); 12] = [
-        (0, 0),
-        (0, 1),
-        (1, 0),
-        (1, 1),
-        (2, 0),
-        (3, 0),
-        (3, 1),
-        (4, 0),
-        (4, 1),
-        (5, 0),
-        (5, 1),
-        (6, 0),
-    ];
-    const FLATS: [(i32, i8); 12] = [
-        (0, 0),
-        (1, -1),
-        (1, 0),
-        (2, -1),
-        (2, 0),
-        (3, 0),
-        (4, -1),
-        (4, 0),
-        (5, -1),
-        (5, 0),
-        (6, -1),
-        (6, 0),
-    ];
-    let table = if flats { &FLATS } else { &SHARPS };
-    let (step, alter) = table[midi.rem_euclid(12) as usize];
-    Pitch {
-        step: PitchStep::from_index(step),
-        alter,
-        octave: u8::try_from(midi.div_euclid(12) - 1).unwrap_or(0),
-    }
 }
 
 fn line_of(octave: u8, step: i32) -> i32 {
@@ -1090,45 +902,5 @@ mod tests {
     fn lines() {
         assert_eq!(line_of(4, 0), 28); // C4
         assert_eq!(line_of(5, 3), 38); // F5, the treble staff's top line
-    }
-
-    #[test]
-    fn spelling() {
-        let sharp = spell(61, false);
-        assert_eq!(
-            (sharp.step, sharp.alter, sharp.octave),
-            (PitchStep::C, 1, 4)
-        );
-        let flat = spell(61, true);
-        assert_eq!((flat.step, flat.alter, flat.octave), (PitchStep::D, -1, 4));
-        let low = spell(40, false);
-        assert_eq!((low.step, low.alter, low.octave), (PitchStep::E, 0, 2));
-        assert_eq!(spell(-5, false).octave, 0);
-    }
-
-    #[test]
-    fn octave_moves() {
-        assert_eq!(with_octaves(Clef::Treble, -1), Clef::Treble8vb);
-        assert_eq!(with_octaves(Clef::Bass, -1), Clef::Bass8vb);
-        assert_eq!(with_octaves(Clef::Treble8vb, -1), Clef::Treble15mb);
-        assert_eq!(with_octaves(Clef::Treble15mb, -1), Clef::Treble15mb);
-        assert_eq!(with_octaves(Clef::Bass8va, 1), Clef::Bass15ma);
-        assert_eq!(with_octaves(Clef::Bass15ma, -2), Clef::Bass);
-        assert_eq!(with_octaves(Clef::Treble15ma, -1), Clef::Treble8va);
-        assert_eq!(with_octaves(Clef::Bass15mb, 1), Clef::Bass8vb);
-        assert_eq!(with_octaves(Clef::Tab, 0), Clef::Treble);
-        assert_eq!(with_octaves(Clef::Alto, -1), Clef::Alto);
-        assert_eq!(ClefRule::AsGiven.apply(Clef::Bass), Clef::Bass);
-        assert_eq!(ClefRule::Octaves(-1).apply(Clef::Treble), Clef::Treble8vb);
-        assert_eq!(ClefRule::Fretted(40).apply(Clef::Treble), Clef::Treble8vb);
-    }
-
-    #[test]
-    fn fretted_clefs() {
-        assert_eq!(shown_clef(Clef::Treble, Some(40)), Clef::Treble8vb);
-        assert_eq!(shown_clef(Clef::Bass, Some(28)), Clef::Bass8vb);
-        assert_eq!(shown_clef(Clef::Tab, Some(55)), Clef::Treble);
-        assert_eq!(shown_clef(Clef::Alto, Some(40)), Clef::Alto);
-        assert_eq!(shown_clef(Clef::Treble, None), Clef::Treble);
     }
 }

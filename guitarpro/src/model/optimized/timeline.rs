@@ -37,7 +37,18 @@ pub struct MeasureDef {
     pub gp_free_time: bool,
 }
 
+/// Ticks per quarter note where a file doesn't say.
+pub const DEFAULT_QUARTER: u32 = 960;
+
 impl MeasureDef {
+    /// Ticks per quarter note in the measure's beat positions.
+    pub fn quarter(&self) -> u32 {
+        match u32::from(self.tick_resolution) {
+            0 => DEFAULT_QUARTER,
+            resolution => resolution,
+        }
+    }
+
     /// Whether the measure holds a field only the GP import fills (beams,
     /// at least with the first time signature, fermatas, free time, marker
     /// colors). See [`Score::is_gp_sourced`](crate::model::optimized::global::Score::is_gp_sourced).

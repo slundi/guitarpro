@@ -78,6 +78,46 @@ impl PitchStep {
 }
 
 impl Pitch {
+    /// A MIDI pitch spelled with sharps, or flats.
+    pub fn spelled(midi: i32, flats: bool) -> Pitch {
+        // (step, alter) per pitch class, from C.
+        const SHARPS: [(i32, i8); 12] = [
+            (0, 0),
+            (0, 1),
+            (1, 0),
+            (1, 1),
+            (2, 0),
+            (3, 0),
+            (3, 1),
+            (4, 0),
+            (4, 1),
+            (5, 0),
+            (5, 1),
+            (6, 0),
+        ];
+        const FLATS: [(i32, i8); 12] = [
+            (0, 0),
+            (1, -1),
+            (1, 0),
+            (2, -1),
+            (2, 0),
+            (3, 0),
+            (4, -1),
+            (4, 0),
+            (5, -1),
+            (5, 0),
+            (6, -1),
+            (6, 0),
+        ];
+        let table = if flats { &FLATS } else { &SHARPS };
+        let (step, alter) = table[midi.rem_euclid(12) as usize];
+        Pitch {
+            step: PitchStep::from_index(step),
+            alter,
+            octave: u8::try_from(midi.div_euclid(12) - 1).unwrap_or(0),
+        }
+    }
+
     /// The MIDI note number (C4 = 60).
     pub fn midi(self) -> i32 {
         (self.octave as i32 + 1) * 12 + self.step.semitone() + self.alter as i32
@@ -565,4 +605,23 @@ fn default_one_f32() -> f32 {
 }
 fn is_one_f32(v: &f32) -> bool {
     (v - 1.0).abs() < 1e-6
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spelling() {
+        let sharp = Pitch::spelled(61, false);
+        assert_eq!(
+            (sharp.step, sharp.alter, sharp.octave),
+            (PitchStep::C, 1, 4)
+        );
+        let flat = Pitch::spelled(61, true);
+        assert_eq!((flat.step, flat.alter, flat.octave), (PitchStep::D, -1, 4));
+        let low = Pitch::spelled(40, false);
+        assert_eq!((low.step, low.alter, low.octave), (PitchStep::E, 0, 2));
+        assert_eq!(Pitch::spelled(-5, false).octave, 0);
+    }
 }

@@ -11,6 +11,7 @@ use serde::Deserialize;
 use super::attachment;
 use super::extract::Session;
 use crate::http::error::ApiError;
+use crate::service::error::ServiceError;
 use crate::service::lyrics_export::{LyricsFrom, parse_pairs};
 use crate::service::score_file::ExportFormat;
 use crate::service::scores::{Download, ExportChoices};
@@ -26,6 +27,9 @@ pub async fn raw(State(state): State<AppState>, session: Session) -> Result<Resp
 #[derive(Deserialize)]
 pub struct DownloadQuery {
     format: ExportFormat,
+    /// The tracks written, 0-based (`2,0`); every track when empty.
+    #[serde(default)]
+    tracks: String,
     /// MIDI: write the lyrics of the tracks that sing them.
     #[serde(default)]
     lyrics: bool,
@@ -51,8 +55,9 @@ fn download_response(file: Download) -> Result<Response, ApiError> {
     Ok(response)
 }
 
-/// `GET /api/score/:id/download?format=gp5|gpx|mscz|mid[&lyrics=true]
-/// [&lyrics_from=2:0]`: the score converted (a MIDI file with every track).
+/// `GET /api/score/:id/download?format=gp5|gpx|mscz|mid|pdf|ly[&tracks=2,0]
+/// [&lyrics=true][&lyrics_from=2:0]`: the score converted. MIDI, PDF and
+/// LilyPond files have the tracks in the order given.
 pub async fn download(
     State(state): State<AppState>,
     session: Session,
@@ -65,9 +70,30 @@ pub async fn download(
     };
     let file = state
         .scores
-        .export(session.into_inner(), query.format, choices)
+        .export(
+            session.into_inner(),
+            parse_tracks(&query.tracks)?,
+            query.format,
+            choices,
+        )
         .await?;
     download_response(file)
+}
+
+/// Comma-separated 0-based track indices.
+fn parse_tracks(list: &str) -> Result<Vec<usize>, ServiceError> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            part.parse().map_err(|_| {
+                ServiceError::invalid(
+                    "Invalid track index",
+                    format!("'{part}' isn't a track index"),
+                )
+            })
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]

@@ -3,18 +3,23 @@
 
 use std::collections::BTreeMap;
 
-use guitarpro::model::optimized::beat::Beat;
-use guitarpro::model::optimized::effect::BeatEvent;
-use guitarpro::model::optimized::global::{LyricLineId, Score, TrackId};
-use guitarpro::model::optimized::note::NoteValue;
-use guitarpro::model::optimized::timeline::JumpKind;
-use guitarpro::model::optimized::track::Track;
+use crate::model::optimized::beat::Beat;
+use crate::model::optimized::effect::BeatEvent;
+use crate::model::optimized::global::{LyricLineId, Score, TrackId};
+use crate::model::optimized::note::NoteValue;
+use crate::model::optimized::timeline::{JumpKind, MeasureDef};
+use crate::model::optimized::track::Track;
 
-use super::Position;
+/// A time in the drawn bars: a bar's position in the plan and a tick in it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Position {
+    pub bar: usize,
+    pub tick: u32,
+}
 
 /// A tempo mark: "♩ = 120".
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct TempoMark {
+pub struct TempoMark {
     pub at: Position,
     pub unit: NoteValue,
     pub dots: u8,
@@ -23,7 +28,7 @@ pub(crate) struct TempoMark {
 
 /// What goes over a system's first staff.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Headings {
+pub struct Directions {
     pub tempos: Vec<TempoMark>,
     pub sections: Vec<(Position, String)>,
     /// Segno and coda signs, at the start of their bar.
@@ -34,7 +39,7 @@ pub(crate) struct Headings {
 
 /// A syllable under its beat.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Syllable {
+pub struct Syllable {
     pub at: Position,
     pub text: String,
     /// The word goes on in the next one.
@@ -43,7 +48,7 @@ pub(crate) struct Syllable {
     pub extend: bool,
 }
 
-fn jump_text(kind: JumpKind) -> Option<&'static str> {
+pub(crate) fn jump_text(kind: JumpKind) -> Option<&'static str> {
     Some(match kind {
         JumpKind::DaCapo => "D.C.",
         JumpKind::DalSegno => "D.S.",
@@ -87,7 +92,7 @@ fn timed_beats<'score>(
     (0..count).flat_map(move |bar| {
         let measure = score.timeline.get(first + bar);
         let data = measure.and_then(|measure| track.measures.get(&measure.index));
-        let quarter = measure.map_or(0, super::measure_quarter);
+        let quarter = measure.map_or(0, MeasureDef::quarter);
         data.into_iter()
             .flat_map(|data| data.voices.values())
             .flat_map(move |voice| {
@@ -98,10 +103,10 @@ fn timed_beats<'score>(
     })
 }
 
-/// The headings of the `count` bars from `first`: the tempo in effect at
+/// The directions of the `count` bars from `first`: the tempo in effect at
 /// the first one, then its changes.
-pub(super) fn headings(score: &Score, first: usize, count: usize) -> Headings {
-    let mut headings = Headings::default();
+pub fn directions(score: &Score, first: usize, count: usize) -> Directions {
+    let mut directions = Directions::default();
     let mut tempos: BTreeMap<Position, (f32, NoteValue, u8)> = BTreeMap::new();
     let start = Position { bar: 0, tick: 0 };
     let mut before = score
@@ -118,12 +123,12 @@ pub(super) fn headings(score: &Score, first: usize, count: usize) -> Headings {
             tempos.insert(at, (bpm, NoteValue::Quarter, 0));
         }
         if let Some(marker) = &measure.marker {
-            headings.sections.push((at, marker.label.clone()));
+            directions.sections.push((at, marker.label.clone()));
         }
         for event in &measure.navigation {
             match event.kind {
-                JumpKind::Segno | JumpKind::Coda => headings.signs.push((bar, event.kind)),
-                kind => headings
+                JumpKind::Segno | JumpKind::Coda => directions.signs.push((bar, event.kind)),
+                kind => directions
                     .jumps
                     .extend(jump_text(kind).map(|text| (bar, text))),
             }
@@ -136,7 +141,7 @@ pub(super) fn headings(score: &Score, first: usize, count: usize) -> Headings {
             }
             for event in &beat.events {
                 if let BeatEvent::Rehearsal(mark) = event {
-                    headings.sections.push((at, mark.label.clone()));
+                    directions.sections.push((at, mark.label.clone()));
                 }
             }
         }
@@ -144,7 +149,7 @@ pub(super) fn headings(score: &Score, first: usize, count: usize) -> Headings {
     let mut last = None;
     for (at, (bpm, unit, dots)) in tempos {
         if bpm > 0.0 && last.replace((bpm, unit, dots)) != Some((bpm, unit, dots)) {
-            headings.tempos.push(TempoMark {
+            directions.tempos.push(TempoMark {
                 at,
                 unit,
                 dots,
@@ -152,22 +157,17 @@ pub(super) fn headings(score: &Score, first: usize, count: usize) -> Headings {
             });
         }
     }
-    headings
+    directions
         .sections
         .retain(|(_, label)| !label.trim().is_empty());
-    headings.sections.sort_by_key(|(at, _)| *at);
-    headings.sections.dedup();
-    headings
+    directions.sections.sort_by_key(|(at, _)| *at);
+    directions.sections.dedup();
+    directions
 }
 
 /// The lyrics shown with a track, one row per verse: its own, but those
 /// shown with another track, and other tracks' shown with it.
-pub(super) fn lyrics(
-    score: &Score,
-    track_index: usize,
-    first: usize,
-    count: usize,
-) -> Vec<Vec<Syllable>> {
+pub fn lyrics(score: &Score, track_index: usize, first: usize, count: usize) -> Vec<Vec<Syllable>> {
     let shown_on = |line: LyricLineId, anchor: usize| -> Vec<usize> {
         let displays: Vec<usize> = score
             .lyric_projections

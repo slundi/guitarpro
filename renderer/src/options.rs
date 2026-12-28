@@ -173,6 +173,14 @@ pub struct RenderOptions {
     pub chords: ChordDisplay,
     /// "H" and "P" over the tab's hammer-ons and pull-offs.
     pub hammer_letters: bool,
+    /// On pages only: the title, artist and credits on the first one.
+    pub title: bool,
+    /// On pages only: the tracks' names and tunings.
+    pub track_names: bool,
+    /// On pages only: its first bar's number over each system.
+    pub bar_numbers: bool,
+    /// On pages only: their numbers, when there are several.
+    pub page_numbers: bool,
 }
 
 /// The default distance between the tab's lines.
@@ -197,6 +205,10 @@ impl Default for RenderOptions {
             tab_line_spacing: DEFAULT_TAB_LINE_SPACING,
             chords: ChordDisplay::default(),
             hammer_letters: true,
+            title: true,
+            track_names: true,
+            bar_numbers: true,
+            page_numbers: true,
         }
     }
 }
@@ -210,6 +222,8 @@ pub enum RenderError {
     NoBar { first: u16, count: usize },
     #[error("the page leaves no room for music ({width} × {height} mm between its margins)")]
     PageTooSmall { width: f32, height: f32 },
+    #[error("the file can't be made: {0}")]
+    Export(String),
     #[error(transparent)]
     Font(#[from] SmuflError),
 }

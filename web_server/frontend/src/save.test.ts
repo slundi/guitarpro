@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type Invoker, fileNameFromDisposition, saveFromUrl, saveThroughApp, trackFileName } from "./save";
+import { type Invoker, downloadUrl, fileNameFromDisposition, saveFromUrl, saveThroughApp, trackFileName } from "./save";
 
 describe("trackFileName", () => {
   it("joins the title and the track, without forbidden characters", () => {
@@ -68,5 +68,15 @@ describe("saveFromUrl", () => {
     });
     expect(result).toBe(failed);
     expect(called).toBe(false);
+  });
+});
+
+describe("downloadUrl", () => {
+  it("names the format, the tracks in their order and the lyrics", () => {
+    expect(downloadUrl("ab", "gp5")).toBe("/api/score/ab/download?format=gp5");
+    expect(downloadUrl("ab", "pdf", [2, 0])).toBe("/api/score/ab/download?format=pdf&tracks=2%2C0");
+    expect(downloadUrl("ab", "ly", [1], "1:0")).toBe(
+      "/api/score/ab/download?format=ly&tracks=1&lyrics_from=1%3A0",
+    );
   });
 });

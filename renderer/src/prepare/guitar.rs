@@ -5,13 +5,11 @@
 
 use guitarpro::model::optimized::beat::{Beat, GpChord};
 use guitarpro::model::optimized::effect::BeatEvent;
-use guitarpro::model::optimized::global::{InstrumentKind, Score};
-use guitarpro::model::optimized::metadata::{BarreKind, ChordFrame, ChordSymbol, DegreeKind};
+use guitarpro::model::optimized::metadata::{BarreKind, ChordFrame};
 use guitarpro::model::optimized::note::{
     ArpeggiateDirection, ArpeggiateKind, Articulation, Finger, FingeringKind, GpBendEffect, Note,
-    NoteValue, Ornament, Pitch, TechniqueKind, TechniqueParams,
+    NoteValue, Ornament, TechniqueKind, TechniqueParams,
 };
-use guitarpro::model::optimized::track::Track;
 
 use super::spanners::{Endings, PlannedSlur, SlurEnd};
 use super::{BarContent, NoteRef, PlanBeat, PlannedBar, PlannedNote};
@@ -386,7 +384,7 @@ fn planned_chord(beat: &Beat, chords: ChordDisplay, flip: bool) -> Option<Planne
     }
     let mut chord = if let Some(symbol) = &beat.chord {
         PlannedChord {
-            name: symbol_name(symbol),
+            name: symbol.name(),
             diagram: symbol.frame.as_ref().and_then(frame_diagram),
         }
     } else {
@@ -400,46 +398,6 @@ fn planned_chord(beat: &Beat, chords: ChordDisplay, flip: bool) -> Option<Planne
         chord.diagram = None;
     }
     (!chord.name.is_empty() || chord.diagram.is_some()).then_some(chord)
-}
-
-fn pitch_name(pitch: &Pitch) -> String {
-    let step = ["C", "D", "E", "F", "G", "A", "B"]
-        .get(pitch.step.index() as usize)
-        .copied()
-        .unwrap_or_default();
-    let accidental = match pitch.alter {
-        i8::MIN..=-2 => "♭♭",
-        -1 => "♭",
-        0 => "",
-        1 => "♯",
-        _ => "♯♯",
-    };
-    format!("{step}{accidental}")
-}
-
-fn symbol_name(symbol: &ChordSymbol) -> String {
-    let Some(root) = &symbol.root else {
-        return "N.C.".to_string();
-    };
-    let mut name = format!("{}{}", pitch_name(root), symbol.kind.trim());
-    for degree in &symbol.degrees {
-        let kind = match degree.kind {
-            DegreeKind::Add => "add",
-            DegreeKind::Alter => "",
-            DegreeKind::Subtract => "omit",
-        };
-        let alter = match degree.alter {
-            alter if alter < 0.0 => "♭",
-            alter if alter > 0.0 => "♯",
-            _ => "",
-        };
-        name.push_str(&format!("({kind}{alter}{})", degree.value));
-    }
-    if let Some(bass) = &symbol.bass {
-        name.push('/');
-        name.push_str(&pitch_name(bass));
-    }
-    name
 }
 
 fn gp_diagram(chord: &GpChord, flip: bool) -> Option<Diagram> {
@@ -531,51 +489,6 @@ fn diagram(frets: Vec<Option<u8>>, first: u8, barres: Vec<(u8, usize, usize)>) -
         first,
         barres,
     })
-}
-
-/// Whether the track's strings are numbered from the lowest (Guitar Pro
-/// 6–7), told by which numbering gives its notes their pitches; `false`
-/// when nothing tells.
-pub(super) fn strings_from_lowest(score: &Score, track: &Track) -> bool {
-    let Some(InstrumentKind::Stringed { tuning, .. }) = score
-        .instruments
-        .get(usize::from(track.instrument.0))
-        .map(|instrument| &instrument.kind)
-    else {
-        return false;
-    };
-    let open: Vec<i32> = tuning.iter().map(|pitch| pitch.midi()).collect();
-    let (Some(first), Some(last)) = (open.first(), open.last()) else {
-        return false;
-    };
-    let low_first = first < last;
-    // Notes on the string the tuning lists there, and there from its end.
-    let (mut listed, mut reversed) = (0_u32, 0_u32);
-    let notes = track
-        .measures
-        .values()
-        .flat_map(|data| data.voices.values())
-        .flat_map(|voice| &voice.beats)
-        .flat_map(|beat| &beat.notes);
-    for note in notes {
-        let (Some(string), Some(fret), Some(pitch)) = (note.string, note.fret, &note.pitch) else {
-            continue;
-        };
-        let Some(index) = usize::from(string)
-            .checked_sub(1)
-            .filter(|index| *index < open.len())
-        else {
-            continue;
-        };
-        let midi = pitch.midi() - i32::from(fret);
-        listed += u32::from(open[index] == midi);
-        reversed += u32::from(open[open.len() - 1 - index] == midi);
-    }
-    match listed.cmp(&reversed) {
-        std::cmp::Ordering::Greater => low_first,
-        std::cmp::Ordering::Less => !low_first,
-        std::cmp::Ordering::Equal => false,
-    }
 }
 
 /// A note joined to the next one on its string.
@@ -751,8 +664,10 @@ mod tests {
 
     #[test]
     fn chord_symbols_have_names_and_frames() -> Result<(), &'static str> {
-        use guitarpro::model::optimized::metadata::{ChordDegree, FrameNote};
-        use guitarpro::model::optimized::note::PitchStep;
+        use guitarpro::model::optimized::metadata::{
+            ChordDegree, ChordSymbol, DegreeKind, FrameNote,
+        };
+        use guitarpro::model::optimized::note::{Pitch, PitchStep};
 
         let pitch = |step, alter| Pitch {
             step,
@@ -787,13 +702,13 @@ mod tests {
                 ],
             }),
         };
-        assert_eq!(symbol_name(&symbol), "B♭7(add9)(♭5)(omit3)/F♯");
+        assert_eq!(symbol.name(), "B♭7(add9)(♭5)(omit3)/F♯");
         let frame = symbol.frame.as_ref().and_then(frame_diagram);
         let frame = frame.ok_or("no diagram")?;
         assert_eq!(frame.frets, [Some(1), Some(3), None, Some(1)]);
         assert_eq!(frame.barres, [(1, 0, 3)]);
         symbol.root = None;
-        assert_eq!(symbol_name(&symbol), "N.C.");
+        assert_eq!(symbol.name(), "N.C.");
         Ok(())
     }
 

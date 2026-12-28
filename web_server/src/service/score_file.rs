@@ -11,12 +11,14 @@ use bytes::Bytes;
 use guitarpro::Song;
 use guitarpro::audio::midi_export::{MidiExportError, MidiExportOptions, score_to_midi};
 use guitarpro::convert::legacy::loaded_score_to_legacy_song;
+use guitarpro::convert::lilypond::score_to_lilypond;
 use guitarpro::convert::mscz::{loaded_score_to_mscx, mscx_to_loaded_score};
 use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 use guitarpro::io::mscz::{read_mscz_bytes, write_mscz};
 use guitarpro::model::mscz::{MsczArchive, MsczEntry, MsczFile};
 use guitarpro::model::optimized::LoadedScore;
 use guitarpro::model::optimized::global::Score;
+use renderer::{RenderOptions, SmuflFont, render_pdf};
 use serde::Deserialize;
 
 use crate::service::error::ServiceError;
@@ -360,6 +362,10 @@ pub enum ExportFormat {
     Mscz,
     /// A Standard MIDI File, as the score plays ([`encode_midi`]).
     Mid,
+    /// Drawn on pages ([`encode_drawn`]).
+    Pdf,
+    /// For LilyPond, its notes ([`encode_drawn`]).
+    Ly,
 }
 
 impl ExportFormat {
@@ -369,6 +375,8 @@ impl ExportFormat {
             Self::Gpx => "gpx",
             Self::Mscz => "mscz",
             Self::Mid => "mid",
+            Self::Pdf => "pdf",
+            Self::Ly => "ly",
         }
     }
 }
@@ -386,6 +394,9 @@ pub fn encode(song: &Song, format: ExportFormat) -> Result<Vec<u8>, ServiceError
                 &legacy_song_to_loaded_score(song).score,
                 &MidiExportOptions::default(),
             );
+        }
+        ExportFormat::Pdf | ExportFormat::Ly => {
+            return encode_drawn(&legacy_song_to_loaded_score(song), &[], format);
         }
     };
     encoded.map_err(ServiceError::Encode)
@@ -414,6 +425,28 @@ pub fn encode_midi(score: &Score, options: &MidiExportOptions) -> Result<Vec<u8>
         }
         _ => ServiceError::invalid("Invalid track selection", err.to_string()),
     })
+}
+
+/// `score` as a PDF, or for LilyPond, with `tracks` in their order (every
+/// track when empty).
+pub fn encode_drawn(
+    score: &LoadedScore,
+    tracks: &[usize],
+    format: ExportFormat,
+) -> Result<Vec<u8>, ServiceError> {
+    let tracks: Vec<usize> = match tracks {
+        [] => (0..score.score.tracks.len()).collect(),
+        tracks => tracks.to_vec(),
+    };
+    if format == ExportFormat::Ly {
+        return Ok(score_to_lilypond(&score.score, &tracks).text.into_bytes());
+    }
+    let options = RenderOptions {
+        tracks,
+        ..RenderOptions::default()
+    };
+    let font = SmuflFont::bravura().map_err(|err| ServiceError::Encode(err.to_string()))?;
+    render_pdf(score, &font, &options).map_err(|err| ServiceError::Encode(err.to_string()))
 }
 
 /// A song as an MSCZ archive. The archive contains only

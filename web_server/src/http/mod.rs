@@ -68,9 +68,9 @@ pub fn sanitize_filename(name: &str) -> String {
     }
 }
 
-/// Formats that are already compressed archives (ZIP for .gp/.mscz, BCFZ
+/// Formats that are already compressed (ZIP for .gp/.mscz, PDF streams, BCFZ
 /// for .gpx): gzipping them again costs CPU for nothing.
-const COMPRESSED_FORMATS: &[&str] = &["gp", "gpx", "mscz"];
+const COMPRESSED_FORMATS: &[&str] = &["gp", "gpx", "mscz", "pdf"];
 
 fn is_compressed_format(filename: &str) -> bool {
     std::path::Path::new(filename)

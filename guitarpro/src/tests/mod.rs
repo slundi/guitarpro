@@ -20,6 +20,7 @@ mod gpx;
 mod io_primitive;
 mod key_signatures;
 mod layout_file;
+mod lilypond;
 mod lyric_projection;
 mod merge_tracks;
 mod metadata_patch;

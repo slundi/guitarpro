@@ -10,6 +10,7 @@ use bytes::Bytes;
 use guitarpro::Song;
 use guitarpro::audio::midi_export::{ChannelMix, MidiExportOptions};
 use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
+use guitarpro::model::optimized::LoadedScore;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -18,7 +19,8 @@ use super::favorites::record_recent;
 use super::lyrics_export::{LyricsFrom, LyricsNotice, apply_to_song, midi_song};
 use super::paths::RootedPath;
 use super::score_file::{
-    ExportFormat, LoadedFile, encode, encode_midi, load_file_from_disk, session_from_bytes,
+    ExportFormat, LoadedFile, encode, encode_drawn, encode_midi, load_file_from_disk,
+    session_from_bytes,
 };
 use super::score_info::{ScoreInfo, score_info};
 use super::sessions::SessionStore;
@@ -151,19 +153,28 @@ impl ScoreService {
         })
     }
 
-    /// The score converted to `format`, every track, with `choices`
-    /// (encoded from the shared session, without copying the song unless
-    /// lyrics are put on other tracks).
+    /// The score converted to `format` with `choices`: `tracks` (0-based), or
+    /// every track when empty (encoded from the shared session, without
+    /// copying the song unless tracks are left out or lyrics put on other
+    /// ones). MIDI, PDF and LilyPond files have the tracks in the order
+    /// given.
     pub async fn export(
         &self,
         file: Arc<LoadedFile>,
+        tracks: Vec<usize>,
         format: ExportFormat,
         choices: ExportChoices,
     ) -> Result<Download, ServiceError> {
         let file_name = format!("{}.{}", file.stem(), format.extension());
-        let keep = vec![true; file.song.tracks.len()];
+        let total = file.song.tracks.len();
+        let keep = if tracks.is_empty() {
+            vec![true; total]
+        } else {
+            selection(&tracks, false, total)?
+        };
+        let picked = midi_order(&tracks, false, &keep);
         let (bytes, lyrics) =
-            blocking(move || write_tracks(&file, &keep, Vec::new(), format, choices)).await?;
+            blocking(move || write_tracks(&file, &keep, picked, format, choices)).await?;
         Ok(Download {
             bytes: bytes.into(),
             file_name,
@@ -172,8 +183,8 @@ impl ScoreService {
     }
 
     /// A copy of the score with only some tracks: `tracks` (0-based), or
-    /// all the others with `invert`. A MIDI file has them in the order
-    /// given (with `invert`, the score's), with `choices`.
+    /// all the others with `invert`. MIDI, PDF and LilyPond files have
+    /// them in the order given (with `invert`, the score's), with `choices`.
     pub async fn extract(
         &self,
         file: Arc<LoadedFile>,
@@ -313,7 +324,7 @@ impl ExportChoices {
     }
 }
 
-/// The tracks a MIDI extract writes, in order: `tracks` as given (each
+/// The tracks a MIDI, PDF or LilyPond file has, in order: `tracks` as given (each
 /// once), or with `invert` the kept ones in the score's order. `keep` is
 /// the checked [`selection`].
 fn midi_order(tracks: &[usize], invert: bool, keep: &[bool]) -> Vec<usize> {
@@ -328,8 +339,8 @@ fn midi_order(tracks: &[usize], invert: bool, keep: &[bool]) -> Vec<usize> {
         .collect()
 }
 
-/// `file`'s song written as `format` with the tracks `keep` flags (a MIDI
-/// file: `picked`, in order; empty for all), with `choices`. With lyrics
+/// `file`'s song written as `format` with the tracks `keep` flags (MIDI,
+/// PDF and LilyPond: `picked`, in order; empty for all), with `choices`. With lyrics
 /// put on other tracks, what became of them.
 fn write_tracks(
     file: &LoadedFile,
@@ -341,12 +352,16 @@ fn write_tracks(
     let lyrics_from = std::mem::take(&mut choices.lyrics_from);
     // A MuseScore session has no lyrics to show elsewhere (not read yet).
     let projected = !lyrics_from.is_empty() && file.ext != "mscz";
-    if format == ExportFormat::Mid {
+    if matches!(
+        format,
+        ExportFormat::Mid | ExportFormat::Pdf | ExportFormat::Ly
+    ) {
+        let write = |score: &LoadedScore, picked: Vec<usize>, choices: ExportChoices| match format {
+            ExportFormat::Mid => encode_midi(&score.score, &choices.options(picked)),
+            _ => encode_drawn(score, &picked, format),
+        };
         if !projected {
-            return Ok((
-                encode_midi(&file.score.score, &choices.options(picked))?,
-                None,
-            ));
+            return Ok((write(&file.score, picked, choices)?, None));
         }
         let sung: Vec<usize> = if picked.is_empty() {
             (0..file.song.tracks.len()).collect()
@@ -354,8 +369,8 @@ fn write_tracks(
             picked.clone()
         };
         let (song, notice) = midi_song(&file.song, &lyrics_from, &sung)?;
-        let score = legacy_song_to_loaded_score(&song).score;
-        return Ok((encode_midi(&score, &choices.options(picked))?, Some(notice)));
+        let score = legacy_song_to_loaded_score(&song);
+        return Ok((write(&score, picked, choices)?, Some(notice)));
     }
     if !projected && keep.iter().all(|&kept| kept) {
         return Ok((encode(&file.song, format)?, None));
@@ -531,6 +546,7 @@ mod tests {
         let gpx = scores
             .export(
                 Arc::clone(&file),
+                Vec::new(),
                 ExportFormat::Gpx,
                 ExportChoices::default(),
             )
@@ -623,9 +639,57 @@ mod tests {
         assert_eq!(reread.song.lyrics.track_choice, 1);
         // The whole score as GP5: the melody keeps them.
         let whole = scores
-            .export(Arc::clone(&demo), ExportFormat::Gp5, choices())
+            .export(Arc::clone(&demo), Vec::new(), ExportFormat::Gp5, choices())
             .await?;
         assert_eq!(whole.lyrics.map(|notice| notice.kept_source), Some(true));
+        Ok(())
+    }
+
+    /// PDF and LilyPond: the tracks asked, in their order, with the lyrics
+    /// as shown.
+    #[tokio::test]
+    async fn a_score_exports_drawn() -> Result<(), ServiceError> {
+        let root = fixture_path("")
+            .canonicalize()
+            .map_err(|source| ServiceError::Read {
+                path: fixture_path(""),
+                source,
+            })?;
+        let scores = service(&root);
+        let demo = scores
+            .open(&root.join("Demo v5.gp5").to_string_lossy())
+            .await?;
+        let demo = scores.session(demo.id).await?;
+        let export = async |tracks: Vec<usize>, format, choices| {
+            scores
+                .export(Arc::clone(&demo), tracks, format, choices)
+                .await
+        };
+        let pdf = export(vec![3], ExportFormat::Pdf, ExportChoices::default()).await?;
+        assert_eq!(pdf.file_name, "Demo v5.pdf");
+        assert!(pdf.bytes.starts_with(b"%PDF-"));
+
+        let text = |file: &Download| String::from_utf8_lossy(&file.bytes).into_owned();
+        let every = export(Vec::new(), ExportFormat::Ly, ExportChoices::default()).await?;
+        assert_eq!(every.file_name, "Demo v5.ly");
+        assert!(text(&every).contains("% Track 5:"));
+        let two = export(vec![3, 0], ExportFormat::Ly, ExportChoices::default()).await?;
+        let two = text(&two);
+        assert!(two.find("% Track 4:") < two.find("% Track 1:"));
+        assert!(!two.contains("\\lyricmode"));
+        let choices = ExportChoices {
+            lyrics_from: vec![LyricsFrom {
+                target: 0,
+                source: 2,
+            }],
+            ..ExportChoices::default()
+        };
+        let sung = export(vec![0], ExportFormat::Ly, choices).await?;
+        assert!(text(&sung).contains("\\lyricmode"));
+        assert!(sung.lyrics.is_some_and(|notice| !notice.unsupported));
+
+        let missing = export(vec![9], ExportFormat::Pdf, ExportChoices::default()).await;
+        assert!(matches!(missing, Err(ServiceError::Invalid { .. })));
         Ok(())
     }
 
@@ -647,6 +711,7 @@ mod tests {
         let plain = scores
             .export(
                 Arc::clone(&sung),
+                Vec::new(),
                 ExportFormat::Mid,
                 ExportChoices::default(),
             )
@@ -655,7 +720,7 @@ mod tests {
         assert_eq!(midi_tracks(&plain.bytes), 2);
         assert!(!has_lyric(&plain.bytes));
         let with_lyrics = scores
-            .export(Arc::clone(&sung), ExportFormat::Mid, lyrics)
+            .export(Arc::clone(&sung), Vec::new(), ExportFormat::Mid, lyrics)
             .await?;
         assert!(has_lyric(&with_lyrics.bytes));
 

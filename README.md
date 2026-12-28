@@ -103,6 +103,7 @@ favorites and MusicBrainz metadata live in `/var/lib/guitar-io`, the search inde
 - [x] MuseScore (.mscz) read / write / conversion — see [`docs/Roadmap-mscz.md`](docs/Roadmap-mscz.md).
 - [ ] Full RSE (Realistic Sound Engine) data parsing.
 - [ ] Export to MIDI/Audio.
+- [ ] ABC notation import / melody export — see [`docs/Roadmap-abc.md`](docs/Roadmap-abc.md).
 
 ### CLI
 
@@ -117,6 +118,7 @@ favorites and MusicBrainz metadata live in `/var/lib/guitar-io`, the search inde
 - [Web-server roadmap](docs/Roadmap-web.md)
 - [Desktop app roadmap](docs/Roadmap-desktop.md)
 - [MSCZ (MuseScore) roadmap](docs/Roadmap-mscz.md)
+- [ABC notation roadmap](docs/Roadmap-abc.md)
 
 ## License
 

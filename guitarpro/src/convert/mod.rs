@@ -1,6 +1,7 @@
 pub(crate) mod gp_lyrics;
 pub mod guitarpro;
 pub mod legacy;
+pub mod lilypond;
 pub mod loss;
 pub mod mscz;
 pub mod musicxml;

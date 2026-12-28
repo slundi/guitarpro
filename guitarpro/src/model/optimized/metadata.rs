@@ -365,6 +365,50 @@ pub struct ChordSymbol {
     pub frame: Option<ChordFrame>,
 }
 
+impl ChordSymbol {
+    /// The name as printed over a staff: "B♭7(♭5)/F♯".
+    pub fn name(&self) -> String {
+        let Some(root) = &self.root else {
+            return "N.C.".to_string();
+        };
+        let mut name = format!("{}{}", pitch_name(root), self.kind.trim());
+        for degree in &self.degrees {
+            let kind = match degree.kind {
+                DegreeKind::Add => "add",
+                DegreeKind::Alter => "",
+                DegreeKind::Subtract => "omit",
+            };
+            let alter = match degree.alter {
+                alter if alter < 0.0 => "♭",
+                alter if alter > 0.0 => "♯",
+                _ => "",
+            };
+            name.push_str(&format!("({kind}{alter}{})", degree.value));
+        }
+        if let Some(bass) = &self.bass {
+            name.push('/');
+            name.push_str(&pitch_name(bass));
+        }
+        name
+    }
+}
+
+/// A pitch's name without its octave: "B♭".
+fn pitch_name(pitch: &Pitch) -> String {
+    let step = ["C", "D", "E", "F", "G", "A", "B"]
+        .get(pitch.step.index() as usize)
+        .copied()
+        .unwrap_or_default();
+    let accidental = match pitch.alter {
+        i8::MIN..=-2 => "♭♭",
+        -1 => "♭",
+        0 => "",
+        1 => "♯",
+        _ => "♯♯",
+    };
+    format!("{step}{accidental}")
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Scale {
     pub root: Pitch,

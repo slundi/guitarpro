@@ -13,12 +13,17 @@ description = "Score and tab renderer for the guitarpro optimized model, drawn w
 default = ["bravura"]
 # Embeds Bravura (SIL OFL 1.1) and its SMuFL metadata: `SmuflFont::bravura()`.
 bravura = []
+# PDF files, and Typst and LaTeX documents. Embeds the Liberation text fonts
+# (SIL OFL 1.1), which the SVG only asks for as "serif" and "sans-serif".
+export = ["dep:pdf-writer", "dep:svg2pdf"]
 
 [dependencies]
 guitarpro = { path = "../guitarpro", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 skrifa = "0.50.0"
+pdf-writer = { version = "0.12.1", optional = true }
+svg2pdf = { version = "0.13.0", default-features = false, features = ["text"], optional = true }
 thiserror = "2.0.21"
 
 [dev-dependencies]

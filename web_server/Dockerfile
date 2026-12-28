@@ -41,6 +41,8 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY guitarpro/ ./guitarpro/
 COPY cli/ ./cli/
 COPY ffi/ ./ffi/
+COPY renderer/ ./renderer/
+COPY renderer_wasm/ ./renderer_wasm/
 COPY desktop/ ./desktop/
 COPY web_server/ ./web_server/
 

@@ -5,6 +5,7 @@
 # bundles it into the binary, so no node/pnpm is needed in the build.
 {
   lib,
+  cacert,
   rustPlatform,
 }:
 let
@@ -23,6 +24,8 @@ let
       ../desktop
       ../ffi
       ../guitarpro
+      ../renderer
+      ../renderer_wasm
       ../test
       (lib.fileset.difference ../web_server ../web_server/frontend)
       ../web_server/frontend/dist
@@ -47,6 +50,9 @@ rustPlatform.buildRustPackage {
     "web_server"
   ];
   buildFeatures = [ "embed" ];
+  # The MusicBrainz tests make an HTTPS client, which needs root certificates;
+  # the build sandbox has none.
+  nativeCheckInputs = [ cacert ];
 
   meta = {
     inherit (webServerToml.package) description;

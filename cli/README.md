@@ -24,6 +24,10 @@ cargo build -p cli
 | `form`                            | Detect musical form (verse/chorus/bridge/…)                      |
 | `fingering`                       | Compute left-hand guitar fingering                               |
 | `export-midi`                     | Export a Standard MIDI File as the score plays (lyrics optional) |
+| `render-svg`                      | Draw tracks (score, tab or both) as SVG                          |
+| `export-pdf`                      | The same as a PDF, ready to print                                |
+| `export-typst` / `export-latex`   | A Typst or LaTeX document with an image per line of music        |
+| `export-lilypond`                 | Notes, tabs, drums and lyrics for LilyPond (.ly)                 |
 | `mscz list / extract / thumbnail` | Inspect and unpack MSCZ archives                                 |
 
 Run `score_tool <command> --help` for per-command options.
@@ -46,6 +50,11 @@ cargo run -p cli -- mscz extract -i song.mscz -o ./unpacked
 
 # MIDI as it plays: tracks 2 then 0, with the vocal lyrics, a tone down
 cargo run -p cli -- export-midi -i song.gp5 -o song.mid --track-index 2,0 --lyrics --transpose=-2
+
+# Sheet music: every track as a PDF, the first as a Typst document, all for LilyPond
+cargo run -p cli -- export-pdf -i song.gp5 -o song.pdf --track-index all
+cargo run -p cli -- export-typst -i song.gp5 -o song.typ
+cargo run -p cli -- export-lilypond -i song.gp5 -o song.ly
 ```
 
 ## Supported formats

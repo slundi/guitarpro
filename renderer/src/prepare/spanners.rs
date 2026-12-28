@@ -14,15 +14,9 @@ use guitarpro::model::optimized::spans::{
 use guitarpro::model::optimized::timeline::{MeasureDef, ending_spans};
 use guitarpro::model::optimized::track::Track;
 
+use super::Position;
 use super::guitar::{HarmonicKind, harmonic};
 use super::{BarContent, NoteRef, PlannedBar, PlannedTie};
-
-/// A time in the drawn bars: a bar's position in the plan and a tick in it.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct Position {
-    pub bar: usize,
-    pub tick: u32,
-}
 
 /// The beats a line covers.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]

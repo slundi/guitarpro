@@ -63,7 +63,7 @@ pub struct NoteArea {
 }
 
 /// Space around what a system draws, for its SVG, in staff spaces.
-const EDGE: f32 = 0.25;
+pub(crate) const EDGE: f32 = 0.25;
 
 /// A laid-out score to show piece by piece.
 #[derive(Debug)]

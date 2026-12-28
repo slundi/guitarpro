@@ -64,6 +64,7 @@ mime_guess = { version = "2", optional = true }
 notify = "9.0"
 open = "5"
 rayon = "1.12"
+renderer = { path = "../renderer", features = ["export"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "gzip", "json", "query", "stream"] }
 rusqlite = { version = "0.44", features = ["bundled", "functions", "hooks"] }
 rust-embed = { version = "8", optional = true }

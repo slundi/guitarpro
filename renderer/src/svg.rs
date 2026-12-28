@@ -5,7 +5,9 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use crate::scene::{Item, Scene, SystemScene, TextAnchor, TextStyle};
+use crate::scene::{Item, Page, Scene, SystemScene, TextAnchor, TextStyle};
+#[cfg(feature = "export")]
+use crate::smufl::Point;
 use crate::smufl::{Glyph, Path, PathCommand, SmuflError, SmuflFont};
 
 /// Ids of glyph definitions: `smufl-` and the SMuFL name.
@@ -140,6 +142,7 @@ fn write_item(out: &mut String, item: &Item, indent: &str) {
             match anchor {
                 TextAnchor::Start => "start",
                 TextAnchor::Middle => "middle",
+                TextAnchor::End => "end",
             },
             escape(text)
         ),
@@ -169,27 +172,34 @@ pub(crate) fn write_svg(
                     number(page.height * staff_space_px),
                 ),
             };
-            write_page(systems, font, (page.width, page.height), (&width, &height))
+            write_page(page, systems, font, (&width, &height))
         })
         .collect()
 }
 
-/// An SVG document of `systems`, its `viewBox` `size` staff spaces, its
+/// An SVG document of a page and its `systems`, its `viewBox` in staff spaces, its
 /// `width` and `height` as given (with their unit).
 fn write_page(
+    page: &Page,
     systems: &[SystemScene],
     font: &SmuflFont,
-    size: (f32, f32),
     (width, height): (&str, &str),
 ) -> Result<String, SmuflError> {
     let mut out = String::new();
     let _ = writeln!(
         out,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" width=\"{width}\" height=\"{height}\" fill=\"currentColor\">",
-        number(size.0),
-        number(size.1),
+        number(page.width),
+        number(page.height),
     );
     write_glyphs(&mut out, systems, font)?;
+    if !page.items.is_empty() {
+        out.push_str("<g class=\"heading\">\n");
+        for item in &page.items {
+            write_item(&mut out, item, "  ");
+        }
+        out.push_str("</g>\n");
+    }
     for system in systems {
         let _ = writeln!(
             out,
@@ -248,6 +258,34 @@ fn write_glyphs(
     }
     out.push_str("</defs>\n");
     Ok(())
+}
+
+/// An SVG of one system with its glyphs, sized in millimetres: `area` (left,
+/// top, right, bottom) of its space.
+#[cfg(feature = "export")]
+pub(crate) fn system_image(
+    system: &SystemScene,
+    font: &SmuflFont,
+    area: [f32; 4],
+    millimetres: f32,
+) -> Result<String, SmuflError> {
+    let [left, top, right, bottom] = area;
+    let page = Page {
+        width: right - left,
+        height: bottom - top,
+        ..Page::default()
+    };
+    let mut placed = system.clone();
+    placed.origin = Point::new(-left, -top);
+    write_page(
+        &page,
+        &[placed],
+        font,
+        (
+            &format!("{}mm", number(page.width * millimetres)),
+            &format!("{}mm", number(page.height * millimetres)),
+        ),
+    )
 }
 
 /// An SVG of nothing but the glyphs `systems` use.
