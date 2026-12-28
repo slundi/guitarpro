@@ -33,7 +33,7 @@ export interface Cleared {
 
 /** File extensions whose lyrics can't be written: GP3 has none, our
  * MuseScore writer writes none. */
-const NO_LYRICS = new Set(["gp3", "mscz"]);
+const NO_LYRICS = new Set(["gp3", "mscz", "abc"]);
 
 /** The extension of a file name, lower case ("" for none). */
 export function extensionOf(fileName: string | null): string {

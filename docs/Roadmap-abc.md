@@ -4,7 +4,7 @@ Goal: read ABC files (folk and trad tunes, `.abc`) into the optimized model,
 and write a melody-only ABC text from it. ABC is a notation format with no
 tab model, so it never counts as a lossless roundtrip format.
 
-Status (2026-12-28): phase 1 done (`convert::abc`); phases 2–4 to do. MNX was
+Status (2026-12-28): phases 1 and 2 done (`convert::abc`); phases 3–5 to do. MNX was
 looked at and left out for now (draft spec, no tools reading it); see "Not
 planned".
 
@@ -87,14 +87,24 @@ Each phase starts with its tests (fixtures first), then the code.
 
 ### Phase 2 — Reader: voices, files, integration
 
-- [ ] `V:` voices as tracks, `%%score` ignored.
-- [ ] Several tunes per file; index argument.
-- [ ] `read_score_bytes` detection, `score_tool convert` and `inspect`
+- [x] `V:` voices as tracks, `%%score` ignored.
+- [x] Several tunes per file; index argument.
+- [x] `read_score_bytes` detection, `score_tool convert` and `info`
       accept `.abc`.
-- [ ] Web server: `.abc` scanned and indexed like the other formats
+- [x] Web server: `.abc` scanned and indexed like the other formats
       (title, composer, key, meter, tempo); melody columns for note search.
-- [ ] Renderer: an ABC score draws on the staff with no extra work (check
+- [x] Renderer: an ABC score draws on the staff with no extra work (check
       with snapshot tests on two fixtures).
+
+Notes on phase 2:
+
+- The web indexes and opens a file's **first tune only** (decided); one entry
+  per tune is phase 5. `score_tool` reads others with `--tune N`; `--strict`
+  turns warnings into errors.
+- The browser gets a GPX copy marked notation-only (`abc::to_legacy_song`):
+  no tab, and the file is never written (no edit, lyrics or chord saves).
+  Guitar Pro holds one grace note per note, so the default viewer and GP
+  exports keep the last one of a group.
 
 ### Phase 3 — Writer
 
@@ -113,6 +123,13 @@ Each phase starts with its tests (fixtures first), then the code.
 - [ ] Licks and riffs: "Copy as ABC" on a saved lick.
 - [ ] Optional: paste ABC text to open it (no file).
 
+### Phase 5 — Web: a library entry per tune
+
+- [ ] Index every tune of a file (the `X:` number in the title when there
+      are several).
+- [ ] Open, favorite, tag and search results point at a tune, not just a
+      file (session, user data and index keys).
+
 ## Tests
 
 - Unit tests next to each module (lexer cases, one per token kind).
@@ -125,15 +142,15 @@ Each phase starts with its tests (fixtures first), then the code.
 
 1. **Ornaments** (decided): `~` (Irish roll) has no model equivalent; it is
    read as `Ornament::Turn`, to be written back as `~`.
-2. **Several tunes in a file**: first tune only, or a library entry per
-   tune in the web index. Proposed: one entry per tune, `X:` number in the
-   title when there are several.
+2. **Several tunes in a file** (decided): first tune in the web for now, a
+   library entry per tune later (phase 5).
 3. **Default `L:`** (decided, the standard): 1/8 for meters of
    0.75 or more and 1/16 below.
 4. **Writer, several voices**: first voice only (proposed), or `V:` blocks
    per voice.
-5. **Dialects**: abcjs and abc2midi accept extensions (`%%MIDI` program and
-   channel). Proposed: read `%%MIDI program` only, to pick the instrument.
+5. **Dialects** (decided): abcjs and abc2midi accept extensions (`%%MIDI`
+   program and channel). Only `%%MIDI program` is read, to pick the
+   instrument.
 
 ## Not planned
 

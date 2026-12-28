@@ -3,21 +3,41 @@ use guitarpro::Song;
 use guitarpro::audio::midi::CHANNEL_DEFAULT_NAMES;
 use serde::Serialize;
 
+use crate::loader::{AbcChoice, is_abc_file, load_abc};
+
 /// Print metadata, track listing, and timeline for a score file
 #[derive(Bpaf, Debug)]
 #[bpaf(command("info"))]
 pub struct InfoArgs {
-    /// Input file path (.gp3, .gp4, .gp5, .gp, .gpx)
+    /// Input file path (.gp3, .gp4, .gp5, .gp, .gpx, .mscz, .abc)
     #[bpaf(short, long, argument("FILE"))]
     pub input: String,
 
     /// Print as JSON instead of human-readable text
     #[bpaf(long, switch)]
     pub json: bool,
+
+    /// ABC only: the tune to read, counted from 1
+    #[bpaf(long("tune"), argument("N"))]
+    pub tune: Option<usize>,
+
+    /// ABC only: fail on anything skipped or guessed
+    #[bpaf(long, switch)]
+    pub strict: bool,
 }
 
 pub fn run(args: &InfoArgs) -> anyhow::Result<()> {
-    let (song, fmt) = crate::loader::load_song(&args.input)?;
+    let (song, fmt) = if is_abc_file(&args.input) {
+        let choice = AbcChoice {
+            tune: args.tune,
+            strict: args.strict,
+        };
+        (load_abc(&args.input, choice)?.0, "ABC".to_owned())
+    } else if args.tune.is_some() || args.strict {
+        anyhow::bail!("--tune and --strict are for ABC files");
+    } else {
+        crate::loader::load_song(&args.input)?
+    };
     if args.json {
         let out = build_json(&song, &args.input, &fmt);
         println!("{}", serde_json::to_string_pretty(&out)?);
@@ -78,6 +98,7 @@ pub fn print_text(song: &Song, path: &str, fmt: &str) {
             )
         }
         "MSCZ" => "MuseScore (MSCZ)".to_owned(),
+        "ABC" => "ABC notation".to_owned(),
         _ => format!(
             "Guitar Pro {} ({} v{}.{}.{})",
             ver.0, fmt, ver.0, ver.1, ver.2
@@ -218,8 +239,11 @@ pub fn print_text(song: &Song, path: &str, fmt: &str) {
             .max()
             .unwrap_or(0);
 
+        // An ABC file has no tab: its strings only hold the pitches.
         let tuning = if track.percussion_track {
             "(percussion)".to_owned()
+        } else if fmt == "ABC" {
+            "-".to_owned()
         } else {
             track
                 .strings

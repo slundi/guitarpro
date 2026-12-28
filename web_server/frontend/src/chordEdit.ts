@@ -132,10 +132,10 @@ export interface ChordsEdited {
 }
 
 /** Whether a file of this name may get chords written into it: not a
- * MuseScore file (our writer writes no chord symbols). */
+ * MuseScore file (our writer writes no chord symbols), nor an ABC one. */
 export function canWriteChords(fileName: string | null): boolean {
   const ext = extensionOf(fileName);
-  return ext !== "" && ext !== "mscz";
+  return ext !== "" && ext !== "mscz" && ext !== "abc";
 }
 
 export function beatKey(beat: ChordBeat): string {

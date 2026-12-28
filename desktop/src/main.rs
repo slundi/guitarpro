@@ -23,7 +23,7 @@ use web_server::launch::{self, Overrides};
 #[derive(FromArgs)]
 /// guitar-io: view, play and search guitar scores
 struct Args {
-    /// score file to open on launch (.gp, .gp3/4/5, .gpx, .mscz, .musicxml…)
+    /// score file to open on launch (.gp, .gp3/4/5, .gpx, .mscz, .abc…)
     #[argh(positional)]
     file: Option<std::path::PathBuf>,
 }

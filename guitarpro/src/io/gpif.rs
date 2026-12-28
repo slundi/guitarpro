@@ -62,6 +62,9 @@ pub struct Score {
 
 #[derive(Debug, Deserialize)]
 pub struct MasterTrack {
+    /// The first bar is a pickup.
+    #[serde(rename = "Anacrusis", default)]
+    pub anacrusis: Option<serde::de::IgnoredAny>,
     #[serde(rename = "Tracks", default)]
     pub tracks_count: String,
     #[serde(rename = "Automations", default)]

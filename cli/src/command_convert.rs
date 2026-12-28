@@ -13,7 +13,10 @@ use guitarpro::model::musicxml::ScorePartwise;
 use guitarpro::model::optimized::global::Score;
 use guitarpro::{Mscx, MsczArchive, MsczEntry, MsczFile};
 
-/// Convert a score file between formats (GP3/4/5/GPX/GP, MusicXML, Optimized)
+use crate::loader::{AbcChoice, is_abc_file, load_abc};
+
+/// Convert a score file between formats (GP3/4/5/GPX/GP, MusicXML, Optimized;
+/// ABC is read only)
 #[derive(Bpaf, Debug)]
 #[bpaf(command("convert"))]
 pub struct ConvertArgs {
@@ -29,13 +32,21 @@ pub struct ConvertArgs {
     #[bpaf(long("to"), argument("FORMAT"))]
     pub to: Option<String>,
 
-    /// Force input format: gp3, gp4, gp5, gpx, gp, xml, score
+    /// Force input format: gp3, gp4, gp5, gpx, gp, xml, score, mscz, abc
     #[bpaf(long("from"), argument("FORMAT"))]
     pub from: Option<String>,
 
     /// Show what would be done without writing any files
     #[bpaf(long, switch)]
     pub dry_run: bool,
+
+    /// ABC input: the tune to read, counted from 1
+    #[bpaf(long("tune"), argument("N"))]
+    pub tune: Option<usize>,
+
+    /// ABC input: fail on anything skipped or guessed
+    #[bpaf(long, switch)]
+    pub strict: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -52,6 +63,7 @@ pub(crate) enum Format {
     MusicXml,
     Score,
     Mscz,
+    Abc,
 }
 
 impl Format {
@@ -65,6 +77,7 @@ impl Format {
             "xml" | "musicxml" => Some(Self::MusicXml),
             "score" | "msor" => Some(Self::Score),
             "mscz" => Some(Self::Mscz),
+            "abc" => Some(Self::Abc),
             _ => None,
         }
     }
@@ -79,6 +92,7 @@ impl Format {
             "xml" | "musicxml" => Some(Self::MusicXml),
             "score" | "msor" | "opt" => Some(Self::Score),
             "mscz" | "musescore" => Some(Self::Mscz),
+            "abc" => Some(Self::Abc),
             _ => None,
         }
     }
@@ -93,6 +107,7 @@ impl Format {
             Self::MusicXml => "musicxml",
             Self::Score => "score",
             Self::Mscz => "mscz",
+            Self::Abc => "abc",
         }
     }
 
@@ -106,6 +121,7 @@ impl Format {
             Self::MusicXml => "MusicXML",
             Self::Score => "Optimized Score (JSON)",
             Self::Mscz => "MuseScore (MSCZ)",
+            Self::Abc => "ABC notation",
         }
     }
 
@@ -155,7 +171,7 @@ fn run_single(args: &ConvertArgs) -> anyhow::Result<()> {
     }
 
     eprintln!("Converting {} → {} ...", args.input, out_path);
-    convert_file(&args.input, &out_path, src_fmt, dst_fmt)?;
+    convert_file(&args.input, &out_path, src_fmt, dst_fmt, abc_choice(args))?;
     eprintln!("Done: {}", out_path);
     Ok(())
 }
@@ -216,7 +232,7 @@ fn run_batch(args: &ConvertArgs) -> anyhow::Result<()> {
         }
 
         eprint!("  {} → {} ... ", input_str, out_path);
-        match convert_file(&input_str, &out_path, src_fmt, dst_fmt) {
+        match convert_file(&input_str, &out_path, src_fmt, dst_fmt, abc_choice(args)) {
             Ok(()) => {
                 eprintln!("ok");
                 converted += 1;
@@ -242,10 +258,36 @@ fn run_batch(args: &ConvertArgs) -> anyhow::Result<()> {
 // Core conversion logic
 // ---------------------------------------------------------------------------
 
-fn convert_file(input: &str, output: &str, src: Format, dst: Format) -> anyhow::Result<()> {
-    let song = load_as_song(input, src)?;
-    let bytes = encode_song(&song, dst)?;
+fn convert_file(
+    input: &str,
+    output: &str,
+    src: Format,
+    dst: Format,
+    abc: AbcChoice,
+) -> anyhow::Result<()> {
+    let bytes = if src == Format::Abc {
+        let (song, score) = load_abc(input, abc)?;
+        // The score as read keeps more than a way through the song would.
+        if dst == Format::Score {
+            score_json(&score.score)?
+        } else {
+            encode_song(&song, dst)?
+        }
+    } else {
+        encode_song(&load_as_song(input, src)?, dst)?
+    };
     fs::write(output, &bytes).map_err(|e| anyhow::anyhow!("cannot write '{}': {}", output, e))
+}
+
+fn abc_choice(args: &ConvertArgs) -> AbcChoice {
+    AbcChoice {
+        tune: args.tune,
+        strict: args.strict,
+    }
+}
+
+fn score_json(score: &Score) -> anyhow::Result<Vec<u8>> {
+    serde_json::to_vec_pretty(score).map_err(|e| anyhow::anyhow!("Score serialize failed: {}", e))
 }
 
 /// Read any supported input format and return a legacy `Song` as the
@@ -280,6 +322,7 @@ pub(crate) fn load_as_song(path: &str, fmt: Format) -> anyhow::Result<Song> {
             crate::loader::warn_import_losses(&outcome.report);
             Ok(to_legacy_song(&outcome.score))
         }
+        Format::Abc => Ok(load_abc(path, AbcChoice::default())?.0),
         _ => {
             let (song, _) = crate::loader::load_song(path)?;
             Ok(song)
@@ -320,11 +363,8 @@ pub(crate) fn encode_song(song: &Song, dst: Format) -> anyhow::Result<Vec<u8>> {
             let sp = song_to_score_partwise(song);
             serialize_musicxml(&sp)
         }
-        Format::Score => {
-            let loaded = legacy_song_to_loaded_score(song);
-            serde_json::to_vec_pretty(&loaded.score)
-                .map_err(|e| anyhow::anyhow!("Score serialize failed: {}", e))
-        }
+        Format::Score => score_json(&legacy_song_to_loaded_score(song).score),
+        Format::Abc => anyhow::bail!("writing ABC isn't supported yet"),
         Format::Mscz => {
             let loaded = legacy_song_to_loaded_score(song);
             let mscx = loaded_score_to_mscx(&loaded);
@@ -384,7 +424,7 @@ fn resolve_input_format(flag: Option<&str>, path: &str) -> anyhow::Result<Format
     if let Some(s) = flag {
         return Format::from_name(s).ok_or_else(|| {
             anyhow::anyhow!(
-                "unknown input format '{}'. Valid: gp3, gp4, gp5, gpx, gp, xml, score, mscz",
+                "unknown input format '{}'. Valid: gp3, gp4, gp5, gpx, gp, xml, score, mscz, abc",
                 s
             )
         });
@@ -393,7 +433,8 @@ fn resolve_input_format(flag: Option<&str>, path: &str) -> anyhow::Result<Format
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("");
-    Format::from_ext(ext).ok_or_else(|| {
+    let by_content = || is_abc_file(path).then_some(Format::Abc);
+    Format::from_ext(ext).or_else(by_content).ok_or_else(|| {
         anyhow::anyhow!(
             "cannot detect input format from '.{}'. Use --from <format>",
             ext
@@ -409,7 +450,7 @@ fn resolve_output_format(
     if let Some(s) = flag {
         return Format::from_name(s).ok_or_else(|| {
             anyhow::anyhow!(
-                "unknown output format '{}'. Valid: gp3, gp4, gp5, gpx, gp, xml, score, mscz",
+                "unknown output format '{}'. Valid: gp3, gp4, gp5, gpx, gp, xml, score, mscz, abc",
                 s
             )
         });

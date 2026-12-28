@@ -445,6 +445,8 @@ impl SongGpifOps for Song {
             self.notice = gpif.score.notices.lines().map(|l| l.to_string()).collect();
         }
 
+        self.anacrusis = gpif.master_track.anacrusis.is_some();
+
         // 2. Tempo from MasterTrack automations
         if let Some(automations) = &gpif.master_track.automations {
             for auto in &automations.automations {

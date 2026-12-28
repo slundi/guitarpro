@@ -725,6 +725,7 @@ const FORMATS: Record<string, { tag: string; name: string }> = {
   gpx: { tag: "GP6", name: "Guitar Pro 6" },
   gp: { tag: "GP7+", name: "Guitar Pro 7 or later" },
   mscz: { tag: "MSCZ", name: "MuseScore" },
+  abc: { tag: "ABC", name: "ABC notation" },
 };
 
 /** The tag a result shows for its format ("GP5", "GP7+", "MSCZ"…) and

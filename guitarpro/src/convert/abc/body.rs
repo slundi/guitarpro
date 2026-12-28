@@ -13,16 +13,13 @@ use crate::model::optimized::{
         Beat, Duration, Dynamic, GraceNote, LyricAnchor, Slur, SlurKind, StaffText, Tuplet,
         TupletMark, TupletMarkKind, TupletNumberShown,
     },
-    global::{LyricLine, LyricLineId, LyricSyllable, MeasureIndex},
+    global::{LyricLine, LyricLineId, LyricSyllable},
     metadata::{ChordSymbol, KeySignature, TimeSignature},
     note::{
         Articulation, Note, NoteValue, Ornament, Pitch, PitchStep, Technique, TechniqueKind,
         TechniqueParams, TieType,
     },
-    timeline::{
-        Barline, BarlineStyle, DEFAULT_QUARTER, JumpKind, Marker, MarkerKind, MeasureDef,
-        NavigationEvent, set_ending,
-    },
+    timeline::{BarlineStyle, DEFAULT_QUARTER, JumpKind},
     track::Clef,
 };
 
@@ -31,12 +28,12 @@ pub(super) const WHOLE: u32 = DEFAULT_QUARTER * 4;
 /// The shortest written value: a 128th.
 const SHORTEST: u32 = WHOLE / 128;
 /// Bars a tune may have: far past any real one, and `Z999999999` stays cheap.
-const MAX_BARS: usize = 10_000;
+pub(super) const MAX_BARS: usize = 10_000;
 /// Ticks a bar may miss its meter by through tuplet rounding.
-const ROUNDING: u32 = 8;
+pub(super) const ROUNDING: u32 = 8;
 
 #[derive(Clone)]
-struct ItemNote {
+pub(super) struct ItemNote {
     step: PitchStep,
     alter: i8,
     octave: i32,
@@ -49,37 +46,37 @@ struct ItemNote {
 
 /// A note, chord or rest as written.
 #[derive(Default)]
-struct Item {
+pub(super) struct Item {
     /// Written length in ticks (before its tuplet).
-    ticks: u32,
-    notes: Vec<ItemNote>,
-    tuplet: Option<Tuplet>,
-    tuplet_mark: Vec<TupletMark>,
-    grace: Vec<(ItemNote, bool, NoteValue)>,
-    chord: Option<ChordSymbol>,
-    texts: Vec<StaffText>,
-    dynamic: Option<Dynamic>,
-    slur_start: bool,
-    slur_end: bool,
-    fermata: bool,
-    lyrics: Vec<LyricAnchor>,
+    pub(super) ticks: u32,
+    pub(super) notes: Vec<ItemNote>,
+    pub(super) tuplet: Option<Tuplet>,
+    pub(super) tuplet_mark: Vec<TupletMark>,
+    pub(super) grace: Vec<(ItemNote, bool, NoteValue)>,
+    pub(super) chord: Option<ChordSymbol>,
+    pub(super) texts: Vec<StaffText>,
+    pub(super) dynamic: Option<Dynamic>,
+    pub(super) slur_start: bool,
+    pub(super) slur_end: bool,
+    pub(super) fermata: bool,
+    pub(super) lyrics: Vec<LyricAnchor>,
 }
 
 #[derive(Default)]
-struct Bar {
-    items: Vec<Item>,
-    time: Option<TimeSignature>,
-    key: Option<KeySignature>,
-    tempo: Option<f32>,
-    clef: Option<Clef>,
-    marker: Option<String>,
-    jumps: Vec<JumpKind>,
-    repeat_open: bool,
-    repeat_close: Option<u8>,
-    style_left: Option<BarlineStyle>,
-    style_right: Option<BarlineStyle>,
-    volta: Vec<u8>,
-    line: usize,
+pub(super) struct Bar {
+    pub(super) items: Vec<Item>,
+    pub(super) time: Option<TimeSignature>,
+    pub(super) key: Option<KeySignature>,
+    pub(super) tempo: Option<f32>,
+    pub(super) clef: Option<Clef>,
+    pub(super) marker: Option<String>,
+    pub(super) jumps: Vec<JumpKind>,
+    pub(super) repeat_open: bool,
+    pub(super) repeat_close: Option<u8>,
+    pub(super) style_left: Option<BarlineStyle>,
+    pub(super) style_right: Option<BarlineStyle>,
+    pub(super) volta: Vec<u8>,
+    pub(super) line: usize,
 }
 
 /// What came before the notes it applies to.
@@ -101,7 +98,7 @@ struct TupletRun {
 /// The tune read so far.
 pub(super) struct Body {
     bars: Vec<Bar>,
-    bar: Bar,
+    pub(super) bar: Bar,
     pending: Pending,
     /// The notes of a chord being read, its length (its first note's), and
     /// the notes to tie on from.
@@ -117,6 +114,8 @@ pub(super) struct Body {
     tied: HashMap<(i32, i32), i8>,
     alters: [i8; 7],
     octave: i32,
+    /// The voice's `octave=`.
+    pub(super) voice_octave: i32,
     time: Option<TimeSignature>,
     unit: u32,
     /// `L:` was given, so a new meter leaves the unit alone.
@@ -147,6 +146,7 @@ impl Body {
             tied: HashMap::new(),
             alters: [0; 7],
             octave: 0,
+            voice_octave: 0,
             time,
             unit: unit.unwrap_or_else(|| header::default_unit(time, WHOLE)),
             unit_given: unit.is_some(),
@@ -295,7 +295,7 @@ impl Body {
     /// The written note's pitch, under the key and the bar's accidentals.
     fn pitch(&mut self, note: &NoteToken) -> ItemNote {
         let step = note.step.index();
-        let octave = (note.octave + self.octave).clamp(0, 9);
+        let octave = (note.octave + self.octave + self.voice_octave).clamp(0, 9);
         let alter = match note.alter {
             Some(alter) => {
                 self.accidentals.insert(step, alter);
@@ -731,126 +731,14 @@ impl Body {
         }
     }
 
-    /// The global timeline and, per bar, its beats and clef change.
-    pub(super) fn finish(
-        mut self,
-        tempo: f32,
-        time: Option<TimeSignature>,
-        key: KeySignature,
-    ) -> Finished {
+    /// The voice's bars, once its last line is read.
+    pub(super) fn into_voice(mut self) -> VoiceBars {
         if self.tuplet.take().is_some() {
             self.warn("unfinished tuplet");
         }
         self.end_bar();
-        let bars = std::mem::take(&mut self.bars);
-        let mut timeline = Vec::with_capacity(bars.len());
-        let mut content = Vec::with_capacity(bars.len());
-        let mut time_now = time;
-        let mut key_now = key;
-        let mut tempo_now = tempo;
-        let mut slurs = Slurs::default();
-        let count = bars.len();
-        let edges: Vec<bool> = (0..count)
-            .map(|index| {
-                let bar = &bars[index];
-                let next = bars.get(index + 1);
-                let before = index.checked_sub(1).map(|i| &bars[i]);
-                index == 0
-                    || index + 1 == count
-                    || bar.repeat_open
-                    || bar.repeat_close.is_some()
-                    || bar.style_right.is_some()
-                    || next.is_some_and(|next| next.repeat_open || !next.volta.is_empty())
-                    || !bar.volta.is_empty()
-                    || before.is_some_and(|b| b.repeat_close.is_some() || b.style_right.is_some())
-            })
-            .collect();
-        let voltas = endings(&bars);
-
-        for (position, (bar, edge)) in bars.into_iter().zip(edges).enumerate() {
-            let index = MeasureIndex(position as u16);
-            let first = position == 0;
-            let new_time = bar.time.filter(|&new| Some(new) != time_now);
-            time_now = bar.time.or(time_now);
-            let new_key = bar.key.filter(|&new| new != key_now);
-            key_now = bar.key.unwrap_or(key_now);
-            let new_tempo = bar.tempo.filter(|&new| new != tempo_now);
-            tempo_now = bar.tempo.unwrap_or(tempo_now);
-
-            let beats: Vec<Beat> = beats(bar.items, &mut slurs);
-            let length = beats.last().map_or(0, |beat| {
-                beat.tick_offset + beat.duration.ticks(DEFAULT_QUARTER)
-            });
-            let nominal = time_now
-                .and_then(|time| time.measure_ticks(u64::from(DEFAULT_QUARTER)))
-                .and_then(|ticks| u32::try_from(ticks).ok());
-            // A short bar is meant at the tune's ends and at repeats and
-            // double bars (pickups, and the bars completing them).
-            let duration_ticks = match nominal {
-                Some(nominal) if length.abs_diff(nominal) <= ROUNDING => nominal,
-                Some(nominal) if length < nominal && !edge => {
-                    self.at(bar.line, 1);
-                    self.warn(format!("bar {} is shorter than the meter", position + 1));
-                    nominal
-                }
-                Some(nominal) if length > nominal => {
-                    self.at(bar.line, 1);
-                    self.warn(format!("bar {} is longer than the meter", position + 1));
-                    length
-                }
-                _ => length,
-            };
-
-            let mut navigation = Vec::new();
-            let mut jump = |kind, repeat_count| {
-                navigation.push(NavigationEvent {
-                    measure_index: index,
-                    kind,
-                    repeat_count,
-                });
-            };
-            if bar.repeat_open {
-                jump(JumpKind::RepeatOpen, None);
-            }
-            if let Some(passes) = bar.repeat_close {
-                jump(JumpKind::RepeatClose, Some(passes));
-            }
-            for kind in bar.jumps {
-                jump(kind, None);
-            }
-            let barline = |style: Option<BarlineStyle>| {
-                style.map(|style| Barline {
-                    style,
-                    ending: None,
-                })
-            };
-            timeline.push(MeasureDef {
-                index,
-                tempo: if first { Some(tempo_now) } else { new_tempo },
-                time_signature: if first { time_now } else { new_time },
-                key_signature: if first { Some(key_now) } else { new_key },
-                marker: bar.marker.map(|label| Marker {
-                    label,
-                    kind: MarkerKind::Custom,
-                    gp_color: None,
-                }),
-                navigation,
-                tick_resolution: DEFAULT_QUARTER as u16,
-                duration_ticks,
-                barline_left: barline(bar.style_left),
-                barline_right: barline(bar.style_right),
-                gp_beams: None,
-                gp_fermatas: Vec::new(),
-                gp_free_time: false,
-            });
-            content.push((beats, bar.clef.filter(|_| !first)));
-        }
-        for (first, last, numbers, closed) in voltas {
-            set_ending(&mut timeline, first, last, &numbers, None, closed);
-        }
-        Finished {
-            timeline,
-            content,
+        VoiceBars {
+            bars: self.bars,
             chords: self.chords,
             lyric_lines: self.lyric_lines,
             warnings: self.warnings,
@@ -858,39 +746,17 @@ impl Body {
     }
 }
 
-pub(super) struct Finished {
-    pub(super) timeline: Vec<MeasureDef>,
-    pub(super) content: Vec<(Vec<Beat>, Option<Clef>)>,
+/// What one voice's lines gave.
+pub(super) struct VoiceBars {
+    pub(super) bars: Vec<Bar>,
     pub(super) chords: Vec<ChordSymbol>,
     pub(super) lyric_lines: Vec<LyricLine>,
     pub(super) warnings: Vec<AbcWarning>,
 }
 
-/// The volta brackets as (first, last, passes, closed): each runs to the next
-/// repeat end or double bar, or covers its first bar when none comes before
-/// the next volta.
-fn endings(bars: &[Bar]) -> Vec<(usize, usize, Vec<u8>, bool)> {
-    let mut found = Vec::new();
-    for (first, bar) in bars.iter().enumerate() {
-        if bar.volta.is_empty() {
-            continue;
-        }
-        let last = bars
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take_while(|(index, bar)| *index == first || bar.volta.is_empty())
-            .find(|(_, bar)| bar.repeat_close.is_some() || bar.style_right.is_some())
-            .map_or(first, |(index, _)| index);
-        let closed = bars[last].repeat_close.is_some();
-        found.push((first, last, bar.volta.clone(), closed));
-    }
-    found
-}
-
 /// The model's one slur a beat: nested ones are merged into the outer.
 #[derive(Default)]
-struct Slurs {
+pub(super) struct Slurs {
     open: Option<u8>,
     depth: u32,
     next: u8,
@@ -1010,7 +876,7 @@ fn model_note(note: &ItemNote, tied_from: bool, tied_to: bool) -> Note {
     }
 }
 
-fn beats(items: Vec<Item>, slurs: &mut Slurs) -> Vec<Beat> {
+pub(super) fn beats(items: Vec<Item>, slurs: &mut Slurs) -> Vec<Beat> {
     let mut beats = Vec::with_capacity(items.len());
     let mut offset = 0;
     for mut item in items {

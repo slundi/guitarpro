@@ -52,6 +52,8 @@ pub struct Song {
     pub tempo: i16,
     pub hide_tempo: bool,
     pub tempo_name: String,
+    /// The first bar is a pickup, shorter than its meter (GP6+).
+    pub anacrusis: bool,
     pub key: KeySignature,
 
     /// SyncPoint anchors (GP8), in file order.
@@ -101,6 +103,7 @@ impl Default for Song {
             tempo: 120,
             hide_tempo: false,
             tempo_name: String::from("Moderate"),
+            anacrusis: false,
             key: KeySignature::default(),
             sync_points: Vec::new(),
             backing_track_audio: None,

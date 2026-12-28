@@ -3,6 +3,7 @@ use std::io::Read;
 use std::path::Path;
 
 use guitarpro::Song;
+use guitarpro::convert::abc::{abc_tune, decode, is_abc, to_legacy_song, tune_count};
 use guitarpro::convert::legacy::loaded_score_to_legacy_song;
 use guitarpro::convert::mscz::mscx_to_loaded_score;
 use guitarpro::io::mscz::read_mscz_bytes;
@@ -18,7 +19,64 @@ const MAX_MSCZ_FILE_SIZE: usize = 32 * 1024 * 1024;
 /// this signature — the container manifest disambiguates.
 const ZIP_MAGIC: &[u8; 4] = b"PK\x03\x04";
 
-/// Load a Guitar Pro or MuseScore file from disk and return the parsed
+/// Which tune of an ABC file is read, and how.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct AbcChoice {
+    /// 1-based; `None`: the first.
+    pub tune: Option<usize>,
+    /// Refuse a tune read with a warning.
+    pub strict: bool,
+}
+
+/// Whether the file is ABC: by its extension, else by its first field.
+pub(crate) fn is_abc_file(path_str: &str) -> bool {
+    let extension = Path::new(path_str).extension().and_then(|e| e.to_str());
+    match extension {
+        Some(extension) if extension.eq_ignore_ascii_case("abc") => true,
+        // Only the start of the file is looked at.
+        _ => {
+            let mut start = Vec::new();
+            fs::File::open(path_str)
+                .and_then(|file| file.take(4096).read_to_end(&mut start))
+                .is_ok_and(|_| is_abc(&start))
+        }
+    }
+}
+
+/// One tune of an ABC file, warning of what reading it skipped or guessed.
+/// The score is the one read; the song is made of it.
+pub(crate) fn load_abc(path_str: &str, choice: AbcChoice) -> anyhow::Result<(Song, LoadedScore)> {
+    let size = fs::metadata(path_str)
+        .map_err(|e| anyhow::anyhow!("cannot read '{path_str}': {e}"))?
+        .len();
+    if size > MAX_LEGACY_FILE_SIZE as u64 {
+        anyhow::bail!("File is too large (> 16 MB)");
+    }
+    let data = fs::read(path_str)?;
+    let (text, decoding) = decode(&data);
+    let count = tune_count(&text);
+    if choice.tune.is_none() && count > 1 {
+        eprintln!("note: {path_str} holds {count} tunes, reading the first (--tune N)");
+    }
+    let index = match choice.tune {
+        Some(0) => anyhow::bail!("tunes are numbered from 1"),
+        Some(number) => number - 1,
+        None => 0,
+    };
+    let mut tune =
+        abc_tune(&text, index).map_err(|e| anyhow::anyhow!("cannot read ABC '{path_str}': {e}"))?;
+    tune.warnings.splice(0..0, decoding);
+    for warning in &tune.warnings {
+        eprintln!("warning: {path_str}: {warning}");
+    }
+    if choice.strict && !tune.warnings.is_empty() {
+        anyhow::bail!("{} warning(s), and --strict was given", tune.warnings.len());
+    }
+    let song = to_legacy_song(&mut tune.score);
+    Ok((song, tune.score))
+}
+
+/// Load a Guitar Pro, MuseScore or ABC file from disk and return the parsed
 /// `Song` and the detected format string (e.g. `"GP5"`, `"GPX"`, `"MSCZ"`).
 ///
 /// MSCZ archives are converted through `LoadedScore` → `Song` so downstream
@@ -29,7 +87,7 @@ pub fn load_song(path_str: &str) -> anyhow::Result<(Song, String)> {
     Ok((song, format))
 }
 
-/// [`load_song`], plus the `LoadedScore` an MSCZ archive was read into:
+/// [`load_song`], plus the `LoadedScore` an MSCZ or ABC file was read into:
 /// its timeline keeps the endings, texts and repeat counts the `Song`
 /// loses. `None` for a Guitar Pro file, whose `Song` is the one it was
 /// read into.
@@ -48,6 +106,11 @@ pub fn load_song_and_score(path_str: &str) -> anyhow::Result<(Song, String, Opti
     let size = fs::metadata(path_str)
         .map(|m| m.len() as usize)
         .unwrap_or(0);
+
+    if is_abc_file(path_str) {
+        let (song, score) = load_abc(path_str, AbcChoice::default())?;
+        return Ok((song, "ABC".into(), Some(score)));
+    }
 
     // MSCZ archives are handled first so their larger size budget applies.
     let looks_like_mscz = ext == "MSCZ" || (looks_like_zip(path_str) && is_mscz_archive(path_str)?);
@@ -107,7 +170,7 @@ pub fn load_song_and_score(path_str: &str) -> anyhow::Result<(Song, String, Opti
             );
         }
         _ => anyhow::bail!(
-            "Unsupported format '{}'. Supported extensions: .gp3, .gp4, .gp5, .gp, .gpx, .mscz",
+            "Unsupported format '{}'. Supported extensions: .gp3, .gp4, .gp5, .gp, .gpx, .mscz, .abc",
             ext
         ),
     };
@@ -222,5 +285,31 @@ mod tests {
         }
         let data = std::fs::read(path).unwrap();
         assert!(matches!(detect_legacy_version(&data), Some((5, _, _))));
+    }
+
+    #[test]
+    fn abc_is_told_by_extension_or_first_field() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let named = folder.path().join("tune.txt");
+        std::fs::write(&named, "% c\nX:1\nK:C\nC|]\n").expect("written");
+        assert!(is_abc_file(&named.to_string_lossy()));
+        std::fs::write(&named, "X marks the spot\n").expect("written");
+        assert!(!is_abc_file(&named.to_string_lossy()));
+        assert!(is_abc_file("missing.ABC"));
+    }
+
+    #[test]
+    fn strict_and_the_tune_number_are_applied() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("two.abc");
+        std::fs::write(&path, "X:1\nT:One\nK:C\nC #|]\n\nX:2\nT:Two\nK:C\nD|]\n").expect("written");
+        let path = path.to_string_lossy();
+        let choice = |tune, strict| AbcChoice { tune, strict };
+        let name = |choice| load_abc(&path, choice).map(|(song, _)| song.name);
+        assert_eq!(name(choice(None, false)).expect("read"), "One");
+        assert_eq!(name(choice(Some(2), true)).expect("read"), "Two");
+        assert!(name(choice(Some(1), true)).is_err());
+        assert!(name(choice(Some(0), false)).is_err());
+        assert!(name(choice(Some(3), false)).is_err());
     }
 }

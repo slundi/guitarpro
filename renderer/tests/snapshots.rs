@@ -183,3 +183,17 @@ fn nested_tuplets_musicxml() -> TestResult {
     insta::assert_snapshot!(render(&musicxml("23d-Tuples-Nested.xml")?, 2)?);
     Ok(())
 }
+
+#[test]
+fn pickup_chords_and_lyrics_abc() -> TestResult {
+    let tune = score("../guitarpro/tests/fixtures/abc/waltz.abc")?;
+    insta::assert_snapshot!(render(&tune, 9)?);
+    Ok(())
+}
+
+#[test]
+fn repeats_and_voltas_abc() -> TestResult {
+    let tune = score("../guitarpro/tests/fixtures/abc/voltas.abc")?;
+    insta::assert_snapshot!(render(&tune, 8)?);
+    Ok(())
+}

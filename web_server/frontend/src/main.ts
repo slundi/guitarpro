@@ -268,6 +268,7 @@ import {
   transposeStaff,
   transposeTitle,
 } from "./transpose";
+import { isNotationOnly, isReadOnlyFile } from "./notation";
 import {
   type DetailsView,
   type FacetOption,
@@ -872,6 +873,29 @@ const api = new alphaTab.AlphaTabApi(atContainer, {
   },
 });
 showScorePage(initScoreTheme);
+
+/** What alphaTab draws for `mode`: a score without a tab (ABC) shows its
+ * standard notation whatever the mode. */
+function profileFor(mode: string, score: alphaTab.model.Score | null = api.score): alphaTab.StaveProfile {
+  if (isNotationOnly(score)) return alphaTab.StaveProfile.Score;
+  return staveProfileMap[mode] ?? alphaTab.StaveProfile.ScoreTab;
+}
+
+// Before the score is rendered.
+api.scoreLoaded.on((score) => {
+  document.querySelectorAll<HTMLButtonElement>(".mode-btn").forEach((button) => {
+    button.disabled = isNotationOnly(score);
+  });
+  // A tuning legend says nothing without a tab.
+  const elements = api.settings.notation.elements;
+  const legendShown = elements.get(alphaTab.NotationElement.GuitarTuning) ?? true;
+  if (isNotationOnly(score)) elements.set(alphaTab.NotationElement.GuitarTuning, false);
+  else elements.delete(alphaTab.NotationElement.GuitarTuning);
+  const profile = profileFor(localStorage.getItem(PREF_MODE) ?? DEFAULT_MODE, score);
+  if (api.settings.display.staveProfile === profile && legendShown !== isNotationOnly(score)) return;
+  api.settings.display.staveProfile = profile;
+  api.updateSettings();
+});
 (window as unknown as Record<string, unknown>).__api = api; // debug hook
 
 // ── Score drawn by (Settings › Score & tabs): alphaTab, or our renderer ───────
@@ -1614,6 +1638,12 @@ async function fetchFingering(id: string): Promise<void> {
     fingeringData = await res.json() as FingeringReport;
     fingeringLookup = buildFingeringLookup(fingeringData);
     renderFindInfo();
+    if (!hasFingering(fingeringData)) {
+      // Nothing to finger (no tab, as in an ABC file): no section.
+      spinner.remove();
+      findDivider.style.display = "none";
+      findLabel.style.display = "none";
+    }
     if (fingeringVisible) applyFingering();
   } catch (e) {
     spinner.remove();
@@ -3850,8 +3880,7 @@ document.querySelectorAll<HTMLButtonElement>(".mode-btn").forEach((btn) => {
     localStorage.setItem(PREF_MODE, mode);
     document.querySelectorAll(".mode-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
-    api.settings.display.staveProfile =
-      staveProfileMap[mode] ?? alphaTab.StaveProfile.ScoreTab;
+    api.settings.display.staveProfile = profileFor(mode);
     api.updateSettings();
     api.render();
   });
@@ -7229,12 +7258,12 @@ async function loadCapabilities(): Promise<void> {
 
 /** The open score is a file on disk that may be edited. */
 function canEditScore(): boolean {
-  return allowEdit && currentScorePath !== null && activeScoreTab(tabs) !== null;
+  return allowEdit && currentScorePath !== null && !isReadOnlyFile(currentScorePath) && activeScoreTab(tabs) !== null;
 }
 
 /** The score title and ⋯ › Edit info, for the open score. */
 function refreshEditAffordance(): void {
-  const editable = allowEdit && currentScorePath !== null;
+  const editable = allowEdit && currentScorePath !== null && !isReadOnlyFile(currentScorePath);
   scoreTitle.classList.toggle("editable", editable);
   scoreTitle.title = editable ? t("meta.titleClick") + shortcutHint("editInfo") : "";
   // Looked up here: a score can load before this part of the page has run.
@@ -10318,8 +10347,7 @@ function applyRenderingMode(mode: string): void {
   document.querySelectorAll<HTMLButtonElement>(".mode-btn").forEach((btn) =>
     btn.classList.toggle("active", btn.dataset.mode === mode)
   );
-  api.settings.display.staveProfile =
-    staveProfileMap[mode] ?? alphaTab.StaveProfile.ScoreTab;
+  api.settings.display.staveProfile = profileFor(mode);
 }
 
 /** Apply a saved layout mode: toggle toolbar button + push into alphaTab. */
@@ -10571,7 +10599,7 @@ function applyView(view: ViewState): void {
   document.querySelectorAll<HTMLButtonElement>(".layout-btn").forEach((button) =>
     button.classList.toggle("active", button.dataset.layout === view.layout)
   );
-  api.settings.display.staveProfile = staveProfileMap[view.mode] ?? alphaTab.StaveProfile.ScoreTab;
+  api.settings.display.staveProfile = profileFor(view.mode);
   api.settings.display.layoutMode = layoutModeMap[view.layout] ?? alphaTab.LayoutMode.Page;
   const zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(view.zoomPct)));
   zoomSlider.value = String(zoom);

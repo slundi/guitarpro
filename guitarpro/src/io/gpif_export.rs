@@ -784,6 +784,9 @@ fn write_gpif(song: &Song, gp7: bool) -> String {
         }
     }
     xml.push_str("</Automations>");
+    if song.anacrusis {
+        xml.push_str("<Anacrusis/>");
+    }
     xml.push_str("</MasterTrack>");
 
     // Chord diagrams per track (written in the track, referenced by beats)

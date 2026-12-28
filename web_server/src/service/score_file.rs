@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use guitarpro::Song;
 use guitarpro::audio::midi_export::{MidiExportError, MidiExportOptions, score_to_midi};
+use guitarpro::convert::abc::{read_abc_tune, to_legacy_song};
 use guitarpro::convert::legacy::loaded_score_to_legacy_song;
 use guitarpro::convert::lilypond::score_to_lilypond;
 use guitarpro::convert::mscz::{loaded_score_to_mscx, mscx_to_loaded_score};
@@ -28,7 +29,10 @@ pub const MAX_FILE_SIZE: usize = 16 * 1024 * 1024; // 16 MB
 /// MSCZ archives bundle thumbnails and (optionally) soundfont overrides, so
 /// they need a larger cap than GP inputs.
 pub const MAX_MSCZ_FILE_SIZE: usize = 32 * 1024 * 1024; // 32 MB
-pub const SUPPORTED_EXTENSIONS: &[&str] = &["gp3", "gp4", "gp5", "gp", "gpx", "mscz"];
+pub const SUPPORTED_EXTENSIONS: &[&str] = &["gp3", "gp4", "gp5", "gp", "gpx", "mscz", "abc"];
+/// In the instructions of the GPX the viewer is given for a score without a
+/// tab (ABC): the frontend shows its standard notation only.
+pub const NOTATION_ONLY_MARKER: &str = "guitar-io:notation-only";
 
 /// Return the byte cap for a given lowercase extension. Unknown extensions
 /// fall back to the smaller [`MAX_FILE_SIZE`] to stay conservative.
@@ -248,6 +252,7 @@ pub fn parse_song(ext: &str, data: &[u8]) -> Result<Song, ServiceError> {
             // it. The LoadedScore is the only route from MSCX to a Song, so
             // it's still built (then dropped).
             "MSCZ" => return Ok(mscz_to_song_and_score(&read_mscz(data)?).0),
+            "ABC" => return Ok(abc_to_song_and_score(data)?.0),
             _ => return Err(ServiceError::UnsupportedFormat(ext.to_lowercase())),
         };
         parsed.map_err(|err| ServiceError::Parse(err.to_string()))?;
@@ -293,6 +298,17 @@ fn mscz_to_song_and_score(file: &MsczFile) -> (Song, LoadedScore) {
     (loaded_score_to_legacy_song(&outcome.score), outcome.score)
 }
 
+/// The first tune of an ABC file: the score as read, and the song made of it.
+fn abc_to_song_and_score(data: &[u8]) -> Result<(Song, LoadedScore), ServiceError> {
+    let mut tune =
+        read_abc_tune(data, 0).map_err(|err| ServiceError::Parse(format!("ABC: {err}")))?;
+    for warning in &tune.warnings {
+        tracing::debug!("ABC: {warning}");
+    }
+    let song = to_legacy_song(&mut tune.score);
+    Ok((song, tune.score))
+}
+
 /// Parse MSCZ bytes into a `Song` + `LoadedScore` + optional embedded PNG
 /// thumbnail.
 pub fn parse_mscz(data: &[u8]) -> Result<MsczSession, ServiceError> {
@@ -328,6 +344,12 @@ pub fn session_from_bytes(bytes: Bytes, file_name: String) -> Result<LoadedFile,
             LoadedFile::new(bytes, session.song, session.score, file_name, ext, None)
                 .with_thumbnail(session.thumbnail),
         );
+    }
+
+    if ext == "abc" {
+        let (song, score) = catch_parser_panic(|| abc_to_song_and_score(&bytes))?;
+        check_song_limits(&song)?;
+        return Ok(LoadedFile::new(bytes, song, score, file_name, ext, None));
     }
 
     let song = parse_song(&ext, &bytes)?;

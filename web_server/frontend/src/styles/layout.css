@@ -260,3 +260,4 @@
 .at-cursor-bar { background: var(--score-bar-tint); }
 
 #pages.drag-over { outline: 2px dashed var(--border-strong); outline-offset: -6px; }
+.mode-btn:disabled { opacity: 0.45; cursor: default; }

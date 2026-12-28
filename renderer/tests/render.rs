@@ -231,7 +231,7 @@ fn every_test_file_renders() -> TestResult {
             .and_then(|extension| extension.to_str())
             .unwrap_or_default();
         let read = match extension {
-            "gp3" | "gp4" | "gp5" | "gpx" | "gp" | "mscz" => {
+            "gp3" | "gp4" | "gp5" | "gpx" | "gp" | "mscz" | "abc" => {
                 let data = std::fs::read(&path)?;
                 guitarpro::io::any::read_score_bytes(&data)
                     .ok()

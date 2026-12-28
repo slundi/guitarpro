@@ -4,6 +4,7 @@
 
 use std::io::Cursor;
 
+use crate::convert::abc::{is_abc, read_abc_tune};
 use crate::convert::mscz::mscx_to_loaded_score;
 use crate::convert::optimized::legacy::legacy_song_to_loaded_score;
 use crate::error::{GpError, GpResult};
@@ -24,6 +25,8 @@ pub enum ScoreFormat {
     Gp,
     /// MuseScore 4 (`.mscz`, a ZIP with `META-INF/container.xml`).
     Mscz,
+    /// ABC notation (`.abc`, text whose first field is `X:`): its first tune.
+    Abc,
 }
 
 const ZIP_MAGIC: &[u8; 4] = b"PK\x03\x04";
@@ -32,6 +35,9 @@ const LEGACY_MAGIC: &str = "FICHIER GUITAR PRO v";
 /// The format of a score file's bytes, or `None` when it is none of
 /// [`ScoreFormat`].
 pub fn detect_format(data: &[u8]) -> Option<ScoreFormat> {
+    if is_abc(data) {
+        return Some(ScoreFormat::Abc);
+    }
     if let Some(major) = legacy_major_version(data) {
         return match major {
             1..=3 => Some(ScoreFormat::Gp3),
@@ -72,9 +78,14 @@ fn legacy_major_version(data: &[u8]) -> Option<u8> {
 pub fn read_score_bytes(data: &[u8]) -> GpResult<(LoadedScore, ScoreFormat)> {
     let format = detect_format(data).ok_or_else(|| {
         GpError::FormatError(
-            "not a score file this library reads (.gp3/.gp4/.gp5/.gpx/.gp/.mscz)".to_string(),
+            "not a score file this library reads (.gp3/.gp4/.gp5/.gpx/.gp/.mscz/.abc)".to_string(),
         )
     })?;
+    if format == ScoreFormat::Abc {
+        let tune =
+            read_abc_tune(data, 0).map_err(|error| GpError::FormatError(error.to_string()))?;
+        return Ok((tune.score, format));
+    }
     if format == ScoreFormat::Mscz {
         let file = read_mscz_bytes(data)?;
         return Ok((mscx_to_loaded_score(&file.mscx).score, format));
@@ -85,7 +96,7 @@ pub fn read_score_bytes(data: &[u8]) -> GpResult<(LoadedScore, ScoreFormat)> {
         ScoreFormat::Gp4 => song.read_gp4(data)?,
         ScoreFormat::Gp5 => song.read_gp5(data)?,
         ScoreFormat::Gpx => song.read_gpx(data)?,
-        ScoreFormat::Gp | ScoreFormat::Mscz => song.read_gp(data)?,
+        ScoreFormat::Gp | ScoreFormat::Mscz | ScoreFormat::Abc => song.read_gp(data)?,
     }
     Ok((legacy_song_to_loaded_score(&song), format))
 }

@@ -195,6 +195,16 @@ mod tests {
     }
 
     #[test]
+    fn an_abc_tune_gives_its_metadata_and_melody() {
+        let entry = build_entry(fixture("../guitarpro/tests/fixtures/abc/waltz.abc"));
+        assert_eq!(entry.format, "abc");
+        let record = entry.outcome.expect("readable");
+        assert_eq!(record.title, "Amazing Grace");
+        assert_eq!(record.author.as_deref(), Some("Trad."));
+        assert_eq!(record.tracks.len(), 1);
+    }
+
+    #[test]
     fn a_copyright_year_is_read_from_a_real_file() {
         let record = build_entry(fixture("dotted-gliss.gp3"))
             .outcome

@@ -1,29 +1,23 @@
 //! ABC notation (folk and trad tunes) → [`LoadedScore`].
 //!
 //! The reader is forgiving: what it can't read gives an [`AbcWarning`] and is
-//! skipped. It reads the first tune of a file and its first voice
-//! (`docs/Roadmap-abc.md`, phase 1).
+//! skipped. A file holds one tune per `X:`; a tune's voices (`V:`) become
+//! its tracks. ABC has no tab: tracks are pitched, on a standard staff
+//! (`docs/Roadmap-abc.md`).
 
 mod body;
 mod header;
+mod legacy;
 mod lexer;
+mod merge;
+mod tune;
+mod voice;
 
-use std::collections::{BTreeMap, HashMap};
+use std::borrow::Cow;
 
-use crate::model::optimized::{
-    LoadedScore,
-    beat::Voice,
-    global::{
-        Instrument, InstrumentId, InstrumentKind, LyricLineId, LyricProjection, MeasureIndex,
-        SCORE_FORMAT_VERSION, Score, StaffId, TrackId,
-    },
-    metadata::{Creator, Credit, Identification, KeySignature, Metadata, Mode, TimeSignature},
-    track::{Clef, MeasureData, StaffDef, StaffDisplay, Track},
-};
-use body::{Body, WHOLE};
+use crate::model::optimized::LoadedScore;
 
-/// Tempo of a tune without a `Q:`.
-const DEFAULT_TEMPO: f32 = 120.0;
+pub use legacy::to_legacy_song;
 
 /// Why a text holds no readable tune.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -32,6 +26,8 @@ pub enum AbcError {
     NoTune,
     #[error("line {line}: the tune's header ends without a K: field")]
     MissingKey { line: usize },
+    #[error("no tune number {number}: the file holds {count}")]
+    NoSuchTune { number: usize, count: usize },
 }
 
 /// Something skipped or guessed while reading.
@@ -60,44 +56,6 @@ pub struct AbcTune {
     pub warnings: Vec<AbcWarning>,
 }
 
-/// The header fields, up to `K:`.
-#[derive(Default)]
-struct Header {
-    number: String,
-    titles: Vec<String>,
-    composers: Vec<String>,
-    transcriber: Option<String>,
-    source: Option<String>,
-    words: Vec<String>,
-    /// Other fields, kept as `abc.<name>`.
-    other: Vec<(String, String)>,
-}
-
-impl Header {
-    /// Takes a field about the tune; `false` for one about its music.
-    fn take(&mut self, letter: char, value: &str) -> bool {
-        let value = value.to_string();
-        let mut keep = |name: &str, value| self.other.push((format!("abc.{name}"), value));
-        match letter {
-            'T' => self.titles.push(value),
-            'C' => self.composers.push(value),
-            'Z' => self.transcriber = Some(value),
-            'S' => self.source = Some(value),
-            'W' => self.words.push(value),
-            'R' => keep("rhythm", value),
-            'O' => keep("origin", value),
-            'N' => keep("notes", value),
-            'A' => keep("area", value),
-            'B' => keep("book", value),
-            'D' => keep("discography", value),
-            'F' => keep("file", value),
-            'H' => keep("history", value),
-            _ => return false,
-        }
-        true
-    }
-}
-
 /// A line holding a field: `T:Title`. A note before a repeat (`B:|`) isn't.
 fn field_line(line: &str) -> Option<(char, &str)> {
     let mut chars = line.chars();
@@ -117,325 +75,102 @@ fn field_line(line: &str) -> Option<(char, &str)> {
     Some((letter, value[..end].trim()))
 }
 
-/// Reads `text`; the returned list holds the file's first tune.
-pub fn abc_to_loaded_score(text: &str) -> Result<Vec<AbcTune>, AbcError> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text.lines().enumerate().map(|(at, line)| (at + 1, line));
-    let start = lines
-        .by_ref()
-        .find_map(|(number, line)| Some((number, field_line(line).filter(|f| f.0 == 'X')?.1)));
-    let Some((mut last_line, number)) = start else {
-        return Err(AbcError::NoTune);
-    };
-
-    let mut header = Header {
-        number: number.to_string(),
-        ..Header::default()
-    };
-    // Music fields of the header are read once the body exists.
-    let mut music_fields = Vec::new();
-    let mut key = None;
-    for (number, line) in lines.by_ref() {
-        last_line = number;
-        if line.trim().is_empty() {
-            break;
-        }
-        match field_line(line) {
-            Some(('K', value)) => {
-                key = Some((number, value));
-                break;
-            }
-            Some((letter, value)) => {
-                if !header.take(letter, value) {
-                    music_fields.push((number, letter, value));
-                }
-            }
-            None if line.starts_with('%') => {}
-            None => music_fields.push((number, '?', line)),
-        }
-    }
-    let Some((key_line, key)) = key else {
-        return Err(AbcError::MissingKey { line: last_line });
-    };
-
-    let field = |wanted| {
-        music_fields
-            .iter()
-            .rev()
-            .find(|&&(_, letter, _)| letter == wanted)
-            .map(|&(number, _, value)| (number, value))
-    };
-    let mut bad = Vec::new();
-    let mut time = Some(TimeSignature {
-        numerator: 4,
-        denominator: 4,
-    });
-    if let Some((number, value)) = field('M') {
-        match header::meter(value) {
-            Some(meter) => time = meter,
-            None => bad.push((number, format!("bad meter '{value}'"))),
-        }
-    }
-    let mut unit = None;
-    if let Some((number, value)) = field('L') {
-        unit = header::unit_length(value, WHOLE);
-        if unit.is_none() {
-            bad.push((number, format!("bad note length '{value}'")));
-        }
-    }
-    let mut body = Body::new(time, unit);
-    for (number, message) in bad {
-        body.at(number, 1);
-        body.warn(message);
-    }
-
-    let mut tempo = DEFAULT_TEMPO;
-    if let Some((number, value)) = field('Q') {
-        let unit = unit.unwrap_or_else(|| header::default_unit(time, WHOLE));
-        match header::tempo(value, unit, WHOLE) {
-            Some(found) => tempo = found.unwrap_or(tempo),
-            None => {
-                body.at(number, 1);
-                body.warn(format!("bad tempo '{value}'"));
-            }
-        }
-    }
-
-    // The first voice named is the one read.
-    let mut voice: Option<String> = None;
-    for &(number, letter, value) in &music_fields {
-        body.at(number, 1);
-        match letter {
-            'M' | 'L' | 'Q' | 'V' | 'I' | 'm' | 'U' => {
-                if matches!(letter, 'm' | 'U') {
-                    body.warn(format!("macros ('{letter}:') not supported"));
-                }
-            }
-            '?' => body.warn(format!("unexpected line in the header: {value}")),
-            _ => body.field(letter, value),
-        }
-    }
-
-    body.at(key_line, 1);
-    body.set_key(key);
-    let key_signature = header::key(key)
-        .signature
-        .unwrap_or_else(|| KeySignature::from_fifths(0, Mode::Major));
-    let clef = header::key(key).clef.unwrap_or(Clef::Treble);
-
-    let mut in_other_voice = false;
-    let mut warned_voices = false;
-    for (number, line) in lines.by_ref() {
-        // A blank line ends the tune.
-        if line.trim().is_empty() {
-            break;
-        }
-        body.at(number, 1);
-        if line.starts_with('%') {
-            continue;
-        }
-        let field = field_line(line);
-        let inline_voice = line
-            .strip_prefix("[V:")
-            .and_then(|rest| rest.split_once(']'));
-        let named = match (field, inline_voice) {
-            (Some(('V', value)), _) => Some((value, None)),
-            (_, Some((value, rest))) => Some((value, Some(rest))),
-            _ => None,
-        };
-        let mut music = line;
-        if let Some((value, rest)) = named {
-            let name = value.split_whitespace().next().unwrap_or_default();
-            let first = voice.get_or_insert_with(|| name.to_string());
-            in_other_voice = first != name;
-            if in_other_voice && !warned_voices {
-                body.warn("only the first voice is read");
-                warned_voices = true;
-            }
-            match rest {
-                Some(rest) => music = rest,
-                None => continue,
-            }
-        }
-        if in_other_voice {
-            continue;
-        }
-        match field {
-            Some(('X', _)) => break,
-            Some((letter, value)) if named.is_none() => {
-                if letter == 'W' {
-                    header.words.push(value.to_string());
-                } else {
-                    body.field(letter, value);
-                }
-            }
-            _ => body.music(number, lexer::lex(music)),
-        }
-    }
-
-    let skipped = lines
-        .filter(|(_, line)| field_line(line).is_some_and(|f| f.0 == 'X'))
-        .count();
-    if skipped > 0 {
-        body.at(last_line, 1);
-        body.warn(format!(
-            "{skipped} more tune(s) in the file: only the first is read"
-        ));
-    }
-
-    Ok(vec![assemble(
-        header,
-        body,
-        tempo,
-        time,
-        key_signature,
-        clef,
-    )])
+/// Whether these bytes look like an ABC file: its first line that isn't
+/// blank or a comment is an `X:`.
+pub fn is_abc(data: &[u8]) -> bool {
+    let data = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
+    data.split(|&byte| byte == b'\n')
+        .map(<[u8]>::trim_ascii)
+        .find(|line| !line.is_empty() && !line.starts_with(b"%"))
+        .is_some_and(|line| line.starts_with(b"X:"))
 }
 
-fn assemble(
-    header: Header,
-    body: Body,
-    tempo: f32,
-    time: Option<TimeSignature>,
-    key: KeySignature,
-    clef: Clef,
-) -> AbcTune {
-    let finished = body.finish(tempo, time, key);
-    let time_signature = time.unwrap_or(TimeSignature {
-        numerator: 4,
-        denominator: 4,
-    });
-
-    let track_id = TrackId(0);
-    let measures: BTreeMap<MeasureIndex, MeasureData> = finished
-        .content
-        .into_iter()
-        .enumerate()
-        .map(|(position, (beats, clef))| {
-            let measure_index = MeasureIndex(position as u16);
-            let voices = HashMap::from([(0, Voice { voice_id: 0, beats })]);
-            let data = MeasureData {
-                measure_index,
-                track_id,
-                repeat: None,
-                voices,
-                clef,
-                barline_right: None,
-                gp_line_break: 0,
-                gp_simile_mark: None,
+/// A file's text: UTF-8, or Latin-1 (as old collections are) with a warning.
+pub fn decode(data: &[u8]) -> (Cow<'_, str>, Option<AbcWarning>) {
+    match std::str::from_utf8(data) {
+        Ok(text) => (Cow::Borrowed(text), None),
+        Err(error) => {
+            let good = &data[..error.valid_up_to()];
+            let warning = AbcWarning {
+                line: 1 + good.iter().filter(|&&byte| byte == b'\n').count(),
+                column: 1,
+                message: "not UTF-8: read as Latin-1".to_string(),
             };
-            (measure_index, data)
-        })
-        .collect();
-
-    let mut titles = header.titles.into_iter();
-    let title = titles.next().unwrap_or_default();
-    let credits = titles
-        .map(|text| Credit {
-            credit_type: Some("subtitle".to_string()),
-            text,
-            position_x: None,
-            position_y: None,
-            font_size: None,
-            justify: None,
-            valign: None,
-            page: None,
-        })
-        .collect();
-    let composer = (!header.composers.is_empty()).then(|| header.composers.join(", "));
-    let mut creators = Vec::new();
-    for (role, name) in [
-        ("composer", composer.clone()),
-        ("transcriber", header.transcriber),
-    ] {
-        if let Some(name) = name {
-            creators.push(Creator {
-                role: role.to_string(),
-                name,
-            });
+            // Latin-1's bytes are the first 256 code points.
+            let text = data.iter().map(|&byte| char::from(byte)).collect();
+            (Cow::Owned(text), Some(warning))
         }
     }
-    let mut miscellaneous = vec![("abc.x".to_string(), header.number)];
-    miscellaneous.extend(header.other);
-    if !header.words.is_empty() {
-        miscellaneous.push(("abc.words".to_string(), header.words.join("\n")));
+}
+
+/// The lines of each tune, with their numbers in the file.
+fn tunes(text: &str) -> Vec<Vec<(usize, &str)>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut found: Vec<Vec<(usize, &str)>> = Vec::new();
+    for (at, line) in text.lines().enumerate() {
+        if field_line(line).is_some_and(|field| field.0 == 'X') {
+            found.push(Vec::new());
+        }
+        // Lines before the first tune are the file's header.
+        if let Some(tune) = found.last_mut() {
+            tune.push((at + 1, line));
+        }
     }
+    found
+}
 
-    let lyric_projections = (0..finished.lyric_lines.len())
-        .filter_map(|line| u8::try_from(line).ok())
-        .map(|line| LyricProjection {
-            lyric_line_id: LyricLineId(line),
-            anchor_track: track_id,
-            display_track: track_id,
-        })
-        .collect();
+/// How many tunes `text` holds.
+pub fn tune_count(text: &str) -> usize {
+    tunes(text).len()
+}
 
-    let score = Score {
-        format_version: SCORE_FORMAT_VERSION,
-        metadata: Metadata {
-            work: None,
-            movement_number: None,
-            title,
-            artist: None,
-            album: None,
-            composer,
-            lyricist: None,
-            year: None,
-            copyright: None,
-            identification: Some(Identification {
-                creators,
-                rights: None,
-                encoding_software: None,
-                encoding_date: None,
-                source: header.source,
-                miscellaneous,
-            }),
-            credits,
-            master_tempo: tempo,
-            time_signature,
-            key_signature: key,
-            chords: finished.chords,
-            scale_hint: None,
-        },
-        instruments: vec![Instrument {
-            name: "Melody".to_string(),
-            abbreviation: None,
-            instrument_sound: None,
-            midi_channel: 0,
-            midi_port: 0,
-            midi_program: 0,
-            midi_bank: None,
-            volume: None,
-            pan: None,
-            kind: InstrumentKind::Pitched,
-            transpose: None,
-            gp_strings: Vec::new(),
-        }],
-        staves: vec![StaffDef {
-            clef,
-            display: StaffDisplay::Notation,
-        }],
-        tracks: vec![Track {
-            id: track_id,
-            name: "Melody".to_string(),
-            instrument: InstrumentId(0),
-            staves: vec![StaffId(0)],
-            measures,
-            gp_diagrams: Vec::new(),
-        }],
-        groups: Vec::new(),
-        timeline: finished.timeline,
-        lyric_lines: finished.lyric_lines,
-        lyric_projections,
-        defaults: None,
-    };
-    AbcTune {
-        score: LoadedScore {
-            score,
-            layout: None,
-        },
-        warnings: finished.warnings,
+/// Reads the tune at `index` (0 the first) of `text`.
+pub fn abc_tune(text: &str, index: usize) -> Result<AbcTune, AbcError> {
+    let found = tunes(text);
+    match found.get(index) {
+        Some(lines) => tune::tune(lines),
+        None if found.is_empty() => Err(AbcError::NoTune),
+        None => Err(AbcError::NoSuchTune {
+            number: index + 1,
+            count: found.len(),
+        }),
+    }
+}
+
+/// Reads the tune at `index` of a file's bytes (see [`decode`]).
+pub fn read_abc_tune(data: &[u8], index: usize) -> Result<AbcTune, AbcError> {
+    let (text, warning) = decode(data);
+    let mut tune = abc_tune(&text, index)?;
+    tune.warnings.splice(0..0, warning);
+    Ok(tune)
+}
+
+/// Reads every tune of `text`. A tune that can't be read is left out, with a
+/// warning on the first one read; the error of the first when none can.
+pub fn abc_to_loaded_score(text: &str) -> Result<Vec<AbcTune>, AbcError> {
+    let mut read = Vec::new();
+    let mut failed = Vec::new();
+    for lines in tunes(text) {
+        match tune::tune(&lines) {
+            Ok(tune) => read.push(tune),
+            Err(error) => failed.push((lines.first().map_or(1, |line| line.0), error)),
+        }
+    }
+    match read.first_mut() {
+        Some(first) => {
+            first
+                .warnings
+                .extend(failed.into_iter().map(|(line, error)| AbcWarning {
+                    line,
+                    column: 1,
+                    message: format!("tune left out: {error}"),
+                }));
+            Ok(read)
+        }
+        None => Err(failed
+            .into_iter()
+            .next()
+            .map_or(AbcError::NoTune, |(_, error)| error)),
     }
 }
 
@@ -611,18 +346,59 @@ mod tests {
     }
 
     #[test]
-    fn only_the_first_tune_and_voice_are_read() {
-        let text = "%abc-2.1\nX:1\nT:First\nZ:me\nW:a verse\nK:C\nV:1\nc8|\nV:2\nC8|\n[V:1]d8|\n\nX:2\nK:C\n";
+    fn voices_become_tracks() {
+        let text = "X:1\nM:4/4\nL:1/8\nV:1 name=\"Flute\"\n%%MIDI program 73\nV:2 clef=bass octave=-1\nK:C\n\
+                    V:1\n|:c8|\nw:la\nV:2\n%%MIDI program 42\n|:C8|C8:|\nw:lo\n[V:1]d8:|[V:2]\n";
         let read = abc_to_loaded_score(text).expect("tune").remove(0);
-        assert_eq!(midis(&read), [72, 74]);
+        let score = &read.score.score;
+        let names: Vec<&str> = score.tracks.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["Flute", "Voice 2"]);
+        let programs: Vec<u8> = score.instruments.iter().map(|i| i.midi_program).collect();
+        assert_eq!(programs, [73, 42]);
         assert_eq!(
-            messages(&read),
-            [
-                "only the first voice is read",
-                "1 more tune(s) in the file: only the first is read"
-            ]
+            score.staves[1].clef,
+            crate::model::optimized::track::Clef::Bass
         );
-        let identification = read
+        assert_eq!(score.timeline.len(), 2);
+        assert!(score.timeline[1].has_navigation(JumpKind::RepeatClose));
+        let pitches = |track: usize| -> Vec<i32> {
+            score.tracks[track]
+                .measures
+                .values()
+                .flat_map(|data| &data.voices[&0].beats)
+                .flat_map(|beat| &beat.notes)
+                .filter_map(|note| Some(note.pitch?.midi()))
+                .collect()
+        };
+        assert_eq!(pitches(0), [72, 74]);
+        assert_eq!(pitches(1), [48, 48]);
+        assert_eq!(score.lyric_lines.len(), 2);
+        assert_eq!(score.lyric_projections[1].anchor_track.0, 1);
+        assert_eq!(read.warnings, []);
+    }
+
+    #[test]
+    fn a_voice_stopping_early_rests_and_an_unused_one_is_left_out() {
+        let read = abc_to_loaded_score("X:1\nL:1/8\nV:1\nV:2\nV:3\nK:C\nV:1\nc8|c8|\nV:2\nC8|\n")
+            .expect("tune")
+            .remove(0);
+        let tracks = &read.score.score.tracks;
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[1].measures.len(), 2);
+        let second = &tracks[1].measures[&crate::model::optimized::global::MeasureIndex(1)];
+        assert!(second.voices[&0].beats[0].is_rest());
+    }
+
+    #[test]
+    fn several_tunes() {
+        let text = "%abc-2.1\n\nX:1\nT:First\nK:C\nc8|\n\nfree text\n\nX:2\nT:Cut off\n\nX:3\nT:Third\nZ:me\nW:a verse\nK:C\nd8|\n";
+        assert_eq!(tune_count(text), 3);
+        let all = abc_to_loaded_score(text).expect("tunes");
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].warnings[0].line, 10);
+        let third = abc_tune(text, 2).expect("third");
+        assert_eq!(third.score.score.metadata.title, "Third");
+        let identification = third
             .score
             .score
             .metadata
@@ -634,6 +410,28 @@ mod tests {
                 .contains(&("abc.words".into(), "a verse".into()))
         );
         assert_eq!(identification.creators[0].role, "transcriber");
+        assert_eq!(
+            abc_tune(text, 3).err(),
+            Some(AbcError::NoSuchTune {
+                number: 4,
+                count: 3
+            })
+        );
+        assert_eq!(
+            abc_tune(text, 1).err(),
+            Some(AbcError::MissingKey { line: 12 })
+        );
+    }
+
+    #[test]
+    fn detection_and_latin_1() {
+        assert!(is_abc(b"\xEF\xBB\xBF% a comment\r\n\r\nX:1\r\n"));
+        assert!(!is_abc(b"<?xml version=\"1.0\"?>"));
+        assert!(!is_abc(b""));
+        let read = read_abc_tune(b"X:1\nT:Caf\xE9\nK:C\nc8|\n", 0).expect("tune");
+        assert_eq!(read.score.score.metadata.title, "Caf\u{e9}");
+        assert_eq!(read.warnings[0].line, 2);
+        assert_eq!(read.warnings.len(), 1);
     }
 
     #[test]

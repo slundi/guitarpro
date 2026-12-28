@@ -58,3 +58,15 @@ fn reads_each_format() -> TestResult {
     assert!(!loaded.score.tracks.is_empty());
     Ok(())
 }
+
+#[test]
+fn abc_is_told_by_its_first_field() {
+    let data = b"% a tune\nX:1\nT:Scale\nK:C\nCDEF|]\n";
+    assert_eq!(detect_format(data), Some(ScoreFormat::Abc));
+    let (score, format) = match read_score_bytes(data) {
+        Ok(read) => read,
+        Err(error) => panic!("{error}"),
+    };
+    assert_eq!(format, ScoreFormat::Abc);
+    assert_eq!(score.score.metadata.title, "Scale");
+}

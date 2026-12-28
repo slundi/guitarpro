@@ -19,8 +19,8 @@ use super::favorites::record_recent;
 use super::lyrics_export::{LyricsFrom, LyricsNotice, apply_to_song, midi_song};
 use super::paths::RootedPath;
 use super::score_file::{
-    ExportFormat, LoadedFile, encode, encode_drawn, encode_midi, load_file_from_disk,
-    session_from_bytes,
+    ExportFormat, LoadedFile, NOTATION_ONLY_MARKER, encode, encode_drawn, encode_midi,
+    load_file_from_disk, session_from_bytes,
 };
 use super::score_info::{ScoreInfo, score_info};
 use super::sessions::SessionStore;
@@ -133,11 +133,11 @@ impl ScoreService {
     /// The file for the viewer.
     ///
     /// AlphaTab (the frontend renderer) parses GP3–GP7 / GPX / MusicXML but
-    /// not MSCZ, so an MSCZ session's song is transcoded to GPX under the
+    /// neither MSCZ nor ABC, so such a session's song is transcoded to GPX under the
     /// same file stem; other sessions get their original bytes back,
     /// without a copy.
     pub async fn viewer_file(&self, file: Arc<LoadedFile>) -> Result<Download, ServiceError> {
-        if file.ext != "mscz" {
+        if !matches!(file.ext.as_str(), "mscz" | "abc") {
             return Ok(Download {
                 bytes: file.bytes.clone(),
                 file_name: file.file_name.clone(),
@@ -145,7 +145,16 @@ impl ScoreService {
             });
         }
         let file_name = format!("{}.gpx", file.stem());
-        let bytes = blocking(move || encode(&file.song, ExportFormat::Gpx)).await?;
+        let bytes = blocking(move || {
+            if file.ext != "abc" {
+                return encode(&file.song, ExportFormat::Gpx);
+            }
+            // ABC has no tab: tell the viewer to draw the notation only.
+            let mut song = file.song.clone();
+            song.comments = NOTATION_ONLY_MARKER.to_owned();
+            encode(&song, ExportFormat::Gpx)
+        })
+        .await?;
         Ok(Download {
             bytes: bytes.into(),
             file_name,
@@ -887,5 +896,37 @@ mod tests {
             scores.thumbnail(&file),
             Err(ServiceError::NotFound(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn an_abc_tune_opens_and_is_viewed_as_notation() -> Result<(), ServiceError> {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../guitarpro/tests/fixtures/abc");
+        let root = folder.canonicalize().map_err(|source| ServiceError::Read {
+            path: folder.clone(),
+            source,
+        })?;
+        let scores = service(&root);
+        let summary = scores
+            .open(&root.join("waltz.abc").to_string_lossy())
+            .await?;
+        assert_eq!((summary.track_count, summary.measure_count), (1, 9));
+        let file = scores.session(summary.id).await?;
+        assert!(file.song.anacrusis);
+        assert!(file.gp_version().is_none());
+
+        let viewer = scores.viewer_file(file).await?;
+        assert_eq!(viewer.file_name, "waltz.gpx");
+        let song = crate::service::score_file::parse_song("gpx", &viewer.bytes)?;
+        assert_eq!(song.comments, NOTATION_ONLY_MARKER);
+        assert!(song.anacrusis, "the pickup survives GPX");
+        let chords = song.tracks[0]
+            .measures
+            .iter()
+            .flat_map(|measure| &measure.voices)
+            .flat_map(|voice| &voice.beats)
+            .filter(|beat| beat.effect.chord.is_some())
+            .count();
+        assert_eq!(chords, 4);
+        Ok(())
     }
 }
