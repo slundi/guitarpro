@@ -7,7 +7,8 @@ mod common;
 use common::{TestResult, base, musicxml, score};
 use guitarpro::model::optimized::LoadedScore;
 use renderer::{
-    Area, LayoutMode, RenderOptions, ScoreDrawing, SmuflFont, StaffChoice, SystemPlaces, draw_score,
+    Area, ChordDisplay, ChordMark, ChordSource, LayoutMode, RenderOptions, ScoreDrawing, SmuflFont,
+    StaffChoice, SystemPlaces, draw_score, render_svg,
 };
 
 const SCALE: f32 = 10.0;
@@ -171,5 +172,36 @@ fn systems_are_drawn_apart_from_their_glyphs() -> TestResult {
         let id = used.split('"').next().unwrap_or_default();
         assert!(glyphs.contains(&format!("id=\"{id}\"")), "{id}");
     }
+    Ok(())
+}
+
+#[test]
+fn detected_and_given_chords_replace_the_files() -> TestResult {
+    let font = SmuflFont::bravura()?;
+    let score = score("Demo v5.gp5")?;
+    let svg = |source: ChordSource, chords: ChordDisplay| {
+        let options = RenderOptions {
+            chord_source: source,
+            chords,
+            bar_count: Some(4),
+            ..RenderOptions::default()
+        };
+        render_svg(&score, &font, &options).map(|pages| pages.concat())
+    };
+    let detected = svg(ChordSource::Detected, ChordDisplay::Names)?;
+    assert!(detected.contains(">C5</text>"), "{detected}");
+    let with_diagrams = svg(ChordSource::Detected, ChordDisplay::Diagrams)?;
+    assert!(with_diagrams.len() > detected.len());
+    assert!(!svg(ChordSource::Detected, ChordDisplay::Off)?.contains(">C5</text>"));
+    let mark = ChordMark {
+        track: 0,
+        bar: 1,
+        onset: 0,
+        name: "Xyz".to_string(),
+        frets: Some(vec![0, 1, 2, 2, 0, -1]),
+        first_fret: 1,
+    };
+    let given = svg(ChordSource::Given(vec![mark]), ChordDisplay::Names)?;
+    assert!(given.contains(">Xyz</text>") && !given.contains(">C5</text>"));
     Ok(())
 }

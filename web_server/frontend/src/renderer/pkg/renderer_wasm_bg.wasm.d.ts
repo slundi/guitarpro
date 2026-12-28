@@ -23,6 +23,7 @@ export const rendersettings_layoutFileBytes: (a: number) => [number, number, num
 export const rendersettings_new: () => number;
 export const rendersettings_setBars: (a: number, b: number, c: number) => void;
 export const rendersettings_setBarsPerLine: (a: number, b: number) => void;
+export const rendersettings_setChordMarks: (a: number, b: number, c: number) => [number, number];
 export const rendersettings_setChords: (a: number, b: number, c: number) => [number, number];
 export const rendersettings_setHammerLetters: (a: number, b: number) => void;
 export const rendersettings_setLayout: (a: number, b: number, c: number) => [number, number];

@@ -142,16 +142,16 @@ impl std::fmt::Display for ChordName {
 // Chord template table
 // ---------------------------------------------------------------------------
 
-struct Template {
-    quality: ChordQuality,
+pub(super) struct Template {
+    pub(super) quality: ChordQuality,
     /// Semitone intervals above the root (root = 0 is always included).
-    intervals: &'static [u8],
+    pub(super) intervals: &'static [u8],
 }
 
 /// All templates to try, ordered roughly by specificity (most notes first so
 /// that a 5-note extended chord wins over a triad when the score is tied).
 /// The Power chord is last because it matches a subset of almost every chord.
-static TEMPLATES: &[Template] = &[
+pub(super) static TEMPLATES: &[Template] = &[
     // 5-note extended
     Template {
         quality: ChordQuality::Dom9,

@@ -313,6 +313,20 @@ export class RenderSettings {
         wasm.rendersettings_setBars(this.__wbg_ptr, first, isLikeNone(count) ? 0xFFFFFF : count);
     }
     /**
+     * Chords to show instead of the file's, as JSON: an array of
+     * `{track, bar, onset, name, frets?, first_fret?}` (`renderer::ChordMark`).
+     * What is shown of them is [`Self::set_chords`]'s.
+     * @param {string} json
+     */
+    setChordMarks(json) {
+        const ptr0 = passStringToWasm0(json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.rendersettings_setChordMarks(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * `off`, `names` or `diagrams` (with their names).
      * @param {string} what
      */
@@ -569,11 +583,11 @@ export function rendererVersion() {
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
-        __wbg_Error_208446807d0d1e30: function(arg0, arg1) {
+        __wbg_Error_562e9416b3d784fb: function(arg0, arg1) {
             const ret = Error(getStringFromWasm0(arg0, arg1));
             return ret;
         },
-        __wbg___wbindgen_throw_4c88d8bf264fd984: function(arg0, arg1) {
+        __wbg___wbindgen_throw_a69a1cfc42edeaa0: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
         },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {

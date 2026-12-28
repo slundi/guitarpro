@@ -93,6 +93,12 @@ export class RenderSettings {
      */
     setBars(first: number, count?: number | null): void;
     /**
+     * Chords to show instead of the file's, as JSON: an array of
+     * `{track, bar, onset, name, frets?, first_fret?}` (`renderer::ChordMark`).
+     * What is shown of them is [`Self::set_chords`]'s.
+     */
+    setChordMarks(json: string): void;
+    /**
      * `off`, `names` or `diagrams` (with their names).
      */
     setChords(what: string): void;
@@ -215,6 +221,7 @@ export interface InitOutput {
     readonly rendersettings_new: () => number;
     readonly rendersettings_setBars: (a: number, b: number, c: number) => void;
     readonly rendersettings_setBarsPerLine: (a: number, b: number) => void;
+    readonly rendersettings_setChordMarks: (a: number, b: number, c: number) => [number, number];
     readonly rendersettings_setChords: (a: number, b: number, c: number) => [number, number];
     readonly rendersettings_setHammerLetters: (a: number, b: number) => void;
     readonly rendersettings_setLayout: (a: number, b: number, c: number) => [number, number];

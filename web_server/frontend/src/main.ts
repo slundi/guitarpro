@@ -568,6 +568,7 @@ import { type BeatChordEdit, initChordEditView } from "./chordEditView";
 import { midiFileName, midiRequest, singingTracks } from "./midiExport";
 import { EngineSwitch, PREF_SCORE_ENGINE, type ScoreEngineName, parseScoreEngine, viewChanges } from "./renderer/engine";
 import { ScoreRenderer, type ScoreSource } from "./renderer/scoreRenderer";
+import { shownChords } from "./renderer/chords";
 
 // Files checked for a batch edit, one selection per list (Part 15.4; wired
 // in "Editing files' info" below).
@@ -914,6 +915,8 @@ const engineNoticeText = document.getElementById("engine-notice-text")!;
 const ourRenderer = new ScoreRenderer({
   source: () => drawnSource,
   showGlyphs: (svg) => { document.getElementById("renderer-glyphs")!.innerHTML = svg; },
+  // Detected chords and hand edits are only on the model.
+  chords: (score) => shownChords(score, chordsMode !== "off" || ((currentScoreId && pendingChordsBySession.get(currentScoreId)?.count) || 0) > 0),
   failed: (error) => {
     // alphaTab draws this score; the next one is tried again.
     showToast("error", t("engine.failed"), error instanceof Error ? error.message : String(error));
@@ -952,8 +955,6 @@ api.scoreLoaded.on(() => {
 function showEngineNotice(): void {
   const missing = engineSwitch.current === "alphatab" || !api.score ? [] : viewChanges({
     transpose: transposeSemitones !== 0,
-    chords: chordsMode !== "off",
-    pendingChords: ((currentScoreId && pendingChordsBySession.get(currentScoreId)?.count) || 0) > 0,
     chordShapes: chordPicks.length > 0,
     bass: bassRemovals.length > 0,
     lyrics: lyricSources.size > 0,

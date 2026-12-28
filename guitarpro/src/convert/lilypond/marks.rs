@@ -16,6 +16,9 @@ use crate::model::optimized::spans::{BeatRef, hairpin_spans, octave_spans, slur_
 use crate::model::optimized::timeline::MeasureDef;
 use crate::model::optimized::track::Track;
 
+/// The detected chords' names, by the beat (the model's) they are over.
+pub(super) type DetectedNames = HashMap<*const Beat, String>;
+
 /// What's written around one beat.
 #[derive(Clone, Debug, Default)]
 pub(super) struct BeatMarks {
@@ -108,20 +111,29 @@ fn gp_bend(effect: &GpBendEffect) -> Option<String> {
 }
 
 /// Everything on one beat, whatever is around it.
-pub(super) fn beat_marks(placed: &Placed, losses: &mut LossReport) -> BeatMarks {
+pub(super) fn beat_marks(
+    placed: &Placed,
+    detected: Option<&DetectedNames>,
+    losses: &mut LossReport,
+) -> BeatMarks {
     let beat = placed.beat;
     let mut marks = BeatMarks {
         fermata: beat.fermata,
         ..BeatMarks::default()
     };
-    if let Some(name) = chord_name(beat) {
+    let name = match detected {
+        Some(names) => names.get(&std::ptr::from_ref(beat)).cloned(),
+        None => chord_name(beat),
+    };
+    if let Some(name) = name {
         let name = quoted(&name);
         marks.after.push(format!("^\\markup \\bold {name}"));
-        let diagram = beat
-            .chord
-            .as_ref()
-            .is_some_and(|chord| chord.frame.is_some())
-            || beat.gp_chord.is_some();
+        let diagram = detected.is_none()
+            && (beat
+                .chord
+                .as_ref()
+                .is_some_and(|chord| chord.frame.is_some())
+                || beat.gp_chord.is_some());
         losses.note_n("Chord diagram (name kept)", usize::from(diagram));
     }
     for head in &placed.heads {
@@ -531,6 +543,7 @@ pub(super) fn track_marks(
     track: &Track,
     timeline: &[MeasureDef],
     voices: &[Voice],
+    detected: Option<&DetectedNames>,
     losses: &mut LossReport,
 ) -> Vec<VoiceMarks> {
     let mut marks: Vec<VoiceMarks> = voices
@@ -539,7 +552,7 @@ pub(super) fn track_marks(
             beats: voice
                 .beats
                 .iter()
-                .map(|placed| beat_marks(placed, losses))
+                .map(|placed| beat_marks(placed, detected, losses))
                 .collect(),
             tail: Vec::new(),
         })

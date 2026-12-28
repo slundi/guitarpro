@@ -10,7 +10,8 @@ use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 use guitarpro::model::optimized::LoadedScore;
 use guitarpro::model::optimized::display::{DisplayHintKind, LayoutFile, layout_checksum};
 use renderer::{
-    ChordDisplay, PageSize, RenderOptions, StaffChoice, TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
+    ChordDisplay, ChordSource, PageSize, RenderOptions, StaffChoice, TAB_LINE_SPACING_RANGE,
+    TabRhythm, TabStems,
 };
 
 use crate::loader::load_song_and_score;
@@ -83,6 +84,10 @@ pub struct DrawArgs {
     /// Chords over the beats: off, names, or diagrams (with their names)
     #[bpaf(long, argument("WHAT"), fallback(ChordDisplay::Names))]
     pub chords: ChordDisplay,
+
+    /// Show the chords the notes make, instead of the file's ones
+    #[bpaf(long("detect-chords"))]
+    pub detect_chords: bool,
 
     /// Leave out the "H" and "P" of hammer-ons and pull-offs on the tab
     #[bpaf(long("no-hammer-letters"))]
@@ -170,6 +175,11 @@ pub fn options(args: &DrawArgs, loaded: &LoadedScore) -> anyhow::Result<RenderOp
         tab_stems: args.tab_stems,
         tab_line_spacing: args.tab_spacing,
         chords: args.chords,
+        chord_source: if args.detect_chords {
+            ChordSource::Detected
+        } else {
+            ChordSource::File
+        },
         hammer_letters: !args.no_hammer_letters,
         title: !args.no_title,
         track_names: !args.no_track_names,
@@ -266,6 +276,7 @@ pub mod tests {
             tab_stems: TabStems::Below,
             tab_spacing: 1.5,
             chords: ChordDisplay::Names,
+            detect_chords: false,
             no_hammer_letters: false,
             no_title: false,
             no_track_names: false,

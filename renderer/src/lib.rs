@@ -27,8 +27,9 @@ pub use drawing::{Area, BarPlace, NoteArea, ScoreDrawing, StaffArea, SystemPlace
 #[cfg(feature = "export")]
 pub use export::{Document, DocumentFormat, export_document, render_pdf};
 pub use options::{
-    ChordDisplay, DEFAULT_STAFF_SPACE_MM, DEFAULT_TAB_LINE_SPACING, LayoutMode, OptionParseError,
-    PageSize, RenderError, RenderOptions, StaffChoice, TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
+    ChordDisplay, ChordMark, ChordSource, DEFAULT_STAFF_SPACE_MM, DEFAULT_TAB_LINE_SPACING,
+    LayoutMode, OptionParseError, PageSize, RenderError, RenderOptions, StaffChoice,
+    TAB_LINE_SPACING_RANGE, TabRhythm, TabStems,
 };
 pub use scene::{Page, Scene};
 pub use smufl::{

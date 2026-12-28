@@ -138,7 +138,11 @@ open decisions at the end must be settled before the phase that needs them.
     on the tab, told by the frets. The letters are a render option
     (`hammer_letters`, on by default).
 41. **Chords**: a render option (`ChordDisplay`): off, names (default), or
-    names with their diagrams.
+    names with their diagrams. `chord_source` picks whose: the file's
+    (default), those the notes make (`guitarpro::analysis::chord_track`, the
+    web overlay's reading; CLI `--detect-chords`, also in
+    `export-lilypond`), or the caller's. Detected ones all have a diagram
+    with `diagrams` on a track drawn with its tab (no per-group rules).
 42. **Lyrics** go under the standard staff, below the dynamics, a row per
     verse; under the tab when it is alone. Projections are honoured.
 43. **Harmonics**: the fret in angle brackets and "N.H.", "A.H.", "T.H.",
@@ -154,9 +158,12 @@ open decisions at the end must be settled before the phase that needs them.
     the cursor, clicks, loops, jumps and overlays don't know who drew.
     Notes and beats have no `data-*` ids: their boxes are given as data
     (`Drawing.places`); bars keep `data-bar`.
-47. **View-only changes** (transposition, detected chords, lyrics from
+47. **View-only changes** (transposition, lyrics from
     another track, removed bass…) aren't in our drawing, which shows the
-    saved file: a notice lists them, with a button back to alphaTab.
+    saved file: a notice lists them, with a button back to alphaTab. Chords are the
+    exception: the page hands the renderer those on alphaTab's model
+    (detected, edited by hand), and draws the file's with diagrams when
+    alphaTab has them in the score.
 48. **Module**: built by hand (`just renderer-web`) and committed with the
     frontend, fetched only when the setting is on.
 49. **PDF fonts**: Liberation Serif (regular, italic) and Sans (SIL OFL) are

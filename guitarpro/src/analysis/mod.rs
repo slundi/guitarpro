@@ -1,5 +1,6 @@
 pub mod alternatives;
 pub mod bars;
+pub mod chord_track;
 pub mod chords;
 pub mod credits;
 pub mod effort;

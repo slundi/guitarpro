@@ -462,7 +462,11 @@ const DIAGRAM_FRETS: u8 = 4;
 
 /// `None` without a played string. The first fret is moved to show every
 /// fretted string.
-fn diagram(frets: Vec<Option<u8>>, first: u8, barres: Vec<(u8, usize, usize)>) -> Option<Diagram> {
+pub(super) fn diagram(
+    frets: Vec<Option<u8>>,
+    first: u8,
+    barres: Vec<(u8, usize, usize)>,
+) -> Option<Diagram> {
     if frets.len() < 2 || frets.iter().all(Option::is_none) {
         return None;
     }

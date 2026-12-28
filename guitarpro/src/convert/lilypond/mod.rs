@@ -13,6 +13,7 @@ mod music;
 mod syntax;
 mod voices;
 
+use crate::analysis::chord_track::detect_chords;
 use crate::analysis::credits::Credits;
 use crate::analysis::staves::file_staves;
 use crate::analysis::texts::lyrics;
@@ -51,6 +52,16 @@ struct Part<'score> {
 /// Writes `tracks` of `score` (by index, in their order; every track when
 /// empty) for LilyPond. Indices past the last track are left out.
 pub fn score_to_lilypond(score: &Score, tracks: &[usize]) -> LilyPond {
+    write_score(score, tracks, false)
+}
+
+/// [`score_to_lilypond`] with the chords the notes make, instead of the
+/// file's ones.
+pub fn score_to_lilypond_detecting_chords(score: &Score, tracks: &[usize]) -> LilyPond {
+    write_score(score, tracks, true)
+}
+
+fn write_score(score: &Score, tracks: &[usize], detect: bool) -> LilyPond {
     let mut losses = LossReport::new();
     let every: Vec<usize> = (0..score.tracks.len()).collect();
     let shown = if tracks.is_empty() { &every } else { tracks };
@@ -87,7 +98,14 @@ pub fn score_to_lilypond(score: &Score, tracks: &[usize]) -> LilyPond {
             let clefs = music::clefs(score, part.index, &bars);
             text.push_str(&variable(&format!("{}Clefs", part.name), "", &clefs));
         }
-        let marks = marks::track_marks(part.track, &score.timeline, &part.voices, &mut losses);
+        let names = detect.then(|| detected_names(score, part));
+        let marks = marks::track_marks(
+            part.track,
+            &score.timeline,
+            &part.voices,
+            names.as_ref(),
+            &mut losses,
+        );
         let kind = if part.drums { "\\drummode " } else { "" };
         for (index, marks) in marks.iter().enumerate() {
             let music = music::voice(&part.voices, index, marks, &bars);
@@ -110,6 +128,18 @@ pub fn score_to_lilypond(score: &Score, tracks: &[usize]) -> LilyPond {
     ));
     let text = format!("{}{text}", heading(score, &losses));
     LilyPond { text, losses }
+}
+
+/// The detected chords of a part, by the beat each is over.
+fn detected_names(score: &Score, part: &Part) -> marks::DetectedNames {
+    detect_chords(score, part.index)
+        .into_iter()
+        .filter_map(|found| {
+            let data = part.track.measures.get(&found.at.measure)?;
+            let beat = data.voices.get(&found.at.voice)?.beats.get(found.at.beat)?;
+            Some((std::ptr::from_ref(beat), found.name))
+        })
+        .collect()
 }
 
 /// Room for the longest track name before the first line, in millimetres.

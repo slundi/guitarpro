@@ -2,7 +2,7 @@
 
 use bpaf::Bpaf;
 
-use guitarpro::convert::lilypond::score_to_lilypond;
+use guitarpro::convert::lilypond::{score_to_lilypond, score_to_lilypond_detecting_chords};
 use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 
 use crate::drawing::{default_output, track_list, write};
@@ -29,6 +29,10 @@ pub struct ExportLilypondArgs {
         display_fallback
     )]
     pub track_index: String,
+
+    /// Write the chords the notes make, instead of the file's ones
+    #[bpaf(long("detect-chords"))]
+    pub detect_chords: bool,
 }
 
 pub fn run(args: &ExportLilypondArgs) -> anyhow::Result<()> {
@@ -42,7 +46,11 @@ pub fn run(args: &ExportLilypondArgs) -> anyhow::Result<()> {
     if let Some(index) = tracks.iter().find(|index| **index >= count) {
         anyhow::bail!("there is no track {index}: the score has {count} (from 0)");
     }
-    let lilypond = score_to_lilypond(&score, &tracks);
+    let lilypond = if args.detect_chords {
+        score_to_lilypond_detecting_chords(&score, &tracks)
+    } else {
+        score_to_lilypond(&score, &tracks)
+    };
     for (feature, count) in lilypond.losses.iter() {
         eprintln!("Not in the LilyPond file: {feature} ({count})");
     }
@@ -62,6 +70,7 @@ mod tests {
             input: "../test/Demo v5.gp5".to_string(),
             output: Some(output.to_string_lossy().into_owned()),
             track_index: tracks.to_string(),
+            detect_chords: false,
         })?;
         Ok(std::fs::read_to_string(output)?)
     }

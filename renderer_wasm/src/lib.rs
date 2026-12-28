@@ -298,6 +298,15 @@ impl RenderSettings {
         Ok(())
     }
 
+    /// Chords to show instead of the file's, as JSON: an array of
+    /// `{track, bar, onset, name, frets?, first_fret?}` (`renderer::ChordMark`).
+    /// What is shown of them is [`Self::set_chords`]'s.
+    #[wasm_bindgen(js_name = setChordMarks)]
+    pub fn set_chord_marks(&mut self, json: &str) -> Result<(), JsError> {
+        self.chord_marks(json)
+            .map_err(|message| JsError::new(&message))
+    }
+
     /// Whether the tab's hammer-ons and pull-offs have an "H" or "P".
     #[wasm_bindgen(js_name = setHammerLetters)]
     pub fn set_hammer_letters(&mut self, shown: bool) {
@@ -361,6 +370,12 @@ impl RenderSettings {
             .unwrap_or_else(|| LayoutFile::new(0, Vec::new()))
             .to_bytes()
             .map_err(|error| error.to_string())
+    }
+
+    fn chord_marks(&mut self, json: &str) -> Result<(), String> {
+        let marks = serde_json::from_str(json).map_err(|error| error.to_string())?;
+        self.options.chord_source = renderer::ChordSource::Given(marks);
+        Ok(())
     }
 
     /// The options to render with: the continuous width in staff spaces.
@@ -566,6 +581,12 @@ mod tests {
         assert!(settings.set_chords("diagrams").is_ok());
         settings.set_hammer_letters(false);
         assert_eq!(settings.options.chords, renderer::ChordDisplay::Diagrams);
+        settings.chord_marks(r#"[{"track":0,"bar":0,"onset":0,"name":"Am"}]"#)?;
+        assert!(matches!(
+            &settings.options.chord_source,
+            renderer::ChordSource::Given(marks) if marks.len() == 1
+        ));
+        assert!(settings.chord_marks("{}").is_err());
         assert!(!settings.options.hammer_letters);
         assert!(settings.set_layout("continuous").is_ok());
         assert_eq!(settings.options.bars_per_system, Some(1));

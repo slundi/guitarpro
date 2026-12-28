@@ -142,6 +142,38 @@ impl PageSize {
 /// staff.
 pub const DEFAULT_STAFF_SPACE_MM: f32 = 1.75;
 
+/// Which chords are shown, as [`RenderOptions::chords`] says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ChordSource {
+    /// The file's own chord symbols.
+    #[default]
+    File,
+    /// Those the notes make, instead of the file's. Every one has its
+    /// diagram on a track drawn with its tab.
+    Detected,
+    /// The caller's, instead of the file's.
+    Given(Vec<ChordMark>),
+}
+
+/// A chord the caller puts over a beat.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct ChordMark {
+    /// The track's 0-based index.
+    pub track: usize,
+    /// The bar's 0-based index.
+    pub bar: u16,
+    /// Where its beat starts in the bar, at 960 ticks a quarter note.
+    pub onset: u32,
+    pub name: String,
+    /// The diagram's frets from the highest string, -1 for one not
+    /// played; `None`: no diagram.
+    #[serde(default)]
+    pub frets: Option<Vec<i8>>,
+    /// The diagram's top fret.
+    #[serde(default)]
+    pub first_fret: u8,
+}
+
 /// What [`render_svg`](crate::render_svg) draws.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderOptions {
@@ -171,6 +203,7 @@ pub struct RenderOptions {
     /// Distance between the tab's lines, in staff spaces.
     pub tab_line_spacing: f32,
     pub chords: ChordDisplay,
+    pub chord_source: ChordSource,
     /// "H" and "P" over the tab's hammer-ons and pull-offs.
     pub hammer_letters: bool,
     /// On pages only: the title, artist and credits on the first one.
@@ -204,6 +237,7 @@ impl Default for RenderOptions {
             tab_stems: TabStems::default(),
             tab_line_spacing: DEFAULT_TAB_LINE_SPACING,
             chords: ChordDisplay::default(),
+            chord_source: ChordSource::File,
             hammer_letters: true,
             title: true,
             track_names: true,

@@ -49,7 +49,7 @@ export class EngineSwitch<Renderer> {
 /** What the page changed in the score it shows, which our renderer, drawing
  * the saved file, doesn't show. */
 export type ViewChange =
-  | "transpose" | "chords" | "chordShapes" | "bass" | "lyrics" | "fingerColors" | "scales" | "setups" | "pendingChords";
+  | "transpose" | "chordShapes" | "bass" | "lyrics" | "fingerColors" | "scales" | "setups";
 
 export function viewChanges(state: Record<ViewChange, boolean>): ViewChange[] {
   return (Object.keys(state) as ViewChange[]).filter((change) => state[change]);

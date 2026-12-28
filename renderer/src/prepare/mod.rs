@@ -3,6 +3,7 @@
 //! tuplet groups, the accidentals each note shows and its string and fret;
 //! across bars, the ties, slurs and lines; which staves are drawn.
 
+mod chords;
 mod groups;
 mod guitar;
 mod spanners;
@@ -33,7 +34,7 @@ pub(crate) use spanners::{LineKind, LineMarks, PlanBeat, PlannedSlur, SlurEnd, S
 pub(crate) use staves::TabPlan;
 pub(crate) use ties::{NoteRef, PlannedTie};
 
-use crate::options::{ChordDisplay, RenderError, RenderOptions};
+use crate::options::{ChordDisplay, ChordSource, RenderError, RenderOptions};
 
 /// A track's staves, ready to lay out.
 #[derive(Debug, PartialEq)]
@@ -329,7 +330,11 @@ pub(crate) fn plan_staff(
     let flip = staves::strings_from_lowest(score, track);
     let look = Look {
         strings: flip.then(|| staves::string_count(score, track)),
-        chords: options.chords,
+        // Others than the file's are put on the planned beats afterwards.
+        chords: match options.chord_source {
+            ChordSource::File => options.chords,
+            ChordSource::Detected | ChordSource::Given(_) => ChordDisplay::Off,
+        },
     };
     let mut bars = Vec::with_capacity(end - first);
     for (position, measure) in score.timeline.iter().enumerate().take(end) {
@@ -398,6 +403,8 @@ pub(crate) fn plan_staff(
     let links = guitar::links(&bars, &endings);
     guitar::add_slurs(&links, &mut spanners.slurs);
     let (shows_score, tab) = staves::shown_staves(score, track_index, track, options);
+    let strings = tab.as_ref().map(|_| staves::string_count(score, track));
+    chords::put(&mut bars, score, track_index, options, strings, flip);
     Ok(StaffPlan {
         track: track_index,
         bars,
