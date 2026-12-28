@@ -46,6 +46,8 @@ pub struct BarPlace {
     /// there.
     pub columns: Vec<(u32, f32)>,
     pub notes: Vec<NoteArea>,
+    /// The tracks that show it as a measure-repeat sign, without its notes.
+    pub repeats: Vec<usize>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Serialize)]
@@ -148,6 +150,7 @@ impl ScoreDrawing {
                 .map(|bar| BarPlace {
                     index: bar.index,
                     area: area([bar.left, first_line, bar.right, last_line]),
+                    repeats: bar.repeats.clone(),
                     columns: bar
                         .columns
                         .iter()

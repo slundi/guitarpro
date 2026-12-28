@@ -34,7 +34,7 @@ use crate::model::optimized::{
         Technique, TechniqueKind, TechniqueParams, TieType,
     },
     timeline::{Barline, BarlineStyle, JumpKind, MeasureDef, NavigationEvent, set_ending},
-    track::{Clef, MeasureData, StaffDef, StaffDisplay, Track},
+    track::{Clef, MeasureData, MeasureRepeat, MeasureRepeatKind, StaffDef, StaffDisplay, Track},
 };
 
 /// Ticks per quarter note used by the produced [`LoadedScore`].
@@ -911,10 +911,44 @@ fn build_measures_for_track(
         }
         measures.insert(MeasureIndex(index as u16), data);
     }
+    put_measure_repeats(&score_staff.measures, &mut measures, report);
     attach_leading_marks(score_staff, &mut measures, report);
     report_voice_assignments(score_staff, report);
     number_hairpins(&mut measures, report);
     measures
+}
+
+/// Marks the bars of each measure repeat (`%`, two or four bars).
+fn put_measure_repeats(
+    source: &[MscxMeasure],
+    measures: &mut BTreeMap<MeasureIndex, MeasureData>,
+    report: &mut LossReport,
+) {
+    for (index, measure) in source.iter().enumerate() {
+        let Some(span) = measure.repeat_span else {
+            continue;
+        };
+        let kind = match span {
+            1 => MeasureRepeatKind::Single,
+            2 => MeasureRepeatKind::Double,
+            4 => MeasureRepeatKind::Fourth,
+            _ => {
+                report.note("MeasureRepeat (not 1, 2 or 4 bars)");
+                continue;
+            }
+        };
+        // The element may be in any bar of its group.
+        let place = measure.repeat_count.unwrap_or(1).clamp(1, span);
+        let first = index.saturating_sub(usize::from(place) - 1);
+        for bar in first..first + usize::from(span) {
+            if let Some(data) = u16::try_from(bar)
+                .ok()
+                .and_then(|bar| measures.get_mut(&MeasureIndex(bar)))
+            {
+                data.repeat = Some(MeasureRepeat { kind });
+            }
+        }
+    }
 }
 
 /// Dynamics whose voice assignment the model can't hold. It gives each

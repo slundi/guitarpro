@@ -427,6 +427,10 @@ fn parse_measure(
             XmlEvent::Empty(element) if element.name().as_ref() == "endRepeat" => {
                 measure.end_repeat = Some(2);
             }
+            XmlEvent::Start(element) if element.name().as_ref() == "measureRepeatCount" => {
+                let text = read_text(reader, buffer, "measureRepeatCount")?;
+                measure.repeat_count = text.trim().parse().ok();
+            }
             XmlEvent::Start(element) if element.name().as_ref() == "voice" => {
                 let voice = parse_voice(reader, buffer, &mut measure)?;
                 measure.voices.push(voice);
@@ -477,6 +481,20 @@ fn parse_voice(
             .read_event_into(buffer)
             .map_err(|error| GpError::MsczXml(format!("voice read: {error}")))?;
         match event {
+            // `RepeatMeasure` is MuseScore 3's name, with no subtype.
+            XmlEvent::Start(element)
+                if matches!(element.name().as_ref(), "MeasureRepeat" | "RepeatMeasure") =>
+            {
+                let name = if element.name().as_ref() == "MeasureRepeat" {
+                    "MeasureRepeat"
+                } else {
+                    "RepeatMeasure"
+                };
+                drop(element);
+                let fields = read_fields(reader, buffer, name)?;
+                let span = child_text(&fields, "subtype").and_then(|text| text.trim().parse().ok());
+                measure.repeat_span = Some(span.unwrap_or(1));
+            }
             XmlEvent::Start(element) if element.name().as_ref() == "TimeSig" => {
                 let sig = parse_time_sig(reader, buffer)?;
                 if measure.time_sig.is_none() {

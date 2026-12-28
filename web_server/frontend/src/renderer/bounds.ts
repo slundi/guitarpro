@@ -100,7 +100,8 @@ function addBeats(
         });
         if (!found) {
           // Grace notes have no place of their own, nor tied ones in a tab.
-          if (!grace && !note.isTieDestination) lost.add(note);
+          const signed = bar.repeats?.includes(place.track) ?? false;
+          if (!signed && !grace && !note.isTieDestination) lost.add(note);
           continue;
         }
         const noteBounds = new NoteBounds();

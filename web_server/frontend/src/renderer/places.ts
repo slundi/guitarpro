@@ -38,6 +38,8 @@ export interface BarPlace {
   /** `[tick, x]` of each onset, in order. */
   columns: Array<[number, number]>;
   notes: NotePlace[];
+  /** The tracks showing it as a measure-repeat sign, without its notes. */
+  repeats?: number[];
 }
 
 export interface SystemPlace {

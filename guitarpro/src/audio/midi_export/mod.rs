@@ -490,11 +490,13 @@ pub(crate) fn content_measure(
 ) -> Option<MeasureIndex> {
     use crate::model::optimized::track::MeasureRepeatKind;
     let mut current = measure;
-    // A repeat of a repeat is followed a few times, not forever.
-    for _ in 0..16 {
+    // A repeat of a repeat is followed back; each step goes earlier.
+    loop {
         let index = MeasureIndex(u16::try_from(current).ok()?);
         let data = track.measures.get(&index)?;
         let back = match (&data.repeat, data.gp_simile_mark.as_deref()) {
+            // MusicXML writes repeated bars out: they play as written.
+            (Some(_), _) if has_notes(data) => return Some(index),
             (Some(repeat), _) => match repeat.kind {
                 MeasureRepeatKind::Single => 1,
                 MeasureRepeatKind::Double => 2,
@@ -510,7 +512,6 @@ pub(crate) fn content_measure(
         };
         current = current.checked_sub(back)?;
     }
-    None
 }
 
 fn has_notes(data: &crate::model::optimized::track::MeasureData) -> bool {

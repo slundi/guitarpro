@@ -10,7 +10,7 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-CRRPtADd.js"></script>
+    <script type="module" crossorigin src="/assets/index-CgG6tpnH.js"></script>
     <link rel="stylesheet" crossorigin href="/assets/index-jDlH-Ier.css">
   </head>
   <body>
@@ -416,6 +416,13 @@
               <div class="btn-group">
                 <button class="chords-btn active" data-chords="off" aria-pressed="true" title="No chords (the file's own chord symbols show)" data-i18n="common.off" data-i18n-title="chords.off.title">Off</button>
                 <button class="chords-btn" data-chords="on" aria-pressed="false" title="Chord names above the staff, with a diagram as Settings › Score &amp; tabs › Chords says for each group" data-i18n="chords.on" data-i18n-title="chords.on.title">On</button>
+              </div>
+            </div>
+            <div class="menu-row" role="group" aria-label="Repeat signs" title="Bars that repeat the ones before drawn as % signs (guitar-io renderer only; the file's own signs always show)" data-i18n-aria-label="overlays.repeatSigns" data-i18n-title="overlays.repeatSigns.title">
+              <span class="menu-label" data-i18n="overlays.repeatSigns">Repeat signs</span>
+              <div class="btn-group">
+                <button class="repeat-signs-btn active" data-repeat-signs="off" aria-pressed="true" title="Every bar written out" data-i18n="common.off" data-i18n-title="repeatSigns.off.title">Off</button>
+                <button class="repeat-signs-btn" data-repeat-signs="on" aria-pressed="false" title="% for a repeated bar, one sign for two or four" data-i18n="repeatSigns.on" data-i18n-title="repeatSigns.on.title">On</button>
               </div>
             </div>
           </div>

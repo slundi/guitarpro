@@ -21,7 +21,7 @@ use crate::model::directions::direction_to_jump;
 use crate::model::legacy::headers::MeasureHeader;
 use crate::model::legacy::{song::Song, track::Track as LegacyTrack};
 use crate::model::optimized::{
-    beat::Voice,
+    beat::{Beat, Voice},
     global::MeasureIndex,
     note::TieType,
     timeline::{Arrangement, DEFAULT_QUARTER, EndingPlan, JumpKind, MeasureDef, ending_spans},
@@ -62,10 +62,8 @@ pub enum SimileMark {
 /// - A bar of rests gets no `%`, and a block of them no `%%` or `%%%%`.
 /// - No mark reaches across the start of a section: a time or key signature,
 ///   clef, repeat barline, ending, jump sign or marker.
-/// - For `Double` / `Fourth`, all template measures must be original (not
-///   themselves annotated in this pass, except as `Single`).
-/// - `Single` marks may chain: `A %` followed by the same content again
-///   gets another `%` even though its template is already annotated.
+/// - Marks of one kind may chain (`A % %`, `A B %% %%`): a template is
+///   written out, or under marks of that same kind.
 pub fn detect_repeats(
     track: &Track,
     timeline: &[MeasureDef],
@@ -111,8 +109,17 @@ pub fn detect_repeats(
     };
 
     let mut result: BTreeMap<MeasureIndex, SimileMark> = BTreeMap::new();
-    // Track which positions we have annotated in this pass.
-    let mut annotated = vec![false; n];
+    // Whether the bars at `positions` can be repeated by a `mark`: written
+    // out, or under marks of that kind, which makes a chain of them.
+    let template = |mut positions: std::ops::Range<usize>,
+                    mark: SimileMark,
+                    result: &BTreeMap<MeasureIndex, SimileMark>| {
+        positions.all(|position| {
+            result
+                .get(&measure_indices[position])
+                .is_none_or(|&marked| marked == mark)
+        })
+    };
 
     let mut i = 0;
     while i < n {
@@ -120,13 +127,11 @@ pub fn detect_repeats(
 
         // --- Try Fourth (i..i+4 repeats i-4..i) ---------------------------------
         if i >= 4 && i + 4 <= n {
-            // All four template measures must be non-annotated.
-            let template_ok = (i - 4..i).all(|j| !annotated[j]);
+            let template_ok = template(i - 4..i, SimileMark::Fourth, &result);
             let fp_ok = template_ok && (0..4).all(|k| repeats(i - 4 + k, i + k));
             if fp_ok && unbroken(i - 3..i + 4) && (i..i + 4).any(|j| sounding[j]) {
                 for k in 0..4 {
                     result.insert(measure_indices[i + k], SimileMark::Fourth);
-                    annotated[i + k] = true;
                 }
                 i += 4;
                 continue;
@@ -135,13 +140,11 @@ pub fn detect_repeats(
 
         // --- Try Double (i..i+2 repeats i-2..i) ----------------------------------
         if i >= 2 && i + 2 <= n {
-            let template_ok = (i - 2..i).all(|j| !annotated[j]);
+            let template_ok = template(i - 2..i, SimileMark::Double, &result);
             let fp_ok = template_ok && repeats(i - 2, i) && repeats(i - 1, i + 1);
             if fp_ok && unbroken(i - 1..i + 2) && (sounding[i] || sounding[i + 1]) {
                 result.insert(measure_indices[i], SimileMark::Double);
                 result.insert(measure_indices[i + 1], SimileMark::Double);
-                annotated[i] = true;
-                annotated[i + 1] = true;
                 i += 2;
                 continue;
             }
@@ -149,13 +152,9 @@ pub fn detect_repeats(
 
         // --- Try Single (i repeats i-1) ------------------------------------------
         if i >= 1 {
-            let prev_idx = measure_indices[i - 1];
-            // Allow the previous measure to be already annotated as Single (chaining).
-            let template_ok =
-                !annotated[i - 1] || result.get(&prev_idx) == Some(&SimileMark::Single);
+            let template_ok = template(i - 1..i, SimileMark::Single, &result);
             if template_ok && sounding[i] && unbroken(i..i + 1) && repeats(i - 1, i) {
                 result.insert(idx, SimileMark::Single);
-                annotated[i] = true;
                 i += 1;
                 continue;
             }
@@ -836,45 +835,93 @@ fn fingerprint_measure(data: &MeasureData) -> Option<MeasureFingerprint> {
     let mut voices: Vec<(u8, &Voice)> =
         data.voices.iter().map(|(id, voice)| (*id, voice)).collect();
     voices.sort_by_key(|(id, _)| *id);
-    let mut drawn = Vec::new();
+    let mut drawn = String::new();
     let mut chords = Vec::new();
     for (id, voice) in voices {
         let onsets = voice.beat_starts(DEFAULT_QUARTER);
-        let mut beats = Vec::new();
         for (beat, onset) in voice.beats.iter().zip(onsets) {
             if beat.gp_empty {
                 continue;
             }
-            let mut value = serde_json::to_value(beat).ok()?;
-            let fields = value.as_object_mut()?;
-            for key in ["chord", "gp_chord"] {
-                if let Some(chord) = fields.remove(key).filter(|chord| !chord.is_null()) {
-                    chords.push((id, onset, chord.to_string()));
-                }
+            drawn.push_str(&format!("{id} {onset} {}\n", beat_drawn(beat)));
+            if beat.chord.is_some() || beat.gp_chord.is_some() {
+                let chord = format!("{:?} {:?}", beat.chord, beat.gp_chord);
+                chords.push((id, onset, chord));
             }
-            // Where the beat is, as played rather than as stored.
-            fields.insert("tick_offset".to_owned(), onset.into());
-            // A slur's number only tells it from the others.
-            if let Some(slur) = fields.get_mut("slur").and_then(|slur| slur.as_object_mut()) {
-                slur.remove("slur_id");
-            }
-            // A chord's notes in any order.
-            if let Some(notes) = fields
-                .get_mut("notes")
-                .and_then(|notes| notes.as_array_mut())
-            {
-                notes.sort_by_cached_key(ToString::to_string);
-            }
-            beats.push(value);
-        }
-        if !beats.is_empty() {
-            drawn.push((id, beats));
         }
     }
-    Some(MeasureFingerprint {
-        drawn: serde_json::to_string(&drawn).ok()?,
-        chords,
-    })
+    Some(MeasureFingerprint { drawn, chords })
+}
+
+/// Everything a beat draws but its chord name; where it is, is compared apart.
+fn beat_drawn(beat: &Beat) -> String {
+    // Every field is named, so that a new one has to be placed here.
+    let Beat {
+        tick_offset: _,
+        chord: _,
+        gp_chord: _,
+        // A bar with words of its own is never compared.
+        lyrics: _,
+        gp_text: _,
+        staff_texts: _,
+        gp_empty: _,
+        duration,
+        notes,
+        events,
+        dynamic,
+        slur,
+        beam_group,
+        tuplet,
+        beams,
+        grace_notes,
+        cue,
+        fermata,
+        gp_rest,
+        gp_vibrato,
+        gp_fade_in,
+        gp_stroke,
+        gp_pick_stroke,
+        gp_beat_flags2,
+        gp_break_secondary,
+        gp_slap_effect,
+        gp_rasgueado,
+        gp_mix_table,
+        gp_tremolo_bar,
+        tuplet_marks,
+    } = beat;
+    // A chord's notes in any order.
+    let mut notes: Vec<String> = notes.iter().map(|note| format!("{note:?}")).collect();
+    notes.sort_unstable();
+    // A slur's number only tells it from the others.
+    let slur = slur.map(|slur| slur.kind);
+    format!(
+        "{:?}",
+        (
+            (duration, notes, events, dynamic, slur, beam_group, tuplet),
+            (
+                beams,
+                grace_notes,
+                cue,
+                fermata,
+                gp_rest,
+                gp_vibrato,
+                gp_fade_in
+            ),
+            (
+                gp_stroke,
+                gp_pick_stroke,
+                gp_beat_flags2,
+                gp_break_secondary
+            ),
+            (
+                gp_slap_effect,
+                gp_rasgueado,
+                gp_mix_table,
+                gp_tremolo_bar,
+                tuplet_marks
+            ),
+        )
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1353,5 +1400,17 @@ mod tests {
             vec![(1, SimileMark::Single)]
         );
         assert!(marks(vec![c_bar(0), named(1)], &timeline).is_empty());
+    }
+
+    /// A B A B A B: each pair repeats the one before, written or not.
+    #[test]
+    fn double_marks_chain() {
+        let bar = |index: u16| {
+            let step = [PitchStep::C, PitchStep::D][usize::from(index % 2)];
+            measure_with_beats(index, vec![quarter_beat(pitch(step))])
+        };
+        let result = marks((0..6).map(bar).collect(), &empty_timeline(6));
+        let expected: Vec<_> = (2..6).map(|index| (index, SimileMark::Double)).collect();
+        assert_eq!(result, expected);
     }
 }

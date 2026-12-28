@@ -4,7 +4,11 @@ use std::collections::HashMap;
 
 use super::directions::PartDirections;
 use crate::model::{
-    musicxml::{measure::MusicData, note as mx_note},
+    musicxml::{
+        attributes::{MeasureRepeat as XmlMeasureRepeat, MeasureStyleContent},
+        measure::MusicData,
+        note as mx_note,
+    },
     optimized::{
         beat::{
             Beam, BeamKind, Beat, Duration, GraceNote, LyricAnchor, Slur, SlurKind, Tuplet,
@@ -16,7 +20,7 @@ use crate::model::{
             NoteValue, Notehead, Ornament, Pitch, PitchStep, StemDirection, Technique,
             TechniqueKind, TechniqueParams, TieType,
         },
-        track::{Clef, MeasureData},
+        track::{Clef, MeasureData, MeasureRepeat, MeasureRepeatKind},
     },
 };
 
@@ -54,6 +58,20 @@ impl LyricState<'_> {
 // Measure conversion
 // ---------------------------------------------------------------------------
 
+/// The repeat a `<measure-repeat>` starts, by how many measures it repeats
+/// (one when unsaid); none for its stop, or for another count.
+fn measure_repeat_kind(sign: &XmlMeasureRepeat) -> Option<MeasureRepeatKind> {
+    if sign.repeat_type != "start" {
+        return None;
+    }
+    match sign.value.as_deref().map(str::trim) {
+        None | Some("" | "1") => Some(MeasureRepeatKind::Single),
+        Some("2") => Some(MeasureRepeatKind::Double),
+        Some("4") => Some(MeasureRepeatKind::Fourth),
+        Some(_) => None,
+    }
+}
+
 pub fn build_measure_data(
     measure: &crate::model::musicxml::measure::Measure,
     measure_index: MeasureIndex,
@@ -68,6 +86,7 @@ pub fn build_measure_data(
         slurs: open_slurs,
         tuplets: open_tuplets,
         directions,
+        repeat,
     } = carried;
     // cursor = absolute tick position within the measure
     let mut cursor: u32 = 0;
@@ -86,6 +105,14 @@ pub fn build_measure_data(
     let mut later_clef: Option<Clef> = None;
 
     for event in &measure.music_data {
+        // Its bars are written out: the signs only change what's drawn.
+        if let MusicData::Attributes(attributes) = event {
+            for measure_style in &attributes.measure_styles {
+                if let MeasureStyleContent::MeasureRepeat(sign) = &measure_style.style {
+                    *repeat = measure_repeat_kind(sign);
+                }
+            }
+        }
         match event {
             MusicData::Note(n) => {
                 let lyrics = lyric_state.anchors(n, part_idx);
@@ -277,7 +304,7 @@ pub fn build_measure_data(
     MeasureData {
         measure_index,
         track_id,
-        repeat: None,
+        repeat: repeat.map(|kind| MeasureRepeat { kind }),
         voices,
         barline_right: None,
         gp_line_break: 0,
@@ -876,6 +903,8 @@ pub struct PartCarry {
     pub tuplets: OpenTuplets,
     /// The hairpins, octave shifts, dynamics and wavy lines read so far.
     pub directions: PartDirections,
+    /// The measure repeat shown from here until its `stop`.
+    pub repeat: Option<MeasureRepeatKind>,
 }
 
 /// The slurs open in a part, by MusicXML `number` (one per level of

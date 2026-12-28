@@ -201,6 +201,12 @@ pub struct MscxMeasure {
     pub marks: Vec<MscxMeasureMark>,
     /// Voices declared inside the measure, in file order.
     pub voices: Vec<MscxVoice>,
+    /// `<measureRepeatCount>`: the measure's place, from 1, in a measure
+    /// repeat of one, two or four bars.
+    pub repeat_count: Option<u8>,
+    /// The `<subtype>` of a `<MeasureRepeat>` in one of the voices: how
+    /// many bars it repeats.
+    pub repeat_span: Option<u8>,
 }
 
 /// A navigation mark directly under a `<Measure>`.

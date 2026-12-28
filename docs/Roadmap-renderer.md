@@ -143,9 +143,11 @@ open decisions at the end must be settled before the phase that needs them.
     web overlay's reading; CLI `--detect-chords`, also in
     `export-lilypond`), or the caller's. Detected ones all have a diagram
     with `diagrams` on a track drawn with its tab (no per-group rules).
-    **Measure repeats**: the score's own and Guitar Pro 6–7's simile marks
-    are always drawn; `detect_repeats` (off by default, CLI
-    `--detect-repeats`) adds those found in bars that repeat
+    **Measure repeats**: the score's own (MuseScore, MusicXML) and Guitar
+    Pro 6–7's simile marks
+    are always drawn; `detect_repeats` (off by default, CLI `--detect-repeats`,
+    web Overlays › Repeat signs)
+    adds those found in bars that repeat
     (`analysis::repeats`), without changing the score. A sign of two or four
     bars goes once, on their middle barline with its number, and its bars
     stay on one system (unless a break asked for parts them).

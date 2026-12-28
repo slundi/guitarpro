@@ -22,6 +22,7 @@ mod key_signatures;
 mod layout_file;
 mod lilypond;
 mod lyric_projection;
+mod measure_repeats;
 mod merge_tracks;
 mod metadata_patch;
 mod midi_channels;

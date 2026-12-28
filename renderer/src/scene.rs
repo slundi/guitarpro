@@ -66,6 +66,9 @@ pub struct BarScene {
     /// Its notes, track by track.
     pub notes: Vec<NotePlace>,
     pub items: Vec<Item>,
+    /// The tracks (by index) that show it as a measure-repeat sign: their
+    /// notes here aren't drawn.
+    pub repeats: Vec<usize>,
 }
 
 /// What a staff shows.

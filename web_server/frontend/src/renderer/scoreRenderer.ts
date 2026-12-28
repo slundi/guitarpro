@@ -77,6 +77,8 @@ export interface RendererDeps {
   chords?: (score: alphaTab.model.Score) => ShownChords;
   /** The fingers to color; null: none. */
   fingering?: () => ShownFingering | null;
+  /** Whether bars that repeat are drawn as measure-repeat signs. */
+  repeats?: () => boolean;
   /** The page's scales, while they are shown. */
   scales?: () => ShownScales | null;
   /** The module (tests give their own). */
@@ -199,7 +201,7 @@ export class ScoreRenderer {
         this.file?.score.free();
         this.file = { key: source.key, score: read };
       }
-      const drawn = this.layOut(loaded, this.file, drawChoices(settings, this.tracks, this.width), this.deps.chords?.(score), this.deps.fingering?.() ?? null, this.deps.scales?.() ?? null);
+      const drawn = this.layOut(loaded, this.file, drawChoices(settings, this.tracks, this.width), this.deps.chords?.(score), this.deps.fingering?.() ?? null, this.deps.scales?.() ?? null, this.deps.repeats?.() ?? false);
       this.show(score, drawn, resize);
     } catch (error) {
       if (turn !== this.turn) return;
@@ -215,14 +217,16 @@ export class ScoreRenderer {
     chords: ShownChords | undefined,
     fingering: ShownFingering | null,
     scales: ShownScales | null,
+    repeats: boolean,
   ): Drawn {
-    const key = JSON.stringify([file.key, choices, chords, fingering, scales]);
+    const key = JSON.stringify([file.key, choices, chords, fingering, scales, repeats]);
     if (this.drawn?.key === key) return this.drawn;
     const settings = new loaded.wasm.RenderSettings();
     try {
       settings.setLayout("continuous");
       settings.setTracks(new Uint32Array(choices.tracks));
       settings.setStaves(choices.staves);
+      settings.setDetectRepeats(repeats);
       settings.setScale(choices.space);
       settings.setWidth(choices.width ?? undefined);
       if (chords) {

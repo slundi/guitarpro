@@ -103,6 +103,11 @@ export class RenderSettings {
      */
     setChords(what: string): void;
     /**
+     * Draws bars that repeat the ones before as measure-repeat signs
+     * (the file's own signs are drawn either way).
+     */
+    setDetectRepeats(detect: boolean): void;
+    /**
      * Colors notes by finger: `colors` is four `#rrggbb` separated by
      * commas (index to pinky); `marks`, the page's fingers as JSON
      * (`renderer::FingerMark`), without which they are the file's and
@@ -237,6 +242,7 @@ export interface InitOutput {
     readonly rendersettings_setBarsPerLine: (a: number, b: number) => void;
     readonly rendersettings_setChordMarks: (a: number, b: number, c: number) => [number, number];
     readonly rendersettings_setChords: (a: number, b: number, c: number) => [number, number];
+    readonly rendersettings_setDetectRepeats: (a: number, b: number) => void;
     readonly rendersettings_setFingering: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly rendersettings_setHammerLetters: (a: number, b: number) => void;
     readonly rendersettings_setLayout: (a: number, b: number, c: number) => [number, number];

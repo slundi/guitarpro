@@ -976,6 +976,17 @@ fn place_system(
                 .collect();
         }
     }
+    for (offset, scene) in system.bars.iter_mut().enumerate() {
+        scene.repeats = plans
+            .iter()
+            .filter(|plan| {
+                plan.bars
+                    .get(first_bar + offset)
+                    .is_some_and(|bar| matches!(bar.content, BarContent::Repeat(_)))
+            })
+            .map(|plan| plan.track)
+            .collect();
+    }
     // The previous track's bottom line and lowest item.
     let mut previous: Option<(f32, f32)> = None;
     for (((track, plan), track_heads), layer) in

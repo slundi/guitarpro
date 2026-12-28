@@ -937,6 +937,11 @@ function scaleStyle(): ScaleStyle {
     outsideColor: outsideColorFrom(readPref(PREF_SCALE_OUTSIDE_COLOR)) ?? DEFAULT_OUTSIDE_COLOR,
   };
 }
+// Overlays › Repeat signs: only our renderer draws them.
+const PREF_REPEAT_SIGNS = "repeatSigns";
+const repeatSignsButtons = document.querySelectorAll<HTMLButtonElement>(".repeat-signs-btn");
+let repeatSigns = readPref(PREF_REPEAT_SIGNS) === "on";
+
 
 const ourRenderer = new ScoreRenderer({
   source: () => drawnSource,
@@ -946,6 +951,7 @@ const ourRenderer = new ScoreRenderer({
     colors: FINGER_COLORS.slice(1).join(","),
     marks: fingerMarks(coloredNotes.keys()),
   }),
+  repeats: () => repeatSigns,
   // Overlays › Scales: the page's passages and names.
   scales: () => {
     const marks = scalesView.marks();
@@ -961,13 +967,40 @@ const ourRenderer = new ScoreRenderer({
 });
 const engineSwitch = new EngineSwitch(api.renderer as unknown as { instance: ScoreRenderer | undefined }, ourRenderer);
 
+/** The buttons as chosen; off and disabled while alphaTab draws. */
+function showRepeatSigns(): void {
+  const available = engineSwitch.current === "guitar-io";
+  const shown = available && repeatSigns ? "on" : "off";
+  repeatSignsButtons.forEach((button) => {
+    const on = button.dataset.repeatSigns === shown;
+    button.classList.toggle("active", on);
+    button.setAttribute("aria-pressed", String(on));
+    button.disabled = !available;
+    button.title = available ? t(`repeatSigns.${button.dataset.repeatSigns === "on" ? "on" : "off"}.title`) : t("repeatSigns.needsRenderer");
+  });
+  refreshMenuBadges();
+}
+
+repeatSignsButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    const on = button.dataset.repeatSigns === "on";
+    if (on === repeatSigns) return;
+    repeatSigns = on;
+    writePref(PREF_REPEAT_SIGNS, on ? "on" : "off");
+    showRepeatSigns();
+    if (api.score && scoreReady) api.render();
+  });
+});
+
 function savedEngine(): ScoreEngineName {
   return parseScoreEngine(readPref(PREF_SCORE_ENGINE));
 }
 
 /** Draw as Settings say; whether the score is being drawn again for it. */
 function applyScoreEngine(): boolean {
-  return engineSwitch.use(savedEngine());
+  const redrawn = engineSwitch.use(savedEngine());
+  showRepeatSigns();
+  return redrawn;
 }
 applyScoreEngine();
 
@@ -989,6 +1022,8 @@ api.scoreLoaded.on(() => {
 
 /** What the view adds to the file isn't in our drawing: say so. */
 function showEngineNotice(): void {
+  // Also after a failed drawing handed the score back to alphaTab.
+  showRepeatSigns();
   const missing = engineSwitch.current === "alphatab" || !api.score ? [] : viewChanges({
     transpose: transposeSemitones !== 0,
     chordShapes: chordPicks.length > 0,

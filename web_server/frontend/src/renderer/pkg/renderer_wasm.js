@@ -339,6 +339,14 @@ export class RenderSettings {
         }
     }
     /**
+     * Draws bars that repeat the ones before as measure-repeat signs
+     * (the file's own signs are drawn either way).
+     * @param {boolean} detect
+     */
+    setDetectRepeats(detect) {
+        wasm.rendersettings_setDetectRepeats(this.__wbg_ptr, detect);
+    }
+    /**
      * Colors notes by finger: `colors` is four `#rrggbb` separated by
      * commas (index to pinky); `marks`, the page's fingers as JSON
      * (`renderer::FingerMark`), without which they are the file's and

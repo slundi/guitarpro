@@ -291,6 +291,13 @@ impl RenderSettings {
         Ok(())
     }
 
+    /// Draws bars that repeat the ones before as measure-repeat signs
+    /// (the file's own signs are drawn either way).
+    #[wasm_bindgen(js_name = setDetectRepeats)]
+    pub fn set_detect_repeats(&mut self, detect: bool) {
+        self.options.detect_repeats = detect;
+    }
+
     /// `off`, `names` or `diagrams` (with their names).
     #[wasm_bindgen(js_name = setChords)]
     pub fn set_chords(&mut self, what: &str) -> Result<(), JsError> {
