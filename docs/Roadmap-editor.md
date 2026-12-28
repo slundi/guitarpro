@@ -4,8 +4,8 @@ Goal: enter and change notes on the standard staff and on tab, in the web
 viewer, mostly from the keyboard, with fewer keystrokes and fewer modes than
 existing software.
 
-Status (2026-12-18): idea, nothing started. The open decisions below must be
-settled before phase 2.
+Status (2026-12-28): phase 0 done (results below), decisions settled. Next:
+phase 1.
 
 ## What alphaTab gives (1.9)
 
@@ -16,70 +16,60 @@ no editing UI**. The editor is ours, alphaTab is the view.
   and note (already used in `main.ts` for loops and selections), so a cursor
   can be drawn as an overlay, like the loop selection.
 - **Redraw after a change**: change `api.score` (beats, notes, durations),
-  then `score.finish(settings)` and `api.renderScore(score, tracks)`. The
-  MIDI is rebuilt with it, so the edit is heard at once.
+  then `score.finish(settings)` and `api.renderScore(score, tracks, hints)`.
+  With the same score object, `scoreLoaded` does not fire and the MIDI is
+  **not** rebuilt: call `api.loadMidiForScore()` for the edit to be heard.
 - **alphaTex**: alphaTab's text notation is close to what is wanted here
   (`:8` sets the duration, `5.3` = fret 5 on string 3, `\ro` / `\rc 2` for
   repeats), useful as a model and for tests.
 
 Missing:
 
-- **Partial redraw**: every change redraws the whole score. While editing,
-  draw only the edited track, and maybe only the bars around the cursor
-  (`display.startBar` / `display.barCount`).
+- **Cheap redraw**: the hint `firstChangedMasterBar` only redraws from the
+  edited system to the end, but with workers the whole score is still sent to
+  the worker at each change (see the Phase 0 results).
 - **Saving**: alphaTab can only export GP7, from its own (lossy) model. See
   decision 1.
 
-## Open decisions
+## Decisions (2026-12-28)
 
-1. **Where the edits live**
-   - **A. alphaTab model + its GP7 exporter**: simplest, but alphaTab's
-     import drops data our Rust model keeps; re-saving an existing file would
-     lose it. Only fit for new scores.
-   - **B. Mixed (proposed)**: each edit changes the alphaTab score (seen and
-     heard at once) and is also recorded as an operation. On Save, the
-     operations go to the server, which applies them to the Rust model
-     through the 22.0 file edit pipeline (check → dialog → `.bak` → save),
-     like 22.6 chords with its pending hand edits. Cost: each operation is
-     written twice (TypeScript preview, Rust apply) and both must agree.
-     The operation list also gives undo/redo for free.
-   - **C. alphaTex buffer**: the editor holds alphaTex text, rendered with
-     `api.tex()`, parsed in Rust on save. Good for new scores typed from
-     scratch, poor for editing rich existing files.
-2. **Digit conflict**: digits are wanted for rhythm, frets and octaves.
-   Proposed: the duration stays set until changed; digits mean **duration on
-   the standard staff, fret on tab**; **Alt+digit is always duration**.
-   Other choices: numpad for durations, or a `:` prefix (`:8`, alphaTex
-   style).
-3. **Duration numbering**: index (1 whole, 2 half, 3 quarter, 4 8th,
-   5 16th, 6 32nd, 7 64th — one key each, proposed) or denominator (1, 2, 4,
-   8, 16, 32, 64 — needs two keys for 16/32/64).
-4. **Flat key**: `b` is also the note B (after A, is `b` "A♭" or a new B?).
-   Proposed: `#` sharp, `-` flat (or ↑/↓ = one semitone), `b` is only the
-   note B.
-5. **Octave**: an octave digit after the letter conflicts with duration
-   digits. Proposed: the octave closest to the previous note (LilyPond
-   relative mode), `'` / `,` (or Ctrl+↑/↓) for one octave up / down. An
-   absolute octave digit only in a separate "pitch" mode, if at all.
-6. **Bar overflow**: when a note does not fit in the bar — split it with a
-   tie into the next bar, push the following beats to the next bars, or
-   allow an incomplete/overfull bar and mark it.
-7. **4-bar repeat (`%4`)**: see the format table below; on save to a format
-   without it, warn (rewrite loss) or write the bars out in full.
+1. **Where the edits live**: mixed. Each edit changes the alphaTab score (seen
+   and heard at once) and is recorded as an operation. On Save, the operations
+   go to the server, which applies them to the Rust model through the 22.0 file
+   edit pipeline (check → dialog → `.bak` → save), like 22.6 chords with its
+   pending hand edits. Each operation is written twice (TypeScript preview,
+   Rust apply) and both must agree. The operation list also gives undo/redo.
+   alphaTab's GP7 exporter is not used: its model drops data ours keeps.
+2. **Digits**: duration on the standard staff, fret on tab; the duration stays
+   set until changed. **Alt+digit is always duration**.
+3. **Duration numbering**: index — 1 whole, 2 half, 3 quarter, 4 8th, 5 16th,
+   6 32nd, 7 64th.
+4. **Accidentals**: `#` sharp, `-` flat; `b` is only the note B.
+5. **Octave**: the one closest to the previous note (LilyPond relative mode);
+   `'` / `,` (or Ctrl+↑/↓) one octave up / down.
+6. **Bar overflow**: the note is kept and the bar is marked overfull until
+   fixed. No other bar changes. (Incomplete bars: marked the same way.)
+7. **4-bar repeat (`%4`)**: kept in the Rust model
+   (`MeasureRepeatKind::Fourth`), which the `renderer` crate already reads.
+   On output it depends on the format: kept where it exists (see the table
+   below), bars written out where it does not. alphaTab cannot show it, so
+   what the edit view draws is still to choose (phase 5).
+8. **Rendering while editing**: keep alphaTab's workers, as the viewer does
+   today. Look again if large files feel slow (numbers in phase 0).
 
-## Keymap (proposed)
+## Keymap
 
 All keys go to Settings › Keyboard in a new **Editor** group (rebindable
 like the rest), active only while edit mode is on.
 
 | Action                       | Key                                                       |
 | ---------------------------- | --------------------------------------------------------- |
-| Duration                     | 1–7 on standard staff, Alt+1–7 everywhere (decision 2, 3) |
+| Duration                     | 1–7 on standard staff, Alt+1–7 everywhere                 |
 | Fret (tab)                   | digits; 2nd digit allowed while the fret stays ≤ max fret |
 | Commit fret                  | Space, →, ↑/↓, or a first digit that can't start 2 digits |
 | Note (standard staff)        | A–G                                                       |
-| Sharp / flat                 | `#` / `-` (decision 4)                                    |
-| Octave up / down             | `'` / `,` (decision 5)                                    |
+| Sharp / flat                 | `#` / `-`                                                 |
+| Octave up / down             | `'` / `,`                                                 |
 | Other string, same pitch     | Alt+↑/↓                                                   |
 | Add note to the beat (chord) | Shift+letter; on tab ↑/↓ to another string + fret         |
 | Rest                         | `r` (`0` is the open string)                              |
@@ -112,28 +102,74 @@ Notes:
 | GPX / GP7       | yes (`Simple`)              | yes (`FirstOfDouble`…) | no            |
 | MSCZ / MusicXML | yes                         | yes                    | yes           |
 | Rust model      | `MeasureRepeatKind::Single` | `Double`               | `Fourth`      |
-| alphaTab draws  | yes                         | yes                    | to check      |
+| alphaTab draws  | yes                         | yes                    | no            |
 
 ## Phase 0 — Spike
 
 - Check alphaTab 1.9 for any editing helpers; check `SimileMark` values
-  (4 bars?) and alphaTex pitch notes.
+  (4 bars?) and alphaTex pitch notes. **Done**
 - Change one beat in `api.score`, redraw, measure the time on a large file
-  (all tracks vs. one track vs. a bar window).
-- Settle the open decisions.
+  (all tracks vs. one track vs. a bar window). **Done**
+- Settle the open decisions. **Done**
+
+### Results (2026-12-28, alphaTab 1.9.0)
+
+**Editing helpers**: only model methods (`Voice.addBeat` / `insertBeat`,
+`Beat.addNote` / `removeNote`, `Bar.addVoice`, `Score.addMasterBar`,
+`Track.addStaff`…). No beat removal, no undo, no editor UI.
+
+- A second `score.finish()` on a loaded score leaves its JSON unchanged
+  (tried: hammer-on, slide, let ring, palm mute, tie, vibrato, tuplet), so
+  calling it after each edit is fine. Still to test on real edits: removing
+  the target of a tie, slide or hammer-on.
+- `SimileMark`: `None`, `Simple`, `FirstOfDouble`, `SecondOfDouble`. No
+  4-bar mark.
+- alphaTex takes pitch notes with an octave (`C4`, `D#4`, `Bb3`,
+  `(C4 E4 G4)`) on a staff without tab; `Note.octave` is one more than the
+  written octave.
+
+**Redraw time** after one note change, until the visible bars are painted
+(ms, median of 7, headless Firefox, 1200 px page layout, synthetic score:
+8th notes everywhere, score + tab; the desktop app's WebKit not measured):
+
+| Tracks × bars | What is redrawn                 | Workers (app today) | No workers |
+| ------------- | ------------------------------- | ------------------- | ---------- |
+| 1 × 64        | all, full                       | 29                  | 26         |
+| 4 × 128       | all, full                       | 183                 | 117        |
+| 4 × 128       | one track, full                 | 102                 | 38         |
+| 4 × 128       | one track, partial (middle bar) | 84                  | 22         |
+| 4 × 128       | one track, 8-bar window         | 71                  | 10         |
+| 8 × 256       | all, full                       | 633                 | 431        |
+| 8 × 256       | one track, full                 | 263                 | 75         |
+| 8 × 256       | one track, partial (middle bar) | 289                 | 53         |
+| 8 × 256       | one track, 8-bar window         | 214                 | 20         |
+
+- With workers, the floor on large scores is sending the whole score to the
+  worker (8 × 256: about 50 ms on the main thread, more in the worker), so
+  partial redraw and the bar window gain little.
+- `score.finish()`: 4 ms (4 × 128), 15 ms (8 × 256). MIDI generation: 10 ms
+  and 50 ms, to add when the MIDI is rebuilt.
+- Partial redraw gave the same beat positions as a full redraw (one track,
+  64 bars). It falls back to a full redraw if the shortest note value of the
+  drawn tracks changes, and needs lazy loading (on by default).
+- Not measured: `loadMidiForScore()` in the running player (does it stop
+  playback?).
+
+**For phase 1**: draw only the edited track, with `firstChangedMasterBar` +
+`reuseViewport`. No bar window: it loses the surrounding score. Rebuild the
+MIDI after a short pause in typing, not at each key.
 
 ## Phase 1 — Edit mode and cursor
 
 - Edit mode toggle (per score tab), cursor overlay from `boundsLookup`,
   ←/→/↑/↓ and Ctrl+←/→ moves, click to place the cursor.
 - Editor group in Settings › Keyboard.
-- Show only the edited track while editing (or the bar window, from
-  phase 0).
+- Show only the edited track while editing.
 
 ## Phase 2 — Tab entry
 
 - Frets, durations, rests, dots, ties, chords by string, delete / insert.
-- Bar overflow rule (decision 6).
+- Mark overfull and incomplete bars (decision 6).
 - Operation list + undo/redo; play the note when entered.
 
 ## Phase 3 — Save
@@ -151,8 +187,8 @@ Notes:
 
 ## Phase 5 — Structure
 
-- Repeats with count, bar repeats (1 / 2 / 4, with the format warnings),
-  triplets, voices 1–4.
+- Repeats with count, bar repeats (1 / 2 / 4; written out on save where the
+  format lacks them, and say so in the dialog), triplets, voices 1–4.
 - Later: voltas, time / key signature and tempo changes, insert / remove
   bars.
 
