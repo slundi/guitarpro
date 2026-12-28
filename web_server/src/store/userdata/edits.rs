@@ -4,9 +4,10 @@
 use rusqlite::{Connection, params};
 
 use super::UserDataError;
+use super::audio;
 use super::bands;
 use super::favorites::{FavoriteInfo, fingerprint_columns};
-use super::known_files::{BANDS, SETUPS, TAGGED};
+use super::known_files::{AUDIO_SCORES, BANDS, SETUPS, TAGGED};
 
 /// What [`follow_file`] changed.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +19,7 @@ pub struct Followed {
     pub track_orders: usize,
     pub tags: usize,
     pub band_songs: usize,
+    pub recordings: usize,
 }
 
 /// The rows of the file `from` take its new title, artist and fingerprint
@@ -69,13 +71,14 @@ pub fn follow_file(
             artist_norm
         ],
     )?;
-    for table in [SETUPS, TAGGED, BANDS] {
+    for table in [SETUPS, TAGGED, BANDS, AUDIO_SCORES] {
         table.follow(&tx, from, to, info)?;
     }
     let mut setups = 0;
     let mut track_orders = 0;
     let mut tags = 0;
     let mut band_songs = 0;
+    let mut recordings = 0;
     if from != to {
         tx.execute(
             "UPDATE OR REPLACE favorite_tracks SET path = ?2 WHERE path = ?1",
@@ -103,6 +106,7 @@ pub fn follow_file(
         )?;
         bands::drop_missing_setups(&tx)?;
         band_songs = bands::follow(&tx, from, to)?;
+        recordings = audio::follow(&tx, from, to)?;
     }
     tx.commit()?;
     Ok(Followed {
@@ -113,6 +117,7 @@ pub fn follow_file(
         track_orders,
         tags,
         band_songs,
+        recordings,
     })
 }
 
@@ -208,7 +213,8 @@ mod tests {
                 setups: 1,
                 track_orders: 1,
                 tags: 1,
-                band_songs: 1
+                band_songs: 1,
+                recordings: 0
             }
         );
         for table in [

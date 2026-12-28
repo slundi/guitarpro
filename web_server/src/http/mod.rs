@@ -195,6 +195,12 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/passage/positions", post(analysis::passage_positions))
         .route("/api/audio/index", get(audio::status).post(audio::rebuild))
         .route("/api/audio/search", get(audio::search))
+        .route("/api/audio/candidates", get(audio::candidates))
+        .route(
+            "/api/audio/links",
+            get(audio::links).put(audio::link).delete(audio::unlink),
+        )
+        .route("/api/audio/file/{id}", get(audio::file))
         .route("/api/index/rebuild", post(library::rebuild))
         .route("/api/index/status", get(library::status))
         .route("/api/library/events", post(library::events))

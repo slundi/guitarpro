@@ -560,6 +560,7 @@ import { type TickLookup, type TimelineScore, type TimelineStep, playedSteps, se
 import { initTimelineView } from "./timelineView";
 import { moodGradient, moodSlices, type PlayedMoodSlice } from "./mood";
 import { initMixerView } from "./mixerView";
+import { initAudioSource } from "./audioSourceView";
 import { EMPTY_MIX, type MixerState, exportMix, isSilenced, levelFromAlphaTab, setTrackMix } from "./mixer";
 import { type MergeSaved, orderWithMerged } from "./merge";
 import { initMergeView } from "./mergeView";
@@ -893,6 +894,24 @@ const api = new alphaTab.AlphaTabApi(atContainer, {
 });
 showScorePage(initScoreTheme);
 
+// ── Synth or recording (audio sync). Its deps read state declared further
+// down: only called once a score loads.
+const audioSource = initAudioSource({
+  api,
+  path: () => currentScorePath,
+  embedded: () => scoreHasBackingTrack,
+  transposed: () => transposeSemitones !== 0,
+  changed: (synthAgain) => {
+    // A new synthesizer loads the SoundFont again.
+    if (synthAgain) soundFontReady = false;
+    applyClickAvailability();
+    updateTransportButtons();
+    mixerView.refresh();
+  },
+  error: (title, detail) => showToast("error", title, detail),
+  parseError: (res) => parseApiError(res),
+});
+
 /** What alphaTab draws for `mode`: a score without a tab (ABC) shows its
  * standard notation whatever the mode. */
 function profileFor(mode: string, score: alphaTab.model.Score | null = api.score): alphaTab.StaveProfile {
@@ -1200,7 +1219,7 @@ const mixerView = initMixerView({
     persistTabs();
   },
   // The recorded audio plays instead of the synthesizer (GP8).
-  backingTrack: () => Boolean((api.score as unknown as { backingTrack?: { rawAudioFile?: unknown } } | null)?.backingTrack?.rawAudioFile),
+  backingTrack: () => audioSource.recording() || Boolean((api.score as unknown as { backingTrack?: { rawAudioFile?: unknown } } | null)?.backingTrack?.rawAudioFile),
   rebuildMidi: () => {
     tickCacheStale = true;
     api.loadMidiForScore();
@@ -1952,6 +1971,9 @@ async function uploadFile(file: File): Promise<boolean> {
 }
 
 function loadScore(id: string): void {
+  // Back to the synthesizer before the score it belongs to is replaced.
+  audioSource.reset();
+  scoreHasBackingTrack = false;
   currentScoreId = id;
   currentFileName = null;
   currentScorePath = null;
@@ -2623,6 +2645,7 @@ function showTranspose(): void {
   transposeGroup.classList.toggle("active", transposeSemitones !== 0);
   transposeHint.textContent = hint;
   transposeHint.hidden = hint === "";
+  audioSource.refresh();
 }
 
 /** Transpose the loaded score to `semitones` (re-rendered, its MIDI made
@@ -3451,6 +3474,7 @@ api.scoreLoaded.on((score) => {
   (window as unknown as Record<string, unknown>).__scoreDiag = diag;
   scoreReady = true;
   scoreHasBackingTrack = diag.backingTrack > 0;
+  applyClickAvailability();
   updateTransportButtons();
   setTransportPosition(formatPosition({ bar: 1, beat: 1, beatsPerBar: 1 }));
   loopSetBtn.disabled = false;
@@ -4157,6 +4181,7 @@ async function fetchScoreInfo(id: string): Promise<void> {
     currentScorePath = info.path ?? null;
     if (currentScorePath) favoritePaths = withFavorite(favoritePaths, currentScorePath, info.favorite === true);
     if (currentScorePath) onScorePathKnown(id, currentScorePath);
+    void audioSource.scoreKnown();
     refreshEditAffordance();
     void setupsView.load();
     void playersView.load();
@@ -4379,7 +4404,7 @@ let playerPlaying = false;
 function updateTransportButtons(): void {
   const view = transportView({
     scoreReady,
-    hasBackingTrack: scoreHasBackingTrack,
+    hasBackingTrack: scoreHasBackingTrack || audioSource.recording(),
     soundFontReady,
     soundFontLabel: currentSoundFont?.label ?? null,
     playing: playerPlaying,
@@ -5209,8 +5234,24 @@ loopClearBtn.addEventListener("click", () => {
   showLoopRange(null);
 });
 
+/** A recording (ours or the file's) has no click: alphaTab's metronome is
+ * silent over it, and its count-in freezes the page. */
+function playingRecording(): boolean {
+  return scoreHasBackingTrack || audioSource.recording();
+}
+
+function applyClickAvailability(): void {
+  const off = playingRecording();
+  api.countInVolume = off ? 0 : clickVolume(isToggleOn(countInBtn));
+  api.metronomeVolume = off ? 0 : clickVolume(isToggleOn(metronomeBtn));
+  for (const [button, title] of [[countInBtn, "transport.countIn.title"], [metronomeBtn, "transport.metronome.title"]] as const) {
+    button.disabled = off;
+    button.title = t(off ? "audio.noClick" : title);
+  }
+}
+
 function setCountIn(enabled: boolean): void {
-  api.countInVolume = clickVolume(enabled);
+  api.countInVolume = playingRecording() ? 0 : clickVolume(enabled);
   reflectToggle(countInBtn, enabled);
   saveFlag(browserStorage(), PREF_COUNT_IN, enabled);
 }
@@ -5221,12 +5262,13 @@ countInBtn.addEventListener("click", () => setCountIn(!isToggleOn(countInBtn)));
 // Clicks on every beat during playback (synthesizer and backing-track modes).
 
 function setMetronome(enabled: boolean): void {
-  api.metronomeVolume = clickVolume(enabled);
+  api.metronomeVolume = playingRecording() ? 0 : clickVolume(enabled);
   reflectToggle(metronomeBtn, enabled);
   saveFlag(browserStorage(), PREF_METRONOME, enabled);
 }
 
 function toggleMetronome(): void {
+  if (playingRecording()) return;
   setMetronome(!isToggleOn(metronomeBtn));
 }
 
@@ -11060,6 +11102,7 @@ function closeScoreTab(key: string): void {
   const wasActive = isActive(tabs, { kind: "score", key });
   if (tab.sessionId !== null && tab.sessionId === currentScoreId) {
     // The viewer keeps the old drawing until another score loads, hidden.
+    audioSource.reset();
     api.stop();
     currentScoreId = null;
     scoreReady = false;

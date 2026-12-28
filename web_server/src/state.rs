@@ -164,7 +164,13 @@ impl AppState {
             index.set_musicbrainz(self.musicbrainz_db.as_deref().map(MusicBrainzDb::db_path));
         }
         self.audio = Arc::new(
-            AudioService::new(self.index.clone(), self.audio_roots.clone()).with_watch(self.watch),
+            AudioService::new(self.index.clone(), self.audio_roots.clone())
+                .with_watch(self.watch)
+                .with_links(
+                    root.clone(),
+                    self.userdata.clone(),
+                    self.musicbrainz_db.clone(),
+                ),
         );
         self.scores = Arc::new(ScoreService::new(
             Arc::clone(&self.sessions),

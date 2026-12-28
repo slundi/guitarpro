@@ -28,10 +28,11 @@ function placeUnder(panel: HTMLElement, anchor: DOMRect): void {
 }
 
 /** Open a panel titled `title` where `anchor` is — or was, at `place`, if
- * the answer it waited for took time. The caller fills it. */
-export function openPopover(anchor: HTMLElement, place: DOMRect, label: string, title: string): HTMLElement {
+ * the answer it waited for took time. The caller fills it. `variant` is a
+ * class that changes its size, needed before it's placed. */
+export function openPopover(anchor: HTMLElement, place: DOMRect, label: string, title: string, variant = ""): HTMLElement {
   closePopover();
-  const panel = element("div", "popover");
+  const panel = element("div", `popover ${variant}`.trim());
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", label);
   const head = element("div", "popover-head");

@@ -212,7 +212,7 @@ pub async fn info(
 
 /// What a `Range` request header asks of a body of a given length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ByteRange {
+pub(crate) enum ByteRange {
     /// No range, or one we ignore (bad syntax, several ranges): the whole body.
     Full,
     /// Inclusive byte offsets, both within the body.
@@ -224,7 +224,7 @@ enum ByteRange {
 /// Read a `Range` header (RFC 9110 §14.2) against a body of `len` bytes.
 /// Only a single `bytes=` range is honoured; anything else is ignored, which
 /// the RFC allows, and the whole body is sent.
-fn byte_range(header: Option<&str>, len: usize) -> ByteRange {
+pub(crate) fn byte_range(header: Option<&str>, len: usize) -> ByteRange {
     let Some(spec) = header.and_then(|value| {
         let (unit, spec) = value.trim().split_once('=')?;
         unit.trim().eq_ignore_ascii_case("bytes").then_some(spec)

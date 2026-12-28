@@ -4,8 +4,11 @@
 
 #[cfg(test)]
 pub(crate) mod fixtures;
+pub mod links;
 pub mod mp3;
+pub mod mp4;
 pub mod scan;
+pub mod serve;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +22,8 @@ use crate::service::index::watch::{MAX_WAIT, QUIET, next_batch, watcher_of};
 use crate::service::{ServiceError, blocking};
 use crate::store::index::audio::{self, AudioRow};
 use crate::store::index::{LibraryIndex, RunProgress};
+use crate::store::musicbrainz::MusicBrainzDb;
+use crate::store::userdata::UserLibrary;
 
 const RUN_EVENT_BUFFER: usize = 32;
 
@@ -143,6 +148,12 @@ pub struct AudioService {
     watch: bool,
     watching: Arc<AtomicBool>,
     run: Arc<Run>,
+    /// The links of recordings to scores, the scores' root, and the matches
+    /// that name them.
+    userdata: Option<Arc<UserLibrary>>,
+    musicbrainz: Option<Arc<MusicBrainzDb>>,
+    root: PathBuf,
+    headers: Arc<serve::Headers>,
 }
 
 impl AudioService {
@@ -153,7 +164,25 @@ impl AudioService {
             watch: false,
             watching: Arc::default(),
             run: Arc::default(),
+            userdata: None,
+            musicbrainz: None,
+            root: PathBuf::new(),
+            headers: Arc::default(),
         }
+    }
+
+    /// Link recordings to the scores under `root` (canonical).
+    #[must_use]
+    pub fn with_links(
+        mut self,
+        root: PathBuf,
+        userdata: Option<Arc<UserLibrary>>,
+        musicbrainz: Option<Arc<MusicBrainzDb>>,
+    ) -> Self {
+        self.root = root;
+        self.userdata = userdata;
+        self.musicbrainz = musicbrainz;
+        self
     }
 
     /// Watch the audio folders ([`Self::spawn_watcher`]).

@@ -82,16 +82,28 @@ modification time, and a moved file keeps its date.
 ### Audio folders
 
 `--audio-root <DIR>` (repeatable, or `audio_roots = ["…"]`) names the folders
-of recordings to play along the scores; playing them isn't there yet. Their
+of recordings to play along the scores. Their
 mp3, flac, ogg, opus, m4a and wav files are indexed by tags and length, and are
 only ever read. It needs the library index, and is filled on demand
 (`--watch` keeps it up to date):
 
-| Request                           | Does                                             |
-| --------------------------------- | ------------------------------------------------ |
-| `POST /api/audio/index {"full"}`  | Index new and changed files, progress as SSE     |
-| `GET /api/audio/index`            | Folders, file counts, progress                   |
-| `GET /api/audio/search?q=&limit=` | Files with every word in their tags or file name |
+| Request                               | Does                                             |
+| ------------------------------------- | ------------------------------------------------ |
+| `POST /api/audio/index {"full"}`      | Index new and changed files, progress as SSE     |
+| `GET /api/audio/index`                | Folders, file counts, progress                   |
+| `GET /api/audio/search?q=&limit=`     | Files with every word in their tags or file name |
+| `GET /api/audio/candidates?path=`     | Files that may be a score, the likeliest first   |
+| `GET`/`PUT`/`DELETE /api/audio/links` | A score's linked recordings                      |
+| `GET /api/audio/file/{id}`            | The file, with `Range`                           |
+
+With audio folders, the transport bar has a **Synth / Recording** switch and
+a picker of recordings (likely ones, a search, indexing). The last one picked
+is the score's default and plays when the score is opened again, until Synth
+is chosen. Links are kept in the user database and follow moved files. The
+recording plays as it is: it isn't transposed, there is no count-in or
+metronome over it, and it isn't aligned with the score yet (its first second is
+the first bar). A variable bitrate mp3 is sent wrapped in MP4 so that seeking
+lands where it should; the file itself is never written.
 
 ### Single binary
 

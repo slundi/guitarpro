@@ -86,6 +86,202 @@ pub struct AudioRow {
     pub vbr: bool,
 }
 
+/// What a score is called, to find its recording.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Wanted {
+    /// Of the score's MusicBrainz match: its recording, and the artist and
+    /// title keys of its names.
+    pub recording_mbid: Option<String>,
+    pub matched: Option<(String, String)>,
+    /// From the score file or its name.
+    pub artist_key: Option<String>,
+    pub title_key: Option<String>,
+    /// The title, to look for in file names and tags.
+    pub name: String,
+}
+
+/// Why a file is offered for a score, the best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reason {
+    Recording,
+    Song,
+    Tags,
+    Title,
+    Name,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Candidate {
+    #[serde(flatten)]
+    pub file: AudioRow,
+    pub reason: Reason,
+}
+
+const ROW: &str = "id, path, title, artist, album, duration_ms, recording_mbid, vbr, size";
+
+fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(AudioRow, i64)> {
+    Ok((
+        AudioRow {
+            id: row.get(0)?,
+            path: row.get(1)?,
+            title: row.get(2)?,
+            artist: row.get(3)?,
+            album: row.get(4)?,
+            duration_ms: row.get(5)?,
+            recording_mbid: row.get(6)?,
+            vbr: row.get(7)?,
+        },
+        row.get(8)?,
+    ))
+}
+
+/// The readable files under `roots` for which `clauses` hold (their
+/// parameters numbered after the roots' two each), with their sizes.
+fn rows_where(
+    conn: &Connection,
+    roots: &[impl AsRef<Path>],
+    clauses: &[String],
+    values: Vec<rusqlite::types::Value>,
+    limit: usize,
+) -> Result<Vec<(AudioRow, i64)>, IndexError> {
+    let (filter, bounds) = under(roots, 1);
+    let mut all = vec![filter, "error IS NULL".to_owned()];
+    all.extend_from_slice(clauses);
+    let mut statement = conn.prepare(&format!(
+        "SELECT {ROW} FROM audio_files WHERE {}
+         ORDER BY artist_key, title_key, path LIMIT {limit}",
+        all.join(" AND ")
+    ))?;
+    let parameters = bounds
+        .into_iter()
+        .map(rusqlite::types::Value::from)
+        .chain(values);
+    let rows = statement.query_map(rusqlite::params_from_iter(parameters), read_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The number of the first parameter after those of `roots`.
+fn after(roots: &[impl AsRef<Path>]) -> usize {
+    roots.len() * 2 + 1
+}
+
+fn files(rows: Vec<(AudioRow, i64)>) -> Vec<AudioRow> {
+    rows.into_iter().map(|(row, _)| row).collect()
+}
+
+/// The file `id` and its size.
+pub fn by_id(
+    conn: &Connection,
+    roots: &[impl AsRef<Path>],
+    id: i64,
+) -> Result<Option<(AudioRow, i64)>, IndexError> {
+    let clause = format!("id = ?{}", after(roots));
+    Ok(rows_where(conn, roots, &[clause], vec![id.into()], 1)?.pop())
+}
+
+pub fn by_path(
+    conn: &Connection,
+    roots: &[impl AsRef<Path>],
+    path: &str,
+) -> Result<Option<AudioRow>, IndexError> {
+    let clause = format!("path = ?{}", after(roots));
+    let found = rows_where(conn, roots, &[clause], vec![path.to_owned().into()], 1)?;
+    Ok(files(found).pop())
+}
+
+pub fn of_size(
+    conn: &Connection,
+    roots: &[impl AsRef<Path>],
+    size: i64,
+    duration_ms: u32,
+) -> Result<Vec<AudioRow>, IndexError> {
+    let next = after(roots);
+    let clause = format!("size = ?{next} AND duration_ms = ?{}", next + 1);
+    let values = vec![size.into(), i64::from(duration_ms).into()];
+    Ok(files(rows_where(conn, roots, &[clause], values, 3)?))
+}
+
+/// The files with these tags, a second more or less.
+pub fn of_tags(
+    conn: &Connection,
+    roots: &[impl AsRef<Path>],
+    artist: &str,
+    title: &str,
+    duration_ms: u32,
+) -> Result<Vec<AudioRow>, IndexError> {
+    let next = after(roots);
+    let clause = format!(
+        "artist = ?{next} AND title = ?{} AND abs(duration_ms - ?{}) <= 1000",
+        next + 1,
+        next + 2
+    );
+    let values = vec![
+        artist.to_owned().into(),
+        title.to_owned().into(),
+        i64::from(duration_ms).into(),
+    ];
+    Ok(files(rows_where(conn, roots, &[clause], values, 3)?))
+}
+
+/// The files that may be what `wanted` describes, the likeliest first.
+pub fn candidates(
+    conn: &Connection,
+    roots: &[impl AsRef<Path>],
+    wanted: &Wanted,
+    limit: usize,
+) -> Result<Vec<Candidate>, IndexError> {
+    let next = after(roots);
+    let keys = |artist: &String, title: &String| {
+        (
+            vec![format!(
+                "artist_key = ?{next} AND title_key = ?{}",
+                next + 1
+            )],
+            vec![artist.clone().into(), title.clone().into()],
+        )
+    };
+    let mut searches: Vec<(Reason, Vec<String>, Vec<rusqlite::types::Value>)> = Vec::new();
+    if let Some(mbid) = &wanted.recording_mbid {
+        let clause = format!("recording_mbid = ?{next}");
+        searches.push((Reason::Recording, vec![clause], vec![mbid.clone().into()]));
+    }
+    if let Some((artist, title)) = &wanted.matched {
+        let (clauses, values) = keys(artist, title);
+        searches.push((Reason::Song, clauses, values));
+    }
+    if let (Some(artist), Some(title)) = (&wanted.artist_key, &wanted.title_key) {
+        let (clauses, values) = keys(artist, title);
+        searches.push((Reason::Tags, clauses, values));
+    }
+    if let Some(title) = &wanted.title_key {
+        let clause = format!("title_key = ?{next}");
+        searches.push((Reason::Title, vec![clause], vec![title.clone().into()]));
+    }
+    let words = fold_words(&wanted.name);
+    // A title of a letter or two is in too many names.
+    if words.len() > 2 {
+        let clauses = (0..words.split(' ').count())
+            .map(|word| format!("search_text LIKE ?{}", next + word))
+            .collect();
+        let values = words
+            .split(' ')
+            .map(|word| format!("%{word}%").into())
+            .collect();
+        searches.push((Reason::Name, clauses, values));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut found = Vec::new();
+    for (reason, clauses, values) in searches {
+        for (file, _) in rows_where(conn, roots, &clauses, values, limit)? {
+            if found.len() < limit && seen.insert(file.id) {
+                found.push(Candidate { file, reason });
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Every indexed file's size and modification time, to skip the unchanged.
 pub fn known(conn: &Connection) -> Result<HashMap<String, (i64, i64)>, IndexError> {
     let mut statement = conn.prepare("SELECT path, size, mtime FROM audio_files")?;
@@ -212,4 +408,67 @@ pub fn set_last_run(conn: &Connection, when: i64) -> Result<(), IndexError> {
         params![LAST_RUN, when.to_string()],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod candidate_tests {
+    use super::*;
+    use crate::store::index::LibraryIndex;
+    use crate::store::index::search::{artist_group_key, song_group_key};
+
+    fn file(name: &str, title: &str, artist: &str, recording: Option<&str>) -> AudioRecord {
+        AudioRecord {
+            path: format!("/music/{name}.mp3"),
+            size: 1,
+            mtime: 1,
+            duration_ms: Some(1000),
+            title: Some(title.to_owned()),
+            artist: Some(artist.to_owned()),
+            album: None,
+            recording_mbid: recording.map(str::to_owned),
+            artist_mbid: None,
+            artist_key: artist_group_key(artist),
+            title_key: song_group_key(title),
+            vbr: false,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn the_match_comes_before_the_file_s_own_names() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let conn = LibraryIndex::open(&dir.path().join("index.db"))?.connect()?;
+        for record in [
+            file("take", "Something", "Someone", Some("recording-1")),
+            file("matched", "Smoke on the Water", "Deep Purple", None),
+            file("own", "Smoke", "Purple", None),
+            file("cover", "Smoke", "Another", None),
+            file("live Smoke 1972", "Untitled", "Nobody", None),
+            file("unrelated", "Else", "Nobody", None),
+        ] {
+            write(&conn, &record)?;
+        }
+        let wanted = Wanted {
+            recording_mbid: Some("recording-1".to_owned()),
+            matched: artist_group_key("Deep Purple").zip(song_group_key("Smoke on the Water")),
+            artist_key: artist_group_key("Purple"),
+            title_key: song_group_key("Smoke"),
+            name: "Smoke".to_owned(),
+        };
+        let found: Vec<(String, Reason)> = candidates(&conn, &["/music"], &wanted, 10)?
+            .into_iter()
+            .map(|candidate| (candidate.file.path, candidate.reason))
+            .collect();
+        let expected = [
+            ("take", Reason::Recording),
+            ("matched", Reason::Song),
+            ("own", Reason::Tags),
+            ("cover", Reason::Title),
+            ("live Smoke 1972", Reason::Name),
+        ]
+        .map(|(name, reason)| (format!("/music/{name}.mp3"), reason));
+        assert_eq!(found, expected);
+        assert_eq!(candidates(&conn, &["/music"], &wanted, 2)?.len(), 2);
+        Ok(())
+    }
 }

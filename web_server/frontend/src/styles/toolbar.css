@@ -171,3 +171,16 @@ button.active { background: var(--bg-active); border-color: var(--border-active)
 .practice-status { padding: 0 6px; font-size: 0.7rem; line-height: 1.4; color: var(--accent); border-color: var(--accent); font-variant-numeric: tabular-nums; }
 .practice-status.reached { color: var(--text); }
 .practice-status[hidden] { display: none; }
+
+/* ── The recording's switch and picker (audioSourceView.ts) ── */
+#source-notice { font-size: 0.72rem; color: var(--text-muted); }
+.popover.audio-picker { width: min(440px, calc(100vw - 16px)); max-height: 70vh; overflow-y: auto; }
+.audio-heading { font-size: 0.72rem; color: var(--text-soft); }
+.audio-list { display: flex; flex-direction: column; gap: 2px; font-size: 0.8rem; }
+.audio-list:empty { display: none; }
+.audio-line { display: flex; align-items: center; gap: 4px; }
+.audio-line .audio-row { flex: 1; min-width: 0; }
+.audio-row { display: flex; align-items: center; gap: 8px; text-align: left; }
+.audio-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.audio-tag { font-size: 0.68rem; color: var(--text-muted); }
+.audio-duration { font-variant-numeric: tabular-nums; }

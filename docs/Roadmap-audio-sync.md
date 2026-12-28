@@ -3,7 +3,8 @@
 Goal: link a score to an audio file of the same song in the user's music
 folders, and play the recording with the cursor following the score.
 
-Status (2026-12-28): phases 0 (spike) and 1 (audio index, no UI) done. Idea
+Status (2026-12-28): phases 0 (spike), 1 (audio index) and 2 (link and play)
+done; no offset or tempo sync yet. Idea
 and costs: [`Ideas.md`](Ideas.md#audio-sync-play-a-recording-along-the-score).
 
 ## Decisions
@@ -147,7 +148,7 @@ frames (`service/audio/mp3.rs`, to be reused by the MP4 wrapper). A missing
 audio folder is only warned about and keeps its indexed files (unplugged
 drive). `lofty` needs a `deny.toml` ignore for `paste` (unmaintained).
 
-### 2. Link and play
+### 2. Link and play ✅
 
 - `GET /api/audio/candidates?path=<score>`: recording MBID, then song match,
   then artist + title keys, then file name. Shows duration next to the score's
@@ -167,6 +168,20 @@ drive). `lofty` needs a `deny.toml` ignore for `paste` (unmaintained).
   reapplied after each source switch.
 - UI: a **Synth / Recording** source switch in the transport bar, with a picker
   (candidates + free search). The mixer shows the backing-track notice.
+
+Done as above, with these additions:
+
+- The recording gets two sync points of its own, the score's start and end:
+  without them alphaTab's cursor ignores the playback speed.
+- Checked in Firefox and Chromium with a chirp (its pitch tells the true
+  position): seeks in a wrapped VBR mp3 land within 3 ms, the same file
+  unwrapped is off by up to 1.3 s.
+- Known limit: after a seek in a wrapped VBR mp3 about 0.15–0.2 s is silent
+  (the decoder has no bit reservoir yet). ffmpeg's MP4 of the same file does
+  the same. A loop's first note can be clipped.
+- Not checked: the desktop app (media over `gio://`, a large FLAC range
+  buffered in memory), and a GP8 with embedded audio (count-in and metronome
+  are off for it too).
 
 ### 3. Offset and tempo sync
 
@@ -201,7 +216,7 @@ strings and a check in a real browser.
 
 ## To decide
 
-Proposed answers, to confirm before phase 1:
+Phase 2 went with the proposed answers:
 
 | Question                              | Proposed                                                                            |
 | ------------------------------------- | ----------------------------------------------------------------------------------- |

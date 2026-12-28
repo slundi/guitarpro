@@ -14,8 +14,10 @@ use crate::service::error::ServiceError;
 use crate::store::index::LibraryIndex;
 use crate::store::index::store::{IndexedFingerprint, fingerprints_of, fingerprints_with};
 use crate::store::userdata::favorites::FavoriteInfo;
-use crate::store::userdata::known_files::{BANDS, FileTable, KnownFile, SETUPS, TAGGED};
-use crate::store::userdata::{UserDataError, UserLibrary, bands, setups, tags};
+use crate::store::userdata::known_files::{
+    AUDIO_SCORES, BANDS, FileTable, KnownFile, SETUPS, TAGGED,
+};
+use crate::store::userdata::{UserDataError, UserLibrary, audio, bands, setups, tags};
 
 /// A kind of data kept by file, and how it goes to another path.
 struct Kept {
@@ -26,7 +28,13 @@ struct Kept {
     joins: bool,
 }
 
-const KEPT: [Kept; 3] = [
+const KEPT: [Kept; 4] = [
+    Kept {
+        what: "recordings",
+        files: AUDIO_SCORES,
+        relocate: audio::relocate,
+        joins: false,
+    },
     Kept {
         what: "tags",
         files: TAGGED,

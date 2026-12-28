@@ -16,6 +16,7 @@ use thiserror::Error;
 use crate::app_dirs::{Kind, app_dir};
 
 pub mod artists;
+pub mod audio;
 pub mod bands;
 pub mod edits;
 pub mod favorite_tracks;
@@ -367,6 +368,45 @@ CREATE TRIGGER gig_deleted AFTER DELETE ON gigs BEGIN
 END;
 CREATE TRIGGER gig_song_deleted AFTER DELETE ON band_songs BEGIN
     DELETE FROM gig_entries WHERE song_id = OLD.id;
+END;
+",
+    "
+-- Recordings linked to scores (Roadmap-audio-sync).
+CREATE TABLE audio_links (
+    score_path   TEXT    NOT NULL,
+    audio_path   TEXT    NOT NULL,
+    -- One of a score's links is its default; `active`: it plays when the
+    -- score is opened.
+    is_default   INTEGER NOT NULL DEFAULT 0,
+    active       INTEGER NOT NULL DEFAULT 0,
+    -- The sync map (the offset and tempo sync's).
+    tempo_factor REAL    NOT NULL DEFAULT 1,
+    anchors      TEXT    NOT NULL DEFAULT '[]',
+    -- The score's bars when linked.
+    bar_count    INTEGER,
+    -- The audio file's, to find it again when it moves.
+    size         INTEGER NOT NULL,
+    duration_ms  INTEGER,
+    title        TEXT,
+    artist       TEXT,
+    -- Milliseconds since the Unix epoch.
+    added_at     INTEGER NOT NULL,
+    PRIMARY KEY (score_path, audio_path)
+) WITHOUT ROWID;
+-- The linked scores, with what finds them again when they move.
+CREATE TABLE audio_score_files (
+    path          TEXT    PRIMARY KEY,
+    title         TEXT    NOT NULL DEFAULT '',
+    artist        TEXT,
+    content_hash  INTEGER,
+    note_hist     BLOB,
+    measure_count INTEGER,
+    title_norm    TEXT,
+    artist_norm   TEXT
+);
+CREATE TRIGGER audio_link_deleted AFTER DELETE ON audio_links BEGIN
+    DELETE FROM audio_score_files WHERE path = OLD.score_path
+        AND NOT EXISTS (SELECT 1 FROM audio_links WHERE score_path = OLD.score_path);
 END;
 ",
 ];

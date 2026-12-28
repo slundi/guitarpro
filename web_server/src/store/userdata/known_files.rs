@@ -28,6 +28,8 @@ pub struct FileTable(&'static str);
 pub const TAGGED: FileTable = FileTable("tagged_files");
 /// The files with track setups.
 pub const SETUPS: FileTable = FileTable("setup_files");
+/// The scores with a recording.
+pub const AUDIO_SCORES: FileTable = FileTable("audio_score_files");
 /// The files of a band's songs.
 pub const BANDS: FileTable = FileTable("band_files");
 

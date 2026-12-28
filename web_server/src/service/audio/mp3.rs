@@ -112,7 +112,7 @@ pub fn frames(bytes: &[u8]) -> impl Iterator<Item = Frame> + '_ {
 }
 
 /// Whether the frame only describes the file (Xing / Info / VBRI): no sound.
-fn is_header_frame(bytes: &[u8], frame: &Frame) -> bool {
+pub(super) fn is_header_frame(bytes: &[u8], frame: &Frame) -> bool {
     let data = &bytes[frame.offset..frame.offset + frame.length];
     // Xing and Info follow the side information (9 to 32 bytes), VBRI is
     // always 32 bytes after the header.
