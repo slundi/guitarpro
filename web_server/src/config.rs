@@ -52,6 +52,9 @@ pub struct ServerConfig {
     pub port: Option<u16>,
     pub host: Option<String>,
     pub root: Option<PathBuf>,
+    /// The audio folders (recordings to play along the scores):
+    /// `audio_roots = ["path", …]`; empty for none.
+    pub audio_roots: Vec<PathBuf>,
     pub open: Option<bool>,
     /// SoundFont (`.sf2` / `.sf3`) served to the alphaTab player.
     pub soundfont: Option<PathBuf>,
@@ -99,6 +102,10 @@ impl ServerConfig {
             port: get_typed_integer::<u16>(root_table, "port")?,
             host: get_str(root_table, "host")?.map(str::to_owned),
             root: get_str(root_table, "root")?.map(PathBuf::from),
+            audio_roots: get_str_array(root_table, "audio_roots")?
+                .into_iter()
+                .map(PathBuf::from)
+                .collect(),
             open: get_bool(root_table, "open")?,
             soundfont: get_str(root_table, "soundfont")?.map(PathBuf::from),
             favorites: get_str(root_table, "favorites")?.map(PathBuf::from),
@@ -150,6 +157,9 @@ impl ServerConfig {
             {
                 *relative = parent.join(&*relative);
             }
+            for root in cfg.audio_roots.iter_mut().filter(|root| root.is_relative()) {
+                *root = parent.join(&*root);
+            }
         }
         Ok(cfg)
     }
@@ -174,6 +184,28 @@ fn default_search_paths() -> Vec<PathBuf> {
 }
 
 // ── Typed extractors (toml-span manual style) ────────────────────────────────
+
+/// An array of non-empty strings; none when the key is absent.
+fn get_str_array(t: &Table<'_>, key: &str) -> Result<Vec<String>, ConfigError> {
+    let Some(value) = t.get(key) else {
+        return Ok(Vec::new());
+    };
+    let invalid = |span| ConfigError::InvalidType {
+        key: key.to_string(),
+        expected: "array of strings",
+        span,
+    };
+    let ValueInner::Array(items) = value.as_ref() else {
+        return Err(invalid(value.span));
+    };
+    items
+        .iter()
+        .map(|item| match item.as_ref() {
+            ValueInner::String(text) if !text.trim().is_empty() => Ok(text.to_string()),
+            _ => Err(invalid(item.span)),
+        })
+        .collect()
+}
 
 /// A database (`index`, `musicbrainz`): a path, or a boolean (`false`
 /// disables, `true` is the default).
@@ -331,11 +363,37 @@ mod tests {
             cover_cache_mb,
             allow_edit,
             watch,
+            audio_roots,
         } = parsed;
+        assert!(!audio_roots.is_empty());
         assert!(port.is_some() && host.is_some() && root.is_some() && open.is_some());
         assert!(soundfont.is_some() && index.is_some() && favorites.is_some());
         assert!(musicbrainz.is_some() && cover_cache_mb.is_some());
         assert!(allow_edit.is_some() && watch.is_some());
+    }
+
+    #[test]
+    fn audio_roots_are_a_list_of_paths() -> Result<(), Box<dyn std::error::Error>> {
+        assert!(ServerConfig::parse("port = 1")?.audio_roots.is_empty());
+        for wrong in [
+            "audio_roots = \"/a\"",
+            "audio_roots = [1]",
+            "audio_roots = [\"\"]",
+        ] {
+            let error = ServerConfig::parse(wrong).err();
+            assert!(
+                matches!(error, Some(ConfigError::InvalidType { ref key, .. }) if key == "audio_roots"),
+                "{wrong}: {error:?}"
+            );
+        }
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("score_server.toml");
+        std::fs::write(&path, "audio_roots = [\"songs\", \"/abs\"]")?;
+        assert_eq!(
+            ServerConfig::load_from(&path)?.audio_roots,
+            [dir.path().join("songs"), PathBuf::from("/abs")]
+        );
+        Ok(())
     }
 
     #[test]

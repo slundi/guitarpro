@@ -7,6 +7,7 @@
 //! index run writes. Indexing only happens on request
 //! (`POST /api/index/rebuild`) and from the duplicate scan.
 
+pub mod audio;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};

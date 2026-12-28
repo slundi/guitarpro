@@ -79,6 +79,20 @@ pages list the new ones in **Library › Recently added** and say so in a toast.
 A file is dated when the index first sees it; on the first run, by its
 modification time, and a moved file keeps its date.
 
+### Audio folders
+
+`--audio-root <DIR>` (repeatable, or `audio_roots = ["…"]`) names the folders
+of recordings to play along the scores; playing them isn't there yet. Their
+mp3, flac, ogg, opus, m4a and wav files are indexed by tags and length, and are
+only ever read. It needs the library index, and is filled on demand
+(`--watch` keeps it up to date):
+
+| Request                           | Does                                             |
+| --------------------------------- | ------------------------------------------------ |
+| `POST /api/audio/index {"full"}`  | Index new and changed files, progress as SSE     |
+| `GET /api/audio/index`            | Folders, file counts, progress                   |
+| `GET /api/audio/search?q=&limit=` | Files with every word in their tags or file name |
+
 ### Single binary
 
 ```sh
@@ -100,6 +114,7 @@ score_server [OPTIONS] [FILE]
 | `--host <IP>`          | `127.0.0.1`                       | Address to bind (`0.0.0.0` exposes it to the network)        |
 | `--no-open`            |                                   | Don't open the browser                                       |
 | `--root <DIR>`         | `$HOME`                           | Folder scores may be opened, listed and indexed from         |
+| `--audio-root <DIR>`   |                                   | Folder of audio files (repeatable)                           |
 | `--soundfont <PATH>`   | first `.sf2`/`.sf3` found         | Playback SoundFont                                           |
 | `-c, --config <PATH>`  | see below                         | `score_server.toml` to read                                  |
 | `--index <PATH>`       | `<cache>/guitar-io/index.db`      | Library index database                                       |
@@ -127,6 +142,7 @@ host = "127.0.0.1"
 port = 3000
 open = true # open the browser on start
 root = "/srv/music/tabs"
+audio_roots = ["/srv/music/audio"]
 soundfont = "soundfonts/MS Basic.sf3"
 index = "/var/cache/guitar-io/index.db" # or false to disable
 favorites = "library.db"

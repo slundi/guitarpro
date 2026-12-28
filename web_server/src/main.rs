@@ -29,6 +29,11 @@ struct Args {
     #[argh(option)]
     root: Option<std::path::PathBuf>,
 
+    /// folder of audio files to play along the scores (repeatable,
+    /// overrides `audio_roots` of the config)
+    #[argh(option)]
+    audio_root: Vec<std::path::PathBuf>,
+
     /// path to the playback SoundFont, .sf2/.sf3 (default: first one in
     /// guitar-io/soundfonts/ in the user data folder, e.g.
     /// ~/.local/share or %APPDATA%; else alphaTab's bundled font)
@@ -96,7 +101,7 @@ fn watch_flag(watch: bool, no_watch: bool) -> Option<bool> {
 /// What to log without `RUST_LOG`: this server's own info lines (where it
 /// listens, the root, the SoundFont, a browser that failed to open), only
 /// warnings from the libraries.
-const DEFAULT_LOG: &str = "warn,score_server=info,web_server=info";
+const DEFAULT_LOG: &str = "warn,lofty=error,score_server=info,web_server=info";
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -143,6 +148,7 @@ async fn main() -> Result<()> {
 
     let overrides = Overrides {
         root: args.root,
+        audio_roots: args.audio_root,
         soundfont: args.soundfont,
         index: args.index,
         no_index: args.no_index,

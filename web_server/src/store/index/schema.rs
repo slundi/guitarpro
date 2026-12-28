@@ -19,6 +19,7 @@ DROP TABLE IF EXISTS bar_index;
 DROP TABLE IF EXISTS tracks;
 DROP TABLE IF EXISTS files;
 DROP TABLE IF EXISTS meta;
+DROP TABLE IF EXISTS audio_files;
 ";
 
 const CREATE: &str = "
@@ -307,6 +308,7 @@ pub fn prepare(conn: &Connection) -> Result<(), IndexError> {
         )?;
     }
     conn.execute_batch(BAR_INDEX)?;
+    conn.execute_batch(super::audio::CREATE_AUDIO)?;
     conn.execute_batch(INDEXES)?;
     // Added to version 4 in place (Roadmap-web 17.2), from `files_fts` and
     // the attached MusicBrainz database.
@@ -332,6 +334,7 @@ mod tests {
         assert_eq!(
             table_names(&conn)?,
             [
+                "audio_files",
                 "bar_index",
                 "files",
                 "files_text",

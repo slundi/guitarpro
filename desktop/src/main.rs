@@ -30,7 +30,7 @@ struct Args {
 
 /// What to log without `RUST_LOG`: the app's and the server's own info
 /// lines, only warnings from the libraries.
-const DEFAULT_LOG: &str = "warn,guitar_io=info,web_server=info";
+const DEFAULT_LOG: &str = "warn,lofty=error,guitar_io=info,web_server=info";
 
 /// The app is the user's own: editing score files is on unless the config
 /// says `allow_edit = false` (the server's default is off).

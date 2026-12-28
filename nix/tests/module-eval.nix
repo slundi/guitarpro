@@ -92,6 +92,7 @@ let
         host = "127.0.0.1";
         port = 3000;
         root = "/var/lib/guitar-io/scores";
+        audio_roots = [ ];
         index = "/var/cache/guitar-io/index.db";
         favorites = "/var/lib/guitar-io/library.db";
         musicbrainz = "/var/lib/guitar-io/musicbrainz.db";
@@ -103,6 +104,28 @@ let
     testWatchIsWritten = {
       expr = (writtenSettings (withService { settings.watch = true; })).watch;
       expected = true;
+    };
+
+    testAudioRootsAreWrittenAndReadableInHome = {
+      expr =
+        let
+          config = withService { settings.audio_roots = [ "/home/me/Music" ]; };
+        in
+        {
+          inherit (writtenSettings config) audio_roots;
+          inherit (serviceConfig config) ProtectHome;
+        };
+      expected = {
+        audio_roots = [ "/home/me/Music" ];
+        ProtectHome = "read-only";
+      };
+    };
+
+    testRelativeAudioRootIsRejected = {
+      expr = failedAssertions (withService {
+        settings.audio_roots = [ "music" ];
+      });
+      expected = [ "services.guitar-io.settings.audio_roots must be absolute paths." ];
     };
 
     testUnsetSoundfontIsLeftOut = {

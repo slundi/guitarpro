@@ -15,6 +15,10 @@ ignore = [
   # Remove these once svg2pdf moves to harfrust and skrifa.
   { id = "RUSTSEC-2026-0206", reason = "rustybuzz, through svg2pdf; no release avoids it" },
   { id = "RUSTSEC-2026-0192", reason = "ttf-parser, through svg2pdf; no release avoids it" },
+  # Unmaintained, not vulnerable: a build-time macro crate of lofty (the audio
+  # tags of web_server), and no release of it avoids it (checked 2026-12-28,
+  # 0.26.0). Remove once lofty drops it.
+  { id = "RUSTSEC-2024-0436", reason = "paste, through lofty; no release avoids it" },
 ]
 
 [licenses]

@@ -13,6 +13,9 @@
 # Folder scores may be opened, listed and indexed from (default: $HOME).
 # root = "/home/me/Music/tabs"
 
+# Folders of audio files to play along the scores (only ever read).
+# audio_roots = ["/home/me/Music"]
+
 # Playback SoundFont, .sf2 or .sf3 (default: the first one in
 # ~/.local/share/guitar-io/soundfonts/, else the browser's small bundled one).
 # soundfont = "/home/me/.local/share/guitar-io/soundfonts/FluidR3Mono_GM.sf3"

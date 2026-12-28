@@ -28,7 +28,7 @@ use crate::store::userdata::UserLibrary;
 pub const QUIET: Duration = Duration::from_secs(2);
 
 /// The longest a batch waits for things to stay still.
-const MAX_WAIT: Duration = Duration::from_secs(30);
+pub(crate) const MAX_WAIT: Duration = Duration::from_secs(30);
 
 /// How often a batch looks again for the run slot when a run is going.
 const BUSY_RETRY: Duration = Duration::from_secs(1);
@@ -55,7 +55,7 @@ fn changes_files(kind: &EventKind) -> bool {
 
 /// The paths of the next batch: those changed until none came for `quiet`
 /// (at most `max_wait` after the first). `None` once the watcher is gone.
-async fn next_batch(
+pub(crate) async fn next_batch(
     changes: &mut mpsc::UnboundedReceiver<PathBuf>,
     quiet: Duration,
     max_wait: Duration,
@@ -121,7 +121,7 @@ async fn index_batch(
 
 /// A watcher of `root` sending each changed path (the root itself when the
 /// system lost track: everything is looked at again).
-fn watcher_of(
+pub(crate) fn watcher_of(
     root: &Path,
     changes: mpsc::UnboundedSender<PathBuf>,
 ) -> Result<RecommendedWatcher, notify::Error> {

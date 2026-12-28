@@ -53,6 +53,7 @@ let
   readPaths = [
     cfg.settings.root
   ]
+  ++ cfg.settings.audio_roots
   ++ lib.optional (cfg.settings.soundfont != null) cfg.settings.soundfont;
   inHome =
     path:
@@ -109,6 +110,18 @@ in
               Folder the viewer may open scores from and index. The service
               only reads it: make it readable by the service, e.g. through a
               group listed in {option}`services.guitar-io.supplementaryGroups`.
+            '';
+          };
+
+          audio_roots = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            example = [ "/srv/music/audio" ];
+            description = ''
+              Folders of audio files to play along the scores. The service
+              only reads them: make them readable by it, e.g. through a group
+              listed in {option}`services.guitar-io.supplementaryGroups`.
+              Indexing them needs the library index.
             '';
           };
 
@@ -217,6 +230,10 @@ in
       {
         assertion = isAbsolute cfg.settings.root;
         message = "services.guitar-io.settings.root must be an absolute path, got '${cfg.settings.root}'.";
+      }
+      {
+        assertion = lib.all isAbsolute cfg.settings.audio_roots;
+        message = "services.guitar-io.settings.audio_roots must be absolute paths.";
       }
       {
         assertion = cfg.settings.soundfont == null || isAbsolute cfg.settings.soundfont;

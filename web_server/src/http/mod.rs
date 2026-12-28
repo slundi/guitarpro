@@ -18,6 +18,7 @@ use crate::service::score_file::{MAX_MSCZ_FILE_SIZE, panic_message};
 use crate::state::AppState;
 
 mod analysis;
+pub mod audio;
 mod bands;
 mod chord_edit;
 pub mod error;
@@ -192,6 +193,8 @@ pub fn api_routes() -> Router<AppState> {
             post(analysis::chord_alternatives),
         )
         .route("/api/passage/positions", post(analysis::passage_positions))
+        .route("/api/audio/index", get(audio::status).post(audio::rebuild))
+        .route("/api/audio/search", get(audio::search))
         .route("/api/index/rebuild", post(library::rebuild))
         .route("/api/index/status", get(library::status))
         .route("/api/library/events", post(library::events))

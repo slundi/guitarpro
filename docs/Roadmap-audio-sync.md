@@ -3,8 +3,8 @@
 Goal: link a score to an audio file of the same song in the user's music
 folders, and play the recording with the cursor following the score.
 
-Status (2026-12-28): phase 0 (spike) done, nothing in the app yet. Idea and
-costs: [`Ideas.md`](Ideas.md#audio-sync-play-a-recording-along-the-score).
+Status (2026-12-28): phases 0 (spike) and 1 (audio index, no UI) done. Idea
+and costs: [`Ideas.md`](Ideas.md#audio-sync-play-a-recording-along-the-score).
 
 ## Decisions
 
@@ -92,8 +92,8 @@ ffmpeg decode) minus the time asked for.
 | flac                                     | 0 ms         | 0 ms        |
 | ogg                                      | 0 ms         | ≤ 21 ms     |
 
-- **VBR mp3 cannot be served as is**, Xing header or not. 62 of the 1172
-  library mp3 are VBR (8 without a header).
+- **VBR mp3 cannot be served as is**, Xing header or not. 78 of the 1172
+  library mp3 are VBR (the index counts every frame).
 - Loading the whole file as a Blob changes nothing.
 - A headerless VBR file also reports a wrong duration (up to 350 s too long on
   a 238 s song): use the server's duration.
@@ -126,7 +126,7 @@ Not checked: Safari, WebKitGTK (Linux desktop app), a real `<audio>` element
 driving alphaTab's external media mode end to end, our own MP4 wrapper (ffmpeg's
 was measured).
 
-### 1. Audio index
+### 1. Audio index ✅
 
 - `--audio-root <dir>` (repeatable), separate from the score `--root`.
 - Scan with `lofty` (tags, duration; check its license with `cargo deny`) into
@@ -137,6 +137,15 @@ was measured).
 - Started by hand like the score index; `--watch` keeps it up to date.
 - API: `POST /api/audio/index`, progress, `GET /api/audio/search?q=`.
 - Tests build tiny tagged files in a temp dir; never the real music folders.
+
+On the real folders: 1271 files, none unreadable, first run 7.5 s, next one
+25 ms. 987 have an artist, 983 a title, 37 a recording ID and 37 an artist ID
+(366 more carry an empty artist ID tag).
+
+As built: the duration and the VBR flag of an mp3 come from counting its
+frames (`service/audio/mp3.rs`, to be reused by the MP4 wrapper). A missing
+audio folder is only warned about and keeps its indexed files (unplugged
+drive). `lofty` needs a `deny.toml` ignore for `paste` (unmaintained).
 
 ### 2. Link and play
 
@@ -194,11 +203,10 @@ strings and a check in a real browser.
 
 Proposed answers, to confirm before phase 1:
 
-| Question                              | Proposed                                                                                      |
-| ------------------------------------- | --------------------------------------------------------------------------------------------- |
-| How are audio folders configured?     | `--audio-root` and a Nix module option. A list in Settings is friendlier for the desktop app. |
-| Transposed view while on recording?   | Allow it, with a notice that the recording is not transposed.                                 |
-| Recording chosen on reopening a score | The default link, but start on Synth until Recording is picked once for that score.           |
+| Question                              | Proposed                                                                            |
+| ------------------------------------- | ----------------------------------------------------------------------------------- |
+| Transposed view while on recording?   | Allow it, with a notice that the recording is not transposed.                       |
+| Recording chosen on reopening a score | The default link, but start on Synth until Recording is picked once for that score. |
 
 The desktop app serves requests through the same router in memory
 (`gio://`), so a large FLAC range is buffered per request: check it in phase 2.

@@ -25,6 +25,8 @@ use crate::store::{DbLocation, choose_location};
 pub struct Overrides {
     /// Root directory allowed for `/api/score/open`.
     pub root: Option<PathBuf>,
+    /// Audio folders; none: the config file's.
+    pub audio_roots: Vec<PathBuf>,
     /// Playback SoundFont (`.sf2` / `.sf3`).
     pub soundfont: Option<PathBuf>,
     /// Library index database.
@@ -73,6 +75,12 @@ pub fn build_state(overrides: Overrides, config: &ServerConfig) -> Result<AppSta
     })?;
     tracing::info!(root = %root.display(), "file open root");
 
+    let audio_roots = audio_roots(if overrides.audio_roots.is_empty() {
+        config.audio_roots.clone()
+    } else {
+        overrides.audio_roots
+    });
+
     let soundfont_input = overrides.soundfont.or_else(|| config.soundfont.clone());
     let soundfont = soundfont::resolve(
         soundfont_input.as_deref(),
@@ -100,6 +108,7 @@ pub fn build_state(overrides: Overrides, config: &ServerConfig) -> Result<AppSta
 
     Ok(AppState::new(root)
         .with_soundfont(soundfont)
+        .with_audio_roots(audio_roots)
         .with_index(index)
         .with_userdata(userdata)
         .with_musicbrainz(musicbrainz)
@@ -112,6 +121,24 @@ pub fn build_state(overrides: Overrides, config: &ServerConfig) -> Result<AppSta
                 .saturating_mul(1024 * 1024),
             ..CoverConfig::default()
         }))
+}
+
+/// The audio folders as absolute paths. One that isn't there is only
+/// warned about (a drive not plugged in): what was indexed of it stays.
+fn audio_roots(given: Vec<PathBuf>) -> Vec<PathBuf> {
+    given
+        .into_iter()
+        .map(|root| match root.canonicalize() {
+            Ok(found) => {
+                tracing::info!(path = %found.display(), "audio folder");
+                found
+            }
+            Err(err) => {
+                tracing::warn!(path = %root.display(), "audio folder unavailable: {err}");
+                std::path::absolute(&root).unwrap_or(root)
+            }
+        })
+        .collect()
 }
 
 /// Open a score passed on the command line as a session, so the frontend
@@ -392,6 +419,26 @@ mod tests {
         assert!(watch(None, Some(true))?);
         assert!(watch(Some(true), None)?);
         assert!(!watch(Some(false), Some(true))?, "--no-watch");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn audio_folders_come_from_the_cli_else_the_config() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let config = ServerConfig {
+            audio_roots: vec![dir.path().join("unplugged")],
+            ..ServerConfig::default()
+        };
+        // One that isn't there doesn't stop the server.
+        let state = build_state(overrides_in(dir.path()), &config)?;
+        assert_eq!(state.audio_roots, [dir.path().join("unplugged")]);
+        assert!(state.audio.status().await?.enabled);
+        let overrides = Overrides {
+            audio_roots: vec![dir.path().to_path_buf()],
+            ..overrides_in(dir.path())
+        };
+        let state = build_state(overrides, &config)?;
+        assert_eq!(state.audio_roots, [dir.path().canonicalize()?]);
         Ok(())
     }
 

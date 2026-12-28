@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::service::audio::AudioService;
 use crate::service::metadata::MetadataResources;
 use crate::service::musicbrainz::MusicBrainzConfig;
 use crate::service::musicbrainz::client::ClientConfig;
@@ -40,6 +41,9 @@ pub struct AppState {
     pub musicbrainz_db: Option<Arc<MusicBrainzDb>>,
     /// Where and how MusicBrainz, covers and dumps are reached.
     pub musicbrainz_config: MusicBrainzConfig,
+    /// The audio folders (canonical when they were there at startup).
+    pub audio_roots: Vec<PathBuf>,
+    pub audio: Arc<AudioService>,
     pub scores: Arc<ScoreService>,
     pub analysis: AnalysisService,
     pub files: Arc<FileService>,
@@ -119,6 +123,8 @@ impl AppState {
             metadata: Arc::clone(&metadata),
         }));
         Self {
+            audio_roots: Vec::new(),
+            audio: Arc::new(AudioService::new(None, Vec::new())),
             scores: Arc::new(ScoreService::new(Arc::clone(&sessions), root.clone(), None)),
             analysis: AnalysisService,
             files: Arc::new(FileService::new(root.clone(), None)),
@@ -157,6 +163,9 @@ impl AppState {
         if let Some(index) = &self.index {
             index.set_musicbrainz(self.musicbrainz_db.as_deref().map(MusicBrainzDb::db_path));
         }
+        self.audio = Arc::new(
+            AudioService::new(self.index.clone(), self.audio_roots.clone()).with_watch(self.watch),
+        );
         self.scores = Arc::new(ScoreService::new(
             Arc::clone(&self.sessions),
             root.clone(),
@@ -226,6 +235,13 @@ impl AppState {
         self.rewire()
     }
 
+    /// The folders of the recordings to play along the scores.
+    #[must_use]
+    pub fn with_audio_roots(mut self, roots: Vec<PathBuf>) -> Self {
+        self.audio_roots = roots;
+        self.rewire()
+    }
+
     /// Attach the MusicBrainz database opened at startup.
     #[must_use]
     pub fn with_musicbrainz(mut self, db: Option<MusicBrainzDb>) -> Self {
@@ -276,6 +292,7 @@ impl AppState {
         self.musicbrainz.spawn_crawler();
         self.library.spawn_names_check();
         self.library.spawn_watcher();
+        self.audio.spawn_watcher();
     }
 }
 

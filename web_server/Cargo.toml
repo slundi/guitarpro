@@ -59,6 +59,7 @@ etcetera = "0.11.0"
 futures-util = { version = "0.3", default-features = false }
 guitarpro = { path = "../guitarpro" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+lofty = "0.26.0"
 lzma-rs = "0.3"
 mime_guess = { version = "2", optional = true }
 notify = "9.0"
