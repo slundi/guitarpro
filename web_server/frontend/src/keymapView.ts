@@ -8,6 +8,7 @@
 import { type MessageKey, t, translateKey } from "./i18n";
 import {
   DEFAULT_KEYMAP,
+  EDITOR_ACTIONS,
   KEY_ROWS,
   type KeyAction,
   type KeyNames,
@@ -23,6 +24,7 @@ import {
   assignKey,
   assignRow,
   clearKey,
+  isEditorAction,
   isRowAction,
   refusal,
   rowLabel,
@@ -69,10 +71,17 @@ const LABELS: Record<ShortcutId, MessageKey> = {
   tapRemove: "shortcuts.tapRemove",
   tapLoop: "shortcuts.tapLoop",
   help: "shortcuts.help",
+  editToggle: "shortcuts.editToggle",
+  editLeft: "shortcuts.editLeft",
+  editRight: "shortcuts.editRight",
+  editUp: "shortcuts.editUp",
+  editDown: "shortcuts.editDown",
+  editBarLeft: "shortcuts.editBarLeft",
+  editBarRight: "shortcuts.editBarRight",
 };
 
 /** The list's order; "escape" is the fixed Esc line. */
-const ORDER: readonly (ShortcutId | "escape")[] = [
+const ORDER: readonly (ShortcutId | "escape" | "editorHeading")[] = [
   "playPause",
   "escape",
   "jump",
@@ -100,6 +109,9 @@ const ORDER: readonly (ShortcutId | "escape")[] = [
   "tapRemove",
   "tapLoop",
   "help",
+  "editToggle",
+  "editorHeading",
+  ...EDITOR_ACTIONS,
 ];
 
 const ROW_NAMES: Record<KeyRow, MessageKey> = {
@@ -346,6 +358,13 @@ export function initKeymapView(deps: KeymapDeps): KeymapView {
     const lines = ORDER.map((id) => {
       const line = document.createElement("tr");
       const label = document.createElement("td");
+      if (id === "editorHeading") {
+        line.className = "keys-group edit-only";
+        label.colSpan = 2;
+        label.textContent = t("keys.group.editor");
+        line.append(label);
+        return line;
+      }
       if (id === "escape") {
         label.textContent = t("shortcuts.stop");
         const keys = document.createElement("td");
@@ -359,7 +378,7 @@ export function initKeymapView(deps: KeymapDeps): KeymapView {
       }
       label.textContent = translateKey(LABELS[id]);
       // Shown where the score's info may be edited (as before).
-      if (id === "editInfo") line.classList.add("edit-only");
+      if (id === "editInfo" || id === "editToggle" || isEditorAction(id)) line.classList.add("edit-only");
       if (isRowAction(id)) {
         line.dataset.row = id;
         line.append(label, rowCell(id));

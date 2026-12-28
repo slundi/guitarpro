@@ -10,8 +10,11 @@
 // position (`code`), so they work on any layout: 1–9 (digit row or numpad),
 // the numpad alone, or F1–F9, with one modifier.
 //
-// Esc is fixed: it closes dialogs, leaves game mode and cancels a key being
-// recorded. Pure functions: no DOM, no storage.
+// The editor's keys work in edit mode only, where they come first: one may
+// be a viewer key too.
+//
+// Esc is fixed: it closes dialogs, leaves game mode and edit mode and cancels
+// a key being recorded. Pure functions: no DOM, no storage.
 
 export const KEY_ACTIONS = [
   "playPause",
@@ -38,6 +41,13 @@ export const KEY_ACTIONS = [
   "tapRemove",
   "tapLoop",
   "help",
+  "editToggle",
+  "editLeft",
+  "editRight",
+  "editUp",
+  "editDown",
+  "editBarLeft",
+  "editBarRight",
 ] as const;
 export type KeyAction = (typeof KEY_ACTIONS)[number];
 
@@ -46,6 +56,22 @@ export type RowAction = (typeof ROW_ACTIONS)[number];
 
 /** Anything with a binding: a key action or a mixer row. */
 export type ShortcutId = KeyAction | RowAction;
+
+/** The actions of edit mode (Settings › Keyboard lists them apart). */
+export const EDITOR_ACTIONS = ["editLeft", "editRight", "editUp", "editDown", "editBarLeft", "editBarRight"] as const;
+export type EditorAction = (typeof EDITOR_ACTIONS)[number];
+
+export function isEditorAction(id: ShortcutId): id is EditorAction {
+  return (EDITOR_ACTIONS as readonly string[]).includes(id);
+}
+
+/** Whether two actions can't share a key: they work at the same time, and
+ * neither is meant to come before the other. The edit mode switch works in
+ * both, so it shares with none. */
+function exclusive(first: ShortcutId, second: ShortcutId): boolean {
+  if (first === "editToggle" || second === "editToggle") return true;
+  return isEditorAction(first) === isEditorAction(second);
+}
 
 /** Most keys an action has. */
 export const MAX_KEYS = 2;
@@ -118,6 +144,13 @@ export const DEFAULT_KEYMAP: Keymap = {
     tapRemove: [stroke("Delete", "Delete"), stroke("Backspace", "Backspace")],
     tapLoop: [stroke("o", "KeyO")],
     help: [stroke("?", "Slash", true)],
+    editToggle: [stroke("E", "KeyE", true)],
+    editLeft: [stroke("ArrowLeft", "ArrowLeft")],
+    editRight: [stroke("ArrowRight", "ArrowRight")],
+    editUp: [stroke("ArrowUp", "ArrowUp")],
+    editDown: [stroke("ArrowDown", "ArrowDown")],
+    editBarLeft: [{ ...stroke("ArrowLeft", "ArrowLeft"), ctrl: true }],
+    editBarRight: [{ ...stroke("ArrowRight", "ArrowRight"), ctrl: true }],
   },
   rows: {
     mixerSolo: { row: "digits", modifier: "none" },
@@ -210,11 +243,14 @@ function rowsOverlap(first: RowBinding, second: RowBinding): boolean {
   return sharesKeys && first.modifier === second.modifier;
 }
 
-/** The action a key press runs, or null. */
-export function actionFor(keymap: Keymap, event: KeyEventLike): KeyAction | null {
+/** The action a key press runs, or null. `editing`: edit mode is on, its
+ * keys come first. */
+export function actionFor(keymap: Keymap, event: KeyEventLike, editing = false): KeyAction | null {
   const pressed = strokeOf(event);
   if (pressed === null) return null;
-  return KEY_ACTIONS.find((action) => keymap.keys[action].some((key) => sameStroke(key, pressed))) ?? null;
+  const has = (action: KeyAction) => keymap.keys[action].some((key) => sameStroke(key, pressed));
+  const own = editing ? EDITOR_ACTIONS.find(has) : undefined;
+  return own ?? KEY_ACTIONS.find((action) => !isEditorAction(action) && has(action)) ?? null;
 }
 
 /** The mixer row a key press belongs to, and which of its nine, or null. */
@@ -253,13 +289,14 @@ export function assignKey(keymap: Keymap, action: KeyAction, slot: number, key: 
   const rows = { ...keymap.rows };
   const taken: ShortcutId[] = [];
   for (const other of KEY_ACTIONS) {
+    if (other !== action && !exclusive(action, other)) continue;
     const kept = keys[other].filter((existing) => !sameStroke(existing, key));
     if (kept.length !== keys[other].length && other !== action) taken.push(other);
     if (other !== action) keys[other] = kept;
   }
   for (const row of ROW_ACTIONS) {
     const binding = rows[row];
-    if (binding !== null && strokeInRow(key, binding)) {
+    if (binding !== null && exclusive(action, row) && strokeInRow(key, binding)) {
       rows[row] = null;
       taken.push(row);
     }
@@ -288,6 +325,7 @@ export function assignRow(keymap: Keymap, action: RowAction, binding: RowBinding
   const taken: ShortcutId[] = [];
   if (binding !== null) {
     for (const other of KEY_ACTIONS) {
+      if (!exclusive(action, other)) continue;
       const kept = keys[other].filter((key) => !strokeInRow(key, binding));
       if (kept.length !== keys[other].length) {
         keys[other] = kept;
@@ -432,7 +470,7 @@ export function keymapFromJson(value: unknown, defaults: Keymap = DEFAULT_KEYMAP
         const binding = rows[id];
         if (binding === null) continue;
         const clash =
-          KEY_ACTIONS.some((action) => result.keys[action].some((key) => strokeInRow(key, binding))) ||
+          KEY_ACTIONS.some((action) => exclusive(id, action) && result.keys[action].some((key) => strokeInRow(key, binding))) ||
           ROW_ACTIONS.some((other) => {
             const existing = result.rows[other];
             return existing !== null && rowsOverlap(existing, binding);
@@ -444,10 +482,10 @@ export function keymapFromJson(value: unknown, defaults: Keymap = DEFAULT_KEYMAP
       keys[id].forEach((key, slot) => {
         const clash =
           refusal(key) !== null ||
-          KEY_ACTIONS.some((action) => result.keys[action].some((existing) => sameStroke(existing, key))) ||
+          KEY_ACTIONS.some((action) => exclusive(id, action) && result.keys[action].some((existing) => sameStroke(existing, key))) ||
           ROW_ACTIONS.some((row) => {
             const binding = result.rows[row];
-            return binding !== null && strokeInRow(key, binding);
+            return binding !== null && exclusive(id, row) && strokeInRow(key, binding);
           });
         if (clash) dropped.push(`${id}[${slot}]`);
         else result = { keys: { ...result.keys, [id]: [...result.keys[id], key] }, rows: result.rows };

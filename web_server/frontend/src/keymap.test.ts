@@ -278,3 +278,30 @@ describe("names", () => {
     expect(SHORTCUT_IDS.filter(isRowAction)).toEqual([...ROW_ACTIONS]);
   });
 });
+
+describe("editor keys", () => {
+  const rKey = stroke("r", "KeyR");
+
+  it("count in edit mode only, before the viewer's", () => {
+    const left = press("ArrowLeft", "ArrowLeft");
+    expect(actionFor(DEFAULT_KEYMAP, left)).toBeNull();
+    expect(actionFor(DEFAULT_KEYMAP, left, true)).toBe("editLeft");
+    const shared = assignKey(DEFAULT_KEYMAP, "editLeft", 0, rKey);
+    expect(shared.taken).toEqual([]);
+    expect(actionFor(shared.keymap, press("r", "KeyR"))).toBe("repeats");
+    expect(actionFor(shared.keymap, press("r", "KeyR"), true)).toBe("editLeft");
+    expect(actionFor(shared.keymap, press(" ", "Space"), true)).toBe("playPause");
+  });
+
+  it("don't take a viewer key or a mixer row, stored or changed", () => {
+    const digit = assignKey(DEFAULT_KEYMAP, "editUp", 0, stroke("1", "Digit1"));
+    expect(digit.taken).toEqual([]);
+    expect(digit.keymap.rows.mixerSolo).not.toBeNull();
+    expect(keymapFromJson(keymapToJson(digit.keymap))).toEqual({ keymap: digit.keymap, defaulted: [], dropped: [] });
+  });
+
+  it("share no key with the edit mode switch", () => {
+    const taken = assignKey(DEFAULT_KEYMAP, "editRight", 0, DEFAULT_KEYMAP.keys.editToggle[0]);
+    expect(taken.taken).toEqual(["editToggle"]);
+  });
+});

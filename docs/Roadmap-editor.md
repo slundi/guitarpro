@@ -4,8 +4,7 @@ Goal: enter and change notes on the standard staff and on tab, in the web
 viewer, mostly from the keyboard, with fewer keystrokes and fewer modes than
 existing software.
 
-Status (2026-12-28): phase 0 done (results below), decisions settled. Next:
-phase 1.
+Status (2026-12-28): phases 0 and 1 done, decisions settled. Next: phase 2.
 
 ## What alphaTab gives (1.9)
 
@@ -161,16 +160,28 @@ MIDI after a short pause in typing, not at each key.
 
 ## Phase 1 — Edit mode and cursor
 
-- Edit mode toggle (per score tab), cursor overlay from `boundsLookup`,
-  ←/→/↑/↓ and Ctrl+←/→ moves, click to place the cursor.
-- Editor group in Settings › Keyboard.
-- Show only the edited track while editing.
+**Done** (`src/editorView.ts`, `editCursor.ts`, `editGeometry.ts`).
+
+- Edit mode toggle (✏ Edit in the score bar, Shift+E, Esc leaves), per score
+  tab, not kept over a reload. Shown where the file may be edited
+  (`--allow-edit`).
+- Cursor overlay from `boundsLookup` on the standard staff and the tab; ↑/↓
+  go string by string (line by line) and cross from one to the other. ←/→
+  beat by beat, Ctrl+←/→ by bar, click to place it.
+- Keyboard moves take the playback position along, unless it's playing.
+- Editor group in Settings › Keyboard: its keys work in edit mode only, where
+  they come before a viewer key on the same press.
+- Only the edited track is shown; ticking another one switches to it. The
+  tracks shown before come back on leaving.
+- Edit mode always draws with alphaTab (our renderer draws the saved file).
 
 ## Phase 2 — Tab entry
 
 - Frets, durations, rests, dots, ties, chords by string, delete / insert.
 - Mark overfull and incomplete bars (decision 6).
 - Operation list + undo/redo; play the note when entered.
+- Keep view-only changes (transpose, Remove bass, chord alternatives) and
+  edits apart: phase 1 doesn't block them.
 
 ## Phase 3 — Save
 

@@ -135,7 +135,8 @@
 #timeline-cursor { width: 2px; margin-left: -1px; background: var(--accent); z-index: 2; }
 #timeline-loop { background: var(--accent); opacity: 0.16; z-index: 1; }
 #timeline-cursor[hidden], #timeline-loop[hidden] { display: none; }
-#timeline-btn.active { background: var(--bg-raised); border-color: var(--border-active); color: var(--text-strong); }
+#timeline-btn.active,
+#edit-mode-btn.active { background: var(--bg-raised); border-color: var(--border-active); color: var(--text-strong); }
 
 /* ── Merge tracks (⊕): the bar above the grid, the preview row under it ── */
 #timeline-merge { padding: 0 5px; font-size: 0.74rem; }

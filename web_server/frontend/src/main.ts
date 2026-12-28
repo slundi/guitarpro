@@ -1,3 +1,5 @@
+import type { Direction } from "./editCursor";
+import { initEditor } from "./editorView";
 import { abcUrl, lickAbcUrl, lossLabel, lossSummary, pastedFileName, type AbcText } from "./abc";
 import * as alphaTab from "@coderline/alphatab";
 
@@ -228,6 +230,7 @@ import { type DialogSettings, type SettingsChoices, exportSettings, importSettin
 import {
   DEFAULT_KEYMAP,
   type KeyAction,
+  type EditorAction,
   type Keymap,
   type KeyEventLike,
   actionFor,
@@ -1016,8 +1019,11 @@ repeatSignsButtons.forEach((button) => {
   });
 });
 
+/** Edit mode is on: only alphaTab shows what's changed. */
+let editingScore = false;
+
 function savedEngine(): ScoreEngineName {
-  return parseScoreEngine(readPref(PREF_SCORE_ENGINE));
+  return editingScore ? "alphatab" : parseScoreEngine(readPref(PREF_SCORE_ENGINE));
 }
 
 /** Draw as Settings say; whether the score is being drawn again for it. */
@@ -1260,6 +1266,11 @@ api.scoreLoaded.on(() => { renderInProgress = true; });
 api.postRenderFinished.on(() => { renderInProgress = false; });
 /** Render these tracks (alphaTab starts later: the flag goes up now). */
 function renderShownTracks(tracks: alphaTab.model.Track[]): void {
+  // Edit mode shows one track: another one takes its place, several end it.
+  if (editor.editing()) {
+    if (tracks.length === 1) editor.switchTrack(tracks[0].index);
+    else editor.leave(true);
+  }
   renderInProgress = true;
   api.renderTracks(tracks);
 }
@@ -3932,7 +3943,7 @@ function applyTrackSelection(changed: HTMLInputElement): void {
   const score = api.score;
   if (!score) return;
 
-  if (singleSelect && changed.checked) {
+  if ((singleSelect || editor.editing()) && changed.checked) {
     // Behave like a radio: uncheck siblings.
     trackList
       .querySelectorAll<HTMLInputElement>("input[type=checkbox]")
@@ -4845,6 +4856,7 @@ const CLOCK_JITTER_MS = 80;
 
 function setGameMode(enabled: boolean): void {
   if (enabled && !api.score) return;
+  if (enabled) editor.leave();
   gameMode = enabled;
   document.body.classList.toggle("game-mode", enabled);
   gameView.hidden = !enabled;
@@ -5465,6 +5477,7 @@ document.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (dismissTopOverlay()) { e.preventDefault(); return; }
     if (gameMode) { e.preventDefault(); setGameMode(false); return; }
+    if (editor.editing() && activeScoreTab(tabs)) { e.preventDefault(); editor.leave(); return; }
     tryStop();
     return;
   }
@@ -5487,8 +5500,25 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
-  // The keys are the user's (Settings › Keyboard, keymap.ts).
-  switch (actionFor(keymap, pressed)) {
+  // The keys are the user's (Settings › Keyboard, keymap.ts). The editor's
+  // only count on the score being edited.
+  const action = actionFor(keymap, pressed, editor.editing() && activeScoreTab(tabs) !== null);
+  switch (action) {
+    case "editToggle":
+      if (activeScoreTab(tabs) && (editor.editing() || canEditScore())) {
+        e.preventDefault();
+        toggleEditing();
+      }
+      return;
+    case "editLeft":
+    case "editRight":
+    case "editUp":
+    case "editDown":
+    case "editBarLeft":
+    case "editBarRight":
+      e.preventDefault();
+      editor.move(EDITOR_MOVES[action]);
+      return;
     case "playPause":
       // Prevent page-scroll default (Space).
       e.preventDefault();
@@ -5564,7 +5594,6 @@ document.addEventListener("keydown", (e) => {
       const editor = audioSource.editor;
       if (!editor.shown()) return;
       e.preventDefault();
-      const action = actionFor(keymap, pressed);
       if (action === "tapUndo") editor.undo();
       else if (action === "tapRemove") editor.remove();
       else if (action === "tapLoop") editor.loop();
@@ -5590,6 +5619,65 @@ document.addEventListener("keydown", (e) => {
     case null:
       return;
   }
+});
+
+// ── Edit mode (docs/Roadmap-editor.md): src/editorView.ts ────────────────────
+
+const editModeBtn = document.getElementById("edit-mode-btn") as HTMLButtonElement;
+
+const EDITOR_MOVES: Record<EditorAction, Direction> = {
+  editLeft: "left",
+  editRight: "right",
+  editUp: "up",
+  editDown: "down",
+  editBarLeft: "barLeft",
+  editBarRight: "barRight",
+};
+
+const editor = initEditor({
+  api,
+  container: atContainer,
+  changed: (editing) => {
+    editingScore = editing;
+    reflectToggle(editModeBtn, editing);
+    applyScoreEngine();
+  },
+  showTracks: (indices) => {
+    const score = api.score;
+    if (!score) return;
+    trackList.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((checkbox) => {
+      checkbox.checked = indices.includes(parseInt(checkbox.dataset.index ?? "-1", 10));
+    });
+    if (!sameTracks(api.tracks.map((track) => track.index), indices)) {
+      renderShownTracks(inOrder(indices.map((index) => score.tracks[index]), trackOrder));
+    }
+  },
+  // Space plays from the cursor; a playing score is left alone.
+  moved: (beat) => {
+    if (playerPlaying || tickCacheStale || !api.tickCache) return;
+    api.tickPosition = api.tickCache.getBeatStart(beat);
+  },
+});
+
+/** Enter or leave edit mode, on the track last pressed (else the first shown). */
+function toggleEditing(): void {
+  if (editor.editing()) {
+    editor.leave();
+    return;
+  }
+  if (!scoreReady || !canEditScore() || api.tracks.length === 0) return;
+  if (gameMode) setGameMode(false);
+  const shown = api.tracks.map((track) => track.index);
+  const track = rangeTrack !== null && shown.includes(rangeTrack) ? rangeTrack : shown[0];
+  // Where playback is, when that's on the track.
+  const beat = tickCacheStale ? null : api.tickCache?.findBeat(new Set([track]), api.tickPosition)?.beat ?? null;
+  editor.enter(track, beat);
+}
+
+editModeBtn.addEventListener("click", () => {
+  toggleEditing();
+  // The arrows and Space are the score's now, not the button's.
+  editModeBtn.blur();
 });
 
 // ── Library page: folder browser and duplicate scan ──────────────────────────
@@ -7504,6 +7592,8 @@ function refreshEditAffordance(): void {
   // Looked up here: a score can load before this part of the page has run.
   const editInfo = document.getElementById("edit-info-btn");
   if (editInfo) editInfo.hidden = !editable;
+  const editMode = document.getElementById("edit-mode-btn");
+  if (editMode) editMode.hidden = !editable;
   refreshOrderWrite();
   refreshLyricsSave();
   refreshChordEditsBar();
@@ -11048,7 +11138,8 @@ function snapshotOf(tab: ScoreTab | null): Partial<ScoreTab> | null {
   if (!tab || !scoreReady || tab.sessionId !== currentScoreId) return null;
   return {
     view: currentView(),
-    tracks: api.tracks.map((track) => track.index),
+    tracks: editor.state()?.tracks ?? api.tracks.map((track) => track.index),
+    edit: editor.state(),
     loop: loopBars ? { ...loopBars, looping: api.isLooping } : null,
     position: {
       tick: api.tickPosition,
@@ -11187,6 +11278,7 @@ function tryRestoreTab(): void {
     return; // Its tracks are still being rendered.
   }
   restoreToLoop = null;
+  if (tab.edit) editor.resume(tab.edit);
   const barCount = api.score.masterBars.length;
   if (tab.loop && tab.loop.lastBar < barCount) {
     applyLoopBars({ firstBar: tab.loop.firstBar, lastBar: tab.loop.lastBar });
@@ -11200,6 +11292,7 @@ function tryRestoreTab(): void {
 }
 
 api.scoreLoaded.on((score) => {
+  editor.reset();
   const loaded = currentScoreId ? findBySession(tabs, currentScoreId) : undefined;
   if (loaded && score.title.trim()) {
     tabs = updateTab(tabs, loaded.key, { title: score.title.trim() });

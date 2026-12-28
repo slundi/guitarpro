@@ -612,6 +612,7 @@ export const fr: Translations = {
   "keys.name.shift": "Maj",
   "keys.name.space": "Espace",
   "keys.name.escape": "Échap",
+  "keys.group.editor": "Éditeur (mode édition seulement)",
 
   // ── Réglages ──
   "settings.title": "Réglages",
@@ -1384,6 +1385,15 @@ export const fr: Translations = {
   "shortcuts.tapUndo": "Repères : annuler",
   "shortcuts.tapRemove": "Repères : retirer le repère choisi",
   "shortcuts.tapLoop": "Repères : boucler la mesure choisie",
+  "shortcuts.editToggle": "Activer / quitter le mode édition",
+  "shortcuts.editLeft": "Curseur : temps précédent",
+  "shortcuts.editRight": "Curseur : temps suivant",
+  "shortcuts.editUp": "Curseur : ligne ou corde au-dessus",
+  "shortcuts.editDown": "Curseur : ligne ou corde en dessous",
+  "shortcuts.editBarLeft": "Curseur : début de la mesure, puis mesure précédente",
+  "shortcuts.editBarRight": "Curseur : mesure suivante",
+  "editor.button": "Éditer",
+  "editor.button.title": "Mode édition : un curseur sur une piste, déplacé avec les flèches ou un clic (Échap pour quitter)",
   "audio.noClick": "Indisponible avec un enregistrement",
 
   "mixer.button": "Mixage",

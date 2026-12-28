@@ -8,6 +8,7 @@
 
 import { type BassRemoval, readBassRemovals } from "./bassRemoval";
 import { type ChordPick, readChordPicks } from "./chordAlternatives";
+import type { EditState } from "./editorView";
 import { EMPTY_MIX, type MixerState, readMixer } from "./mixer";
 import { baseName } from "./paths";
 import { clampTranspose } from "./transpose";
@@ -71,6 +72,8 @@ export interface ScoreTab {
   setups: Record<string, number> | null;
   /** The mixer's changes to the file's mix (view only). */
   mix: MixerState;
+  /** Edit mode as the tab was left (not kept over a reload). */
+  edit?: EditState | null;
 }
 
 export type ActiveTab = { kind: "library" } | { kind: "favorites" } | { kind: "gear" } | { kind: "score"; key: string };

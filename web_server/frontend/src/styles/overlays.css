@@ -321,3 +321,17 @@
 }
 .positions-note { margin: 4px 0 0; color: var(--text-faint); }
 .positions-note.error { color: var(--error-text); }
+
+/* Edit mode (src/editorView.ts): the cursor over the score. Above the
+ * playback cursor, and clicks go through it. Orange: apart from the playback
+ * cursor, and seen on every score theme. */
+.edit-cursor {
+  position: absolute;
+  z-index: 1100;
+  box-sizing: border-box;
+  border: 2px solid #e8710a;
+  border-radius: 2px;
+  background: rgb(232 113 10 / 22%);
+  pointer-events: none;
+  scroll-margin: 80px 40px;
+}

@@ -613,6 +613,7 @@ export const en = {
   "keys.name.shift": "Shift",
   "keys.name.space": "Space",
   "keys.name.escape": "Esc",
+  "keys.group.editor": "Editor (edit mode only)",
 
   // ── Settings ──
   "settings.title": "Settings",
@@ -1385,6 +1386,15 @@ export const en = {
   "shortcuts.tapUndo": "Tap editor: undo",
   "shortcuts.tapRemove": "Tap editor: remove the selected point",
   "shortcuts.tapLoop": "Tap editor: loop the selected bar",
+  "shortcuts.editToggle": "Edit mode on / off",
+  "shortcuts.editLeft": "Cursor: previous beat",
+  "shortcuts.editRight": "Cursor: next beat",
+  "shortcuts.editUp": "Cursor: line or string up",
+  "shortcuts.editDown": "Cursor: line or string down",
+  "shortcuts.editBarLeft": "Cursor: start of bar, then previous bar",
+  "shortcuts.editBarRight": "Cursor: next bar",
+  "editor.button": "Edit",
+  "editor.button.title": "Edit mode: a cursor on one track, moved with the arrows or a click (Esc leaves)",
   "audio.noClick": "Not available with a recording",
 
   "mixer.button": "Mixer",

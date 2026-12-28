@@ -543,3 +543,5 @@ kbd {
   align-items: center;
   padding: 8px 14px 12px;
 }
+
+.keys-table tr.keys-group td { padding-top: 14px; font-weight: 600; }
