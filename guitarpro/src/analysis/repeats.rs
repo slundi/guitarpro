@@ -13,7 +13,7 @@
 //! and the order a score plays in ([`repeats_analysis`]), and a song's
 //! simile marks ([`simile_runs`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
@@ -21,10 +21,10 @@ use crate::model::directions::direction_to_jump;
 use crate::model::legacy::headers::MeasureHeader;
 use crate::model::legacy::{song::Song, track::Track as LegacyTrack};
 use crate::model::optimized::{
-    beat::{Beat, Voice},
+    beat::Voice,
     global::MeasureIndex,
-    note::{Note, NoteValue, PitchStep, TieType},
-    timeline::{Arrangement, EndingPlan, JumpKind, MeasureDef, ending_spans},
+    note::TieType,
+    timeline::{Arrangement, DEFAULT_QUARTER, EndingPlan, JumpKind, MeasureDef, ending_spans},
     track::{MeasureData, MeasureRepeat, MeasureRepeatKind, Track},
 };
 
@@ -49,10 +49,19 @@ pub enum SimileMark {
 /// that should be annotated; all others retain their original content.
 ///
 /// Rules:
-/// - Measures that already carry a `MeasureRepeat` in the input are ignored
-///   (they can neither serve as a template nor receive a new mark).
-/// - A measure at position > 0 whose `MeasureDef` introduces a new
-///   time-signature cannot carry a simile mark.
+/// - Measures that already carry a `MeasureRepeat` or a Guitar Pro simile
+///   mark are ignored (they can neither serve as a template nor receive a
+///   new mark).
+/// - Bars match when everything drawn in them does: notes with their ties,
+///   techniques and fingerings, and beats with their dynamics, chords and
+///   effects.
+/// - A bar with lyrics or text, or tied to a neighbouring bar, is always
+///   written out.
+/// - Chord names are the exception: a repeat may leave them out, not add
+///   others.
+/// - A bar of rests gets no `%`, and a block of them no `%%` or `%%%%`.
+/// - No mark reaches across the start of a section: a time or key signature,
+///   clef, repeat barline, ending, jump sign or marker.
 /// - For `Double` / `Fourth`, all template measures must be original (not
 ///   themselves annotated in this pass, except as `Single`).
 /// - `Single` marks may chain: `A %` followed by the same content again
@@ -64,18 +73,42 @@ pub fn detect_repeats(
     let measure_indices: Vec<MeasureIndex> = track.measures.keys().copied().collect();
     let n = measure_indices.len();
 
-    // Build a set of MeasureIndex values that open a new time signature.
-    let time_sig_change: BTreeMap<MeasureIndex, bool> = timeline
-        .iter()
-        .map(|md| (md.index, md.time_signature.is_some()))
-        .collect();
+    let sections = section_starts(track, timeline);
+    // Whether the bars at `positions` are all in the section of the one before.
+    let unbroken = |mut positions: std::ops::Range<usize>| {
+        positions.all(|position| !sections.contains(&measure_indices[position]))
+    };
 
     // Pre-compute fingerprints from original track data (before any annotation).
-    // `None` means the measure already has a repeat or is otherwise unsuitable.
+    // `None` means the measure already has a repeat or is otherwise unsuitable,
+    // as is a measure tied to its neighbour: both sides of the tie are drawn.
+    let tied_in: Vec<bool> = measure_indices
+        .iter()
+        .map(|idx| track.measures.get(idx).is_some_and(tied_from_before))
+        .collect();
     let fingerprints: Vec<Option<MeasureFingerprint>> = measure_indices
         .iter()
-        .map(|idx| track.measures.get(idx).and_then(fingerprint_measure))
+        .enumerate()
+        .map(|(position, idx)| {
+            let tied = tied_in[position] || tied_in.get(position + 1) == Some(&true);
+            track
+                .measures
+                .get(idx)
+                .filter(|_| !tied)
+                .and_then(fingerprint_measure)
+        })
         .collect();
+    let sounding: Vec<bool> = measure_indices
+        .iter()
+        .map(|idx| track.measures.get(idx).is_some_and(has_notes))
+        .collect();
+
+    let repeats = |earlier: usize, later: usize| {
+        fingerprints[earlier]
+            .as_ref()
+            .zip(fingerprints[later].as_ref())
+            .is_some_and(|(earlier, later)| earlier.repeated_by(later))
+    };
 
     let mut result: BTreeMap<MeasureIndex, SimileMark> = BTreeMap::new();
     // Track which positions we have annotated in this pass.
@@ -85,62 +118,32 @@ pub fn detect_repeats(
     while i < n {
         let idx = measure_indices[i];
 
-        // A time-signature change (other than at the very first measure) blocks all marks.
-        if i > 0 && *time_sig_change.get(&idx).unwrap_or(&false) {
-            i += 1;
-            continue;
-        }
-
         // --- Try Fourth (i..i+4 repeats i-4..i) ---------------------------------
         if i >= 4 && i + 4 <= n {
             // All four template measures must be non-annotated.
             let template_ok = (i - 4..i).all(|j| !annotated[j]);
-            let fp_ok = template_ok
-                && (0..4).all(|k| {
-                    fingerprints[i - 4 + k].is_some()
-                        && fingerprints[i + k].is_some()
-                        && fingerprints[i - 4 + k] == fingerprints[i + k]
-                });
-            if fp_ok {
-                // No time-sig change is allowed inside the repeated block.
-                let inner_ok = (1..4).all(|k| {
-                    !*time_sig_change
-                        .get(&measure_indices[i + k])
-                        .unwrap_or(&false)
-                });
-                if inner_ok {
-                    for k in 0..4 {
-                        result.insert(measure_indices[i + k], SimileMark::Fourth);
-                        annotated[i + k] = true;
-                    }
-                    i += 4;
-                    continue;
+            let fp_ok = template_ok && (0..4).all(|k| repeats(i - 4 + k, i + k));
+            if fp_ok && unbroken(i - 3..i + 4) && (i..i + 4).any(|j| sounding[j]) {
+                for k in 0..4 {
+                    result.insert(measure_indices[i + k], SimileMark::Fourth);
+                    annotated[i + k] = true;
                 }
+                i += 4;
+                continue;
             }
         }
 
         // --- Try Double (i..i+2 repeats i-2..i) ----------------------------------
         if i >= 2 && i + 2 <= n {
             let template_ok = (i - 2..i).all(|j| !annotated[j]);
-            let fp_ok = template_ok
-                && fingerprints[i - 2].is_some()
-                && fingerprints[i].is_some()
-                && fingerprints[i - 2] == fingerprints[i]
-                && fingerprints[i - 1].is_some()
-                && fingerprints[i + 1].is_some()
-                && fingerprints[i - 1] == fingerprints[i + 1];
-            if fp_ok {
-                let inner_ok = !*time_sig_change
-                    .get(&measure_indices[i + 1])
-                    .unwrap_or(&false);
-                if inner_ok {
-                    result.insert(measure_indices[i], SimileMark::Double);
-                    result.insert(measure_indices[i + 1], SimileMark::Double);
-                    annotated[i] = true;
-                    annotated[i + 1] = true;
-                    i += 2;
-                    continue;
-                }
+            let fp_ok = template_ok && repeats(i - 2, i) && repeats(i - 1, i + 1);
+            if fp_ok && unbroken(i - 1..i + 2) && (sounding[i] || sounding[i + 1]) {
+                result.insert(measure_indices[i], SimileMark::Double);
+                result.insert(measure_indices[i + 1], SimileMark::Double);
+                annotated[i] = true;
+                annotated[i + 1] = true;
+                i += 2;
+                continue;
             }
         }
 
@@ -150,11 +153,7 @@ pub fn detect_repeats(
             // Allow the previous measure to be already annotated as Single (chaining).
             let template_ok =
                 !annotated[i - 1] || result.get(&prev_idx) == Some(&SimileMark::Single);
-            if template_ok
-                && fingerprints[i - 1].is_some()
-                && fingerprints[i].is_some()
-                && fingerprints[i - 1] == fingerprints[i]
-            {
+            if template_ok && sounding[i] && unbroken(i..i + 1) && repeats(i - 1, i) {
                 result.insert(idx, SimileMark::Single);
                 annotated[i] = true;
                 i += 1;
@@ -738,119 +737,144 @@ pub fn track_simile_runs(track: &LegacyTrack) -> Vec<SimileRun> {
 }
 
 // ---------------------------------------------------------------------------
-// Internal fingerprinting
+// Comparing bars
 // ---------------------------------------------------------------------------
 
-/// Musical identity of a measure (voices, beats, note pitches/frets, rhythms).
-/// Display and GP-roundtrip metadata are intentionally excluded.
-#[derive(PartialEq, Eq)]
-struct MeasureFingerprint(Vec<VoiceFingerprint>);
-
-#[derive(PartialEq, Eq)]
-struct VoiceFingerprint {
-    voice_id: u8,
-    beats: Vec<BeatFingerprint>,
+/// The bars that start a section: no mark reaches into one from before it.
+fn section_starts(track: &Track, timeline: &[MeasureDef]) -> BTreeSet<MeasureIndex> {
+    let ends_section = |measure: &MeasureDef| {
+        measure
+            .navigation
+            .iter()
+            .any(|event| !matches!(event.kind, JumpKind::RepeatOpen | JumpKind::Segno))
+            || measure
+                .barline_right
+                .as_ref()
+                .is_some_and(|barline| barline.ending.is_some())
+    };
+    let mut starts: BTreeSet<MeasureIndex> = timeline
+        .iter()
+        .filter(|measure| {
+            measure.time_signature.is_some()
+                || measure.key_signature.is_some()
+                || measure.marker.is_some()
+                || measure.has_navigation(JumpKind::RepeatOpen)
+                || measure.has_navigation(JumpKind::Segno)
+                || measure.has_navigation(JumpKind::Coda)
+                || measure
+                    .barline_left
+                    .as_ref()
+                    .is_some_and(|barline| barline.ending.is_some())
+        })
+        .map(|measure| measure.index)
+        .collect();
+    starts.extend(
+        timeline
+            .windows(2)
+            .filter(|pair| ends_section(&pair[0]))
+            .map(|pair| pair[1].index),
+    );
+    starts.extend(
+        track
+            .measures
+            .iter()
+            .filter(|(_, data)| data.clef.is_some())
+            .map(|(index, _)| *index),
+    );
+    starts
 }
 
-#[derive(PartialEq, Eq)]
-struct BeatFingerprint {
-    dur_base: u8,
-    dur_dots: u8,
-    tuplet: Option<(u8, u8)>,
-    is_rest: bool,
-    notes: Vec<NoteFingerprint>,
+/// Whether a bar has a note to play.
+fn has_notes(data: &MeasureData) -> bool {
+    data.voices
+        .values()
+        .flat_map(|voice| &voice.beats)
+        .any(|beat| !beat.gp_rest && !beat.notes.is_empty())
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-struct NoteFingerprint {
-    key: u32,
-    /// Note continues from the previous measure (silent attack, pitch already ringing).
-    is_tie_end: bool,
-    /// Note rings into the next measure (tie chain continues past the barline).
-    is_tie_start: bool,
+/// Whether a bar must be written out for the words it has of its own.
+fn has_words(data: &MeasureData) -> bool {
+    data.voices
+        .values()
+        .flat_map(|voice| &voice.beats)
+        .any(|beat| {
+            !beat.lyrics.is_empty() || !beat.gp_text.is_empty() || !beat.staff_texts.is_empty()
+        })
 }
 
-// --- helpers ---
+/// Whether a bar starts with a note tied from the bar before.
+fn tied_from_before(data: &MeasureData) -> bool {
+    data.voices
+        .values()
+        .filter_map(|voice| voice.beats.first())
+        .flat_map(|beat| &beat.notes)
+        .any(|note| note.tie.is_some_and(TieType::ends_tie))
+}
 
-fn note_value_to_u8(v: NoteValue) -> u8 {
-    match v {
-        NoteValue::Whole => 0,
-        NoteValue::Half => 1,
-        NoteValue::Quarter => 2,
-        NoteValue::Eighth => 3,
-        NoteValue::Sixteenth => 4,
-        NoteValue::ThirtySecond => 5,
-        NoteValue::SixtyFourth => 6,
-        NoteValue::HundredTwentyEighth => 7,
-        NoteValue::Other(n) => 8u8.saturating_add(n.min(247) as u8),
+/// What a bar draws, to compare it with another.
+struct MeasureFingerprint {
+    /// Everything but the chord names.
+    drawn: String,
+    /// The chords named in it: voice, onset and name.
+    chords: Vec<(u8, u32, String)>,
+}
+
+impl MeasureFingerprint {
+    /// Whether `later` can be written as a repeat of this bar. It may leave
+    /// out this bar's chord names, which still hold, but not bring others.
+    fn repeated_by(&self, later: &Self) -> bool {
+        self.drawn == later.drawn && (later.chords.is_empty() || self.chords == later.chords)
     }
 }
 
-fn pitch_step_to_u8(s: PitchStep) -> u8 {
-    match s {
-        PitchStep::C => 0,
-        PitchStep::D => 1,
-        PitchStep::E => 2,
-        PitchStep::F => 3,
-        PitchStep::G => 4,
-        PitchStep::A => 5,
-        PitchStep::B => 6,
-    }
-}
-
-/// Encode a note's musical identity as a `u32` key.
-///
-/// Tab notes use string+fret; pitch notes use step+alter+octave; ghost/rest notes → 0.
-fn note_key(note: &Note) -> u32 {
-    if let (Some(s), Some(f)) = (note.string, note.fret) {
-        // Tab: bit 24 set | string in 16..23 | fret in 0..15
-        (1u32 << 24) | ((s as u32) << 16) | (f as u32)
-    } else if let Some(p) = &note.pitch {
-        // Pitch: step in 16..23 | (alter+2) in 8..15 | octave in 0..7
-        ((pitch_step_to_u8(p.step) as u32) << 16)
-            | (((p.alter + 2) as u8 as u32) << 8)
-            | (p.octave as u32)
-    } else {
-        0
-    }
-}
-
-fn fingerprint_note(note: &Note) -> NoteFingerprint {
-    NoteFingerprint {
-        key: note_key(note),
-        is_tie_end: note.tie.is_some_and(TieType::ends_tie),
-        is_tie_start: note.tie.is_some_and(TieType::starts_tie),
-    }
-}
-
-fn fingerprint_beat(beat: &Beat) -> BeatFingerprint {
-    let mut notes: Vec<NoteFingerprint> = beat.notes.iter().map(fingerprint_note).collect();
-    notes.sort();
-    BeatFingerprint {
-        dur_base: note_value_to_u8(beat.duration.base),
-        dur_dots: beat.duration.dots,
-        tuplet: beat.duration.tuplet.map(|t| (t.actual, t.normal)),
-        is_rest: beat.is_rest(),
-        notes,
-    }
-}
-
-fn fingerprint_voice(voice: &Voice) -> VoiceFingerprint {
-    VoiceFingerprint {
-        voice_id: voice.voice_id,
-        beats: voice.beats.iter().map(fingerprint_beat).collect(),
-    }
-}
-
-/// Returns `None` if the measure already has a `MeasureRepeat` (unsuitable as
-/// template or repeat target).
-fn fingerprint_measure(md: &MeasureData) -> Option<MeasureFingerprint> {
-    if md.repeat.is_some() {
+/// `None` if the bar takes no part in repeats: it already is one, or has
+/// words of its own.
+fn fingerprint_measure(data: &MeasureData) -> Option<MeasureFingerprint> {
+    if data.repeat.is_some() || data.gp_simile_mark.is_some() || has_words(data) {
         return None;
     }
-    let mut voices: Vec<VoiceFingerprint> = md.voices.values().map(fingerprint_voice).collect();
-    voices.sort_by_key(|v| v.voice_id);
-    Some(MeasureFingerprint(voices))
+    let mut voices: Vec<(u8, &Voice)> =
+        data.voices.iter().map(|(id, voice)| (*id, voice)).collect();
+    voices.sort_by_key(|(id, _)| *id);
+    let mut drawn = Vec::new();
+    let mut chords = Vec::new();
+    for (id, voice) in voices {
+        let onsets = voice.beat_starts(DEFAULT_QUARTER);
+        let mut beats = Vec::new();
+        for (beat, onset) in voice.beats.iter().zip(onsets) {
+            if beat.gp_empty {
+                continue;
+            }
+            let mut value = serde_json::to_value(beat).ok()?;
+            let fields = value.as_object_mut()?;
+            for key in ["chord", "gp_chord"] {
+                if let Some(chord) = fields.remove(key).filter(|chord| !chord.is_null()) {
+                    chords.push((id, onset, chord.to_string()));
+                }
+            }
+            // Where the beat is, as played rather than as stored.
+            fields.insert("tick_offset".to_owned(), onset.into());
+            // A slur's number only tells it from the others.
+            if let Some(slur) = fields.get_mut("slur").and_then(|slur| slur.as_object_mut()) {
+                slur.remove("slur_id");
+            }
+            // A chord's notes in any order.
+            if let Some(notes) = fields
+                .get_mut("notes")
+                .and_then(|notes| notes.as_array_mut())
+            {
+                notes.sort_by_cached_key(ToString::to_string);
+            }
+            beats.push(value);
+        }
+        if !beats.is_empty() {
+            drawn.push((id, beats));
+        }
+    }
+    Some(MeasureFingerprint {
+        drawn: serde_json::to_string(&drawn).ok()?,
+        chords,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -865,7 +889,7 @@ mod tests {
     use crate::model::optimized::{
         beat::{Beat, Duration, Voice},
         global::{InstrumentId, MeasureIndex, TrackId},
-        note::{Note, NoteValue, Pitch, PitchStep},
+        note::{Note, NoteValue, Pitch, PitchStep, Technique, TechniqueKind, TieType},
         timeline::MeasureDef,
         track::{MeasureData, Track},
     };
@@ -1223,5 +1247,111 @@ mod tests {
         );
         assert!(md1.repeat.is_some(), "repeat should be set after apply");
         assert_eq!(md1.repeat.as_ref().unwrap().kind, MeasureRepeatKind::Single);
+    }
+
+    fn marks(measures: Vec<MeasureData>, timeline: &[MeasureDef]) -> Vec<(u16, SimileMark)> {
+        detect_repeats(&empty_track_with_measures(measures), timeline)
+            .into_iter()
+            .map(|(index, mark)| (index.0, mark))
+            .collect()
+    }
+
+    fn c_bar(index: u16) -> MeasureData {
+        measure_with_beats(index, vec![quarter_beat(pitch(PitchStep::C))])
+    }
+
+    /// Bars differing only in how a note is played are not the same.
+    #[test]
+    fn a_technique_tells_bars_apart() {
+        let mut muted = quarter_beat(pitch(PitchStep::C));
+        muted.notes[0].techniques.push(Technique {
+            kind: TechniqueKind::LetRing,
+            params: crate::model::optimized::note::TechniqueParams::None,
+        });
+        let result = marks(
+            vec![c_bar(0), measure_with_beats(1, vec![muted])],
+            &empty_timeline(2),
+        );
+        assert!(result.is_empty());
+    }
+
+    /// A bar with text of its own stays written out.
+    #[test]
+    fn words_keep_a_bar_written_out() {
+        let worded = || {
+            let mut beat = quarter_beat(pitch(PitchStep::C));
+            beat.gp_text = "solo".to_owned();
+            measure_with_beats(1, vec![beat])
+        };
+        assert!(marks(vec![c_bar(0), worded()], &empty_timeline(2)).is_empty());
+    }
+
+    /// Silent bars stay rests, one by one or in pairs.
+    #[test]
+    fn rest_bars_get_no_mark() {
+        let measures = (0..4).map(|i| measure_with_beats(i, vec![])).collect();
+        assert!(marks(measures, &empty_timeline(4)).is_empty());
+    }
+
+    /// A marker starts a section: its first bar is written out.
+    #[test]
+    fn a_section_starts_written_out() {
+        let mut timeline = empty_timeline(3);
+        timeline[1].marker = Some(crate::model::optimized::timeline::Marker {
+            kind: crate::model::optimized::timeline::MarkerKind::Verse,
+            label: "B".to_owned(),
+            gp_color: None,
+        });
+        let result = marks(vec![c_bar(0), c_bar(1), c_bar(2)], &timeline);
+        assert_eq!(result, vec![(2, SimileMark::Single)]);
+    }
+
+    /// A note tied over a barline is drawn on both sides of it.
+    #[test]
+    fn tied_bars_stay_written_out() {
+        let mut tied = quarter_beat(pitch(PitchStep::C));
+        tied.notes[0].tie = Some(TieType::End);
+        let result = marks(
+            vec![c_bar(0), c_bar(1), measure_with_beats(2, vec![tied])],
+            &empty_timeline(3),
+        );
+        assert!(result.is_empty(), "bar 2 sends the tie, bar 3 receives it");
+    }
+
+    /// A repeat may leave a chord name out, not add one.
+    #[test]
+    fn a_new_chord_name_keeps_a_bar_written_out() {
+        let named = |index| {
+            let mut beat = quarter_beat(pitch(PitchStep::C));
+            beat.gp_chord = Some(crate::model::optimized::beat::GpChord {
+                new_format: true,
+                length: 6,
+                sharp: false,
+                root: 0,
+                kind: 0,
+                extension: 0,
+                bass: 0,
+                tonality: 0,
+                add: false,
+                name: "C5".to_owned(),
+                fifth: 0,
+                ninth: 0,
+                eleventh: 0,
+                first_fret: 1,
+                strings: Vec::new(),
+                barres: Vec::new(),
+                omissions: Vec::new(),
+                fingerings: Vec::new(),
+                show: true,
+                gpif_id: None,
+            });
+            measure_with_beats(index, vec![beat])
+        };
+        let timeline = empty_timeline(2);
+        assert_eq!(
+            marks(vec![named(0), c_bar(1)], &timeline),
+            vec![(1, SimileMark::Single)]
+        );
+        assert!(marks(vec![c_bar(0), named(1)], &timeline).is_empty());
     }
 }

@@ -7,6 +7,7 @@ mod chords;
 mod fingers;
 mod groups;
 mod guitar;
+mod repeats;
 mod scales;
 mod spanners;
 mod staves;
@@ -26,7 +27,7 @@ use guitarpro::model::optimized::note::{
 };
 use guitarpro::model::optimized::spans::BeatRef;
 use guitarpro::model::optimized::timeline::{BarlineStyle, DEFAULT_QUARTER, JumpKind, MeasureDef};
-use guitarpro::model::optimized::track::{Clef, MeasureData, MeasureRepeatKind};
+use guitarpro::model::optimized::track::{Clef, MeasureData};
 
 pub(crate) use groups::flag_count;
 pub(crate) use guitar::{
@@ -40,6 +41,8 @@ pub(crate) use staves::TabPlan;
 pub(crate) use ties::{NoteRef, PlannedTie};
 
 use crate::options::{ChordDisplay, ChordSource, RenderError, RenderOptions};
+
+pub(crate) use repeats::{RepeatSign, span as repeat_span};
 
 /// A track's staves, ready to lay out.
 #[derive(Debug, PartialEq)]
@@ -98,7 +101,7 @@ pub(crate) enum BarContent {
     /// No notes: a whole-bar rest.
     Rest,
     /// A measure-repeat sign.
-    Repeat(MeasureRepeatKind),
+    Repeat(RepeatSign),
 }
 
 #[derive(Debug, PartialEq)]
@@ -341,6 +344,7 @@ pub(crate) fn plan_staff(
             ChordSource::Detected | ChordSource::Given(_) => ChordDisplay::Off,
         },
     };
+    let repeats = repeats::signs(track, &score.timeline, first, options.detect_repeats);
     let mut bars = Vec::with_capacity(end - first);
     for (position, measure) in score.timeline.iter().enumerate().take(end) {
         let data = track.measures.get(&measure.index);
@@ -375,22 +379,25 @@ pub(crate) fn plan_staff(
             previous_key,
             time,
             time_changed: time_changed || position == first,
-            content: bar_content(
-                data,
-                key_fifths,
-                quarter,
-                &bounds,
-                flats,
-                look,
-                &|voice, beat| {
-                    let at = BeatRef {
-                        measure: measure.index,
-                        voice,
-                        beat,
-                    };
-                    octaves.get(&at).copied().unwrap_or(0)
-                },
-            ),
+            content: match repeats.get(position).copied().flatten() {
+                Some(sign) => BarContent::Repeat(sign),
+                None => bar_content(
+                    data,
+                    key_fifths,
+                    quarter,
+                    &bounds,
+                    flats,
+                    look,
+                    &|voice, beat| {
+                        let at = BeatRef {
+                            measure: measure.index,
+                            voice,
+                            beat,
+                        };
+                        octaves.get(&at).copied().unwrap_or(0)
+                    },
+                ),
+            },
             repeat_open: measure.has_navigation(JumpKind::RepeatOpen),
             repeat_close: measure.has_navigation(JumpKind::RepeatClose),
             right_barline: right_barline(measure, data),
@@ -533,9 +540,6 @@ fn bar_content(
     let Some(data) = data else {
         return BarContent::Rest;
     };
-    if let Some(repeat) = &data.repeat {
-        return BarContent::Repeat(repeat.kind);
-    }
     let mut ids: Vec<u8> = data
         .voices
         .iter()

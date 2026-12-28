@@ -27,6 +27,8 @@ fraction = "0.17.1"
 postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 quick-xml = { version = "0.43", features = ["serialize"] }
 serde = { version = "1.0.230", features = ["derive"] }
+# Compares bars for repeat detection (analysis::repeats).
+serde_json = "1"
 thiserror = "2.0.27"
 twox-hash = { version = "2.1.5", default-features = false, features = ["xxhash3_64", "std"] }
 # Deflate (and stored) is all GP7 and MuseScore archives use; zip's other
@@ -34,4 +36,3 @@ twox-hash = { version = "2.1.5", default-features = false, features = ["xxhash3_
 zip = { version = "9.10.1", default-features = false, features = ["deflate", "time"] }
 
 [dev-dependencies]
-serde_json = "1"

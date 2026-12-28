@@ -252,6 +252,7 @@ fn every_test_file_renders() -> TestResult {
         // Every track, on A4 pages.
         let options = RenderOptions {
             tracks: (0..loaded.score.tracks.len()).collect(),
+            detect_repeats: rendered % 2 == 0,
             ..RenderOptions::default()
         };
         let scene = layout_scene(&loaded, &font, &options)?;

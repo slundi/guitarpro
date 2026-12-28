@@ -90,6 +90,10 @@ pub struct DrawArgs {
     #[bpaf(long("detect-chords"))]
     pub detect_chords: bool,
 
+    /// Draw bars that repeat the ones before as measure-repeat signs
+    #[bpaf(long("detect-repeats"))]
+    pub detect_repeats: bool,
+
     /// Color the notes by fretting finger (the file's, else worked out),
     /// the finger's number beside each head
     #[bpaf(long)]
@@ -218,6 +222,7 @@ pub fn options(args: &DrawArgs, loaded: &LoadedScore) -> anyhow::Result<RenderOp
         } else {
             ChordSource::File
         },
+        detect_repeats: args.detect_repeats,
         fingering: (args.fingering || args.finger_colors.is_some()).then(|| FingerColoring {
             colors: args.finger_colors.unwrap_or_default(),
             source: FingerSource::FileThenAnalysis,
@@ -337,6 +342,7 @@ pub mod tests {
             tab_spacing: 1.5,
             chords: ChordDisplay::Names,
             detect_chords: false,
+            detect_repeats: false,
             fingering: false,
             finger_colors: None,
             scales: false,

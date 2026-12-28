@@ -373,6 +373,10 @@ pub struct RenderOptions {
     pub tab_line_spacing: f32,
     pub chords: ChordDisplay,
     pub chord_source: ChordSource,
+    /// Draw bars that repeat the ones before as measure-repeat signs
+    /// (`%`, and two or four bars under one). The score stays as it is; its
+    /// own signs are drawn either way.
+    pub detect_repeats: bool,
     /// The scales played; `None`: not shown.
     pub scales: Option<ScaleDisplay>,
     /// Notes colored by finger; `None`: not.
@@ -411,6 +415,7 @@ impl Default for RenderOptions {
             tab_line_spacing: DEFAULT_TAB_LINE_SPACING,
             chords: ChordDisplay::default(),
             chord_source: ChordSource::File,
+            detect_repeats: false,
             scales: None,
             fingering: None,
             hammer_letters: true,

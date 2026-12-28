@@ -35,7 +35,7 @@ use crate::heading::Headings;
 use crate::options::RenderOptions;
 use crate::prepare::{
     BarContent, BreakKind, Join, NoteRef, PlannedBar, PlannedBeat, PlannedGrace, PlannedNote,
-    PlannedTuplet, PlannedVoice, Roll, StaffPlan,
+    PlannedTuplet, PlannedVoice, RepeatSign, Roll, StaffPlan, repeat_span,
 };
 use crate::scene::{
     BarScene, Item, NotePlace, Page, Rgb, Scene, StaffKind, StaffPlace, SystemScene,
@@ -62,6 +62,8 @@ const MIN_BAR_WIDTH: f32 = 5.0;
 const GRACE_GAP: f32 = 0.3;
 /// Room left of the staves for the bracket joining a score and its tab.
 const BRACKET_ROOM: f32 = 1.0;
+/// Where the number over a sign of two or four bars goes.
+const REPEAT_NUMBER_Y: f32 = -1.5;
 /// The least distance from the standard staff's bottom line to the tab's
 /// top line.
 const STAFF_DISTANCE: f32 = 3.0;
@@ -477,9 +479,13 @@ fn break_systems(
             let per = usize::from(per.max(1));
             let mut start = 0;
             for position in 1..bar_count {
-                if position - start >= per || breaks.contains_key(&position) {
+                if breaks.contains_key(&position) {
                     push(start..position);
                     start = position;
+                } else if position - start >= per {
+                    let at = break_before(plans, start, position);
+                    push(start..at);
+                    start = at;
                 }
             }
             push(start..bar_count);
@@ -492,12 +498,18 @@ fn break_systems(
             let mut width = opener(0);
             for position in 1..bar_count {
                 let more = measure_bar(setup, plans, position, false);
-                if breaks.contains_key(&position)
-                    || width + more > line - if start == 0 { indent } else { 0.0 }
-                {
+                if breaks.contains_key(&position) {
                     push(start..position);
                     start = position;
                     width = opener(position);
+                } else if width + more > line - if start == 0 { indent } else { 0.0 } {
+                    let at = break_before(plans, start, position);
+                    push(start..at);
+                    start = at;
+                    width = opener(at)
+                        + (at + 1..=position)
+                            .map(|carried| measure_bar(setup, plans, carried, false))
+                            .sum::<f32>();
                 } else {
                     width += more;
                 }
@@ -506,6 +518,26 @@ fn break_systems(
         }
     }
     systems
+}
+
+/// Where to end the system starting at `start` that is full before
+/// `position`: there, or earlier so a repeat sign's bars stay together.
+fn break_before(plans: &[StaffPlan], start: usize, position: usize) -> usize {
+    let joined = |at: usize| {
+        plans.iter().any(|plan| {
+            matches!(
+                plan.bars.get(at).map(|bar| &bar.content),
+                Some(BarContent::Repeat(RepeatSign {
+                    place: Some(1..),
+                    ..
+                }))
+            )
+        })
+    };
+    (start + 1..=position)
+        .rev()
+        .find(|&at| !joined(at))
+        .unwrap_or(position)
 }
 
 /// The width of the signs opening a system at `position` (with the space
@@ -524,6 +556,7 @@ fn measure_bar(setup: &Setup, plans: &[StaffPlan], position: usize, opens: bool)
         position,
         system: 0,
         system_start: if opens { position } else { 0 },
+        system_end: position + 1,
         stretch: 1.0,
     };
     let mut bars: Vec<TrackBar> = plans.iter().map(|_| TrackBar::default()).collect();
@@ -836,6 +869,7 @@ fn layout_system(
             position,
             system,
             system_start: first,
+            system_end: planned.bars.end,
             stretch,
         };
         let mut bars: Vec<TrackBar> = plans.iter().map(|_| TrackBar::default()).collect();
@@ -1212,8 +1246,10 @@ struct BarContext<'a> {
     plans: &'a [StaffPlan],
     position: usize,
     system: usize,
-    /// The plan position of the system's first bar.
+    /// The plan position of the system's first bar, and of the one after its
+    /// last.
     system_start: usize,
+    system_end: usize,
     stretch: f32,
 }
 
@@ -1357,26 +1393,8 @@ fn layout_bar(context: &BarContext, opens_system: bool, start: f32, out: &mut Ba
                     tab_whole_rest(font, geometry, content_start, x, &mut track_bar.tab);
                 }
             }
-            BarContent::Repeat(kind) => {
-                let glyph = match kind {
-                    MeasureRepeatKind::Single => Glyph::Repeat1Bar,
-                    MeasureRepeatKind::Double => Glyph::Repeat2Bars,
-                    MeasureRepeatKind::Fourth => Glyph::Repeat4Bars,
-                    MeasureRepeatKind::Slash => Glyph::RepeatBarSlash,
-                };
-                if track.score {
-                    centred(font, glyph, 2.0, content_start, x, &mut track_bar.score);
-                }
-                if let Some(geometry) = &track.tab {
-                    centred(
-                        font,
-                        glyph,
-                        geometry.middle(),
-                        content_start,
-                        x,
-                        &mut track_bar.tab,
-                    );
-                }
+            BarContent::Repeat(sign) => {
+                repeat_sign(context, *sign, track, content_start, x, track_bar)
             }
         }
         track_bar.barlines.push(PendingBarline {
@@ -2550,6 +2568,62 @@ fn draw_track_groups(
 /// The highest and lowest y of some items.
 fn vertical_span(font: &SmuflFont, items: &[Item]) -> (f32, f32) {
     items_extent(font, items, (f32::INFINITY, f32::NEG_INFINITY))
+}
+
+/// A measure-repeat sign on a track's staves, in the bar between `start` and
+/// `end`. The sign of two or four bars goes once, on the barline in their
+/// middle; bars split between systems draw one each.
+fn repeat_sign(
+    context: &BarContext,
+    sign: RepeatSign,
+    track: &TrackSetup,
+    start: f32,
+    end: f32,
+    track_bar: &mut TrackBar,
+) {
+    let glyph = match sign.kind {
+        MeasureRepeatKind::Single => Glyph::Repeat1Bar,
+        MeasureRepeatKind::Double => Glyph::Repeat2Bars,
+        MeasureRepeatKind::Fourth => Glyph::Repeat4Bars,
+        MeasureRepeatKind::Slash => Glyph::RepeatBarSlash,
+    };
+    let length = repeat_span(sign.kind);
+    let whole = sign.place.map(usize::from).filter(|place| {
+        context.position.checked_sub(*place).is_some_and(|first| {
+            first >= context.system_start && first + length <= context.system_end
+        })
+    });
+    let (start, end) = match whole {
+        Some(place) if place + 1 == length / 2 => (end, end),
+        Some(_) => return,
+        None => (start, end),
+    };
+    let font = context.font;
+    if track.score {
+        centred(font, glyph, 2.0, start, end, &mut track_bar.score);
+    }
+    if let Some(geometry) = &track.tab {
+        centred(
+            font,
+            glyph,
+            geometry.middle(),
+            start,
+            end,
+            &mut track_bar.tab,
+        );
+    }
+    // How many bars, over the top staff.
+    let number = match sign.kind {
+        MeasureRepeatKind::Double => Glyph::TimeSig2,
+        MeasureRepeatKind::Fourth => Glyph::TimeSig4,
+        MeasureRepeatKind::Single | MeasureRepeatKind::Slash => return,
+    };
+    let items = if track.score {
+        &mut track_bar.score
+    } else {
+        &mut track_bar.tab
+    };
+    centred(font, number, REPEAT_NUMBER_Y, start, end, items);
 }
 
 fn centred(font: &SmuflFont, glyph: Glyph, y: f32, start: f32, end: f32, items: &mut Vec<Item>) {
