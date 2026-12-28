@@ -3,8 +3,8 @@
 Goal: link a score to an audio file of the same song in the user's music
 folders, and play the recording with the cursor following the score.
 
-Status (2026-12-28): planned, nothing implemented. Idea and costs:
-[`Ideas.md`](Ideas.md#audio-sync-play-a-recording-along-the-score).
+Status (2026-12-28): phase 0 (spike) done, nothing in the app yet. Idea and
+costs: [`Ideas.md`](Ideas.md#audio-sync-play-a-recording-along-the-score).
 
 ## Decisions
 
@@ -45,12 +45,10 @@ The recording ID is only a bonus.
 - `score.applyFlatSyncPoints([{ barIndex, barOccurence, barPosition,
   millisecondOffset }])` then `api.updateSyncPoints()` changes the sync
   without reloading the score.
-- **Between two sync points alphaTab interpolates linearly in score time and
-  ignores tempo changes in between.** A sparse map therefore drifts around a
-  tempo change. We give alphaTab a dense list (every played bar and every
-  tempo change) computed from the few stored anchors.
-- After the last point it stretches to the end of the audio, so the list must
-  end with a point at the end of the score.
+- Between two sync points alphaTab interpolates linearly in score **time**,
+  which already includes tempo changes: a sparse map does not drift.
+- With a single point it plays at the score's tempo afterwards. A tempo
+  factor needs a second point, so always give it one at the end of the score.
 
 ## Sync model
 
@@ -68,8 +66,8 @@ anchor = (bar_index, bar_occurrence, bar_position 0..1, audio_ms)
 - `audio_ms` may be negative for the first anchor: the recording lacks the
   start of the tab.
 
-A pure TypeScript function (`audioSync.ts`, vitest) expands anchors into flat
-sync points from the played order and tempo map.
+A pure TypeScript function (`audioSync.ts`, vitest) turns anchors into flat
+sync points (the anchors, plus the end of the score).
 
 **Limit**: the map follows the score's played order. A recording with more
 material (an extra solo) makes the cursor crawl across it; a repeat played
@@ -77,18 +75,56 @@ fewer times than written cannot be skipped.
 
 ## Phases
 
-### 0. Spike (throwaway, decides the rest)
+### 0. Spike ✅
 
-On `demo` scores and copies of a few real files, in Firefox and Chromium:
+Firefox (headless) and Chromium (Electron 45, headless), alphaTab 1.9.0,
+muted. Real files copied to `/tmp`, plus generated headerless VBR noise. Seek
+error = what is really heard after a seek (found by cross-correlation with an
+ffmpeg decode) minus the time asked for.
 
-- switching synth → external media → synth on an open score (the player is
-  destroyed and recreated: SoundFont reload, mixer, loop, speed);
-- an audio intro before bar 1, and a negative first anchor;
-- seek accuracy in VBR mp3 (browsers estimate the position; if the error is
-  over ~100 ms, serve a seek-exact alternative or warn);
-- loop range, speed (pitch kept), count-in and metronome in this mode;
-- whether `decodeAudioData` and `<audio>` agree on time zero for mp3
-  (encoder delay).
+| File                                     | Firefox      | Chromium    |
+| ---------------------------------------- | ------------ | ----------- |
+| mp3 CBR                                  | ≤ 26 ms      | ≤ 57 ms     |
+| mp3 VBR with Xing header                 | up to 1.8 s  | up to 1.1 s |
+| mp3 VBR without header (real files)      | up to 4.8 s  | up to 8.1 s |
+| mp3 VBR without header (worst case)      | up to 11.3 s | up to 6.1 s |
+| **same VBR frames in MP4, no re-encode** | ≤ 48 ms      | ≤ 52 ms     |
+| flac                                     | 0 ms         | 0 ms        |
+| ogg                                      | 0 ms         | ≤ 21 ms     |
+
+- **VBR mp3 cannot be served as is**, Xing header or not. 62 of the 1172
+  library mp3 are VBR (8 without a header).
+- Loading the whole file as a Blob changes nothing.
+- A headerless VBR file also reports a wrong duration (up to 350 s too long on
+  a 238 s song): use the server's duration.
+- `decodeAudioData` and ffmpeg agree on time zero for every file (0 ms), so
+  waveform markers and playback share a time base. (One 4-channel ogg needed a
+  second window: its downmix differs from ffmpeg's.)
+
+alphaTab, driven by a fake media handler (positions fed by hand):
+
+| Check                                 | Result                                                        |
+| ------------------------------------- | ------------------------------------------------------------- |
+| Synth → external media → synth        | works, ~100 ms each way, no SoundFont reload                  |
+| Kept across the switch                | speed, loop flag, master / metronome / count-in volumes       |
+| Lost across the switch                | playback range; from the code, track mute / solo / volume too |
+| Intro before bar 1 (first anchor > 0) | correct; negative ticks during the intro                      |
+| Negative first anchor                 | correct                                                       |
+| Second pass of a repeat               | correct (`barOccurence`)                                      |
+| Loop range                            | correct: seeks back to the start of the range                 |
+| Speed                                 | `playbackRate` set; `<audio>` keeps the pitch by default      |
+| Past the end of the score             | stops and rewinds                                             |
+| Metronome                             | **silent**: the backing-track synthesizer drops the clicks    |
+| Count-in                              | **freezes the tab** on the first position update              |
+
+**Existing bug**: the count-in freeze also happens in alphaTab's backing-track
+mode, which the app uses for GP8 files with embedded audio, and nothing in the
+app turns count-in off for them. The metronome toggle does nothing there
+either. Reproduced with alphaTab alone, not in the app.
+
+Not checked: Safari, WebKitGTK (Linux desktop app), a real `<audio>` element
+driving alphaTab's external media mode end to end, our own MP4 wrapper (ffmpeg's
+was measured).
 
 ### 1. Audio index
 
@@ -97,6 +133,7 @@ On `demo` scores and copies of a few real files, in Firefox and Chromium:
   a table of the rebuildable index database: path, size, mtime, duration,
   artist, title, album, recording and artist MBIDs, normalized artist/title
   keys. Unchanged size + mtime are skipped.
+- Flag VBR mp3 (frame bitrates differ).
 - Started by hand like the score index; `--watch` keeps it up to date.
 - API: `POST /api/audio/index`, progress, `GET /api/audio/search?q=`.
 - Tests build tiny tagged files in a temp dir; never the real music folders.
@@ -114,6 +151,11 @@ On `demo` scores and copies of a few real files, in Firefox and Chromium:
   with Remove / Find, as favorites do.
 - `GET /api/audio/file/{id}` with `Range`, streamed from disk. Only indexed ids
   whose resolved path is still under an audio root.
+- VBR mp3 is served wrapped in MP4: a header built in memory (with the encoder
+  delay as an edit list) in front of the untouched frames. No re-encoding,
+  nothing written to disk, `Range` still works.
+- On the recording: count-in off in alphaTab, playback range and mixer
+  reapplied after each source switch.
 - UI: a **Synth / Recording** source switch in the transport bar, with a picker
   (candidates + free search). The mixer shows the backing-track notice.
 
@@ -123,7 +165,9 @@ On `demo` scores and copies of a few real files, in Firefox and Chromium:
 - Controls: **Set bar 1 here** (while the audio plays), offset nudge ±10 /
   ±100 ms, tempo factor, or a second point ("this bar is here") which computes
   the factor. Saved per link.
-- Own click on beats follows the recording, to check the sync by ear.
+- Our own metronome click and count-in (Web Audio), since alphaTab's are
+  silent or broken here; the click follows the recording, to check the sync by
+  ear.
 - Warn when the score's bar count differs from the saved one.
 
 ### 4. Tap editor
