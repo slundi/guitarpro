@@ -26,6 +26,7 @@ mod merge_tracks;
 mod metadata_patch;
 mod midi_channels;
 mod midi_export;
+mod mood;
 mod mscz;
 mod mscz_convert;
 mod mscz_docs;

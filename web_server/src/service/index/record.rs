@@ -2,6 +2,7 @@
 //! `store::index::record`): a failure is kept as the entry's error.
 
 use guitarpro::analysis::bars::track_bars;
+use guitarpro::analysis::mood::{MOOD_SLICES, score_mood};
 use guitarpro::model::optimized::global::Score;
 use guitarpro::model::optimized::track::Track;
 
@@ -164,6 +165,7 @@ pub fn record_from_loaded(loaded: &LoadedFile, candidate: &Candidate) -> FileRec
         tracks,
         fingerprint: Fingerprint::from_song(&candidate.path, &loaded.song),
         notation,
+        mood: score_mood(score, MOOD_SLICES).to_bytes(),
     }
 }
 

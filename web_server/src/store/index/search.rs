@@ -18,7 +18,7 @@ use super::effort::{self, EffortLevel};
 use super::melody::{NotePattern, bar_marks_from_blob};
 use super::passage::{PassageSearch, RunHit};
 use super::record::{TrackNotation, TrackRecord};
-use super::store::{EFFORT_COLUMNS, effort_from_row, style_from_row};
+use super::store::{EFFORT_COLUMNS, effort_from_row, moods_of, style_from_row};
 use super::text;
 use super::timing::{log_total, timed};
 use super::{IndexError, root_range};
@@ -231,6 +231,9 @@ pub struct SearchHit {
     /// With a grouping: the group's key ([`GroupCount::key`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// A song's version only: its moodbar, (energy, register) pairs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mood: Option<Vec<u8>>,
 }
 
 /// Where a track first plays the searched notes, or its longest run
@@ -1460,6 +1463,7 @@ fn hit_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PageHit> {
             note_matches: Vec::new(),
             cover: None,
             group: None,
+            mood: None,
         },
     ))
 }
@@ -1481,6 +1485,11 @@ fn complete_hits(
         _ => HashMap::new(),
     };
     let tracks = timed("completion: tracks", || tracks_of(conn, &ids))?;
+    // Only a song's versions show their moodbar.
+    let moods = match params.song {
+        Some(_) => timed("completion: moods", || moods_of(conn, &ids))?,
+        None => HashMap::new(),
+    };
     let note_matches = match (&params.notes, page.runs) {
         (Some(pattern), _) => timed("completion: notes", || note_matches_of(conn, &ids, pattern))?,
         (None, Some(hits)) => run_matches_of(hits, &ids),
@@ -1495,6 +1504,7 @@ fn complete_hits(
             keys.push(key.clone());
         }
         hit.group = key;
+        hit.mood = moods.get(&id).cloned();
         // Read, not taken: grouped by tag, a file may be there twice.
         if let Some(found) = details.get(&hit.path).cloned() {
             hit.year = found.year;
@@ -2825,6 +2835,24 @@ mod tests {
             },
         );
         assert_eq!(versions, ["01 - Aces High", "aces  high", "Aces High"]);
+
+        // A version carries its moodbar; a plain result doesn't.
+        let moods = |song: Option<String>| {
+            let params = SearchParams {
+                song,
+                limit: DEFAULT_LIMIT,
+                ..SearchParams::default()
+            };
+            let found = search(&conn, Path::new("/music"), &params, &HashSet::new());
+            let found = found.expect("search").results;
+            found.into_iter().map(|hit| hit.mood).collect::<Vec<_>>()
+        };
+        assert!(
+            moods(Some(aces.key.clone()))
+                .iter()
+                .all(|mood| mood.as_deref() == Some(&[200, 100, 0, 0]))
+        );
+        assert!(moods(None).iter().all(Option::is_none));
     }
 
     #[test]

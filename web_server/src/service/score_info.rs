@@ -13,6 +13,7 @@ use super::track_info;
 use super::track_style::{PlayingStyle, track_style};
 use crate::store::index::effort::{self, EffortLevel, TrackEffort};
 use crate::store::userdata::favorite_tracks::FavoriteTrack;
+use guitarpro::analysis::mood::{MOOD_SLICES, score_mood};
 
 #[derive(Serialize)]
 pub struct ScoreInfo {
@@ -33,11 +34,36 @@ pub struct ScoreInfo {
     time_signature: TimeSigInfo,
     tracks: Vec<TrackInfo>,
     markers: Vec<MarkerInfo>,
+    /// The moodbar over the song as played; empty when nothing plays.
+    mood: Vec<MoodSliceInfo>,
     /// Whether the score bundles a backing-track audio file (GP8 feature).
     has_audio: bool,
     /// SyncPoint anchors (bar → audio frame offset), when present.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     sync_points: Vec<SyncPointInfo>,
+}
+
+/// One slice of the moodbar (see `guitarpro::analysis::mood`).
+#[derive(Serialize)]
+pub struct MoodSliceInfo {
+    energy: u8,
+    register: u8,
+    /// The bar (1-based) and repeat pass playing there, to jump to.
+    bar: u32,
+    pass: u8,
+}
+
+fn mood_slices(score: &Score) -> Vec<MoodSliceInfo> {
+    score_mood(score, MOOD_SLICES)
+        .slices
+        .into_iter()
+        .map(|slice| MoodSliceInfo {
+            energy: slice.energy,
+            register: slice.register,
+            bar: u32::from(slice.bar) + 1,
+            pass: slice.pass,
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -207,6 +233,7 @@ pub fn score_info(loaded: &LoadedFile) -> ScoreInfo {
         },
         tracks,
         markers,
+        mood: mood_slices(&loaded.score.score),
         has_audio: loaded.song.backing_track_audio.is_some(),
         sync_points: loaded
             .song

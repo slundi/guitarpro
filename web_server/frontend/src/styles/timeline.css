@@ -177,3 +177,27 @@
 @media print {
   #bottom-tabs, #timeline-panel { display: none !important; }
 }
+
+/* Moodbar: above the grid (the whole song) and on a song's versions. */
+#timeline-mood {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 4px 8px;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+#timeline-mood[hidden] { display: none; }
+#timeline-mood > span { width: 134px; flex-shrink: 0; }
+#timeline-mood-bar {
+  flex: 1;
+  height: 10px;
+  border: 1px solid var(--border-soft);
+  cursor: pointer;
+}
+.mood-strip {
+  height: 7px;
+  margin-top: 3px;
+  border: 1px solid var(--border-soft);
+}

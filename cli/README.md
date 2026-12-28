@@ -28,6 +28,7 @@ cargo build -p cli
 | `export-pdf`                      | The same as a PDF, ready to print                                |
 | `export-typst` / `export-latex`   | A Typst or LaTeX document with an image per line of music        |
 | `export-lilypond`                 | Notes, tabs, drums and lyrics for LilyPond (.ly)                 |
+| `timeline`                        | Where each track plays over the song, or its moodbar (`--mood`)  |
 | `mscz list / extract / thumbnail` | Inspect and unpack MSCZ archives                                 |
 
 Run `score_tool <command> --help` for per-command options.
@@ -55,6 +56,10 @@ cargo run -p cli -- export-midi -i song.gp5 -o song.mid --track-index 2,0 --lyri
 cargo run -p cli -- export-pdf -i song.gp5 -o song.pdf --track-index all
 cargo run -p cli -- export-typst -i song.gp5 -o song.typ
 cargo run -p cli -- export-lilypond -i song.gp5 -o song.ly
+
+# Timeline as played (repeats unrolled); --mood: energy and register
+cargo run -p cli -- timeline song.gp5
+cargo run -p cli -- timeline --mood --width 80 song.gp5
 ```
 
 ## Supported formats

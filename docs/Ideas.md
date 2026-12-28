@@ -5,6 +5,11 @@ and what it would cost, so it can be moved to a roadmap later.
 
 ## Score moodbar
 
+**Done** (energy and register over the song as played): `score_tool timeline
+[--mood]`, the web viewer's versions rows and Timeline tab
+(`guitarpro/src/analysis/mood.rs`). Left out: the major / minor tint, and
+tuning the signal weights and colours on many real songs.
+
 A thin coloured strip showing a song's shape over time: where it is calm
 or intense, dark or bright. It is like the audio moodbar of Amarok or
 Clementine, but computed from the score: there is no audio to analyse.

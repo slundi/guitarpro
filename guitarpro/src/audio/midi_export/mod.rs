@@ -287,7 +287,7 @@ fn bar_lengths(timeline: &[MeasureDef], first: TimeSignature) -> Vec<u64> {
 
 /// Per written measure: the tempo changes inside it (ticks from its start,
 /// BPM), from any track's beats: tempo events and Guitar Pro mix tables.
-fn tempo_changes(score: &Score) -> Vec<Vec<(u64, f32)>> {
+pub(crate) fn tempo_changes(score: &Score) -> Vec<Vec<(u64, f32)>> {
     let mut changes = vec![Vec::new(); score.timeline.len()];
     for track in &score.tracks {
         for (index, data) in &track.measures {

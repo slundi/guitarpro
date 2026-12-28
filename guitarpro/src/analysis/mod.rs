@@ -6,6 +6,7 @@ pub mod credits;
 pub mod effort;
 pub mod fingering;
 pub mod form;
+pub mod mood;
 pub mod notation;
 pub mod positions;
 pub mod repeats;

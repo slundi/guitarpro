@@ -558,6 +558,7 @@ import { initScalesView } from "./scalesView";
 import { BeatTexts } from "./beatTexts";
 import { type TickLookup, type TimelineScore, type TimelineStep, playedSteps, sectionSpans } from "./timeline";
 import { initTimelineView } from "./timelineView";
+import { moodGradient, moodSlices, type PlayedMoodSlice } from "./mood";
 import { initMixerView } from "./mixerView";
 import { EMPTY_MIX, type MixerState, exportMix, isSilenced, levelFromAlphaTab, setTrackMix } from "./mixer";
 import { type MergeSaved, orderWithMerged } from "./merge";
@@ -1124,6 +1125,7 @@ const timelineView = initTimelineView({
   canWriteOrder: () => canEditScore(),
   writeOrder: () => void writeTrackOrder(),
   barEfforts: (track) => barEffortsOf(track),
+  mood: () => scoreMood,
   // Only called once the page is up, after `mergeView` below exists.
   mergeRow: () => mergeView.row(),
 });
@@ -1948,6 +1950,7 @@ function loadScore(id: string): void {
   formJsonBtn.style.display = "none";
   // Reset markers state
   markersData = [];
+  scoreMood = [];
   markersDivider.style.display = "none";
   markersLabel.style.display = "none";
   markersSearchWrap.style.display = "none";
@@ -4089,6 +4092,8 @@ interface MarkerInfo {
 }
 
 let markersData: MarkerInfo[] = [];
+/** The open score's moodbar; empty until its info came. */
+let scoreMood: PlayedMoodSlice[] = [];
 
 /** Score info: the markers (6.3) and the tracks' content indicators (10.1). */
 async function fetchScoreInfo(id: string): Promise<void> {
@@ -4106,6 +4111,7 @@ async function fetchScoreInfo(id: string): Promise<void> {
       favorite_tracks?: FavoriteTrack[];
       markers?: MarkerInfo[];
       tracks?: TrackInfo[];
+      mood?: PlayedMoodSlice[];
     };
     // A score loaded meanwhile has its own info coming.
     if (id !== currentScoreId) return;
@@ -4123,6 +4129,7 @@ async function fetchScoreInfo(id: string): Promise<void> {
     updateScoreStar();
     trackInfos = info.tracks ?? [];
     barEffortCache = new Map();
+    scoreMood = info.mood ?? [];
     decorateTrackList();
     // The effort shading reads the tracks' bar efforts.
     timelineView.refresh();
@@ -6514,6 +6521,13 @@ function buildSearchHitButton(hit: SearchHit): HTMLButtonElement {
   sub.className = "search-hit-sub";
   sub.textContent = hitSubtitle(hit) || shownFolder(hit.path);
   row.append(sub, tagChips(tagStore, hit.path));
+  if (hit.mood) {
+    const mood = document.createElement("div");
+    mood.className = "mood-strip";
+    mood.title = t("mood.title");
+    mood.style.backgroundImage = moodGradient(moodSlices(hit.mood));
+    row.append(mood);
+  }
 
   if (hit.snippet) {
     const snippet = document.createElement("div");

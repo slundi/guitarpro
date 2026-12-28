@@ -77,6 +77,8 @@ export interface SearchHit {
   cover?: string;
   /** With a grouping: its group's key (every spelling of a name meets). */
   group?: string;
+  /** A song's version only: its moodbar, (energy, register) pairs. */
+  mood?: number[];
 }
 
 /** An artist as the server tells them apart: their MusicBrainz artist when

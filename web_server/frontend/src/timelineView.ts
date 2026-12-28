@@ -39,6 +39,7 @@ import {
   writtenSteps,
 } from "./timeline";
 import { fileOrder, isFileOrder, moveTrack } from "./trackOrder";
+import { moodGradient, type PlayedMoodSlice, sliceAt, stepOfSlice } from "./mood";
 
 export interface TimelineDeps {
   score(): TimelineScore | null;
@@ -65,6 +66,8 @@ export interface TimelineDeps {
   /** A track's bar efforts by bar (1-based), computed at open; empty but
    * for guitar and bass tracks. */
   barEfforts(track: number): Map<number, BarEffort>;
+  /** The score's moodbar; empty when unknown. */
+  mood(): readonly PlayedMoodSlice[];
   /** Show the tracks in `order` (`null`: the file's) and keep it. */
   setOrder(order: number[] | null): void;
   /** The order shown may be written into the file (22.4): editing on, a
@@ -229,6 +232,34 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
     });
   }
   showSwitches();
+
+  // ── Moodbar: the whole song as played, above the grid ─────────────────────
+  const moodRow = document.getElementById("timeline-mood")!;
+  const moodBar = document.getElementById("timeline-mood-bar")!;
+
+  function drawMood(): void {
+    const slices = deps.mood();
+    moodRow.hidden = slices.length === 0;
+    moodBar.style.backgroundImage = moodGradient(slices);
+  }
+
+  function moodUnder(event: MouseEvent): PlayedMoodSlice | null {
+    const box = moodBar.getBoundingClientRect();
+    return sliceAt(deps.mood(), (event.clientX - box.left) / box.width);
+  }
+
+  moodBar.addEventListener("mousemove", (event) => {
+    const slice = moodUnder(event);
+    if (!slice) return;
+    const words = slice.pass > 1 ? t("mood.barPass", { bar: slice.bar, pass: slice.pass }) : t("mood.bar", { bar: slice.bar });
+    moodBar.title = `${words}\n${t("mood.title")}`;
+  });
+  moodBar.addEventListener("click", (event) => {
+    const slice = moodUnder(event);
+    if (!slice) return;
+    const step = stepOfSlice(deps.playedSteps() ?? [], slice);
+    deps.jumpToBar(slice.bar, step?.start);
+  });
 
   function recount(): void {
     const score = deps.score();
@@ -777,6 +808,7 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
 
   return {
     scoreLoaded() {
+      drawMood();
       recount();
       position = { tick: null, bar: 0, fraction: 0 };
       scroller.scrollLeft = 0;
@@ -788,11 +820,13 @@ export function initTimelineView(deps: TimelineDeps): TimelineView {
       draw();
     },
     refresh() {
+      drawMood();
       if (cells.length === 0) recount();
       else relayout();
       draw();
     },
     shown() {
+      drawMood();
       if (cells.length === 0) recount();
       draw();
       followCursor();

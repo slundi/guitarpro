@@ -10,8 +10,8 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-0PHlkTGi.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-1vEOIEU4.css">
+    <script type="module" crossorigin src="/assets/index-CRRPtADd.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-jDlH-Ier.css">
   </head>
   <body>
     <!-- Translations: data-i18n sets an element's text (a span holding only
@@ -588,6 +588,10 @@
         <span id="merge-summary" class="merge-summary" aria-live="polite"></span>
         <button type="button" id="merge-save" data-i18n="merge.save">Add to the file…</button>
         <button type="button" id="merge-cancel" title="Stop merging" aria-label="Stop merging" data-i18n-title="merge.cancel" data-i18n-aria-label="merge.cancel">✕</button>
+      </div>
+      <div id="timeline-mood" hidden>
+        <span data-i18n="mood.label">Mood</span>
+        <div id="timeline-mood-bar"></div>
       </div>
       <div id="timeline-scroll">
         <div id="timeline-grid">

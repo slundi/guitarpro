@@ -130,6 +130,9 @@ pub struct FileRecord {
     pub tracks: Vec<TrackRecord>,
     pub fingerprint: Fingerprint,
     pub notation: FileNotation,
+    /// The moodbar's (energy, register) bytes (see
+    /// `guitarpro::analysis::mood`); empty when nothing plays.
+    pub mood: Vec<u8>,
 }
 
 /// A file to write to the index: what it is on disk, and what was read.

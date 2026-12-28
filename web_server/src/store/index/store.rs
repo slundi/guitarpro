@@ -15,6 +15,7 @@ use super::{IndexError, root_range};
 use crate::store::fingerprint::{Fingerprint, note_hist_from_blob, note_hist_to_blob};
 use guitarpro::analysis::bars::BAR_HASH_VERSION;
 use guitarpro::analysis::effort::EFFORT_VERSION;
+use guitarpro::analysis::mood::MOOD_VERSION;
 use guitarpro::analysis::notation::NOTATION_HASH_VERSION;
 use serde::Serialize;
 
@@ -56,6 +57,7 @@ fn known_sql(condition: &str) -> String {
     format!(
         "SELECT f.path, f.size, f.mtime, f.error IS NULL
            AND (coalesce(n.version, -1) != ?1 OR coalesce(n.bars_version, -1) != {BAR_HASH_VERSION}
+                OR coalesce(n.mood_version, -1) != {MOOD_VERSION}
                 OR {})
          FROM files f LEFT JOIN notation n ON n.file_id = f.id WHERE {condition}",
         effort_stale_sql()
@@ -276,8 +278,9 @@ pub fn write_entry_added(
     let notation = &record.notation;
     conn.execute(
         "INSERT INTO notation (file_id, version, score_hash, timeline_hash, bytes_hash, mixer_hash,
-                               tab_writer, notes_text, bars_version, effort_version)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                               tab_writer, notes_text, bars_version, effort_version,
+                               mood, mood_version)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             file_id,
             notation.version,
@@ -289,6 +292,8 @@ pub fn write_entry_added(
             notation.notes_text,
             BAR_HASH_VERSION,
             EFFORT_VERSION,
+            record.mood,
+            MOOD_VERSION,
         ],
     )?;
 
@@ -585,6 +590,17 @@ fn fingerprints_where(
     Ok(found)
 }
 
+/// The moodbars of the files `file_ids`, by file id (those having one).
+pub fn moods_of(conn: &Connection, file_ids: &[i64]) -> Result<HashMap<i64, Vec<u8>>, IndexError> {
+    let ids = serde_json::to_string(file_ids).unwrap_or_else(|_| "[]".to_owned());
+    let mut statement = conn.prepare_cached(
+        "SELECT file_id, mood FROM notation
+         WHERE file_id IN (SELECT value FROM json_each(?1)) AND length(mood) > 0",
+    )?;
+    let rows = statement.query_map([ids], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// The effort columns of `tracks`, in the order [`effort_from_row`] reads.
 pub const EFFORT_COLUMNS: &str = "effort_score, effort_bars, effort_hard_bar, effort_hardest,
      effort_span_mm, effort_span_frets, effort_shifts, effort_barres, effort_nps,
@@ -865,6 +881,7 @@ pub(crate) mod tests {
                 tempo: 120.0,
                 measure_count: 32,
                 tracks,
+                mood: vec![200, 100, 0, 0],
                 fingerprint: Fingerprint {
                     path: PathBuf::from(path),
                     content_hash: u64::MAX - 1,
@@ -1128,6 +1145,19 @@ pub(crate) mod tests {
         assert!(known["/music/a.gp5"].stale);
         assert!(!known["/music/b.gp5"].stale);
         assert_eq!(effort_pending(&conn, Path::new("/music"))?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_without_a_current_moodbar_is_read_again() -> Result<(), IndexError> {
+        let conn = memory_db();
+        write_entry(&conn, &entry("/music/a.gp5", "A", "X", vec![]), 1)?;
+        assert!(!known_under(&conn, Path::new("/music"))?["/music/a.gp5"].stale);
+        let file_id: i64 = conn.query_row("SELECT id FROM files", [], |row| row.get(0))?;
+        assert_eq!(moods_of(&conn, &[file_id])?[&file_id], [200, 100, 0, 0]);
+        conn.execute("UPDATE notation SET mood_version = NULL, mood = NULL", [])?;
+        assert!(known_under(&conn, Path::new("/music"))?["/music/a.gp5"].stale);
+        assert!(moods_of(&conn, &[file_id])?.is_empty());
         Ok(())
     }
 

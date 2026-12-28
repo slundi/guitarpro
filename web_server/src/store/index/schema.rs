@@ -155,7 +155,11 @@ CREATE TABLE IF NOT EXISTS notation (
     -- `guitarpro::analysis::bars::BAR_HASH_VERSION` of its tracks' bars.
     bars_version  INTEGER,
     -- `guitarpro::analysis::effort::EFFORT_VERSION` of its tracks' efforts.
-    effort_version INTEGER
+    effort_version INTEGER,
+    -- The moodbar: (energy, register) bytes per slice, and
+    -- `guitarpro::analysis::mood::MOOD_VERSION` of them.
+    mood          BLOB,
+    mood_version  INTEGER
 );
 CREATE INDEX IF NOT EXISTS notation_score ON notation(score_hash);
 ";
@@ -293,6 +297,14 @@ pub fn prepare(conn: &Connection) -> Result<(), IndexError> {
     }
     if !has_column(conn, "notation", "effort_version")? {
         conn.execute_batch("ALTER TABLE notation ADD COLUMN effort_version INTEGER")?;
+    }
+    // Added to version 5 in place (moodbar), filled by the next run (which
+    // reads the files without one of the current version).
+    if !has_column(conn, "notation", "mood_version")? {
+        conn.execute_batch(
+            "ALTER TABLE notation ADD COLUMN mood BLOB;
+             ALTER TABLE notation ADD COLUMN mood_version INTEGER",
+        )?;
     }
     conn.execute_batch(BAR_INDEX)?;
     conn.execute_batch(INDEXES)?;
@@ -507,7 +519,7 @@ mod tests {
             NOTATION
                 .replace("    notes_text    TEXT,\n", "    notes_text    TEXT\n")
                 .replace(
-                    "    -- `guitarpro::analysis::bars::BAR_HASH_VERSION` of its tracks' bars.\n    bars_version  INTEGER,\n    -- `guitarpro::analysis::effort::EFFORT_VERSION` of its tracks' efforts.\n    effort_version INTEGER\n",
+                    "    -- `guitarpro::analysis::bars::BAR_HASH_VERSION` of its tracks' bars.\n    bars_version  INTEGER,\n    -- `guitarpro::analysis::effort::EFFORT_VERSION` of its tracks' efforts.\n    effort_version INTEGER,\n    -- The moodbar: (energy, register) bytes per slice, and\n    -- `guitarpro::analysis::mood::MOOD_VERSION` of them.\n    mood          BLOB,\n    mood_version  INTEGER\n",
                     ""
                 )
         ))?;
@@ -515,6 +527,7 @@ mod tests {
         assert!(!has_column(&conn, "tracks", "effort_skips")?);
         assert!(!has_column(&conn, "notation", "bars_version")?);
         assert!(!has_column(&conn, "notation", "effort_version")?);
+        assert!(!has_column(&conn, "notation", "mood_version")?);
         conn.execute(
             "INSERT INTO files (path, size, mtime, format, indexed_at) VALUES ('/a.gp5', 1, 2, 'gp5', 3)",
             [],
@@ -524,6 +537,8 @@ mod tests {
         assert!(has_column(&conn, "notation", "bars_version")?);
         assert!(has_column(&conn, "tracks", "effort_skips")?);
         assert!(has_column(&conn, "notation", "effort_version")?);
+        assert!(has_column(&conn, "notation", "mood")?);
+        assert!(has_column(&conn, "notation", "mood_version")?);
         assert!(table_names(&conn)?.contains(&"bar_index".to_owned()));
         let files: i64 = conn.query_row("SELECT count(*) FROM files", [], |row| row.get(0))?;
         assert_eq!(files, 1, "kept; read again by the next run");

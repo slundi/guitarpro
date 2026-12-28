@@ -10,6 +10,7 @@ mod command_midi;
 mod command_mscz;
 mod command_render;
 mod command_repeats;
+mod command_timeline;
 mod drawing;
 mod loader;
 
@@ -31,6 +32,7 @@ enum Commands {
     ExportTypst(command_export::ExportTypstArgs),
     ExportLatex(command_export::ExportLatexArgs),
     ExportLilypond(command_lilypond::ExportLilypondArgs),
+    Timeline(command_timeline::TimelineArgs),
 }
 
 fn parse_command() -> Commands {
@@ -48,6 +50,7 @@ fn parse_command() -> Commands {
     let export_typst = command_export::export_typst_args().map(Commands::ExportTypst);
     let export_latex = command_export::export_latex_args().map(Commands::ExportLatex);
     let export_lilypond = command_lilypond::export_lilypond_args().map(Commands::ExportLilypond);
+    let timeline = command_timeline::timeline_args().map(Commands::Timeline);
 
     construct!([
         info,
@@ -63,7 +66,8 @@ fn parse_command() -> Commands {
         export_pdf,
         export_typst,
         export_latex,
-        export_lilypond
+        export_lilypond,
+        timeline
     ])
     .to_options()
     .descr("Inspect and process Guitar Pro score files")
@@ -87,6 +91,7 @@ fn main() {
         Commands::ExportTypst(args) => command_export::run_typst(&args),
         Commands::ExportLatex(args) => command_export::run_latex(&args),
         Commands::ExportLilypond(args) => command_lilypond::run(&args),
+        Commands::Timeline(args) => command_timeline::run(&args),
     };
     if let Err(e) = result {
         eprintln!("error: {e:#}");
