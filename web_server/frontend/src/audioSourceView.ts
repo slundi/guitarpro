@@ -4,20 +4,28 @@
 
 import * as alphaTab from "@coderline/alphatab";
 
+import { audioName, formatDuration, playable, type AudioFile, type AudioLink } from "./audioSource";
 import {
-  audioName,
-  formatDuration,
-  identitySyncPoints,
-  playable,
-  scoreMilliseconds,
-  type AudioFile,
-  type AudioLink,
+  audioAt,
+  clicks,
+  countIn,
+  dueClicks,
+  scoreLength,
+  syncMap,
+  syncPoints,
+  timeline,
+  type Click,
   type PlayedBar,
-} from "./audioSource";
+  type Sync,
+  type SyncMap,
+  type TimedBar,
+} from "./audioSync";
+import { createClickTrack } from "./clickTrack";
 import { element, textInput, toolButton } from "./domKit";
 import { postEventStream } from "./eventStream";
 import { t } from "./i18n";
 import { closePopover, openPopover } from "./popover";
+import { initSyncView } from "./syncView";
 
 export interface AudioSourceDeps {
   api: alphaTab.AlphaTabApi;
@@ -28,6 +36,9 @@ export interface AudioSourceDeps {
   transposed: () => boolean;
   /** The player changed: `synthAgain` when a synthesizer was made anew. */
   changed: (synthAgain: boolean) => void;
+  /** The transport bar's toggles, for the clicks over a recording. */
+  countIn: () => boolean;
+  metronome: () => boolean;
   error: (title: string, detail?: string) => void;
   parseError: (res: Response) => Promise<{ error: string; detail: string }>;
 }
@@ -35,6 +46,8 @@ export interface AudioSourceDeps {
 /** How often the cursor is told where the recording is. */
 const POSITION_EVERY_MS = 50;
 const SEARCH_AFTER_MS = 250;
+/** How far ahead the metronome's clicks are prepared. */
+const CLICKS_AHEAD_MS = 200;
 
 export function initAudioSource(deps: AudioSourceDeps) {
   const { api } = deps;
@@ -55,6 +68,90 @@ export function initAudioSource(deps: AudioSourceDeps) {
 
   const recording = (): boolean => audio !== null;
 
+  // ── The sync of the recording being played ──
+  const syncButton = document.getElementById("source-sync-btn") as HTMLButtonElement;
+  const clickTrack = createClickTrack(() => api.masterVolume);
+  let sync: Sync = { tempoFactor: 1, anchors: [] };
+  let bars: TimedBar[] = [];
+  let map: SyncMap = [];
+  let beats: Click[] = [];
+  /** Up to where in the file clicks are prepared. */
+  let clickedTo: number | null = null;
+  let countingIn: number | undefined;
+  /** Set while alphaTab takes new sync points: it would seek the recording,
+   * and it's the cursor that has to move. */
+  let holdPosition = false;
+  /** Saves go one after the other: the last one wins. */
+  let saving: Promise<unknown> = Promise.resolve();
+  let savedBarCount: number | null = null;
+
+  /** Work the map out of `sync` and give it to the score. */
+  function applySync(score: alphaTab.model.Score): void {
+    map = syncMap(sync, bars);
+    score.applyFlatSyncPoints(syncPoints(map, bars));
+    clickTrack.silence();
+    clickedTo = null;
+  }
+
+  function changeSync(next: Sync): void {
+    const path = deps.path();
+    const score = api.score;
+    const media = audio;
+    const link = links.find((each) => each.id === playing);
+    if (!path || !score || !media || !link) return;
+    sync = next;
+    savedBarCount = score.masterBars.length;
+    Object.assign(link, { tempo_factor: next.tempoFactor, anchors: next.anchors, bar_count: savedBarCount });
+    applySync(score);
+    holdPosition = true;
+    api.updateSyncPoints();
+    holdPosition = false;
+    tell(media);
+    syncView.update();
+    const body = { path, audio_path: link.path, tempo_factor: next.tempoFactor, anchors: next.anchors, bar_count: savedBarCount };
+    saving = saving.then(() => send("PUT", body, "/api/audio/links/sync"));
+  }
+
+  const syncView = initSyncView({
+    sync: () => sync,
+    bars: () => bars,
+    barCount: () => api.score?.masterBars.length ?? 0,
+    savedBarCount: () => savedBarCount,
+    tempo: () => api.score?.tempo || 120,
+    position: () => (audio?.currentTime ?? 0) * 1000,
+    duration: () => (audio && Number.isFinite(audio.duration) ? audio.duration * 1000 : 0),
+    seek: (ms) => {
+      if (audio) audio.currentTime = ms / 1000;
+    },
+    change: changeSync,
+    error: (title) => deps.error(title),
+  });
+
+  /** Prepare the metronome's clicks a little ahead of the recording. */
+  function metronome(media: HTMLAudioElement): void {
+    if (!deps.metronome() || media.paused) {
+      clickedTo = null;
+      return;
+    }
+    const now = media.currentTime * 1000;
+    const rate = media.playbackRate;
+    const ahead = now + CLICKS_AHEAD_MS * rate;
+    for (const beat of dueClicks(beats, map, clickedTo ?? now, ahead)) clickTrack.click((beat.ms - now) / 1000 / rate, beat.accent);
+    clickedTo = ahead;
+  }
+
+  /** A bar of clicks, then `start`. */
+  function countThen(media: HTMLAudioElement, start: () => void): void {
+    const plan = deps.countIn() ? countIn(map, bars, media.currentTime * 1000) : null;
+    if (!plan) {
+      start();
+      return;
+    }
+    const interval = plan.interval / media.playbackRate / 1000;
+    for (let beat = 0; beat < plan.beats; beat += 1) clickTrack.click(beat * interval, beat === 0);
+    countingIn = window.setTimeout(start, plan.beats * interval * 1000);
+  }
+
   function refresh(): void {
     synthButton.classList.toggle("active", !recording());
     synthButton.setAttribute("aria-pressed", String(!recording()));
@@ -62,6 +159,8 @@ export function initAudioSource(deps: AudioSourceDeps) {
     recordingButton.setAttribute("aria-pressed", String(recording()));
     const link = links.find((each) => each.id === playing) ?? playable(links);
     recordingButton.title = link ? audioName(link) : t("audio.recording.title");
+    syncButton.hidden = !recording();
+    if (!recording()) syncView.close();
     notice.hidden = !(recording() && deps.transposed());
   }
 
@@ -80,8 +179,8 @@ export function initAudioSource(deps: AudioSourceDeps) {
     }
   }
 
-  const send = (method: string, body: unknown): Promise<object | null> =>
-    request("/api/audio/links", { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const send = (method: string, body: unknown, url = "/api/audio/links"): Promise<object | null> =>
+    request(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
   const query = (path: string): string => `path=${encodeURIComponent(path)}`;
 
@@ -119,13 +218,19 @@ export function initAudioSource(deps: AudioSourceDeps) {
   function stopClock(): void {
     window.clearInterval(timer);
     timer = undefined;
+    window.clearTimeout(countingIn);
+    clickTrack.silence();
+    clickedTo = null;
   }
 
   const output = (): alphaTab.synth.IExternalMediaSynthOutput =>
     api.player!.output as alphaTab.synth.IExternalMediaSynthOutput;
 
-  function tell(element_: HTMLAudioElement): void {
-    if (audio === element_) output().updatePosition(element_.currentTime * 1000);
+  function tell(media: HTMLAudioElement): void {
+    if (audio !== media) return;
+    // Before bar 1 (an intro) the cursor waits there.
+    output().updatePosition(Math.max(media.currentTime * 1000, audioAt(map, 0)));
+    syncView.moved();
   }
 
   function handlerFor(media: HTMLAudioElement, duration: number | null): alphaTab.synth.IExternalMediaHandler {
@@ -147,16 +252,21 @@ export function initAudioSource(deps: AudioSourceDeps) {
         media.volume = Math.min(1, Math.max(0, volume));
       },
       seekTo(time: number) {
-        media.currentTime = time / 1000;
+        if (!holdPosition) media.currentTime = time / 1000;
       },
       play() {
         stopClock();
-        timer = window.setInterval(() => tell(media), POSITION_EVERY_MS);
-        media.play().catch((failure: unknown) => {
-          // A pause right after is not a failure.
-          if (failure instanceof DOMException && failure.name === "AbortError") return;
-          api.pause();
-          deps.error(t("audio.playFailed"), failure instanceof Error ? failure.message : String(failure));
+        countThen(media, () => {
+          timer = window.setInterval(() => {
+            tell(media);
+            metronome(media);
+          }, POSITION_EVERY_MS);
+          media.play().catch((failure: unknown) => {
+            // A pause right after is not a failure.
+            if (failure instanceof DOMException && failure.name === "AbortError") return;
+            api.pause();
+            deps.error(t("audio.playFailed"), failure instanceof Error ? failure.message : String(failure));
+          });
         });
       },
       pause() {
@@ -184,15 +294,14 @@ export function initAudioSource(deps: AudioSourceDeps) {
   function playRecording(link: AudioLink): void {
     const score = api.score;
     if (!score || link.id === null) return;
-    const bars = playedBars();
-    if (!bars) {
+    const played = playedBars();
+    if (!played) {
       const wanted = generation;
       afterMidi(() => {
         if (wanted === generation) playRecording(link);
       });
       return;
     }
-    const points = identitySyncPoints(bars);
     const newPlayer = api.settings.player.playerMode !== alphaTab.PlayerMode.EnabledExternalMedia;
     keepingPlace(newPlayer, () => {
       dropRecording();
@@ -203,7 +312,15 @@ export function initAudioSource(deps: AudioSourceDeps) {
       media.playbackRate = api.playbackSpeed;
       audio = media;
       playing = link.id;
-      score.applyFlatSyncPoints(points);
+      bars = timeline(played);
+      beats = clicks(bars);
+      sync = { tempoFactor: link.tempo_factor, anchors: link.anchors };
+      savedBarCount = link.bar_count;
+      const count = score.masterBars.length;
+      if (savedBarCount !== null && savedBarCount !== count && (sync.anchors.length > 0 || sync.tempoFactor !== 1)) {
+        deps.error(t("audio.sync.barCount", { saved: savedBarCount, bars: count }));
+      }
+      applySync(score);
       if (newPlayer) {
         api.settings.player.playerMode = alphaTab.PlayerMode.EnabledExternalMedia;
         api.updateSettings();
@@ -211,7 +328,12 @@ export function initAudioSource(deps: AudioSourceDeps) {
         api.updateSyncPoints();
       }
       output().handler = handlerFor(media, link.duration_ms);
-      media.addEventListener("seeked", () => tell(media));
+      media.addEventListener("seeked", () => {
+        clickTrack.silence();
+        clickedTo = null;
+        tell(media);
+      });
+      media.addEventListener("loadedmetadata", () => syncView.update());
       media.addEventListener("ended", () => {
         if (audio === media) api.pause();
       });
@@ -223,6 +345,7 @@ export function initAudioSource(deps: AudioSourceDeps) {
     });
     deps.changed(false);
     refresh();
+    syncView.update();
   }
 
   function dropRecording(): void {
@@ -338,9 +461,9 @@ export function initAudioSource(deps: AudioSourceDeps) {
     const path = deps.path();
     if (!path) return;
     const panel = openPopover(pickButton, pickButton.getBoundingClientRect(), t("audio.picker"), t("audio.picker"), "audio-picker");
-    const bars = playedBars();
-    if (bars) {
-      panel.append(element("div", "popover-hint", t("audio.scoreLength", { length: formatDuration(scoreMilliseconds(bars)) })));
+    const played = playedBars();
+    if (played) {
+      panel.append(element("div", "popover-hint", t("audio.scoreLength", { length: formatDuration(scoreLength(timeline(played))) })));
     }
     const section = (title: string): HTMLElement => {
       const list = element("div", "audio-list");
@@ -425,5 +548,5 @@ export function initAudioSource(deps: AudioSourceDeps) {
   });
   pickButton.addEventListener("click", openPicker);
 
-  return { reset, scoreKnown, recording, refresh };
+  return { reset, scoreKnown, recording, refresh, closeSync: syncView.close };
 }

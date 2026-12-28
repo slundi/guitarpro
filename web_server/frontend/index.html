@@ -717,6 +717,7 @@
         <button id="source-synth-btn" class="active" aria-pressed="true" title="Play with the synthesizer" data-i18n="audio.synth" data-i18n-title="audio.synth.title">Synth</button>
         <button id="source-recording-btn" aria-pressed="false" data-i18n="audio.recording">Recording</button>
         <button id="source-pick-btn" title="Choose the recording" aria-label="Choose the recording" data-i18n-title="audio.picker" data-i18n-aria-label="audio.picker">▾</button>
+        <button id="source-sync-btn" title="Line the recording up with the score" data-i18n="audio.sync.button" data-i18n-title="audio.sync.title" aria-expanded="false" hidden>⇆ Sync</button>
       </div>
       <span id="source-notice" data-i18n="audio.transposed" hidden>The recording isn't transposed</span>
 
@@ -727,6 +728,8 @@
         <span id="soundfont-label"></span>
       </span>
     </footer>
+
+    <div id="sync-panel" role="region" aria-label="Line the recording up with the score" data-i18n-aria-label="audio.sync.title" hidden></div>
 
     <!-- Extract dialog -->
     <div id="extract-dialog" role="dialog" aria-label="Extract tracks" data-i18n-aria-label="extract.label">

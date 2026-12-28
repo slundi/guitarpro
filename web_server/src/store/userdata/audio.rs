@@ -3,6 +3,7 @@
 //! plays instead of the synthesizer when the score is opened.
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use super::UserDataError;
 use super::favorites::FavoriteInfo;
@@ -18,17 +19,51 @@ pub struct LinkedAudio {
     pub artist: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// "This place of the score is here in the recording": a written bar, which
+/// pass of it, how far through it, and the file's time (negative: before its
+/// start).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Anchor {
+    pub bar: u32,
+    pub occurrence: u32,
+    pub position: f64,
+    pub ms: f64,
+}
+
+/// The sync map of a link, as made by hand.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sync {
+    /// With fewer than two anchors: how fast the recording plays against the
+    /// written tempo.
+    pub tempo_factor: f64,
+    pub anchors: Vec<Anchor>,
+    /// The score's bars when the map was saved.
+    pub bar_count: Option<u32>,
+}
+
+impl Default for Sync {
+    fn default() -> Self {
+        Self {
+            tempo_factor: 1.0,
+            anchors: Vec::new(),
+            bar_count: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Link {
     pub audio: LinkedAudio,
     pub is_default: bool,
     pub active: bool,
+    pub sync: Sync,
 }
 
 /// The links of the score at `score`, the default first.
 pub fn links_of(conn: &Connection, score: &str) -> Result<Vec<Link>, UserDataError> {
     let mut statement = conn.prepare(
-        "SELECT audio_path, size, duration_ms, title, artist, is_default, active
+        "SELECT audio_path, size, duration_ms, title, artist, is_default, active,
+             tempo_factor, anchors, bar_count
          FROM audio_links WHERE score_path = ?1
          ORDER BY is_default DESC, added_at, audio_path",
     )?;
@@ -43,6 +78,12 @@ pub fn links_of(conn: &Connection, score: &str) -> Result<Vec<Link>, UserDataErr
             },
             is_default: row.get(5)?,
             active: row.get(6)?,
+            sync: Sync {
+                tempo_factor: row.get(7)?,
+                // Unreadable ones are as none: the user syncs again.
+                anchors: serde_json::from_str(&row.get::<_, String>(8)?).unwrap_or_default(),
+                bar_count: row.get(9)?,
+            },
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -85,6 +126,22 @@ pub fn link(
     )?;
     tx.commit()?;
     Ok(())
+}
+
+/// Keep the sync map of a linked recording; `false` when it isn't linked.
+pub fn set_sync(
+    conn: &Connection,
+    score: &str,
+    audio: &str,
+    sync: &Sync,
+) -> Result<bool, UserDataError> {
+    // Finite numbers, as the service checks, are always valid JSON.
+    let anchors = serde_json::to_string(&sync.anchors).unwrap_or_else(|_| "[]".to_owned());
+    Ok(conn.execute(
+        "UPDATE audio_links SET tempo_factor = ?3, anchors = ?4, bar_count = ?5
+         WHERE score_path = ?1 AND audio_path = ?2",
+        params![score, audio, sync.tempo_factor, anchors, sync.bar_count],
+    )? > 0)
 }
 
 /// Play the score's default recording or not; `false` without one.
@@ -223,6 +280,35 @@ mod tests {
         assert!(unlink(&mut conn, "/s", "/b")?);
         assert!(!unlink(&mut conn, "/s", "/b")?);
         assert!(AUDIO_SCORES.all(&conn)?.is_empty(), "no link, no file kept");
+        Ok(())
+    }
+
+    #[test]
+    fn the_sync_map_is_kept_with_the_link() -> Result<(), UserDataError> {
+        let mut conn = memory_db();
+        link(&mut conn, "/s", &info("S"), &audio("/a"), true, Some(3), 1)?;
+        assert_eq!(
+            links_of(&conn, "/s")?[0].sync,
+            Sync {
+                bar_count: Some(3),
+                ..Sync::default()
+            }
+        );
+        let sync = Sync {
+            tempo_factor: 1.02,
+            anchors: vec![Anchor {
+                bar: 2,
+                occurrence: 1,
+                position: 0.5,
+                ms: -120.0,
+            }],
+            bar_count: Some(4),
+        };
+        assert!(set_sync(&conn, "/s", "/a", &sync)?);
+        assert!(!set_sync(&conn, "/s", "/none", &sync)?);
+        // Picking it again keeps the map.
+        link(&mut conn, "/s", &info("S"), &audio("/a"), true, Some(9), 2)?;
+        assert_eq!(links_of(&conn, "/s")?[0].sync, sync);
         Ok(())
     }
 

@@ -15,13 +15,46 @@ use crate::store::index::search::{artist_group_key, song_group_key};
 use crate::store::musicbrainz::MusicBrainzDb;
 use crate::store::musicbrainz::data;
 use crate::store::userdata::audio as links;
-use crate::store::userdata::audio::LinkedAudio;
+use crate::store::userdata::audio::{LinkedAudio, Sync};
 use crate::store::userdata::{UserLibrary, unix_millis};
 
 const MAX_CANDIDATES: usize = 30;
+const MAX_ANCHORS: usize = 2000;
+const TEMPO_FACTORS: std::ops::RangeInclusive<f64> = 0.25..=4.0;
+
+/// `PUT /api/audio/links/sync`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SyncRequest {
+    /// The score.
+    pub path: String,
+    pub audio_path: String,
+    #[serde(flatten)]
+    pub sync: Sync,
+}
+
+fn check(sync: &Sync) -> Result<(), ServiceError> {
+    let refused = |detail: &str| Err(ServiceError::invalid("Invalid sync", detail));
+    if !TEMPO_FACTORS.contains(&sync.tempo_factor) {
+        return refused("the tempo factor must be between 0.25 and 4");
+    }
+    if sync.anchors.len() > MAX_ANCHORS {
+        return refused("too many anchors");
+    }
+    if sync
+        .anchors
+        .iter()
+        .any(|anchor| !(0.0..=1.0).contains(&anchor.position) || !anchor.ms.is_finite())
+    {
+        return refused("an anchor is out of range");
+    }
+    if sync.anchors.windows(2).any(|pair| pair[1].ms <= pair[0].ms) {
+        return refused("the anchors must go forward in the recording");
+    }
+    Ok(())
+}
 
 /// A linked recording.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LinkView {
     /// The audio index's id; `None` when the file isn't indexed any more.
     pub id: Option<i64>,
@@ -32,6 +65,8 @@ pub struct LinkView {
     pub is_default: bool,
     pub active: bool,
     pub missing: bool,
+    #[serde(flatten)]
+    pub sync: Sync,
 }
 
 /// `PUT /api/audio/links`.
@@ -161,6 +196,7 @@ impl AudioService {
                     is_default: link.is_default,
                     active: link.active,
                     missing,
+                    sync: link.sync.clone(),
                 };
                 views.push(row.as_ref().map_or_else(
                     || LinkView {
@@ -172,6 +208,7 @@ impl AudioService {
                         is_default: link.is_default,
                         active: link.active,
                         missing: true,
+                        sync: link.sync.clone(),
                     },
                     shown,
                 ));
@@ -218,6 +255,26 @@ impl AudioService {
                 unix_millis(),
             )?;
             Ok(())
+        })
+        .await
+    }
+
+    /// Keep the sync map of a linked recording.
+    pub async fn set_sync(&self, request: SyncRequest) -> Result<(), ServiceError> {
+        let userdata = self.userdata()?;
+        let (_, score) = self.score(&request.path)?;
+        check(&request.sync)?;
+        blocking(move || {
+            if links::set_sync(
+                &userdata.connect()?,
+                &score,
+                &request.audio_path,
+                &request.sync,
+            )? {
+                Ok(())
+            } else {
+                Err(ServiceError::NotFound("Not linked".to_owned()))
+            }
         })
         .await
     }

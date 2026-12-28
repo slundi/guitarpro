@@ -9,7 +9,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::DefaultBodyLimit;
 use axum::http::{StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, post};
+use axum::routing::{any, get, post, put};
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::http::error::ApiError;
@@ -200,6 +200,7 @@ pub fn api_routes() -> Router<AppState> {
             "/api/audio/links",
             get(audio::links).put(audio::link).delete(audio::unlink),
         )
+        .route("/api/audio/links/sync", put(audio::set_sync))
         .route("/api/audio/file/{id}", get(audio::file))
         .route("/api/index/rebuild", post(library::rebuild))
         .route("/api/index/status", get(library::status))

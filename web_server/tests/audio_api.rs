@@ -179,6 +179,28 @@ async fn a_recording_is_offered_linked_served_and_followed() -> TestResult {
         "{shown}"
     );
 
+    // Its sync map is saved; one going back is refused.
+    let audio_path = link["path"].clone();
+    let anchor =
+        |bar: u32, ms: f64| json!({ "bar": bar, "occurrence": 0, "position": 0, "ms": ms });
+    let sync = |anchors: Value| {
+        json!({ "path": score_path, "audio_path": audio_path, "tempo_factor": 1.5,
+                "anchors": anchors, "bar_count": 12 })
+    };
+    let back = sync(json!([anchor(0, 500.0), anchor(1, 400.0)]));
+    let (status, _) = call(&app, send("PUT", "/api/audio/links/sync", &back)?).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let good = sync(json!([anchor(0, -250.0), anchor(4, 9000.0)]));
+    let (status, text) = call(&app, send("PUT", "/api/audio/links/sync", &good)?).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{text}");
+    let (_, synced) = get(&app, &format!("/api/audio/links{query}")).await?;
+    let synced = &synced["links"][0];
+    assert_eq!(
+        (&synced["tempo_factor"], &synced["bar_count"]),
+        (&json!(1.5), &json!(12))
+    );
+    assert_eq!(synced["anchors"][1]["ms"], 9000.0, "{synced}");
+
     // Served as it is, whole and in part.
     let uri = format!("/api/audio/file/{id}");
     let file = std::fs::read(&recording)?;

@@ -14,7 +14,7 @@ use crate::http::error::ApiError;
 use crate::http::score::{ByteRange, byte_range};
 use crate::http::sse;
 use crate::service::audio::AudioStatus;
-use crate::service::audio::links::{LinkRequest, LinkView};
+use crate::service::audio::links::{LinkRequest, LinkView, SyncRequest};
 use crate::service::audio::serve::Served;
 use crate::state::AppState;
 use crate::store::index::audio::{AudioRow, Candidate};
@@ -104,6 +104,16 @@ pub async fn link(
     Json(request): Json<LinkRequest>,
 ) -> Result<StatusCode, ApiError> {
     state.audio.link(request).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PUT /api/audio/links/sync { path, audio_path, tempo_factor, anchors,
+/// bar_count? }`.
+pub async fn set_sync(
+    State(state): State<AppState>,
+    Json(request): Json<SyncRequest>,
+) -> Result<StatusCode, ApiError> {
+    state.audio.set_sync(request).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

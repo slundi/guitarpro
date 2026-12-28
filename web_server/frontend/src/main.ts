@@ -901,6 +901,8 @@ const audioSource = initAudioSource({
   path: () => currentScorePath,
   embedded: () => scoreHasBackingTrack,
   transposed: () => transposeSemitones !== 0,
+  countIn: () => isToggleOn(countInBtn),
+  metronome: () => isToggleOn(metronomeBtn),
   changed: (synthAgain) => {
     // A new synthesizer loads the SoundFont again.
     if (synthAgain) soundFontReady = false;
@@ -5234,8 +5236,9 @@ loopClearBtn.addEventListener("click", () => {
   showLoopRange(null);
 });
 
-/** A recording (ours or the file's) has no click: alphaTab's metronome is
- * silent over it, and its count-in freezes the page. */
+/** Over a recording (ours or the file's) alphaTab's metronome is silent and
+ * its count-in freezes the page: both are off. Ours has its own clicks
+ * (audioSourceView.ts); the file's has none. */
 function playingRecording(): boolean {
   return scoreHasBackingTrack || audioSource.recording();
 }
@@ -5245,8 +5248,8 @@ function applyClickAvailability(): void {
   api.countInVolume = off ? 0 : clickVolume(isToggleOn(countInBtn));
   api.metronomeVolume = off ? 0 : clickVolume(isToggleOn(metronomeBtn));
   for (const [button, title] of [[countInBtn, "transport.countIn.title"], [metronomeBtn, "transport.metronome.title"]] as const) {
-    button.disabled = off;
-    button.title = t(off ? "audio.noClick" : title);
+    button.disabled = scoreHasBackingTrack;
+    button.title = t(scoreHasBackingTrack ? "audio.noClick" : title);
   }
 }
 
@@ -5268,7 +5271,7 @@ function setMetronome(enabled: boolean): void {
 }
 
 function toggleMetronome(): void {
-  if (playingRecording()) return;
+  if (scoreHasBackingTrack) return;
   setMetronome(!isToggleOn(metronomeBtn));
 }
 
@@ -5418,6 +5421,7 @@ void resolveSoundFont().then(applySoundFont);
  * dismiss the topmost overlay before falling through to `api.stop()`. */
 function dismissTopOverlay(): boolean {
   if (closePopover()) return true;
+  if (audioSource.closeSync()) return true;
   if (cancelLoopSelection()) return true;
   if (jumpDialog.classList.contains("visible")) { closeJumpDialog(); return true; }
   if (lickDialog.classList.contains("visible")) { closeLickDialog(); return true; }

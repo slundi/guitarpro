@@ -184,3 +184,31 @@ button.active { background: var(--bg-active); border-color: var(--border-active)
 .audio-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .audio-tag { font-size: 0.68rem; color: var(--text-muted); }
 .audio-duration { font-variant-numeric: tabular-nums; }
+
+/* ── Lining a recording up (syncView.ts) ── */
+#sync-panel {
+  position: fixed;
+  right: 12px;
+  bottom: 56px;
+  z-index: 300;
+  width: min(440px, calc(100vw - 24px));
+  max-height: 60vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.8rem;
+}
+#sync-panel[hidden] { display: none; }
+.sync-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.sync-row input[type="range"] { flex: 1; min-width: 120px; }
+.sync-row input[type="number"] { width: 6em; }
+.sync-time { font-variant-numeric: tabular-nums; }
+.sync-points { display: flex; flex-wrap: wrap; gap: 4px; }
+.sync-points:empty { display: none; }
+.sync-point { display: inline-flex; align-items: center; gap: 2px; padding: 0 2px 0 6px; border: 1px solid var(--border); border-radius: 10px; font-variant-numeric: tabular-nums; }
+.sync-warning { color: var(--text-soft); border-left: 3px solid var(--border); padding-left: 6px; }

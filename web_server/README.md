@@ -100,9 +100,15 @@ With audio folders, the transport bar has a **Synth / Recording** switch and
 a picker of recordings (likely ones, a search, indexing). The last one picked
 is the score's default and plays when the score is opened again, until Synth
 is chosen. Links are kept in the user database and follow moved files. The
-recording plays as it is: it isn't transposed, there is no count-in or
-metronome over it, and it isn't aligned with the score yet (its first second is
-the first bar). A variable bitrate mp3 is sent wrapped in MP4 so that seeking
+recording plays as it is: it isn't transposed. The transport bar's count-in
+and metronome give clicks of the app's own, on the recording's beats.
+
+**⇆ Sync** lines the recording up with the score: mark where bar 1 is (or any
+bar), nudge it, set its tempo, or mark a second bar to fit the tempo between
+the two. Before anything is marked, the file's start is the first bar. The
+alignment is kept with the link (`PUT /api/audio/links/sync`).
+
+A variable bitrate mp3 is sent wrapped in MP4 so that seeking
 lands where it should; the file itself is never written.
 
 ### Single binary

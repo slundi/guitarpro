@@ -3,8 +3,8 @@
 Goal: link a score to an audio file of the same song in the user's music
 folders, and play the recording with the cursor following the score.
 
-Status (2026-12-28): phases 0 (spike), 1 (audio index) and 2 (link and play)
-done; no offset or tempo sync yet. Idea
+Status (2026-12-28): phases 0 (spike), 1 (audio index), 2 (link and play) and
+3 (offset and tempo sync) done; the tap editor (4) is next. Idea
 and costs: [`Ideas.md`](Ideas.md#audio-sync-play-a-recording-along-the-score).
 
 ## Decisions
@@ -183,7 +183,7 @@ Done as above, with these additions:
   buffered in memory), and a GP8 with embedded audio (count-in and metronome
   are off for it too).
 
-### 3. Offset and tempo sync
+### 3. Offset and tempo sync ✅
 
 - `audioSync.ts` expansion, `applyFlatSyncPoints`.
 - Controls: **Set bar 1 here** (while the audio plays), offset nudge ±10 /
@@ -193,6 +193,19 @@ Done as above, with these additions:
   silent or broken here; the click follows the recording, to check the sync by
   ear.
 - Warn when the score's bar count differs from the saved one.
+
+Done as above, with these additions:
+
+- A **⇆ Sync** panel that stays open while the recording plays, with a slider
+  over the audio file: once bar 1 is set later in the file, Stop goes there, so
+  the slider is how to reach what comes before.
+- "This bar is here" takes a bar number (and a pass, for repeats). One point
+  moves the score; two or more also set its tempo.
+- The map is saved with the link (`PUT /api/audio/links/sync`) as it changes.
+- The cursor waits at bar 1 during an intro.
+- Checked in Firefox (muted): count-in and clicks fall on the beat at 100 % and
+  50 %, as scheduled. What the two outputs' latencies add on a real device
+  was not measured.
 
 ### 4. Tap editor
 
