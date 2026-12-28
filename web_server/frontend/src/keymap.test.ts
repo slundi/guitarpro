@@ -280,16 +280,16 @@ describe("names", () => {
 });
 
 describe("editor keys", () => {
-  const rKey = stroke("r", "KeyR");
+  const tKey = stroke("t", "KeyT");
 
   it("count in edit mode only, before the viewer's", () => {
     const left = press("ArrowLeft", "ArrowLeft");
     expect(actionFor(DEFAULT_KEYMAP, left)).toBeNull();
     expect(actionFor(DEFAULT_KEYMAP, left, true)).toBe("editLeft");
-    const shared = assignKey(DEFAULT_KEYMAP, "editLeft", 0, rKey);
+    const shared = assignKey(DEFAULT_KEYMAP, "editLeft", 0, tKey);
     expect(shared.taken).toEqual([]);
-    expect(actionFor(shared.keymap, press("r", "KeyR"))).toBe("repeats");
-    expect(actionFor(shared.keymap, press("r", "KeyR"), true)).toBe("editLeft");
+    expect(actionFor(shared.keymap, press("t", "KeyT"))).toBe("mode");
+    expect(actionFor(shared.keymap, press("t", "KeyT"), true)).toBe("editLeft");
     expect(actionFor(shared.keymap, press(" ", "Space"), true)).toBe("playPause");
   });
 

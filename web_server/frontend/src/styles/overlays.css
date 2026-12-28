@@ -335,3 +335,16 @@
   pointer-events: none;
   scroll-margin: 80px 40px;
 }
+
+/* Edit mode: a bar with more or less than its time signature says. */
+.edit-bar-mark {
+  position: absolute;
+  z-index: 900;
+  box-sizing: border-box;
+  border: 1px dashed #d93025;
+  pointer-events: none;
+}
+
+.edit-bar-mark.overfull { background: rgb(217 48 37 / 12%); }
+
+.edit-duration { font-variant-numeric: tabular-nums; min-width: 3em; }

@@ -1,11 +1,15 @@
-// Edit mode (docs/Roadmap-editor.md, phase 1): one track of the open score,
-// drawn by alphaTab, with a cursor moved by the keyboard or a click. The
-// moves are in `editCursor.ts`, the drawing places in `editGeometry.ts`.
+// Edit mode (docs/Roadmap-editor.md, phases 1 and 2): one track of the open
+// score, drawn by alphaTab, with a cursor moved by the keyboard or a click,
+// and notes typed on its tab. The moves are in `editCursor.ts`, the drawing
+// places in `editGeometry.ts`, the typing in `editEntry.ts` and the changes to
+// the score in `editOps.ts`.
 
 import * as alphaTab from "@coderline/alphatab";
 
 import { type Direction, type Place, type Row, type Sheet, fit, move, placeAt } from "./editCursor";
+import { type BarFill, type Typed, barFill, typeDigit } from "./editEntry";
 import { type RowBox, cursorBox, lineAt, rowAt, rowOrder } from "./editGeometry";
+import { type BeatRef, type DurationIndex, type EditHistory, type Op, durationIndex, noteOn, tieSource } from "./editOps";
 
 export interface EditState {
   /** The edited track's index. */
@@ -14,7 +18,12 @@ export interface EditState {
   place: Place | null;
   /** The tracks to show again on leaving. */
   tracks: number[];
+  /** The note value new beats get. */
+  duration: DurationIndex;
 }
+
+/** A key of the editor other than a move or a digit. */
+export type EditCommand = "rest" | "dot" | "tie" | "delete" | "backspace" | "insert" | "undo" | "redo";
 
 export interface EditorDeps {
   api: alphaTab.AlphaTabApi;
@@ -25,6 +34,14 @@ export interface EditorDeps {
   showTracks(indices: number[]): void;
   /** The cursor was moved with the keyboard: playback follows. */
   moved(beat: alphaTab.model.Beat): void;
+  /** The open tab's edits; `null` without a tab. */
+  history(): EditHistory | null;
+  /** The score changed from `bar` on: draw and play it again. */
+  edited(bar: number): void;
+  /** Sound what was just entered. */
+  sound(beat: alphaTab.model.Beat): void;
+  /** The duration new beats get changed. */
+  duration(index: DurationIndex): void;
 }
 
 export interface Editor {
@@ -44,17 +61,32 @@ export interface Editor {
   /** Another track is shown in the edited one's place. */
   switchTrack(track: number): void;
   move(direction: Direction): void;
+  /** A digit: a fret on the tab, a duration on the staff or with `alt`. */
+  digit(digit: number, alt: boolean): void;
+  command(command: EditCommand): void;
+  /** End a fret waiting for its second digit; whether one was. */
+  commit(): boolean;
+  /** The beat under the cursor. */
+  beat(): alphaTab.model.Beat | null;
 }
 
 function beatsOf(score: alphaTab.model.Score, track: number, staff: number, bar: number, voice: number): alphaTab.model.Beat[] {
   return score.tracks[track]?.staves[staff]?.bars[bar]?.voices[voice]?.beats ?? [];
 }
 
+const isGrace = (beat: alphaTab.model.Beat): boolean => beat.graceType !== alphaTab.model.GraceType.None;
+
 export function initEditor(deps: EditorDeps): Editor {
   const { api, container } = deps;
   let state: EditState | null = null;
   /** Where the last press was, in the drawing. */
   let pressed: { x: number; y: number } | null = null;
+  /** A fret waiting for its second digit, and whether it changed anything. */
+  let typed: (Typed & { recorded: boolean }) | null = null;
+  /** The score changed and isn't drawn yet. */
+  let stale = false;
+  /** Bring the cursor into view once it is. */
+  let follow = false;
 
   const cursor = document.createElement("div");
   cursor.className = "edit-cursor";
@@ -144,19 +176,59 @@ export function initEditor(deps: EditorDeps): Editor {
   function draw(scroll: boolean): void {
     // alphaTab may have emptied the container.
     if (cursor.parentElement !== container) container.append(cursor);
-    cursor.hidden = true;
     const place = state?.place;
-    if (!place) return;
-    const row = rowBoxes(place.bar).find((candidate) => candidate.row.staff === place.staff && candidate.row.kind === place.kind);
-    const beat = beatOf(place);
-    if (!row || !beat) return;
-    const bounds = beatBounds(place, beat)[0];
+    const row = place
+      ? rowBoxes(place.bar).find((candidate) => candidate.row.staff === place.staff && candidate.row.kind === place.kind)
+      : undefined;
+    const beat = place ? beatOf(place) : null;
+    const bounds = place && beat ? beatBounds(place, beat)[0] : undefined;
+    // A new beat has no place until the score is drawn again: stay put.
+    if (stale && !bounds) return;
+    cursor.hidden = true;
+    if (!place || !row || !beat) return;
     // A beat without a place of its own: the start of its bar.
     const centerX = bounds ? bounds.onNotesX : row.box.x + row.box.h / 2;
     const box = cursorBox(row, place.line, centerX);
     Object.assign(cursor.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
     cursor.hidden = false;
     if (scroll) cursor.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  /** How the edited track fills a bar; `null` when it's as it should be. */
+  function fillOf(score: alphaTab.model.Score, track: number, bar: number): BarFill | null {
+    const master = score.masterBars[bar];
+    const fills = (score.tracks[track]?.staves ?? []).flatMap((staff) => {
+      const drawn = staff.bars[bar];
+      if (!drawn || drawn.simileMark !== alphaTab.model.SimileMark.None) return [];
+      return drawn.voices
+        .filter((voice) => voice.beats.some((beat) => !beat.isEmpty))
+        .map((voice) =>
+          barFill(voice.beats.filter((beat) => !isGrace(beat)).map((beat) => beat.displayDuration), master.calculateDuration()),
+        );
+    });
+    if (fills.includes("overfull")) return "overfull";
+    // A pickup bar is short on purpose.
+    return fills.includes("incomplete") && !master.isAnacrusis ? "incomplete" : null;
+  }
+
+  function removeMarks(): void {
+    container.querySelectorAll(".edit-bar-mark").forEach((mark) => mark.remove());
+  }
+
+  /** Frame the bars that don't hold what their time signature says. */
+  function drawMarks(): void {
+    removeMarks();
+    const score = api.score;
+    if (!score || state === null) return;
+    for (const master of score.masterBars) {
+      const fill = fillOf(score, state.track, master.index);
+      const bounds = fill ? api.boundsLookup?.findMasterBarByIndex(master.index)?.visualBounds : undefined;
+      if (!bounds) continue;
+      const mark = document.createElement("div");
+      mark.className = `edit-bar-mark ${fill}`;
+      Object.assign(mark.style, { left: `${bounds.x}px`, top: `${bounds.y}px`, width: `${bounds.w}px`, height: `${bounds.h}px` });
+      container.append(mark);
+    }
   }
 
   /** Keep the cursor on the sheet, or give it its first place. */
@@ -168,8 +240,11 @@ export function initEditor(deps: EditorDeps): Editor {
 
   api.postRenderFinished.on(() => {
     if (state === null) return;
+    stale = false;
     settle();
-    draw(false);
+    draw(follow);
+    follow = false;
+    drawMarks();
   });
 
   container.addEventListener(
@@ -187,6 +262,7 @@ export function initEditor(deps: EditorDeps): Editor {
     const bar = beat.voice.bar.index;
     const row = rowAt(rowBoxes(bar).filter((candidate) => candidate.row.staff === staff), pressed.y);
     if (!row) return;
+    typed = null;
     state.place = {
       staff,
       bar,
@@ -198,8 +274,165 @@ export function initEditor(deps: EditorDeps): Editor {
     draw(false);
   });
 
+  function refOf(place: Place): BeatRef {
+    return { track: state?.track ?? 0, staff: place.staff, bar: place.bar, voice: place.voice, beat: place.beat };
+  }
+
+  /** The page draws the changed score; the cursor follows once it has. */
+  function redraw(bar: number): void {
+    stale = true;
+    follow = true;
+    deps.edited(bar);
+    draw(true);
+  }
+
+  /** Do `op`; whether it changed the score. */
+  function apply(op: Op): boolean {
+    const score = api.score;
+    const history = deps.history();
+    return Boolean(score && history?.apply(score, api.settings, op));
+  }
+
+  function sound(): void {
+    const beat = state?.place ? beatOf(state.place) : null;
+    if (beat && !beat.isRest) deps.sound(beat);
+  }
+
+  function setDuration(index: DurationIndex): void {
+    const place = state?.place;
+    if (state === null || !place) return;
+    state.duration = index;
+    deps.duration(index);
+    const beat = beatOf(place);
+    if (!beat || beat.isEmpty || isGrace(beat)) return;
+    if (apply({ kind: "duration", at: refOf(place), duration: index, dots: 0 })) redraw(place.bar);
+  }
+
+  function typeFret(place: Place, digit: number): void {
+    const score = api.score;
+    const history = deps.history();
+    if (state === null || !score || !history) return;
+    const at = refOf(place);
+    const where = [at.staff, at.bar, at.voice, at.beat, place.line].join(".");
+    const next = typeDigit(typed, where, digit);
+    const op: Op = { kind: "fret", at, string: place.line, fret: next.fret, duration: state.duration };
+    // The second digit takes the first one's place: one undo for the fret.
+    const changed = next.second && typed?.recorded ? history.amend(score, api.settings, op) : history.apply(score, api.settings, op);
+    typed = next.pending && { ...next.pending, recorded: changed };
+    if (changed) redraw(place.bar);
+    sound();
+  }
+
+  /** `→` on the last beat of a bar with room left adds a rest there. */
+  function appendBeat(place: Place): boolean {
+    const score = api.score;
+    if (state === null || !score) return false;
+    const beats = beatsOf(score, state.track, place.staff, place.bar, place.voice);
+    const beat = beats[place.beat];
+    const master = score.masterBars[place.bar];
+    if (!beat || place.beat + 1 < beats.length || beat.isEmpty || master.isAnacrusis) return false;
+    const durations = beats.filter((each) => !isGrace(each)).map((each) => each.displayDuration);
+    if (barFill(durations, master.calculateDuration()) !== "incomplete") return false;
+    const at = { ...refOf(place), beat: place.beat + 1 };
+    if (!apply({ kind: "insertBeat", at, duration: state.duration, dots: 0 })) return false;
+    state.place = { ...place, beat: at.beat };
+    redraw(place.bar);
+    return true;
+  }
+
+  function deleteBeatBefore(place: Place): void {
+    const score = api.score;
+    if (state === null || !score) return;
+    let { bar } = place;
+    let beat = place.beat - 1;
+    if (beat < 0) {
+      if (bar === 0) return;
+      bar -= 1;
+      beat = beatsOf(score, state.track, place.staff, bar, place.voice).length - 1;
+    }
+    if (beat < 0) return;
+    const count = beatsOf(score, state.track, place.staff, bar, place.voice).length;
+    if (!apply({ kind: "removeBeat", at: { ...refOf(place), bar, beat } })) return;
+    // The cursor stays on its beat, one place earlier now.
+    if (bar === place.bar && count > 1) state.place = { ...place, beat: place.beat - 1 };
+    redraw(bar);
+  }
+
+  /** Undo or redo, with the cursor on what changed. */
+  function travel(direction: "undo" | "redo"): void {
+    const score = api.score;
+    const history = deps.history();
+    if (state === null || !score || !history) return;
+    const op = history[direction](score, api.settings);
+    if (!op) return;
+    const { at } = op;
+    if (at.track !== state.track) {
+      state.track = at.track;
+      deps.showTracks([at.track]);
+    }
+    const current = sheet();
+    if (current && state.place) {
+      const line = "string" in op ? op.string : state.place.line;
+      const kind = "string" in op ? "tab" : state.place.kind;
+      state.place = fit(current, { staff: at.staff, bar: at.bar, voice: at.voice, beat: at.beat, kind, line });
+    }
+    redraw(at.bar);
+  }
+
+  function command(name: EditCommand): void {
+    typed = null;
+    if (name === "undo" || name === "redo") {
+      travel(name);
+      return;
+    }
+    const score = api.score;
+    const place = state?.place;
+    if (state === null || !score || !place) return;
+    const beat = beatOf(place);
+    if (!beat) return;
+    const at = refOf(place);
+    const string = place.kind === "tab" ? place.line : null;
+    switch (name) {
+      case "rest":
+        if (apply({ kind: "rest", at, duration: state.duration })) redraw(place.bar);
+        return;
+      case "dot":
+        if (beat.isEmpty || isGrace(beat)) return;
+        if (apply({ kind: "duration", at, duration: durationIndex(beat.duration), dots: beat.dots > 0 ? 0 : 1 })) redraw(place.bar);
+        return;
+      case "tie": {
+        if (string === null) return;
+        const note = noteOn(beat, string);
+        const on = !note?.isTieDestination;
+        if (on && !tieSource(score, at, string)) return;
+        if (!apply({ kind: "tie", at, string, on, duration: state.duration })) return;
+        redraw(place.bar);
+        sound();
+        return;
+      }
+      // The note on the cursor's string; on a rest, the beat.
+      case "delete": {
+        const onString = string !== null && noteOn(beat, string) !== null;
+        const op: Op | null = onString ? { kind: "removeNote", at, string } : beat.isRest ? { kind: "removeBeat", at } : null;
+        if (op && apply(op)) redraw(place.bar);
+        return;
+      }
+      case "backspace":
+        deleteBeatBefore(place);
+        return;
+      case "insert": {
+        const op: Op = beat.isEmpty
+          ? { kind: "rest", at, duration: state.duration }
+          : { kind: "insertBeat", at, duration: state.duration, dots: 0 };
+        if (apply(op)) redraw(place.bar);
+      }
+    }
+  }
+
   function start(next: EditState, beat: alphaTab.model.Beat | null): void {
     state = next;
+    typed = null;
+    stale = false;
     deps.changed(true);
     const current = sheet();
     if (current && beat && beat.voice.bar.staff.track.index === next.track) {
@@ -209,11 +442,15 @@ export function initEditor(deps: EditorDeps): Editor {
     // Nothing to redraw when the track was the only one shown.
     settle();
     draw(true);
+    drawMarks();
+    deps.duration(state.duration);
   }
 
   function off(): void {
     state = null;
+    typed = null;
     cursor.hidden = true;
+    removeMarks();
     deps.changed(false);
   }
 
@@ -222,7 +459,9 @@ export function initEditor(deps: EditorDeps): Editor {
     track: () => state?.track ?? null,
     state: () => (state === null ? null : { ...state }),
     enter(track, beat) {
-      start({ track, place: null, tracks: api.tracks.map((shown) => shown.index) }, beat);
+      // New beats start as long as the one edit mode was entered on.
+      const duration = beat && !beat.isEmpty ? durationIndex(beat.duration) : 3;
+      start({ track, place: null, tracks: api.tracks.map((shown) => shown.index), duration }, beat);
     },
     resume(saved) {
       start({ ...saved }, null);
@@ -240,16 +479,38 @@ export function initEditor(deps: EditorDeps): Editor {
       if (state === null || state.track === track) return;
       state.track = track;
       state.place = null;
+      typed = null;
     },
     move(direction) {
+      typed = null;
       const current = sheet();
       if (!current || state === null || !state.place) return;
       const before = state.place;
-      state.place = move(current, before, direction);
-      draw(true);
-      const beat = beatOf(state.place);
-      const sameBeat = before.bar === state.place.bar && before.beat === state.place.beat && before.staff === state.place.staff;
+      if (!(direction === "right" && appendBeat(before))) {
+        state.place = move(current, before, direction);
+        draw(true);
+      }
+      const after = state.place;
+      const beat = beatOf(after);
+      const sameBeat = before.bar === after.bar && before.beat === after.beat && before.staff === after.staff;
       if (beat && !sameBeat) deps.moved(beat);
     },
+    digit(digit, alt) {
+      const place = state?.place;
+      if (!place) return;
+      if (!alt && place.kind === "tab") {
+        typeFret(place, digit);
+        return;
+      }
+      typed = null;
+      if (digit >= 1 && digit <= 7) setDuration(digit);
+    },
+    command,
+    commit() {
+      const waiting = typed !== null;
+      typed = null;
+      return waiting;
+    },
+    beat: () => (state?.place ? beatOf(state.place) : null),
   };
 }

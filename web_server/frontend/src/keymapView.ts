@@ -78,10 +78,24 @@ const LABELS: Record<ShortcutId, MessageKey> = {
   editDown: "shortcuts.editDown",
   editBarLeft: "shortcuts.editBarLeft",
   editBarRight: "shortcuts.editBarRight",
+  editRest: "shortcuts.editRest",
+  editDot: "shortcuts.editDot",
+  editTie: "shortcuts.editTie",
+  editDelete: "shortcuts.editDelete",
+  editBackspace: "shortcuts.editBackspace",
+  editInsert: "shortcuts.editInsert",
+  editUndo: "shortcuts.editUndo",
+  editRedo: "shortcuts.editRedo",
 };
 
+/** The editor's digit keys: fixed, matched by their place on the keyboard. */
+const FIXED_DIGITS = {
+  editFrets: { label: "shortcuts.editFrets", keys: ["0–9"] },
+  editDurations: { label: "shortcuts.editDurations", keys: ["keys.name.alt", "1–7"] },
+} as const;
+
 /** The list's order; "escape" is the fixed Esc line. */
-const ORDER: readonly (ShortcutId | "escape" | "editorHeading")[] = [
+const ORDER: readonly (ShortcutId | "escape" | "editorHeading" | keyof typeof FIXED_DIGITS)[] = [
   "playPause",
   "escape",
   "jump",
@@ -111,6 +125,8 @@ const ORDER: readonly (ShortcutId | "escape" | "editorHeading")[] = [
   "help",
   "editToggle",
   "editorHeading",
+  "editFrets",
+  "editDurations",
   ...EDITOR_ACTIONS,
 ];
 
@@ -363,6 +379,18 @@ export function initKeymapView(deps: KeymapDeps): KeymapView {
         label.colSpan = 2;
         label.textContent = t("keys.group.editor");
         line.append(label);
+        return line;
+      }
+      if (id === "editFrets" || id === "editDurations") {
+        line.className = "edit-only";
+        label.textContent = t(FIXED_DIGITS[id].label);
+        const keys = document.createElement("td");
+        keys.className = "key-cell";
+        const fixed = document.createElement("span");
+        fixed.className = "key-fixed";
+        fixed.textContent = t("keys.fixed");
+        keys.append(kbd(FIXED_DIGITS[id].keys.map((key) => (key === "keys.name.alt" ? t(key) : key))), fixed);
+        line.append(label, keys);
         return line;
       }
       if (id === "escape") {

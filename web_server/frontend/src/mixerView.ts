@@ -54,6 +54,8 @@ export interface MixerView {
   shortcut(action: "solo" | "mute", position: number): boolean;
   /** The panel is visible. */
   isShown(): boolean;
+  /** Make the MIDI again, going on from where playback is. */
+  rebuild(): void;
 }
 
 /** How long a pan waits for the next change before the MIDI is made again
@@ -359,6 +361,7 @@ export function initMixerView(deps: MixerDeps): MixerView {
   }
 
   return {
+    rebuild,
     scoreLoaded(score) {
       if (panTimer !== null) clearTimeout(panTimer);
       panTimer = null;

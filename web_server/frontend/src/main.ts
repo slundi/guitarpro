@@ -1,5 +1,6 @@
 import type { Direction } from "./editCursor";
-import { initEditor } from "./editorView";
+import { EditHistory } from "./editOps";
+import { type EditCommand, initEditor } from "./editorView";
 import { abcUrl, lickAbcUrl, lossLabel, lossSummary, pastedFileName, type AbcText } from "./abc";
 import * as alphaTab from "@coderline/alphatab";
 
@@ -927,6 +928,33 @@ function profileFor(mode: string, score: alphaTab.model.Score | null = api.score
   return staveProfileMap[mode] ?? alphaTab.StaveProfile.ScoreTab;
 }
 
+/** Each tab's note edits (docs/Roadmap-editor.md), with the shape of the
+ * score they were made on. Kept while the page is: nothing saves them yet. */
+const editHistories = new Map<string, { history: EditHistory; shape: string }>();
+
+const shapeOf = (score: alphaTab.model.Score): string =>
+  JSON.stringify([score.masterBars.length, score.tracks.map((track) => [track.name, track.staves.length])]);
+
+/** The loaded tab's edits, when it has some. */
+function editsOfScore(): { key: string; history: EditHistory; shape: string } | null {
+  const tab = currentScoreId ? findBySession(tabs, currentScoreId) : undefined;
+  const edits = tab && editHistories.get(tab.key);
+  return tab && edits ? { key: tab.key, ...edits } : null;
+}
+
+// A tab's score loaded again is the file's: its edits are done again, before
+// anything changes the view (transposition, chord shapes, removed bass).
+api.scoreLoaded.on((score) => {
+  const edits = editsOfScore();
+  if (!edits) return;
+  if (edits.shape !== shapeOf(score)) {
+    editHistories.delete(edits.key);
+    showToast("info", t("editor.dropped"), t("editor.dropped.detail"));
+    return;
+  }
+  edits.history.replay(score, api.settings);
+});
+
 // Before the score is rendered.
 api.scoreLoaded.on((score) => {
   document.querySelectorAll<HTMLButtonElement>(".mode-btn").forEach((button) => {
@@ -1060,6 +1088,7 @@ function showEngineNotice(): void {
     bass: bassRemovals.length > 0,
     lyrics: lyricSources.size > 0,
     setups: beatTexts.has("setup"),
+    edits: (editsOfScore()?.history.ops.length ?? 0) > 0,
   });
   // Notes changed here (not in the file) aren't misread ones.
   const notesChangedHere = missing.some((change) => change === "transpose" || change === "chordShapes" || change === "bass");
@@ -2668,7 +2697,7 @@ function showTranspose(): void {
  * again, the instrument redrawn). */
 function setTranspose(semitones: number): void {
   const next = clampTranspose(semitones);
-  if (next === transposeSemitones) return;
+  if (next === transposeSemitones || refusedWhileEditing()) return;
   transposeSemitones = next;
   const score = api.score;
   if (score && scoreReady) {
@@ -3144,6 +3173,7 @@ function noteFinger(note: alphaTab.model.Note, track: number, measure: number): 
 /** Play the score with `next` picked: re-rendered, its MIDI made again,
  * the overlays and the instrument view following. */
 function setChordPicks(next: ChordPick[]): void {
+  if (next.length > 0 && refusedWhileEditing()) return;
   chordPicks = next;
   const score = api.score;
   if (score && scoreReady) notesChanged(score, () => putChordPicks(score));
@@ -3210,6 +3240,7 @@ function setBassRemovals(next: BassRemoval[]): number | null {
 function removeBass(mode: BassMode): void {
   const state = selectionState();
   if (removeBassBlock(state, mode) !== null || state.bars === null || state.track === null) return;
+  if (refusedWhileEditing()) return;
   closeChordPopover();
   closePositionsDialog();
   const removal: BassRemoval = { track: state.track, firstBar: state.bars.firstBar, lastBar: state.bars.lastBar, mode };
@@ -4397,6 +4428,12 @@ function toggleFingeringOverlay(): void { setFingering(fingeringVisible ? "off" 
 /** Space / Escape and the toolbar buttons. alphaTab ignores these until the
  * player is ready for playback; the guard covers a missing player. */
 function tryPlayPause(): void {
+  // Just edited: the new MIDI first, then play.
+  if (editMidiTimer !== null && !playerPlaying) {
+    playAfterEdit = true;
+    rebuildEditedMidi();
+    return;
+  }
   try { api.playPause(); }
   catch (err) { console.warn("[transport] playPause failed", err); }
 }
@@ -5493,6 +5530,25 @@ document.addEventListener("keydown", (e) => {
     metaKey: e.metaKey,
     altGraph: e.getModifierState("AltGraph"),
   };
+  const editingHere = editor.editing() && activeScoreTab(tabs) !== null;
+  // Edit mode's digits, by their place on the keyboard (AZERTY's digit row
+  // needs no Shift): frets, and durations with Alt.
+  const digit = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
+  if (
+    editingHere && digit && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.getModifierState("AltGraph") &&
+    // The numpad without NumLock is arrows and Delete.
+    (e.code.startsWith("Digit") || e.key.length === 1)
+  ) {
+    e.preventDefault();
+    editor.digit(Number(digit[1]), e.altKey);
+    return;
+  }
+  // Space ends a fret waiting for its second digit, rather than playing.
+  if (editingHere && e.key === " " && editor.commit()) {
+    e.preventDefault();
+    return;
+  }
+
   // The mixer, while shown: its rows of keys solo / mute the nth track.
   const mixerKey = rowFor(keymap, pressed);
   if (mixerKey && mixerView.shortcut(mixerKey.action === "mixerSolo" ? "solo" : "mute", mixerKey.position)) {
@@ -5502,8 +5558,19 @@ document.addEventListener("keydown", (e) => {
 
   // The keys are the user's (Settings › Keyboard, keymap.ts). The editor's
   // only count on the score being edited.
-  const action = actionFor(keymap, pressed, editor.editing() && activeScoreTab(tabs) !== null);
+  const action = actionFor(keymap, pressed, editingHere);
   switch (action) {
+    case "editRest":
+    case "editDot":
+    case "editTie":
+    case "editDelete":
+    case "editBackspace":
+    case "editInsert":
+    case "editUndo":
+    case "editRedo":
+      e.preventDefault();
+      editor.command(EDITOR_COMMANDS[action]);
+      return;
     case "editToggle":
       if (activeScoreTab(tabs) && (editor.editing() || canEditScore())) {
         e.preventDefault();
@@ -5625,14 +5692,84 @@ document.addEventListener("keydown", (e) => {
 
 const editModeBtn = document.getElementById("edit-mode-btn") as HTMLButtonElement;
 
-const EDITOR_MOVES: Record<EditorAction, Direction> = {
+const EDITOR_MOVES = {
   editLeft: "left",
   editRight: "right",
   editUp: "up",
   editDown: "down",
   editBarLeft: "barLeft",
   editBarRight: "barRight",
-};
+} as const satisfies Partial<Record<EditorAction, Direction>>;
+
+const EDITOR_COMMANDS = {
+  editRest: "rest",
+  editDot: "dot",
+  editTie: "tie",
+  editDelete: "delete",
+  editBackspace: "backspace",
+  editInsert: "insert",
+  editUndo: "undo",
+  editRedo: "redo",
+} as const satisfies Partial<Record<EditorAction, EditCommand>>;
+
+const editDurationOutput = document.getElementById("edit-duration") as HTMLOutputElement;
+
+/** The MIDI waits for a pause in the typing (making it stops the player). */
+const EDIT_MIDI_DELAY_MS = 600;
+let editMidiTimer: ReturnType<typeof setTimeout> | null = null;
+/** Play once the edited score's MIDI is there. */
+let playAfterEdit = false;
+
+function rebuildEditedMidi(): void {
+  if (editMidiTimer === null) return;
+  clearTimeout(editMidiTimer);
+  editMidiTimer = null;
+  if (!api.score) return;
+  mixerView.rebuild();
+  instrumentScoreChanged(api.score);
+}
+
+/** The model changed from `bar` on: draw that, then play it. */
+function scoreEdited(bar: number): void {
+  const score = api.score;
+  if (!score) return;
+  applyChords(score);
+  scalesView.notesChanged(false);
+  renderInProgress = true;
+  api.renderScore(score, api.tracks.map((track) => track.index), { reuseViewport: true, firstChangedMasterBar: bar });
+  tickCacheStale = true;
+  if (editMidiTimer !== null) clearTimeout(editMidiTimer);
+  editMidiTimer = setTimeout(rebuildEditedMidi, EDIT_MIDI_DELAY_MS);
+}
+
+api.scoreLoaded.on(() => {
+  if (editMidiTimer !== null) clearTimeout(editMidiTimer);
+  editMidiTimer = null;
+  playAfterEdit = false;
+});
+
+// After the mixer's own handler, which puts playback back where it was.
+api.midiLoaded.on(() => {
+  const beat = editor.beat();
+  if (beat) followCursor(beat);
+  if (!playAfterEdit) return;
+  playAfterEdit = false;
+  tryPlayPause();
+});
+
+/** Space plays from the cursor; a playing score is left alone. */
+function followCursor(beat: alphaTab.model.Beat): void {
+  if (playerPlaying || tickCacheStale || !api.tickCache) return;
+  api.tickPosition = api.tickCache.getBeatStart(beat);
+}
+
+/** Transposing, chord shapes and removed bass change what's shown only: not
+ * on a score being edited. */
+function refusedWhileEditing(): boolean {
+  if (!editingScore) return false;
+  showToast("info", t("editor.viewOnly"), t("editor.viewOnly.detail"));
+  return true;
+}
 
 const editor = initEditor({
   api,
@@ -5640,6 +5777,7 @@ const editor = initEditor({
   changed: (editing) => {
     editingScore = editing;
     reflectToggle(editModeBtn, editing);
+    editDurationOutput.hidden = !editing;
     applyScoreEngine();
   },
   showTracks: (indices) => {
@@ -5652,10 +5790,25 @@ const editor = initEditor({
       renderShownTracks(inOrder(indices.map((index) => score.tracks[index]), trackOrder));
     }
   },
-  // Space plays from the cursor; a playing score is left alone.
-  moved: (beat) => {
-    if (playerPlaying || tickCacheStale || !api.tickCache) return;
-    api.tickPosition = api.tickCache.getBeatStart(beat);
+  moved: followCursor,
+  history: () => {
+    const tab = activeScoreTab(tabs);
+    if (!tab || !api.score || tab.sessionId !== currentScoreId) return null;
+    let edits = editHistories.get(tab.key);
+    if (!edits) {
+      edits = { history: new EditHistory(), shape: shapeOf(api.score) };
+      editHistories.set(tab.key, edits);
+    }
+    return edits.history;
+  },
+  edited: scoreEdited,
+  sound: (beat) => {
+    if (playerPlaying) return;
+    try { api.playBeat(beat); }
+    catch (err) { console.warn("[edit] the beat can't be played", err); }
+  },
+  duration: (index) => {
+    editDurationOutput.textContent = `1/${2 ** (index - 1)}`;
   },
 });
 
@@ -5666,6 +5819,11 @@ function toggleEditing(): void {
     return;
   }
   if (!scoreReady || !canEditScore() || api.tracks.length === 0) return;
+  // Edits are made on the score as written.
+  if (transposeSemitones !== 0 || bassRemovals.length > 0 || chordPicks.length > 0) {
+    showToast("info", t("editor.asWritten"), t("editor.asWritten.detail"));
+    return;
+  }
   if (gameMode) setGameMode(false);
   const shown = api.tracks.map((track) => track.index);
   const track = rangeTrack !== null && shown.includes(rangeTrack) ? rangeTrack : shown[0];
@@ -11224,6 +11382,7 @@ async function loadTab(tab: ScoreTab): Promise<void> {
 function closeScoreTab(key: string): void {
   const tab = findTab(tabs, key);
   if (!tab) return;
+  editHistories.delete(key);
   const wasActive = isActive(tabs, { kind: "score", key });
   if (tab.sessionId !== null && tab.sessionId === currentScoreId) {
     // The viewer keeps the old drawing until another score loads, hidden.

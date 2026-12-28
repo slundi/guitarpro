@@ -1,0 +1,194 @@
+// The editor's operations on alphaTab's own model: links follow the notes,
+// and undo puts everything back as it was.
+
+import { readFileSync } from "node:fs";
+
+import * as alphaTab from "@coderline/alphatab";
+import { describe, expect, it } from "vitest";
+
+import { type BeatRef, EditHistory, type Op, beatAt, durationIndex, durationOf, noteOn } from "./editOps";
+
+type Score = alphaTab.model.Score;
+
+const settings = new alphaTab.Settings();
+
+function fromTex(bars: string): Score {
+  const importer = new alphaTab.importer.AlphaTexImporter();
+  importer.initFromString(`\\tuning (E4 B3 G3 D3 A2 E2) ${bars}`, settings);
+  return importer.readScore();
+}
+
+const json = (score: Score) => alphaTab.model.JsonConverter.scoreToJson(score);
+const at = (bar: number, beat: number): BeatRef => ({ track: 0, staff: 0, bar, voice: 0, beat });
+const beats = (score: Score, bar: number) => score.tracks[0].staves[0].bars[bar].voices[0].beats;
+/** "fret.string" per note, "r" for a rest, "-" for an empty beat. */
+const written = (score: Score, bar: number) =>
+  beats(score, bar).map((beat) =>
+    beat.isEmpty ? "-" : beat.isRest ? "r" : beat.notes.map((note) => `${note.fret}.${note.string}`).join("+")
+  );
+
+/** Apply `ops`, check `after`, then undo them all and redo them all. */
+function roundTrip(score: Score, ops: Op[], after: (score: Score) => void): void {
+  const before = json(score);
+  const history = new EditHistory();
+  for (const op of ops) expect(history.apply(score, settings, op)).toBe(true);
+  after(score);
+  const edited = written(score, 0);
+  while (history.undo(score, settings));
+  expect(json(score)).toBe(before);
+  while (history.redo(score, settings));
+  after(score);
+  expect(written(score, 0)).toEqual(edited);
+  expect(history.ops).toEqual(ops);
+}
+
+describe("notes", () => {
+  it("adds, changes and removes frets by string", () => {
+    roundTrip(
+      fromTex(":4 3.3 5.3 r r"),
+      [
+        { kind: "fret", at: at(0, 0), string: 1, fret: 3, duration: 4 },
+        { kind: "fret", at: at(0, 1), string: 4, fret: 12, duration: 4 },
+        { kind: "fret", at: at(0, 2), string: 2, fret: 0, duration: 4 },
+        { kind: "removeNote", at: at(0, 0), string: 4 },
+      ],
+      (score) => {
+        expect(written(score, 0)).toEqual(["3.1", "12.4", "0.2", "r"]);
+        // A changed fret keeps the beat's own duration.
+        expect(beats(score, 0)[1].duration).toBe(alphaTab.model.Duration.Quarter);
+        expect(beats(score, 0)[0].getNoteOnString(1)?.fret).toBe(3);
+        expect(beats(score, 0)[0].getNoteOnString(4)).toBeNull();
+      },
+    );
+  });
+
+  it("gives an empty bar's beat the typed duration", () => {
+    const score = fromTex(":1 3.3 | 5.3");
+    const history = new EditHistory();
+    history.apply(score, settings, { kind: "removeBeat", at: at(1, 0) });
+    history.apply(score, settings, { kind: "fret", at: at(1, 0), string: 1, fret: 5, duration: 4 });
+    expect(beats(score, 1)[0].duration).toBe(alphaTab.model.Duration.Eighth);
+    expect(written(score, 1)).toEqual(["5.1"]);
+  });
+
+  it("does nothing for a fret already there", () => {
+    const history = new EditHistory();
+    expect(history.apply(fromTex("3.3"), settings, { kind: "fret", at: at(0, 0), string: 4, fret: 3, duration: 3 })).toBe(false);
+    expect(history.ops).toEqual([]);
+  });
+
+  it("replaces the last step for a second digit", () => {
+    const score = fromTex(":4 r r r r");
+    const history = new EditHistory();
+    history.apply(score, settings, { kind: "fret", at: at(0, 0), string: 1, fret: 1, duration: 3 });
+    history.amend(score, settings, { kind: "fret", at: at(0, 0), string: 1, fret: 12, duration: 3 });
+    expect(written(score, 0)[0]).toBe("12.1");
+    history.undo(score, settings);
+    expect(written(score, 0)[0]).toBe("r");
+    expect(history.undo(score, settings)).toBeNull();
+  });
+});
+
+describe("links between notes", () => {
+  const linked = () => fromTex(":4 3.3{h} 5.3 7.3{sl} 9.3 | -.3 5.2 r r");
+
+  it("removes a hammer-on's, a slide's and a tie's target, and brings them back", () => {
+    for (const [bar, beat, string] of [[0, 1, 4], [0, 3, 4], [1, 0, 4], [0, 0, 4]]) {
+      const score = linked();
+      roundTrip(score, [{ kind: "removeNote", at: at(bar, beat), string }], (edited) => {
+        const remaining = edited.tracks[0].staves[0].bars.flatMap((item) => item.voices[0].beats.flatMap((each) => each.notes));
+        for (const note of remaining) {
+          for (const other of [note.tieOrigin, note.tieDestination, note.hammerPullOrigin, note.hammerPullDestination, note.slideTarget, note.slideOrigin]) {
+            if (other) expect(remaining).toContain(other);
+          }
+        }
+      });
+    }
+  });
+
+  it("ties to the note before on the string, taking its fret, and unties", () => {
+    roundTrip(fromTex(":4 7.3 r r r"), [
+      { kind: "fret", at: at(0, 1), string: 4, fret: 2, duration: 3 },
+      { kind: "tie", at: at(0, 1), string: 4, on: true, duration: 3 },
+    ], (score) => {
+      const note = noteOn(beats(score, 0)[1], 4);
+      expect(note?.isTieDestination).toBe(true);
+      expect(note?.fret).toBe(7);
+    });
+    const score = linked();
+    const history = new EditHistory();
+    expect(history.apply(score, settings, { kind: "tie", at: at(1, 0), string: 4, on: false, duration: 3 })).toBe(true);
+    expect(noteOn(beats(score, 1)[0], 4)?.tieOrigin).toBeNull();
+    // Nothing before on that string: no tie.
+    expect(history.apply(score, settings, { kind: "tie", at: at(1, 1), string: 5, on: true, duration: 3 })).toBe(false);
+  });
+
+  it("makes the tied note where the string has none", () => {
+    roundTrip(fromTex(":4 7.3 r r r"), [{ kind: "tie", at: at(0, 1), string: 4, on: true, duration: 3 }], (score) => {
+      expect(written(score, 0)).toEqual(["7.4", "7.4", "r", "r"]);
+    });
+  });
+
+  it("unties a note given another fret", () => {
+    const score = linked();
+    new EditHistory().apply(score, settings, { kind: "fret", at: at(1, 0), string: 4, fret: 2, duration: 3 });
+    expect(noteOn(beats(score, 1)[0], 4)?.isTieDestination).toBe(false);
+    expect(noteOn(beats(score, 1)[0], 4)?.fret).toBe(2);
+  });
+});
+
+describe("beats", () => {
+  it("changes a duration and dots", () => {
+    roundTrip(fromTex(":4 3.3 3.3 3.3 3.3"), [{ kind: "duration", at: at(0, 1), duration: 4, dots: 1 }], (score) => {
+      expect(beats(score, 0)[1].duration).toBe(alphaTab.model.Duration.Eighth);
+      expect(beats(score, 0)[1].dots).toBe(1);
+      expect(beats(score, 0)[2].playbackStart).toBe(960 + 720);
+    });
+  });
+
+  it("inserts before a beat and after the last, and removes", () => {
+    roundTrip(fromTex(":4 1.3 2.3"), [
+      { kind: "insertBeat", at: at(0, 1), duration: 4, dots: 0 },
+      { kind: "insertBeat", at: at(0, 3), duration: 3, dots: 0 },
+      { kind: "removeBeat", at: at(0, 0) },
+    ], (score) => {
+      expect(written(score, 0)).toEqual(["r", "2.4", "r"]);
+      expect(beats(score, 0).map((beat) => beat.index)).toEqual([0, 1, 2]);
+    });
+  });
+
+  it("keeps a voice's last beat, empty, and the first beat's instrument", () => {
+    roundTrip(fromTex(":1 3.3 | 5.3"), [{ kind: "removeBeat", at: at(0, 0) }], (score) => {
+      expect(written(score, 0)).toEqual(["-"]);
+      expect(beats(score, 0)[0].automations.length).toBeGreaterThan(0);
+    });
+  });
+
+  it("turns a chord into a rest", () => {
+    roundTrip(fromTex(":4 (3.3 5.2){v} r r r"), [{ kind: "rest", at: at(0, 0), duration: 3 }], (score) => {
+      expect(written(score, 0)[0]).toBe("r");
+    });
+  });
+});
+
+it("replays the edits on the file's score", () => {
+  const load = () =>
+    alphaTab.importer.ScoreLoader.loadScoreFromBytes(
+      new Uint8Array(readFileSync(new URL("../../../test/Demo v5.gp5", import.meta.url))),
+      settings,
+    );
+  const score = load();
+  const history = new EditHistory();
+  history.apply(score, settings, { kind: "removeBeat", at: at(0, 0) });
+  history.apply(score, settings, { kind: "fret", at: at(0, 0), string: 1, fret: 5, duration: 4 });
+  const again = load();
+  history.replay(again, settings);
+  expect(written(again, 0)).toEqual(written(score, 0));
+  expect(beatAt(again, at(0, 0))?.notes.length).toBe(beatAt(score, at(0, 0))?.notes.length);
+  expect(history.undo(again, settings)).not.toBeNull();
+});
+
+it("numbers the durations from the whole note", () => {
+  expect([1, 2, 3, 4, 5, 6, 7].map(durationOf)).toEqual([1, 2, 4, 8, 16, 32, 64]);
+  expect(durationIndex(alphaTab.model.Duration.Eighth)).toBe(4);
+});

@@ -4,7 +4,8 @@ Goal: enter and change notes on the standard staff and on tab, in the web
 viewer, mostly from the keyboard, with fewer keystrokes and fewer modes than
 existing software.
 
-Status (2026-12-28): phases 0 and 1 done, decisions settled. Next: phase 2.
+Status (2026-12-28): phases 0 to 2 done, decisions settled. Next: phase 3
+(until then, edits are lost with the page).
 
 ## What alphaTab gives (1.9)
 
@@ -177,18 +178,32 @@ MIDI after a short pause in typing, not at each key.
 
 ## Phase 2 — Tab entry
 
-- Frets, durations, rests, dots, ties, chords by string, delete / insert.
-- Mark overfull and incomplete bars (decision 6).
-- Operation list + undo/redo; play the note when entered.
-- Keep view-only changes (transpose, Remove bass, chord alternatives) and
-  edits apart: phase 1 doesn't block them.
+**Done** (`src/editOps.ts`, `editEntry.ts`).
+
+- Frets, durations (the current one shown beside ✏ Edit), rests, dots, ties,
+  chords string by string. Each entry sounds once.
+- A typed fret keeps the beat's duration; a duration key changes the beat and
+  what new beats get.
+- → on the last beat of an incomplete bar adds a rest there.
+- Delete: the note on the string, or the beat when it's a rest. Backspace: the
+  beat before. Insert: a beat before. A voice's last beat is left empty.
+- Digits are fixed keys, matched by their place (AZERTY needs no Shift); the
+  others are rebindable.
+- Overfull and incomplete bars of the edited track are framed in red.
+- Operation list with undo/redo, one per score tab, plain data addressed by
+  (track, staff, bar, voice, beat, string). Replayed when the tab's score is
+  loaded again; dropped if the file's tracks or bars changed.
+- Transposing, Remove bass and chord alternatives are refused in edit mode, and
+  edit mode is refused while one of them is on.
+- Analyses, exports and our renderer still read the saved file.
 
 ## Phase 3 — Save
 
 - Send the operations to the server, apply them in Rust, through the 22.0
   pipeline (rewrite loss shown, `.bak`, 409 stamp). Shared test cases so the
   TypeScript preview and the Rust apply give the same result.
-- Leaving edit mode or closing the tab with unsaved edits asks first.
+- Leaving edit mode or closing the tab (or the page) with unsaved edits asks
+  first.
 
 ## Phase 4 — Standard staff entry
 
