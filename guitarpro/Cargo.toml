@@ -24,14 +24,14 @@ zip-all-codecs = ["zip/default"]
 encoding_rs = "0.8.44"
 fraction = "0.17.1"
 # `.msorlayout` files (LayoutFile).
-postcard = { version = "1.1", default-features = false, features = ["use-std"] }
-quick-xml = { version = "0.42", features = ["serialize"] }
-serde = { version = "1.0.229", features = ["derive"] }
-thiserror = "2.0.21"
+postcard = { version = "1.2", default-features = false, features = ["use-std"] }
+quick-xml = { version = "0.43", features = ["serialize"] }
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.27"
 twox-hash = { version = "2.1.5", default-features = false, features = ["xxhash3_64", "std"] }
 # Deflate (and stored) is all GP7 and MuseScore archives use; zip's other
 # codecs come with the default `zip-all-codecs` feature.
-zip = { version = "9.6.1", default-features = false, features = ["deflate", "time"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate", "time"] }
 
 [dev-dependencies]
 serde_json = "1"
