@@ -25,7 +25,8 @@ import { element, textInput, toolButton } from "./domKit";
 import { postEventStream } from "./eventStream";
 import { t } from "./i18n";
 import { closePopover, openPopover } from "./popover";
-import { initSyncView } from "./syncView";
+import { initSyncView, type Synced } from "./syncView";
+import { initTapView } from "./tapView";
 
 export interface AudioSourceDeps {
   api: alphaTab.AlphaTabApi;
@@ -39,6 +40,8 @@ export interface AudioSourceDeps {
   /** The transport bar's toggles, for the clicks over a recording. */
   countIn: () => boolean;
   metronome: () => boolean;
+  /** Open or close the tap editor's tab. */
+  toggleEditor: () => void;
   error: (title: string, detail?: string) => void;
   parseError: (res: Response) => Promise<{ error: string; detail: string }>;
 }
@@ -48,6 +51,7 @@ const POSITION_EVERY_MS = 50;
 const SEARCH_AFTER_MS = 250;
 /** How far ahead the metronome's clicks are prepared. */
 const CLICKS_AHEAD_MS = 200;
+const UNDO_STEPS = 200;
 
 export function initAudioSource(deps: AudioSourceDeps) {
   const { api } = deps;
@@ -84,6 +88,8 @@ export function initAudioSource(deps: AudioSourceDeps) {
   /** Saves go one after the other: the last one wins. */
   let saving: Promise<unknown> = Promise.resolve();
   let savedBarCount: number | null = null;
+  /** The syncs before each change to the recording's, to undo. */
+  let history: Sync[] = [];
 
   /** Work the map out of `sync` and give it to the score. */
   function applySync(score: alphaTab.model.Score): void {
@@ -93,12 +99,13 @@ export function initAudioSource(deps: AudioSourceDeps) {
     clickedTo = null;
   }
 
-  function changeSync(next: Sync): void {
+  function changeSync(next: Sync, undoable = true): void {
     const path = deps.path();
     const score = api.score;
     const media = audio;
     const link = links.find((each) => each.id === playing);
     if (!path || !score || !media || !link) return;
+    if (undoable) history = [...history.slice(1 - UNDO_STEPS), sync];
     sync = next;
     savedBarCount = score.masterBars.length;
     Object.assign(link, { tempo_factor: next.tempoFactor, anchors: next.anchors, bar_count: savedBarCount });
@@ -108,11 +115,12 @@ export function initAudioSource(deps: AudioSourceDeps) {
     holdPosition = false;
     tell(media);
     syncView.update();
+    tapView.refresh();
     const body = { path, audio_path: link.path, tempo_factor: next.tempoFactor, anchors: next.anchors, bar_count: savedBarCount };
     saving = saving.then(() => send("PUT", body, "/api/audio/links/sync"));
   }
 
-  const syncView = initSyncView({
+  const synced: Synced = {
     sync: () => sync,
     bars: () => bars,
     barCount: () => api.score?.masterBars.length ?? 0,
@@ -123,9 +131,17 @@ export function initAudioSource(deps: AudioSourceDeps) {
     seek: (ms) => {
       if (audio) audio.currentTime = ms / 1000;
     },
-    change: changeSync,
+    change: (next) => changeSync(next),
+    undo: () => {
+      const before = history.pop();
+      if (before) changeSync(before, false);
+    },
+    canUndo: () => history.length > 0,
+    url: () => (audio ? audio.src : null),
     error: (title) => deps.error(title),
-  });
+  };
+  const syncView = initSyncView(synced, () => deps.toggleEditor());
+  const tapView = initTapView(synced, () => deps.toggleEditor());
 
   /** Prepare the metronome's clicks a little ahead of the recording. */
   function metronome(media: HTMLAudioElement): void {
@@ -234,6 +250,9 @@ export function initAudioSource(deps: AudioSourceDeps) {
   }
 
   function handlerFor(media: HTMLAudioElement, duration: number | null): alphaTab.synth.IExternalMediaHandler {
+    // Pausing, alphaTab first seeks to the beat's first pass: in a repeat's
+    // second one the recording would go back. Stop seeks after pausing.
+    let seekedFrom: number | null = null;
     return {
       get backingTrackDuration() {
         return duration ?? (Number.isFinite(media.duration) ? media.duration * 1000 : 0);
@@ -252,7 +271,14 @@ export function initAudioSource(deps: AudioSourceDeps) {
         media.volume = Math.min(1, Math.max(0, volume));
       },
       seekTo(time: number) {
-        if (!holdPosition) media.currentTime = time / 1000;
+        if (holdPosition) return;
+        if (!media.paused) {
+          seekedFrom = media.currentTime;
+          window.setTimeout(() => {
+            seekedFrom = null;
+          });
+        }
+        media.currentTime = time / 1000;
       },
       play() {
         stopClock();
@@ -272,6 +298,8 @@ export function initAudioSource(deps: AudioSourceDeps) {
       pause() {
         stopClock();
         media.pause();
+        if (seekedFrom !== null) media.currentTime = seekedFrom;
+        seekedFrom = null;
       },
     };
   }
@@ -315,6 +343,7 @@ export function initAudioSource(deps: AudioSourceDeps) {
       bars = timeline(played);
       beats = clicks(bars);
       sync = { tempoFactor: link.tempo_factor, anchors: link.anchors };
+      history = [];
       savedBarCount = link.bar_count;
       const count = score.masterBars.length;
       if (savedBarCount !== null && savedBarCount !== count && (sync.anchors.length > 0 || sync.tempoFactor !== 1)) {
@@ -346,6 +375,7 @@ export function initAudioSource(deps: AudioSourceDeps) {
     deps.changed(false);
     refresh();
     syncView.update();
+    tapView.refresh();
   }
 
   function dropRecording(): void {
@@ -548,5 +578,5 @@ export function initAudioSource(deps: AudioSourceDeps) {
   });
   pickButton.addEventListener("click", openPicker);
 
-  return { reset, scoreKnown, recording, refresh, closeSync: syncView.close };
+  return { reset, scoreKnown, recording, refresh, closeSync: syncView.close, editor: tapView };
 }

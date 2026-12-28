@@ -31,6 +31,11 @@ export interface Synced {
   duration: () => number;
   seek: (ms: number) => void;
   change: (sync: Sync) => void;
+  /** Back to the sync before the last change. */
+  undo: () => void;
+  canUndo: () => boolean;
+  /** The recording's address. */
+  url: () => string | null;
   error: (title: string) => void;
 }
 
@@ -44,7 +49,7 @@ export function formatPrecise(milliseconds: number): string {
   return `${milliseconds < 0 && hundredths > 0 ? "−" : ""}${minutes}:${seconds}`;
 }
 
-export function initSyncView(synced: Synced) {
+export function initSyncView(synced: Synced, toggleEditor: () => void) {
   const panel = document.getElementById("sync-panel")!;
   const openButton = document.getElementById("source-sync-btn") as HTMLButtonElement;
   let built = false;
@@ -144,7 +149,13 @@ export function initSyncView(synced: Synced) {
       row(tempo, bpmHint),
       points,
       element("div", "popover-hint", t("audio.sync.hint")),
-      row(button(t("audio.sync.reset"), () => synced.change({ tempoFactor: 1, anchors: [] }))),
+      row(
+        button(t("audio.sync.editor"), () => {
+          close();
+          toggleEditor();
+        }),
+        button(t("audio.sync.reset"), () => synced.change({ tempoFactor: 1, anchors: [] })),
+      ),
     );
   }
 

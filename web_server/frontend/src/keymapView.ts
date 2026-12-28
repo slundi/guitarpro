@@ -64,6 +64,10 @@ const LABELS: Record<ShortcutId, MessageKey> = {
   loop: "shortcuts.loop",
   metronome: "shortcuts.metronome",
   setLoop: "shortcuts.setLoop",
+  tapBar: "shortcuts.tapBar",
+  tapUndo: "shortcuts.tapUndo",
+  tapRemove: "shortcuts.tapRemove",
+  tapLoop: "shortcuts.tapLoop",
   help: "shortcuts.help",
 };
 
@@ -91,6 +95,10 @@ const ORDER: readonly (ShortcutId | "escape")[] = [
   "loop",
   "metronome",
   "setLoop",
+  "tapBar",
+  "tapUndo",
+  "tapRemove",
+  "tapLoop",
   "help",
 ];
 

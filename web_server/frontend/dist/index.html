@@ -10,8 +10,8 @@
         if (localStorage.getItem("uiTheme") === "light") document.documentElement.dataset.theme = "light";
       } catch { /* storage unavailable: dark */ }
     </script>
-    <script type="module" crossorigin src="/assets/index-CgG6tpnH.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-jDlH-Ier.css">
+    <script type="module" crossorigin src="/assets/index-sG0478ty.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CHh--XLW.css">
   </head>
   <body>
     <!-- Translations: data-i18n sets an element's text (a span holding only
@@ -574,6 +574,7 @@
       <button role="tab" data-bottom="instrument" aria-selected="true">🎸 <span data-i18n="instrument.menu">Instrument</span></button>
       <button role="tab" data-bottom="timeline" aria-selected="false">▤ <span data-i18n="timeline.button">Timeline</span></button>
       <button role="tab" data-bottom="mixer" aria-selected="false">🎚️ <span data-i18n="mixer.button">Mixer</span></button>
+      <button role="tab" data-bottom="sync" aria-selected="false">⇆ <span data-i18n="audio.tap.tab">Tap editor</span></button>
     </div>
 
     <!-- Track timeline: tracks × bars (names fixed on the left, header on top) -->
@@ -648,6 +649,9 @@
       <div id="mixer-strips" role="list"></div>
     </section>
 
+    <!-- Tap editor: the recording's waveform and a marker per bar (tapView.ts) -->
+    <section id="tap-panel" hidden aria-label="Tap editor" data-i18n-aria-label="audio.tap.tab"></section>
+
     <!-- Instrument view: the notes being played, on strings or a piano -->
     <section id="instrument-panel" hidden aria-label="Instrument view" data-i18n-aria-label="instrument.view">
       <div id="instrument-header">
@@ -714,6 +718,14 @@
         <button id="metronome-btn" data-shortcut="metronome" title="Metronome click on every beat during playback" data-i18n="transport.metronome" data-i18n-title="transport.metronome.title" aria-pressed="false">Metronome</button>
       </div>
 
+      <div class="btn-group" id="audio-source" hidden>
+        <button id="source-synth-btn" class="active" aria-pressed="true" title="Play with the synthesizer" data-i18n="audio.synth" data-i18n-title="audio.synth.title">Synth</button>
+        <button id="source-recording-btn" aria-pressed="false" data-i18n="audio.recording">Recording</button>
+        <button id="source-pick-btn" title="Choose the recording" aria-label="Choose the recording" data-i18n-title="audio.picker" data-i18n-aria-label="audio.picker">▾</button>
+        <button id="source-sync-btn" title="Line the recording up with the score" data-i18n="audio.sync.button" data-i18n-title="audio.sync.title" aria-expanded="false" hidden>⇆ Sync</button>
+      </div>
+      <span id="source-notice" data-i18n="audio.transposed" hidden>The recording isn't transposed</span>
+
       <div class="sep"></div>
 
       <span id="soundfont-status" role="status" aria-live="polite" hidden>
@@ -721,6 +733,8 @@
         <span id="soundfont-label"></span>
       </span>
     </footer>
+
+    <div id="sync-panel" role="region" aria-label="Line the recording up with the score" data-i18n-aria-label="audio.sync.title" hidden></div>
 
     <!-- Extract dialog -->
     <div id="extract-dialog" role="dialog" aria-label="Extract tracks" data-i18n-aria-label="extract.label">

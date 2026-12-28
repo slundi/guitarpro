@@ -33,6 +33,10 @@ export const KEY_ACTIONS = [
   "loop",
   "metronome",
   "setLoop",
+  "tapBar",
+  "tapUndo",
+  "tapRemove",
+  "tapLoop",
   "help",
 ] as const;
 export type KeyAction = (typeof KEY_ACTIONS)[number];
@@ -109,6 +113,10 @@ export const DEFAULT_KEYMAP: Keymap = {
     loop: [stroke("l", "KeyL")],
     metronome: [stroke("m", "KeyM")],
     setLoop: [stroke("L", "KeyL", true)],
+    tapBar: [stroke("b", "KeyB")],
+    tapUndo: [{ ...stroke("z", "KeyZ"), ctrl: true }],
+    tapRemove: [stroke("Delete", "Delete"), stroke("Backspace", "Backspace")],
+    tapLoop: [stroke("o", "KeyO")],
     help: [stroke("?", "Slash", true)],
   },
   rows: {

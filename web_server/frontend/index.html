@@ -573,6 +573,7 @@
       <button role="tab" data-bottom="instrument" aria-selected="true">🎸 <span data-i18n="instrument.menu">Instrument</span></button>
       <button role="tab" data-bottom="timeline" aria-selected="false">▤ <span data-i18n="timeline.button">Timeline</span></button>
       <button role="tab" data-bottom="mixer" aria-selected="false">🎚️ <span data-i18n="mixer.button">Mixer</span></button>
+      <button role="tab" data-bottom="sync" aria-selected="false">⇆ <span data-i18n="audio.tap.tab">Tap editor</span></button>
     </div>
 
     <!-- Track timeline: tracks × bars (names fixed on the left, header on top) -->
@@ -646,6 +647,9 @@
       </div>
       <div id="mixer-strips" role="list"></div>
     </section>
+
+    <!-- Tap editor: the recording's waveform and a marker per bar (tapView.ts) -->
+    <section id="tap-panel" hidden aria-label="Tap editor" data-i18n-aria-label="audio.tap.tab"></section>
 
     <!-- Instrument view: the notes being played, on strings or a piano -->
     <section id="instrument-panel" hidden aria-label="Instrument view" data-i18n-aria-label="instrument.view">

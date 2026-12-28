@@ -3,8 +3,8 @@
 Goal: link a score to an audio file of the same song in the user's music
 folders, and play the recording with the cursor following the score.
 
-Status (2026-12-28): phases 0 (spike), 1 (audio index), 2 (link and play) and
-3 (offset and tempo sync) done; the tap editor (4) is next. Idea
+Status (2026-12-28): phases 0 (spike), 1 (audio index), 2 (link and play),
+3 (offset and tempo sync) and 4 (tap editor) done. Idea
 and costs: [`Ideas.md`](Ideas.md#audio-sync-play-a-recording-along-the-score).
 
 ## Decisions
@@ -207,7 +207,7 @@ Done as above, with these additions:
   50 %, as scheduled. What the two outputs' latencies add on a real device
   was not measured.
 
-### 4. Tap editor
+### 4. Tap editor ✅
 
 - Bottom-panel tab: waveform, one marker per played bar.
 - Tap a key on each downbeat while it plays (every bar or every N bars); drag
@@ -216,6 +216,21 @@ Done as above, with these additions:
   dependency (`symphonia` is MPL-2.0 and would need a `deny.toml` exception).
   A 5 minute song takes about 100 MB while decoding.
 - New shortcuts go in Settings › Keyboard.
+
+Done as above, with these choices:
+
+- Opened from the **⇆ Sync** panel, a tab of the bottom panel while a
+  recording plays.
+- A tap places the **next bar**: bar 1 at first, then every N **played** bars
+  further (a repeat's bars count), or the marker clicked. A tap drops the later
+  points it overtakes, and is refused before an earlier one.
+- Keys: B tap, Ctrl+Z undo, Delete / Backspace remove, O loop the bar; they
+  work while the editor shows.
+- The waveform is decoded at 8 kHz, so a long song takes tens of megabytes.
+- Pausing in a repeat's second pass no longer sends the recording back to the
+  first (it still does with the synthesizer).
+- Checked in Firefox: taps within about 40 ms of the sound they followed
+  (scripted, no human reaction time).
 
 ### Later
 

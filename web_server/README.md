@@ -108,6 +108,11 @@ bar), nudge it, set its tempo, or mark a second bar to fit the tempo between
 the two. Before anything is marked, the file's start is the first bar. The
 alignment is kept with the link (`PUT /api/audio/links/sync`).
 
+Its **Tap editor** shows the recording's waveform with a marker per bar: tap
+**B** on each downbeat as it plays (or every few bars), drag a marker to fix
+it, remove one to have it worked out from the others, undo, zoom, loop a bar.
+The keys are in Settings › Keyboard.
+
 A variable bitrate mp3 is sent wrapped in MP4 so that seeking
 lands where it should; the file itself is never written.
 

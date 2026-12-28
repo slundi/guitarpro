@@ -36,7 +36,7 @@ export interface ViewState {
   bottomTab: BottomTab;
 }
 
-export type BottomTab = "instrument" | "timeline" | "mixer";
+export type BottomTab = "instrument" | "timeline" | "mixer" | "sync";
 
 export interface LoopState {
   /** 0-based bar indexes. */

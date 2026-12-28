@@ -903,12 +903,15 @@ const audioSource = initAudioSource({
   transposed: () => transposeSemitones !== 0,
   countIn: () => isToggleOn(countInBtn),
   metronome: () => isToggleOn(metronomeBtn),
+  toggleEditor: () => setTapOpen(!tapOpen),
   changed: (synthAgain) => {
     // A new synthesizer loads the SoundFont again.
     if (synthAgain) soundFontReady = false;
     applyClickAvailability();
     updateTransportButtons();
     mixerView.refresh();
+    // The tap editor's tab is there while a recording plays.
+    refreshInstrument();
   },
   error: (title, detail) => showToast("error", title, detail),
   parseError: (res) => parseApiError(res),
@@ -4534,6 +4537,9 @@ const bottomTabs = document.getElementById("bottom-tabs")!;
 const bottomTabButtons = bottomTabs.querySelectorAll<HTMLButtonElement>("[data-bottom]");
 let timelineOpen = false;
 let mixerOpen = false;
+/** The tap editor: asked for from the sync panel, shown over a recording. */
+let tapOpen = false;
+const tapPanel = document.getElementById("tap-panel")!;
 let bottomTab: BottomTab = "instrument";
 
 /** The bottom panel's tabs that are on, in the tab strip's order. */
@@ -4542,6 +4548,7 @@ function openBottomTabs(): BottomTab[] {
   if (effectiveInstrumentPref() !== "off" && instrumentTracks.length > 0) open.push("instrument");
   if (timelineOpen && api.score !== null) open.push("timeline");
   if (mixerOpen && api.score !== null) open.push("mixer");
+  if (tapOpen && audioSource.recording()) open.push("sync");
   return open;
 }
 
@@ -4567,6 +4574,14 @@ function layoutBottomPanel(active: BottomTab | null): void {
   timelinePanel.hidden = active !== "timeline";
   if (wasHidden && !timelinePanel.hidden) timelineView.shown();
   mixerPanel.hidden = active !== "mixer";
+  tapPanel.hidden = active !== "sync";
+  audioSource.editor.refresh();
+}
+
+function setTapOpen(open: boolean): void {
+  tapOpen = open;
+  if (open) bottomTab = "sync";
+  refreshInstrument();
 }
 
 function setTimelineOpen(open: boolean): void {
@@ -4588,7 +4603,7 @@ mixerBtn.addEventListener("click", () => setMixerOpen(!mixerOpen));
 bottomTabButtons.forEach((button) =>
   button.addEventListener("click", () => {
     const picked = button.dataset.bottom;
-    bottomTab = picked === "timeline" || picked === "mixer" ? picked : "instrument";
+    bottomTab = picked === "timeline" || picked === "mixer" || picked === "sync" ? picked : "instrument";
     refreshInstrument();
   })
 );
@@ -5541,6 +5556,21 @@ document.addEventListener("keydown", (e) => {
       e.preventDefault();
       setLooping(!api.isLooping);
       return;
+    case "tapBar":
+    case "tapUndo":
+    case "tapRemove":
+    case "tapLoop": {
+      // The tap editor's keys, while it shows.
+      const editor = audioSource.editor;
+      if (!editor.shown()) return;
+      e.preventDefault();
+      const action = actionFor(keymap, pressed);
+      if (action === "tapUndo") editor.undo();
+      else if (action === "tapRemove") editor.remove();
+      else if (action === "tapLoop") editor.loop();
+      else if (!e.repeat) editor.tap();
+      return;
+    }
     case "metronome":
       e.preventDefault();
       toggleMetronome();
