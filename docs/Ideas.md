@@ -87,6 +87,9 @@ something.
 
 ## Audio sync: play a recording along the score
 
+**Planned**: [`Roadmap-audio-sync.md`](Roadmap-audio-sync.md) (scope A, B, C,
+D1, D2), which settles "Before deciding" below.
+
 Link a score to an audio file of the same song in the user's music
 library, and play the recording with the cursor following the score
 (bars light up as the band plays them).
