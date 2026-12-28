@@ -45,7 +45,25 @@ export type Op =
   | { kind: "tie"; at: BeatRef; string: number; on: boolean; duration: DurationIndex }
   /** A rest before beat `at.beat` (the beat count: after the last). */
   | { kind: "insertBeat"; at: BeatRef; duration: DurationIndex; dots: number }
-  | { kind: "removeBeat"; at: BeatRef };
+  | { kind: "removeBeat"; at: BeatRef }
+  /** The beat split into a triplet of its length (`duration`: an empty
+   * beat's), or the triplet it is in made one beat again. */
+  | { kind: "triplet"; at: BeatRef; duration: DurationIndex }
+  /** The bar shows a repeat of the `bars` (1 or 2) before it; 0 takes the
+   * sign away. Either way it holds no notes of its own. */
+  | { kind: "barRepeat"; at: BeatRef; bars: 0 | 1 | 2 }
+  /** The `count` bars from this one become copies of the `count` before. */
+  | { kind: "copyBars"; at: BeatRef; count: number }
+  /** A repeat opens on the bar, for every track. */
+  | { kind: "repeatStart"; at: BeatRef; on: boolean }
+  /** A repeat closes on the bar, playing `count` times; 0 takes it away. */
+  | { kind: "repeatEnd"; at: BeatRef; count: number };
+
+/** The operations on the notes of one voice. */
+type VoiceOp = Exclude<Op, { kind: "barRepeat" | "copyBars" | "repeatStart" | "repeatEnd" }>;
+
+export const isVoiceOp = (op: Op): op is VoiceOp =>
+  op.kind !== "barRepeat" && op.kind !== "copyBars" && op.kind !== "repeatStart" && op.kind !== "repeatEnd";
 
 /** `duration` as alphaTab has it: the denominator. */
 export function durationOf(index: DurationIndex): alphaTab.model.Duration {
@@ -74,7 +92,7 @@ export function noteOn(beat: Beat, string: number): Note | null {
 const VOICE_FIELDS = ["beats"] as const;
 const BEAT_FIELDS = [
   "notes", "automations", "duration", "dots", "isEmpty", "overrideDisplayDuration",
-  "slap", "pop", "tap", "vibrato", "pickStroke", "brushType", "deadSlapped",
+  "slap", "pop", "tap", "vibrato", "pickStroke", "brushType", "deadSlapped", "tupletNumerator", "tupletDenominator",
 ] as const;
 const NOTE_FIELDS = [
   "string", "fret", "octave", "tone", "bendType", "slideOutType", "slideTarget", "slideOrigin",
@@ -92,13 +110,19 @@ const same = (first: unknown, second: unknown): boolean =>
     ? first.length === second.length && first.every((item, position) => item === second[position])
     : Object.is(first, second);
 
-/** The authored fields of a staff's voices, beats and notes. */
+const BAR_FIELDS = ["simileMark"] as const;
+const MASTER_BAR_FIELDS = ["isRepeatStart", "repeatCount"] as const;
+
+/** The authored fields of a staff's bars, voices, beats and notes, and of
+ * the score's repeats. */
 function snapshot(staff: Staff): Change[] {
   const taken: Change[] = [];
   const take = (target: object, names: readonly string[]) => {
     taken.push([target, Object.fromEntries(names.map((name) => [name, copy((target as Fields)[name])]))]);
   };
+  for (const master of staff.track.score.masterBars) take(master, MASTER_BAR_FIELDS);
   for (const bar of staff.bars) {
+    take(bar, BAR_FIELDS);
     for (const voice of bar.voices) {
       take(voice, VOICE_FIELDS);
       for (const beat of voice.beats) {
@@ -150,6 +174,24 @@ function finish(score: Score, staff: Staff, settings: alphaTab.Settings): void {
     }
   }
   score.finish(settings);
+  score.rebuildRepeatGroups();
+}
+
+/** Give every bar of the staff at least `count` voices, the new ones with an
+ * empty beat: alphaTab links a voice to the same one of the next bar. An
+ * empty voice isn't drawn or saved, so undo leaves them. */
+export function ensureVoices(score: Score, staff: Staff, count: number, settings: alphaTab.Settings): void {
+  if (staff.bars.every((bar) => bar.voices.length >= count)) return;
+  for (const bar of staff.bars) {
+    while (bar.voices.length < count) {
+      const voice = new alphaTab.model.Voice();
+      bar.addVoice(voice);
+      const beat = new alphaTab.model.Beat();
+      beat.isEmpty = true;
+      voice.addBeat(beat);
+    }
+  }
+  finish(score, staff, settings);
 }
 
 // ── The changes ─────────────────────────────────────────────────────────────
@@ -215,7 +257,151 @@ function removeBeat(voice: Voice, index: number): void {
   voice.beats = voice.beats.filter((other) => other !== beat);
 }
 
-function change(voice: Voice, op: Op): void {
+const hasTuplet = (beat: Beat): boolean => beat.tupletNumerator > 1 || beat.tupletDenominator > 1;
+
+/** Split the beat into a triplet of its length, or make its triplet one beat
+ * again. */
+function triplet(voice: Voice, index: number, duration: DurationIndex): void {
+  const beat = voice.beats[index];
+  fill(beat, duration);
+  if (beat.dots > 0) return;
+  if (!hasTuplet(beat)) {
+    if (beat.duration >= alphaTab.model.Duration.SixtyFourth) return;
+    beat.duration = (beat.duration * 2) as alphaTab.model.Duration;
+    beat.overrideDisplayDuration = undefined;
+    Object.assign(beat, { tupletNumerator: 3, tupletDenominator: 2 });
+    const rests = [0, 1].map(() => {
+      const rest = newRest(voice, beat, durationIndex(beat.duration), 0);
+      Object.assign(rest, { tupletNumerator: 3, tupletDenominator: 2 });
+      return rest;
+    });
+    voice.beats = [...voice.beats.slice(0, index + 1), ...rests, ...voice.beats.slice(index + 1)];
+    return;
+  }
+  if (beat.tupletNumerator !== 3 || beat.tupletDenominator !== 2 || beat.duration < alphaTab.model.Duration.Half) return;
+  // The triplets of one value in a row, taken three by three.
+  const alike = (other: Beat | undefined): boolean =>
+    !!other && !isGrace(other) && other.duration === beat.duration && other.dots === 0 &&
+    other.tupletNumerator === 3 && other.tupletDenominator === 2;
+  let run = index;
+  while (alike(voice.beats[run - 1])) run--;
+  const start = run + Math.floor((index - run) / 3) * 3;
+  if (![0, 1, 2].every((offset) => alike(voice.beats[start + offset]))) return;
+  removeBeat(voice, start + 2);
+  removeBeat(voice, start + 1);
+  const whole = voice.beats[start];
+  whole.duration = (whole.duration / 2) as alphaTab.model.Duration;
+  whole.overrideDisplayDuration = undefined;
+  Object.assign(whole, { tupletNumerator: -1, tupletDenominator: -1 });
+}
+
+// ── Whole bars ──────────────────────────────────────────────────────────────
+
+/** Take every note of the bar off and leave each voice one empty beat.
+ * Instrument and tempo changes stay on the bar. */
+function emptyBar(bar: alphaTab.model.Bar): void {
+  for (const voice of bar.voices) {
+    for (const beat of voice.beats) removeNotes(beat, [...beat.notes]);
+    const empty = new alphaTab.model.Beat();
+    empty.voice = voice;
+    empty.isEmpty = true;
+    empty.automations = voice.beats.flatMap((beat) => beat.automations);
+    voice.beats = [empty];
+  }
+}
+
+/** A note as `note`, linked to nothing yet: `finish()` finds its partners. */
+function cloneNote(note: Note, beat: Beat): Note {
+  const clone = new alphaTab.model.Note();
+  const { id } = clone;
+  Object.assign(clone, note, {
+    id, beat,
+    bendPoints: note.bendPoints && [...note.bendPoints],
+    tieOrigin: null, tieDestination: null,
+    hammerPullOrigin: null, hammerPullDestination: null,
+    slurOrigin: null, slurDestination: null, isSlurDestination: false,
+    slideOrigin: null, slideTarget: null,
+    effectSlurOrigin: null, effectSlurDestination: null, effectSlur: null,
+    effectSlurSegment: null, hasEffectSlur: false, isEffectSlurOrigin: false,
+  });
+  return clone;
+}
+
+/** A beat as `source`, without its lyrics and instrument or tempo changes. */
+function cloneBeat(source: Beat, voice: Voice): Beat {
+  const clone = new alphaTab.model.Beat();
+  const { id } = clone;
+  Object.assign(clone, source, {
+    id, voice,
+    automations: [],
+    lyrics: null,
+    whammyBarPoints: source.whammyBarPoints && [...source.whammyBarPoints],
+    noteStringLookup: new Map(), noteValueLookup: new Map(),
+    nextBeat: null, previousBeat: null, tupletGroup: null, graceGroup: null,
+    effectSlurOrigin: null, effectSlurDestination: null, isEffectSlurOrigin: false,
+  });
+  clone.notes = source.notes.map((note) => cloneNote(note, clone));
+  return clone;
+}
+
+/** `to` gets the beats of `from`, voice by voice. */
+function copyBar(from: alphaTab.model.Bar, to: alphaTab.model.Bar): void {
+  emptyBar(to);
+  to.simileMark = alphaTab.model.SimileMark.None;
+  to.voices.forEach((voice, index) => {
+    const beats = from.voices[index]?.beats;
+    if (!beats?.length) return;
+    const clones = beats.map((beat) => cloneBeat(beat, voice));
+    clones[0].automations = voice.beats[0].automations;
+    voice.beats = clones;
+  });
+}
+
+const SIGNS: Record<0 | 1 | 2, alphaTab.model.SimileMark[]> = {
+  0: [],
+  1: [alphaTab.model.SimileMark.Simple],
+  2: [alphaTab.model.SimileMark.FirstOfDouble, alphaTab.model.SimileMark.SecondOfDouble],
+};
+
+/** The bar holding the notes `bar` plays: itself, or the one its repeat signs
+ * lead back to. */
+function playedBar(staff: Staff, bar: number): alphaTab.model.Bar {
+  let found = staff.bars[bar];
+  while (found.simileMark !== alphaTab.model.SimileMark.None) {
+    const back = found.simileMark === alphaTab.model.SimileMark.Simple ? 1 : 2;
+    if (found.index < back) break;
+    found = staff.bars[found.index - back];
+  }
+  return found;
+}
+
+/** Whether the staff has the bars a `barRepeat` or `copyBars` needs. */
+export function barsAllow(staff: Staff, op: Extract<Op, { kind: "barRepeat" | "copyBars" }>): boolean {
+  const { bar } = op.at;
+  const [back, taken] = op.kind === "copyBars" ? [op.count, op.count] : [op.bars, Math.max(1, op.bars)];
+  return back <= bar && bar + taken <= staff.bars.length;
+}
+
+/** The bar operations, on a staff that `barsAllow` them. */
+function changeBars(staff: Staff, op: Extract<Op, { kind: "barRepeat" | "copyBars" }>): void {
+  const { bar } = op.at;
+  if (op.kind === "copyBars") {
+    for (let offset = 0; offset < op.count; offset++) copyBar(playedBar(staff, bar + offset - op.count), staff.bars[bar + offset]);
+    return;
+  }
+  const marks = SIGNS[op.bars];
+  // A double sign goes, or changes, whole.
+  let first = bar;
+  let end = bar + Math.max(1, marks.length);
+  if (staff.bars[bar].simileMark === alphaTab.model.SimileMark.SecondOfDouble && bar > 0) first--;
+  if (staff.bars[end - 1].simileMark === alphaTab.model.SimileMark.FirstOfDouble && end < staff.bars.length) end++;
+  for (let index = first; index < end; index++) {
+    emptyBar(staff.bars[index]);
+    staff.bars[index].simileMark = marks[index - bar] ?? alphaTab.model.SimileMark.None;
+  }
+}
+
+function change(voice: Voice, op: VoiceOp): void {
   const beat = voice.beats[op.at.beat];
   if (op.kind === "insertBeat") {
     const rest = newRest(voice, beat ?? voice.beats[voice.beats.length - 1], op.duration, op.dots);
@@ -288,6 +474,9 @@ function change(voice: Voice, op: Op): void {
     }
     case "removeBeat":
       removeBeat(voice, op.at.beat);
+      return;
+    case "triplet":
+      triplet(voice, op.at.beat, op.duration);
   }
 }
 
@@ -304,22 +493,37 @@ interface Done {
 
 /** Whether grace notes let `op` be done: none edited, and nothing removed from
  * or put after one (the file would not have the same result). */
-function graceAllows(voice: Voice, op: Op): boolean {
+function graceAllows(voice: Voice, op: VoiceOp): boolean {
   if (op.kind !== "insertBeat" && isGrace(voice.beats[op.at.beat])) return false;
-  const moves = op.kind === "insertBeat" || op.kind === "removeBeat" || op.kind === "removeNote" || op.kind === "rest";
+  const moves = op.kind === "insertBeat" || op.kind === "removeBeat" || op.kind === "removeNote" || op.kind === "rest" ||
+    op.kind === "triplet";
   return !moves || !isGrace(voice.beats[op.at.beat - 1]);
 }
 
 /** Do `op`; `null` when it changes nothing. */
 function perform(score: Score, settings: alphaTab.Settings, op: Op): Done | null {
   const staff = score.tracks[op.at.track]?.staves[op.at.staff];
-  const voice = voiceAt(score, op.at);
-  if (!staff || !voice || !graceAllows(voice, op)) return null;
-  const beat = voice.beats.slice(0, op.at.beat).filter((other) => !isGrace(other)).length;
-  // A tie needs a note before it on the string.
-  if (op.kind === "tie" && op.on && !tieSource(score, op.at, op.string)) return null;
+  if (!staff || !staff.bars[op.at.bar]) return null;
+  if (isVoiceOp(op)) ensureVoices(score, staff, op.at.voice + 1, settings);
   const taken = snapshot(staff);
-  change(voice, op);
+  let beat = op.at.beat;
+  if (isVoiceOp(op)) {
+    const voice = voiceAt(score, op.at);
+    // A repeated bar has no notes of its own to edit.
+    if (!voice || staff.bars[op.at.bar].simileMark !== alphaTab.model.SimileMark.None || !graceAllows(voice, op)) return null;
+    // A tie needs a note before it on the string.
+    if (op.kind === "tie" && op.on && !tieSource(score, op.at, op.string)) return null;
+    beat = voice.beats.slice(0, op.at.beat).filter((other) => !isGrace(other)).length;
+    change(voice, op);
+  } else if (op.kind === "repeatStart") {
+    score.masterBars[op.at.bar].isRepeatStart = op.on;
+  } else if (op.kind === "repeatEnd") {
+    score.masterBars[op.at.bar].repeatCount = op.count;
+  } else {
+    if (!barsAllow(staff, op)) return null;
+    changeBars(staff, op);
+  }
+  // A bar emptied again reads the same: new beats, nothing changed.
   if (changesSince(taken).length === 0) return null;
   finish(score, staff, settings);
   return { changes: changesSince(taken), beat };

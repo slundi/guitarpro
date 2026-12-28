@@ -200,7 +200,7 @@ function barNotation(score: Score, bar: number): string[][] {
       .filter((beat) => beat.graceType === alphaTab.model.GraceType.None)
       .map((beat) => {
         if (beat.isEmpty) return "4 r";
-        const tuplet = beat.tupletNumerator > 0 ? `/${beat.tupletNumerator}:${beat.tupletDenominator}` : "";
+        const tuplet = beat.tupletNumerator > 1 ? `/${beat.tupletNumerator}:${beat.tupletDenominator}` : "";
         const notes = [...beat.notes]
           .sort((first, second) => first.string - second.string)
           .map((note) => ` ${note.string}:${note.isDead ? "x" : note.fret}${note.isTieDestination ? "~" : ""}`);
@@ -212,16 +212,28 @@ function barNotation(score: Score, bar: number): string[][] {
   return voices;
 }
 
+/** A bar's repeat signs as `bar_marks` writes them. */
+function barMarks(score: Score, bar: number): string {
+  const master = score.masterBars[bar];
+  const simile = score.tracks[0].staves[0].bars[bar].simileMark;
+  return [
+    master.isRepeatStart ? "|:" : "",
+    master.repeatCount > 1 ? `:|${master.repeatCount}` : "",
+    ["", "%", "%%", "%%"][simile],
+  ].filter(Boolean).join(" ");
+}
+
 /** The cases the server's apply runs too. */
 const shared = JSON.parse(readFileSync(new URL("../../../test/note_edits.json", import.meta.url), "utf8")) as {
   name: string;
   file: string;
   ops: Op[];
   bars: [number, string[][]][];
+  marks?: [number, string][];
 }[];
 
 describe("the server's cases", () => {
-  it.each(shared)("$name", ({ file, ops, bars }) => {
+  it.each(shared)("$name", ({ file, ops, bars, marks = [] }) => {
     const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(
       new Uint8Array(readFileSync(new URL(`../../../test/${file}`, import.meta.url))),
       settings,
@@ -229,7 +241,91 @@ describe("the server's cases", () => {
     const history = new EditHistory();
     for (const op of ops) expect(history.apply(score, settings, op)).toBe(true);
     for (const [bar, voices] of bars) expect(barNotation(score, bar), `bar ${bar}`).toEqual(voices);
+    for (const [bar, signs] of marks) expect(barMarks(score, bar), `marks of bar ${bar}`).toEqual(signs);
     expect(history.savedOps).toEqual(ops);
+  });
+});
+
+describe("bars and repeats", () => {
+  const four = () => fromTex(":4 1.3{lyrics 0 'a'} 2.3 3.3 4.3 | 5.3 6.3 7.3 8.3 | r r r r | r r r r | r r r r");
+
+  it("splits a beat into a triplet and makes it one again", () => {
+    const score = fromTex(":4 3.3 5.3 r r");
+    roundTrip(score, [{ kind: "triplet", at: at(0, 0), duration: 3 }], (edited) => {
+      expect(written(edited, 0)).toEqual(["3.4", "r", "r", "5.4", "r", "r"]);
+      expect(beats(edited, 0)[3].playbackStart).toBe(960);
+    });
+    const fresh = fromTex(":4 3.3 5.3 r r");
+    const history = new EditHistory();
+    history.apply(fresh, settings, { kind: "triplet", at: at(0, 1), duration: 3 });
+    expect(history.apply(fresh, settings, { kind: "triplet", at: at(0, 2), duration: 3 })).toBe(true);
+    expect(beats(fresh, 0).map((beat) => [beat.duration, beat.hasTuplet])).toEqual(Array(4).fill([4, false]));
+    // A dotted beat has no triplet.
+    history.apply(fresh, settings, { kind: "duration", at: at(0, 0), duration: 3, dots: 1 });
+    expect(history.apply(fresh, settings, { kind: "triplet", at: at(0, 0), duration: 3 })).toBe(false);
+  });
+
+  it("opens and closes a repeat for the whole score", () => {
+    roundTrip(four(), [
+      { kind: "repeatStart", at: at(1, 0), on: true },
+      { kind: "repeatEnd", at: at(2, 0), count: 3 },
+    ], (score) => {
+      const [, first, second] = score.masterBars;
+      expect(first.repeatGroup).toBe(second.repeatGroup);
+      expect(first.repeatGroup.closings.map((bar) => bar.index)).toEqual([2]);
+      expect(second.repeatCount).toBe(3);
+    });
+  });
+
+  it("repeats one or two bars, emptying them, and takes the sign away whole", () => {
+    const score = four();
+    roundTrip(score, [{ kind: "barRepeat", at: at(2, 0), bars: 2 }], (edited) => {
+      expect([2, 3].map((bar) => barMarks(edited, bar))).toEqual(["%%", "%%"]);
+    });
+    const history = new EditHistory();
+    history.apply(score, settings, { kind: "barRepeat", at: at(2, 0), bars: 2 });
+    // No notes to type in a repeated bar.
+    expect(history.apply(score, settings, { kind: "fret", at: at(2, 0), string: 1, fret: 1, duration: 3 })).toBe(false);
+    history.apply(score, settings, { kind: "barRepeat", at: at(3, 0), bars: 0 });
+    expect([2, 3].map((bar) => barMarks(score, bar))).toEqual(["", ""]);
+    // Not enough bars before, or after.
+    expect(history.apply(score, settings, { kind: "barRepeat", at: at(0, 0), bars: 1 })).toBe(false);
+    expect(history.apply(score, settings, { kind: "barRepeat", at: at(4, 0), bars: 2 })).toBe(false);
+    expect(history.apply(score, settings, { kind: "copyBars", at: at(2, 0), count: 4 })).toBe(false);
+  });
+
+  it("copies bars with their links, without their lyrics", () => {
+    const score = fromTex(":4 3.3{h} 5.3 7.3 -.3 | r r r r");
+    roundTrip(score, [{ kind: "copyBars", at: at(1, 0), count: 1 }], (edited) => {
+      expect(written(edited, 1)).toEqual(written(edited, 0));
+      const [first, second, third, held] = beats(edited, 1).map((beat) => beat.notes[0]);
+      expect(first.hammerPullDestination).toBe(second);
+      expect(held.tieOrigin).toBe(third);
+      expect(beats(edited, 0)[0].notes[0].hammerPullDestination?.beat.voice.bar.index).toBe(0);
+    });
+    const copied = four();
+    new EditHistory().apply(copied, settings, { kind: "copyBars", at: at(1, 0), count: 1 });
+    expect(beats(copied, 1)[0].lyrics).toBeNull();
+  });
+
+  it("copies a repeated bar as what it plays", () => {
+    const score = four();
+    const history = new EditHistory();
+    history.apply(score, settings, { kind: "barRepeat", at: at(1, 0), bars: 1 });
+    history.apply(score, settings, { kind: "copyBars", at: at(2, 0), count: 2 });
+    expect([2, 3].map((bar) => written(score, bar))).toEqual([written(score, 0), written(score, 0)]);
+    expect([2, 3].map((bar) => barMarks(score, bar))).toEqual(["", ""]);
+  });
+
+  it("makes a voice where the bar has none, in every bar", () => {
+    const score = four();
+    const history = new EditHistory();
+    const second: BeatRef = { ...at(1, 0), voice: 1 };
+    expect(history.apply(score, settings, { kind: "fret", at: second, string: 1, fret: 3, duration: 1 })).toBe(true);
+    expect(score.tracks[0].staves[0].bars.map((bar) => bar.voices.length)).toEqual([2, 2, 2, 2, 2]);
+    expect(barNotation(score, 1)[1]).toEqual(["1 1:3"]);
+    history.undo(score, settings);
+    expect(barNotation(score, 1)).toHaveLength(1);
   });
 });
 

@@ -10,7 +10,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use guitarpro::Song;
-use guitarpro::edit::notes::{GraceBeats, Op, apply_ops, bar_notation};
+use guitarpro::edit::notes::{
+    Op, Target, apply_ops, bar_marks, bar_notation, write_out_bar_repeats,
+};
 use serde::{Deserialize, Serialize};
 
 use super::error::ServiceError;
@@ -42,6 +44,8 @@ struct ExpectedBar {
     track: usize,
     bar: usize,
     voices: Vec<Vec<String>>,
+    /// Its repeat signs.
+    marks: String,
 }
 
 /// What a note edit makes (in the check and the save).
@@ -49,6 +53,8 @@ struct ExpectedBar {
 pub struct NotesEdited {
     /// The tracks it touches, in the file's order.
     pub tracks: Vec<TrackNotes>,
+    /// Bar repeat signs became the bars they repeat: the format has none.
+    pub written_out: bool,
     #[serde(skip)]
     expected: Vec<ExpectedBar>,
 }
@@ -63,17 +69,6 @@ fn refused(reason: impl Into<String>) -> ServiceError {
     ServiceError::invalid("Can't save these notes", reason.into())
 }
 
-/// How the viewer has the grace notes of a file of extension `ext`: GP3–5
-/// files are shown as they are, the others as GP6–7 ones (MuseScore
-/// converted to GPX).
-fn grace_beats(ext: &str) -> GraceBeats {
-    if matches!(ext, "gp3" | "gp4" | "gp5") {
-        GraceBeats::OnNotes
-    } else {
-        GraceBeats::AsBeats
-    }
-}
-
 impl FileEdit for NotesEdit {
     type Outcome = NotesEdited;
 
@@ -81,8 +76,15 @@ impl FileEdit for NotesEdit {
         if self.ops.is_empty() {
             return Err(refused("Nothing changes"));
         }
-        let grace = grace_beats(ext);
-        let edited = apply_ops(song, &self.ops, grace).map_err(|err| refused(err.to_string()))?;
+        let target = Target::of_extension(ext);
+        let mut edited =
+            apply_ops(song, &self.ops, target).map_err(|err| refused(err.to_string()))?;
+        let written_out = !target.bar_signs
+            && write_out_bar_repeats(song, &mut edited).map_err(|err| refused(err.to_string()))?;
+        let repeats = self
+            .ops
+            .iter()
+            .any(|op| matches!(op, Op::RepeatStart { .. } | Op::RepeatEnd { .. }));
         let mut tracks = Vec::with_capacity(edited.len());
         let mut expected = Vec::new();
         for (&track, bars) in &edited {
@@ -101,24 +103,34 @@ impl FileEdit for NotesEdit {
             expected.extend(bars.iter().map(|&bar| ExpectedBar {
                 track,
                 bar,
-                voices: bar_notation(found, bar, grace),
+                voices: bar_notation(found, bar, target.grace),
+                marks: bar_marks(song, track, bar, target),
             }));
         }
-        let outcome = NotesEdited { tracks, expected };
+        let outcome = NotesEdited {
+            tracks,
+            written_out,
+            expected,
+        };
         let mut made = Edited::keeping(outcome, song.tracks.len(), song, &[]);
         made.edited_bars = edited;
+        made.edits_timeline = repeats;
         Ok(made)
     }
 
     fn verify(&self, outcome: &NotesEdited, reread: &LoadedFile) -> Result<(), String> {
-        let grace = grace_beats(&reread.ext);
+        let target = Target::of_extension(&reread.ext);
         for expected in &outcome.expected {
-            let read = reread
-                .song
-                .tracks
-                .get(expected.track)
-                .map(|track| bar_notation(track, expected.bar, grace));
-            if read.as_ref() != Some(&expected.voices) {
+            let read = reread.song.tracks.get(expected.track).map(|track| {
+                (
+                    bar_notation(track, expected.bar, target.grace),
+                    bar_marks(&reread.song, expected.track, expected.bar, target),
+                )
+            });
+            let kept = read.is_some_and(|(voices, marks)| {
+                voices == expected.voices && marks == expected.marks
+            });
+            if !kept {
                 return Err(format!(
                     "bar {} of track {} can't be kept in this format",
                     expected.bar + 1,
@@ -239,9 +251,10 @@ mod tests {
             )
             .await?;
             let reread = load_file_from_disk(&setup.path)?;
-            let grace = grace_beats(ext);
+            let target = Target::of_extension(ext);
+            let grace = target.grace;
             let mut song = setup.file.song.clone();
-            apply_ops(&mut song, &ops, grace)?;
+            apply_ops(&mut song, &ops, target)?;
             for bar in 0..3 {
                 assert_eq!(
                     bar_notation(&reread.song.tracks[0], bar, grace),
@@ -283,6 +296,79 @@ mod tests {
             };
             assert!(detail.contains("two staves"), "{detail}");
             assert_eq!(std::fs::read(&setup.path)?, before);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn each_format_keeps_the_structure() -> TestResult {
+        for ext in ["gp3", "gp4", "gp5", "gpx", "gp", "mscz"] {
+            let setup = setup_written(ext)?;
+            let target = Target::of_extension(ext);
+            let mut ops = vec![
+                Op::RepeatStart {
+                    at: at(1, 0),
+                    on: true,
+                },
+                Op::RepeatEnd {
+                    at: at(2, 0),
+                    count: 3,
+                },
+                Op::BarRepeat {
+                    at: at(5, 0),
+                    bars: 1,
+                },
+                Op::BarRepeat {
+                    at: at(7, 0),
+                    bars: 2,
+                },
+                Op::CopyBars {
+                    at: at(12, 0),
+                    count: 4,
+                },
+                Op::Triplet {
+                    at: at(20, 0),
+                    duration: 3,
+                },
+            ];
+            if target.voices > 1 {
+                ops.push(Op::Fret {
+                    at: Address {
+                        voice: 1,
+                        ..at(3, 0)
+                    },
+                    string: 2,
+                    fret: 5,
+                    duration: 1,
+                });
+            }
+            let checked = check(
+                &setup.metadata,
+                &setup.root,
+                Arc::clone(&setup.file),
+                request(ops.clone(), Accepted::default()),
+            )
+            .await
+            .map_err(|err| format!("{ext}: {err}"))?;
+            assert_eq!(checked.outcome.written_out, !target.bar_signs, "{ext}");
+            if matches!(ext, "gp4" | "gp5" | "gpx" | "gp") {
+                assert!(!checked.timeline_changed, "{ext}");
+                assert_eq!(checked.changed, [], "{ext}");
+            }
+            let accept = agreed(&checked);
+            save(
+                &setup.metadata,
+                &setup.root,
+                Arc::clone(&setup.file),
+                request(ops, accept),
+            )
+            .await
+            .map_err(|err| format!("{ext}: {err}"))?;
+            let reread = load_file_from_disk(&setup.path)?.song;
+            let marks = |bar| bar_marks(&reread, 0, bar, target);
+            assert_eq!((marks(1), marks(2)), ("|:".into(), ":|3".into()), "{ext}");
+            let simile = if target.bar_signs { "%" } else { "" };
+            assert_eq!(marks(5), simile, "{ext}");
         }
         Ok(())
     }

@@ -475,6 +475,8 @@ fn parse_voice(
     let mut pending_gap: Option<(i32, i32)> = None;
     // Segment elements before the next beat (dynamics, chord symbols...).
     let mut pending = MscxSegment::default();
+    // The open tuplets' ratios, outermost first.
+    let mut tuplets: Vec<(u8, u8)> = Vec::new();
 
     loop {
         let event = reader
@@ -688,12 +690,28 @@ fn parse_voice(
                     parse_rest(reader, buffer)?
                 };
                 let mut beat = parsed;
+                beat.tuplet = combined_ratio(&tuplets);
                 beat.segment = std::mem::take(&mut pending);
                 beat.gap_before = pending_gap.take();
                 measure.mid_clefs.extend(pending_clef.take());
                 // Only a barline after the last beat ends the measure.
                 voice.end_barline = None;
                 voice.beats.push(beat);
+            }
+            XmlEvent::Start(element) if element.name().as_ref() == "Tuplet" => {
+                let fields = read_fields(reader, buffer, "Tuplet")?;
+                let number = |name| {
+                    child_text(&fields, name)
+                        .and_then(|text| text.trim().parse::<u8>().ok())
+                        .filter(|&count| count > 0)
+                        .unwrap_or(1)
+                };
+                tuplets.push((number("actualNotes"), number("normalNotes")));
+            }
+            XmlEvent::Start(element) | XmlEvent::Empty(element)
+                if element.name().as_ref() == "endTuplet" =>
+            {
+                tuplets.pop();
             }
             XmlEvent::End(element) if element.name().as_ref() == "voice" => break,
             XmlEvent::Eof => break,
@@ -1074,6 +1092,19 @@ fn parse_slur_spanner(
 }
 
 /// A voice-level `<location>`'s `<fractions>`; `None` without one.
+/// The ratio of a beat inside `tuplets`; `None` outside any.
+fn combined_ratio(tuplets: &[(u8, u8)]) -> Option<(u8, u8)> {
+    tuplets
+        .iter()
+        .copied()
+        .reduce(|(actual, normal), (inner_actual, inner_normal)| {
+            (
+                actual.saturating_mul(inner_actual),
+                normal.saturating_mul(inner_normal),
+            )
+        })
+}
+
 fn parse_voice_location(
     reader: &mut XmlReader<&[u8]>,
     buffer: &mut Vec<u8>,

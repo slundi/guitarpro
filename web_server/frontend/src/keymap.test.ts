@@ -280,16 +280,16 @@ describe("names", () => {
 });
 
 describe("editor keys", () => {
-  const tKey = stroke("t", "KeyT");
+  const freeKey = stroke("m", "KeyM");
 
   it("count in edit mode only, before the viewer's", () => {
     const left = press("ArrowLeft", "ArrowLeft");
     expect(actionFor(DEFAULT_KEYMAP, left)).toBeNull();
     expect(actionFor(DEFAULT_KEYMAP, left, true)).toBe("editLeft");
-    const shared = assignKey(DEFAULT_KEYMAP, "editLeft", 0, tKey);
+    const shared = assignKey(DEFAULT_KEYMAP, "editLeft", 0, freeKey);
     expect(shared.taken).toEqual([]);
-    expect(actionFor(shared.keymap, press("t", "KeyT"))).toBe("mode");
-    expect(actionFor(shared.keymap, press("t", "KeyT"), true)).toBe("editLeft");
+    expect(actionFor(shared.keymap, press("m", "KeyM"))).toBe("metronome");
+    expect(actionFor(shared.keymap, press("m", "KeyM"), true)).toBe("editLeft");
     expect(actionFor(shared.keymap, press(" ", "Space"), true)).toBe("playPause");
   });
 
@@ -314,6 +314,7 @@ describe("the editor's pitch keys", () => {
   it("works in edit mode only", () => {
     const cases = [
       [press("#", "Digit3", { shiftKey: true }), "editSharp"],
+      [press("t", "KeyT"), "editTriplet"],
       [press("-", "Digit6"), "editFlat"],
       [press("'", "Digit4"), "editOctaveUp"],
       [press(",", "KeyM"), "editOctaveDown"],

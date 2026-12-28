@@ -10,6 +10,8 @@ N32nd = "N32nd"
 Rest32nd = "Rest32nd"
 Flag32ndUp = "Flag32ndUp"
 Flag32ndDown = "Flag32ndDown"
+# SMuFL / MuseScore glyph name in the MSCZ notation test.
+articAccentStaccatoBelow = "articAccentStaccatoBelow"
 
 [files]
 # Generated frontend build (minified bundles): not prose.

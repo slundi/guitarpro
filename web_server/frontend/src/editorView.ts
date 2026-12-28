@@ -1,17 +1,20 @@
 // Edit mode (docs/Roadmap-editor.md, phases 1 and 2): one track of the open
 // score, drawn by alphaTab, with a cursor moved by the keyboard or a click,
 // and notes typed on its tab (frets) or by their letters. The moves are in
-// `editCursor.ts`, the drawing places in `editGeometry.ts`, the typing in
-// `editEntry.ts` and `editPitch.ts`, and the changes to the score in
+// `editCursor.ts`, the drawing places in `editGeometry.ts`, the typing (and
+// the repeat signs, phase 5) in `editEntry.ts` and `editPitch.ts`, and the changes to the score in
 // `editOps.ts`.
 
 import * as alphaTab from "@coderline/alphatab";
 
 import { type Direction, type Place, type Row, type RowKind, type Sheet, fit, move, placeAt } from "./editCursor";
-import { type BarFill, type Typed, barFill, typeDigit } from "./editEntry";
+import { type BarFill, type PendingSign, type SignKey, type Typed, barFill, signDigit, typeDigit, typeSign } from "./editEntry";
 import { type RowBox, cursorBox, lineAt, rowAt, rowOrder } from "./editGeometry";
 import { type Letter, type OpenString, type Placed, nextString, placePitch, typedPitch } from "./editPitch";
-import { type BeatRef, type DurationIndex, type EditHistory, type Op, durationIndex, noteOn, tieSource } from "./editOps";
+import {
+  type BeatRef, type DurationIndex, type EditHistory, type Op,
+  barsAllow, durationIndex, ensureVoices, isVoiceOp, noteOn, tieSource,
+} from "./editOps";
 
 export interface EditState {
   /** The edited track's index. */
@@ -27,11 +30,13 @@ export interface EditState {
 /** A key of the editor other than a move or a digit. */
 export type EditCommand =
   | "rest" | "dot" | "tie" | "delete" | "backspace" | "insert" | "undo" | "redo"
-  | "sharp" | "flat" | "octaveUp" | "octaveDown" | "stringUp" | "stringDown";
+  | "sharp" | "flat" | "octaveUp" | "octaveDown" | "stringUp" | "stringDown" | "triplet";
 
-/** Why a note couldn't be entered: the staff has no strings to put it on, or
- * no free one plays it. */
-export type Refusal = "noStrings" | "outOfRange";
+/** Why something couldn't be entered: the staff has no strings to put a note
+ * on, or no free one plays it; the file's format has no such voice; the bars
+ * to repeat aren't there; the bar only repeats another; no triplet of the
+ * beat. */
+export type Refusal = "noStrings" | "outOfRange" | "voices" | "notEnoughBars" | "repeatedBar" | "triplet";
 
 export interface EditorDeps {
   api: alphaTab.AlphaTabApi;
@@ -50,6 +55,10 @@ export interface EditorDeps {
   sound(beat: alphaTab.model.Beat): void;
   /** The duration new beats get changed. */
   duration(index: DurationIndex): void;
+  /** The voice the cursor is in, from 1. */
+  voice(number: number): void;
+  /** Voices a bar of the file can hold. */
+  maxVoices(): number;
   refused(why: Refusal): void;
 }
 
@@ -72,12 +81,18 @@ export interface Editor {
   move(direction: Direction): void;
   /** A digit: a fret on the tab, a duration on the staff or with `alt`. */
   digit(digit: number, alt: boolean): void;
+  /** A key of a repeat sign (`|:`, `:|`, `%`). */
+  sign(key: SignKey): void;
+  /** A digit after a sign (`:|3`, `%2`, `%4`); whether it was one. */
+  signDigit(digit: number): boolean;
+  /** Put the cursor in voice `number` (1–4). */
+  voice(number: number): void;
   /** A note letter: the beat's note, or with `add` one more in its chord. */
   letter(letter: Letter, add: boolean): void;
   /** The staff the cursor is on, `null` outside edit mode. */
   row(): RowKind | null;
   command(command: EditCommand): void;
-  /** End a fret waiting for its second digit; whether one was. */
+  /** End a fret or a sign waiting for more; whether one was. */
   commit(): boolean;
   /** The beat under the cursor. */
   beat(): alphaTab.model.Beat | null;
@@ -148,6 +163,8 @@ export function initEditor(deps: EditorDeps): Editor {
   let pressed: { x: number; y: number } | null = null;
   /** A fret waiting for its second digit, and whether it changed anything. */
   let typed: (Typed & { recorded: boolean }) | null = null;
+  /** A repeat sign waiting for more keys, and whether it changed anything. */
+  let signed: (PendingSign & { recorded: boolean }) | null = null;
   /** The string of the note just entered or changed: the one `#`, `'`…
    * work on. */
   let selected: number | null = null;
@@ -256,6 +273,7 @@ export function initEditor(deps: EditorDeps): Editor {
     if (!place || !row || !beat) return;
     // A beat without a place of its own: the start of its bar.
     const centerX = bounds ? bounds.onNotesX : row.box.x + row.box.h / 2;
+    deps.voice(place.voice + 1);
     const box = cursorBox(row, place.line, centerX);
     Object.assign(cursor.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
     cursor.hidden = false;
@@ -332,6 +350,7 @@ export function initEditor(deps: EditorDeps): Editor {
     const row = rowAt(rowBoxes(bar).filter((candidate) => candidate.row.staff === staff), pressed.y);
     if (!row) return;
     typed = null;
+    signed = null;
     selected = null;
     state.place = {
       staff,
@@ -463,6 +482,9 @@ export function initEditor(deps: EditorDeps): Editor {
 
   /** The page draws the changed score; the cursor follows once it has. */
   function redraw(bar: number): void {
+    // Beats may have come or gone under the cursor.
+    const current = sheet();
+    if (current && state?.place) state.place = fit(current, state.place);
     stale = true;
     follow = true;
     deps.edited(bar);
@@ -473,7 +495,16 @@ export function initEditor(deps: EditorDeps): Editor {
   function apply(op: Op): boolean {
     const score = api.score;
     const history = deps.history();
-    return Boolean(score && history?.apply(score, api.settings, op));
+    if (!score || !history || onRepeatedBar(score, op)) return false;
+    return history.apply(score, api.settings, op);
+  }
+
+  /** Notes aren't edited in a bar that repeats another: say so. */
+  function onRepeatedBar(score: alphaTab.model.Score, op: Op): boolean {
+    const bar = score.tracks[op.at.track]?.staves[op.at.staff]?.bars[op.at.bar];
+    const repeated = isVoiceOp(op) && !!bar && bar.simileMark !== alphaTab.model.SimileMark.None;
+    if (repeated) deps.refused("repeatedBar");
+    return repeated;
   }
 
   function sound(): void {
@@ -496,6 +527,7 @@ export function initEditor(deps: EditorDeps): Editor {
     const history = deps.history();
     if (state === null || !score || !history) return;
     const at = refOf(place);
+    if (onRepeatedBar(score, { kind: "rest", at, duration: state.duration })) return;
     const where = [at.staff, at.bar, at.voice, at.beat, place.line].join(".");
     const next = typeDigit(typed, where, digit);
     const op: Op = { kind: "fret", at, string: place.line, fret: next.fret, duration: state.duration };
@@ -542,6 +574,91 @@ export function initEditor(deps: EditorDeps): Editor {
     redraw(bar);
   }
 
+  /** Where a sign is typed: its bar, whatever the beat. */
+  function signPlace(place: Place): string {
+    return [state?.track, place.staff, place.bar].join(".");
+  }
+
+  /** Redraw after a change of whole bars: the barline before may change. */
+  function redrawBars(bar: number): void {
+    redraw(Math.max(0, bar - 1));
+  }
+
+  function typeSignKey(key: SignKey): void {
+    const score = api.score;
+    const place = state?.place;
+    if (!score || !place) return;
+    const next = typeSign(signed, signPlace(place), key);
+    signed = next.pending && { ...next.pending, recorded: false };
+    if (next.sign === null) return;
+    const at = refOf(place);
+    const master = score.masterBars[place.bar];
+    const staff = score.tracks[at.track].staves[at.staff];
+    let op: Op;
+    if (next.sign === "repeatStart") {
+      op = { kind: "repeatStart", at, on: !master.isRepeatStart };
+    } else if (next.sign === "repeatEnd") {
+      op = { kind: "repeatEnd", at, count: master.isRepeatEnd ? 0 : 2 };
+    } else {
+      // `%` on a repeated bar takes its sign away.
+      const marked = staff.bars[place.bar].simileMark !== alphaTab.model.SimileMark.None;
+      op = { kind: "barRepeat", at, bars: marked ? 0 : 1 };
+      if (marked) signed = null;
+      if (!barsAllow(staff, op)) {
+        signed = null;
+        deps.refused("notEnoughBars");
+        return;
+      }
+    }
+    const changed = apply(op);
+    if (signed) signed.recorded = changed;
+    if (changed) redrawBars(place.bar);
+  }
+
+  function typeSignDigit(digit: number): boolean {
+    const score = api.score;
+    const place = state?.place;
+    const history = deps.history();
+    if (!score || !place || !history) return false;
+    const next = signDigit(signed, signPlace(place), digit);
+    if (next === null) return false;
+    const recorded = signed?.recorded ?? false;
+    signed = null;
+    const at = refOf(place);
+    let op: Op;
+    if (next.sign === "passes") {
+      op = { kind: "repeatEnd", at, count: next.count };
+    } else {
+      op = next.sign === "doubleBar" ? { kind: "barRepeat", at, bars: 2 } : { kind: "copyBars", at, count: 4 };
+      if (!barsAllow(score.tracks[at.track].staves[at.staff], op)) {
+        deps.refused("notEnoughBars");
+        return true;
+      }
+    }
+    // The longer sign takes the shorter one's place: one undo for it.
+    const changed = recorded ? history.amend(score, api.settings, op) : history.apply(score, api.settings, op);
+    if (changed || recorded) redrawBars(place.bar);
+    return true;
+  }
+
+  function moveToVoice(number: number): void {
+    const score = api.score;
+    const place = state?.place;
+    if (state === null || !score || !place) return;
+    if (number > deps.maxVoices()) {
+      deps.refused("voices");
+      return;
+    }
+    // A voice the bar doesn't have is made, empty, to put the cursor in.
+    const staff = score.tracks[state.track].staves[place.staff];
+    ensureVoices(score, staff, number, api.settings);
+    state.place = { ...place, voice: number - 1 };
+    const current = sheet();
+    if (current) state.place = fit(current, state.place);
+    selected = null;
+    draw(true);
+  }
+
   /** Undo or redo, with the cursor on what changed. */
   function travel(direction: "undo" | "redo"): void {
     const score = api.score;
@@ -563,11 +680,13 @@ export function initEditor(deps: EditorDeps): Editor {
       const kind = state.place.kind;
       state.place = fit(current, { staff: at.staff, bar: at.bar, voice: at.voice, beat: at.beat, kind, line });
     }
-    redraw(at.bar);
+    if (isVoiceOp(op)) redraw(at.bar);
+    else redrawBars(at.bar);
   }
 
   function command(name: EditCommand): void {
     typed = null;
+    signed = null;
     if (name === "undo" || name === "redo") {
       travel(name);
       return;
@@ -591,6 +710,10 @@ export function initEditor(deps: EditorDeps): Editor {
       case "stringUp":
       case "stringDown":
         changeString(place, beat, name === "stringUp");
+        return;
+      case "triplet":
+        if (apply({ kind: "triplet", at, duration: state.duration })) redraw(place.bar);
+        else if (!isGrace(beat) && beat.voice.bar.simileMark === alphaTab.model.SimileMark.None) deps.refused("triplet");
         return;
       case "rest":
         if (apply({ kind: "rest", at, duration: state.duration })) redraw(place.bar);
@@ -634,6 +757,7 @@ export function initEditor(deps: EditorDeps): Editor {
   function start(next: EditState, beat: alphaTab.model.Beat | null): void {
     state = next;
     typed = null;
+    signed = null;
     selected = null;
     stale = false;
     deps.changed(true);
@@ -652,6 +776,7 @@ export function initEditor(deps: EditorDeps): Editor {
   function off(): void {
     state = null;
     typed = null;
+    signed = null;
     cursor.hidden = true;
     removeMarks();
     deps.changed(false);
@@ -683,14 +808,30 @@ export function initEditor(deps: EditorDeps): Editor {
       state.track = track;
       state.place = null;
       typed = null;
+      signed = null;
     },
     row: () => state?.place?.kind ?? null,
+    sign(key) {
+      typed = null;
+      typeSignKey(key);
+    },
+    signDigit(digit) {
+      typed = null;
+      return typeSignDigit(digit);
+    },
+    voice(number) {
+      typed = null;
+      signed = null;
+      moveToVoice(number);
+    },
     letter(letter, add) {
       typed = null;
+      signed = null;
       typeLetter(letter, add);
     },
     move(direction) {
       typed = null;
+      signed = null;
       selected = null;
       const current = sheet();
       if (!current || state === null || !state.place) return;
@@ -708,6 +849,7 @@ export function initEditor(deps: EditorDeps): Editor {
       const place = state?.place;
       if (!place) return;
       selected = null;
+      signed = null;
       if (!alt && place.kind === "tab") {
         typeFret(place, digit);
         return;
@@ -717,8 +859,9 @@ export function initEditor(deps: EditorDeps): Editor {
     },
     command,
     commit() {
-      const waiting = typed !== null;
+      const waiting = typed !== null || signed !== null;
       typed = null;
+      signed = null;
       return waiting;
     },
     beat: () => (state?.place ? beatOf(state.place) : null),

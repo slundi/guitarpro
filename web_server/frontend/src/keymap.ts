@@ -63,6 +63,7 @@ export const KEY_ACTIONS = [
   "editOctaveDown",
   "editStringUp",
   "editStringDown",
+  "editTriplet",
 ] as const;
 export type KeyAction = (typeof KEY_ACTIONS)[number];
 
@@ -77,6 +78,7 @@ export const EDITOR_ACTIONS = [
   "editLeft", "editRight", "editUp", "editDown", "editBarLeft", "editBarRight",
   "editRest", "editDot", "editTie", "editDelete", "editBackspace", "editInsert", "editUndo", "editRedo", "editSave",
   "editSharp", "editFlat", "editOctaveUp", "editOctaveDown", "editStringUp", "editStringDown",
+  "editTriplet",
 ] as const;
 export type EditorAction = (typeof EDITOR_ACTIONS)[number];
 
@@ -185,6 +187,7 @@ export const DEFAULT_KEYMAP: Keymap = {
     editOctaveDown: [stroke(",", "Comma"), { ...stroke("ArrowDown", "ArrowDown"), ctrl: true }],
     editStringUp: [{ ...stroke("ArrowUp", "ArrowUp"), alt: true }],
     editStringDown: [{ ...stroke("ArrowDown", "ArrowDown"), alt: true }],
+    editTriplet: [stroke("t", "KeyT")],
   },
   rows: {
     mixerSolo: { row: "digits", modifier: "none" },

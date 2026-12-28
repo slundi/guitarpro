@@ -7,7 +7,8 @@
 //! the two stay alike.
 //!
 //! Positions are alphaTab's: strings numbered from the lowest (1), and
-//! beats counted without grace beats ([`GraceBeats`]).
+//! beats counted without grace beats ([`GraceBeats`]). What a format can
+//! hold of an edit is told by [`Target`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -91,6 +92,34 @@ pub enum Op {
     RemoveBeat {
         at: Address,
     },
+    /// The beat split into a triplet of its length (`duration`: an empty
+    /// beat's), or the triplet it is in made one beat again.
+    Triplet {
+        at: Address,
+        duration: u8,
+    },
+    /// The bar shows a repeat of the `bars` (1 or 2) before it; 0 takes the
+    /// sign away. Either way it holds no notes of its own.
+    BarRepeat {
+        at: Address,
+        bars: u8,
+    },
+    /// The `count` bars from this one become copies of the `count` before.
+    CopyBars {
+        at: Address,
+        count: u8,
+    },
+    /// A repeat opens on the bar (`|:`), for every track.
+    RepeatStart {
+        at: Address,
+        on: bool,
+    },
+    /// A repeat closes on the bar (`:|`), playing `count` times; 0 takes it
+    /// away.
+    RepeatEnd {
+        at: Address,
+        count: u8,
+    },
 }
 
 impl Op {
@@ -103,7 +132,12 @@ impl Op {
             | Op::Duration { at, .. }
             | Op::Tie { at, .. }
             | Op::InsertBeat { at, .. }
-            | Op::RemoveBeat { at } => at,
+            | Op::RemoveBeat { at }
+            | Op::Triplet { at, .. }
+            | Op::BarRepeat { at, .. }
+            | Op::CopyBars { at, .. }
+            | Op::RepeatStart { at, .. }
+            | Op::RepeatEnd { at, .. } => at,
         }
     }
 }
@@ -130,6 +164,41 @@ impl GraceBeats {
     }
 }
 
+/// What the file the song is written to (and the viewer's model of it) has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    pub grace: GraceBeats,
+    /// Voices a bar can hold.
+    pub voices: usize,
+    /// Bar repeat signs are kept (GP6–7); else the bars are written out.
+    pub bar_signs: bool,
+    /// `repeat_close` counts the passes (GP6–7), not the passes after the
+    /// first (GP3–5 and what is read from MuseScore).
+    pub close_counts_passes: bool,
+}
+
+impl Target {
+    /// For a file of extension `ext`.
+    pub fn of_extension(ext: &str) -> Self {
+        let gpif = matches!(ext, "gp" | "gpx");
+        Target {
+            // MuseScore files are shown as their GPX export.
+            grace: if matches!(ext, "gp3" | "gp4" | "gp5") {
+                GraceBeats::OnNotes
+            } else {
+                GraceBeats::AsBeats
+            },
+            voices: match ext {
+                "gp3" | "gp4" => 1,
+                "gp5" => 2,
+                _ => 4,
+            },
+            bar_signs: gpif,
+            close_counts_passes: gpif,
+        }
+    }
+}
+
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 pub enum NoteEditError {
     #[error("there is no track {}", .0 + 1)]
@@ -148,6 +217,14 @@ pub enum NoteEditError {
     Duration { duration: u8, dots: u8 },
     #[error("bar {}: no note before to tie to", .0.bar + 1)]
     NoTieSource(Address),
+    #[error("this format holds {0} voice(s) in a bar")]
+    Voices(usize),
+    #[error("bar {}: no triplet of that beat", .0.bar + 1)]
+    Triplet(Address),
+    #[error("bar {}: not enough bars to repeat", .0.bar + 1)]
+    BarRepeat(Address),
+    #[error("a repeat plays 2 to 99 times, not {0}")]
+    Passes(u8),
 }
 
 /// The bars an edit changed, by track (all 0-based).
@@ -459,6 +536,68 @@ impl Edit<'_> {
         Ok(())
     }
 
+    fn beats_mut(&mut self) -> Result<&mut Vec<Beat>, NoteEditError> {
+        let at = self.at;
+        self.track
+            .measures
+            .get_mut(at.bar)
+            .and_then(|measure| measure.voices.get_mut(at.voice))
+            .map(|voice| &mut voice.beats)
+            .ok_or(NoteEditError::NoVoice(at))
+    }
+
+    /// Split the beat into a triplet of its length, or make its triplet one
+    /// beat again.
+    fn triplet(&mut self, duration: u8) -> Result<(), NoteEditError> {
+        self.fill(duration)?;
+        let (at, index) = (self.at, self.beat);
+        let found = self.beat_mut()?.duration.clone();
+        let refused = NoteEditError::Triplet(at);
+        if found.dotted || found.double_dotted {
+            return Err(refused);
+        }
+        if (found.tuplet_enters, found.tuplet_times) == (1, 1) {
+            if found.value >= 64 {
+                return Err(refused);
+            }
+            let third = Duration {
+                value: found.value * 2,
+                tuplet_enters: 3,
+                tuplet_times: 2,
+                ..found
+            };
+            let beats = self.beats_mut()?;
+            beats[index].duration = third.clone();
+            let rest = Beat {
+                status: BeatStatus::Rest,
+                duration: third,
+                ..Beat::default()
+            };
+            beats.insert(index + 1, rest.clone());
+            beats.insert(index + 1, rest);
+            return Ok(());
+        }
+        // The triplets of one value in a row, taken three by three.
+        let alike = |beat: &Beat| beat.duration == found;
+        let beats = self.beats_mut()?;
+        let run = index - beats[..index].iter().rev().take_while(|b| alike(b)).count();
+        let start = run + (index - run) / 3 * 3;
+        let whole = (start..start + 3).all(|place| beats.get(place).is_some_and(alike));
+        if (found.tuplet_enters, found.tuplet_times) != (3, 2) || found.value < 2 || !whole {
+            return Err(refused);
+        }
+        for place in [start + 2, start + 1] {
+            self.beat = place;
+            self.remove_beat()?;
+        }
+        self.beat = start;
+        let beat = self.beat_mut()?;
+        beat.duration.value = found.value / 2;
+        beat.duration.tuplet_enters = 1;
+        beat.duration.tuplet_times = 1;
+        Ok(())
+    }
+
     fn run(&mut self, op: &Op) -> Result<(), NoteEditError> {
         let index = self.at.track;
         match *op {
@@ -584,6 +723,12 @@ impl Edit<'_> {
                 beats.insert(self.beat, rest);
             }
             Op::RemoveBeat { .. } => self.remove_beat()?,
+            Op::Triplet { duration, .. } => self.triplet(duration)?,
+            // Not of one voice: see `apply_op`.
+            Op::BarRepeat { .. }
+            | Op::CopyBars { .. }
+            | Op::RepeatStart { .. }
+            | Op::RepeatEnd { .. } => {}
         }
         Ok(())
     }
@@ -616,20 +761,246 @@ fn song_beat(voice: &Voice, grace: GraceBeats, beat: usize) -> Option<usize> {
     }
 }
 
-fn apply_op(song: &mut Song, op: &Op, grace: GraceBeats) -> Result<BTreeSet<usize>, NoteEditError> {
+/// Take every note of the bar off, unlinking what hung on them, and leave
+/// each voice one empty beat. Returns the bars changed.
+fn empty_bar(track: &mut Track, at: Address) -> Result<BTreeSet<usize>, NoteEditError> {
+    let mut bars = BTreeSet::from([at.bar]);
+    let voices = track
+        .measures
+        .get(at.bar)
+        .ok_or(NoteEditError::NoVoice(at))?
+        .voices
+        .len();
+    for voice in 0..voices {
+        let count = voice_of(track, at.bar, voice).map_or(0, |found| found.beats.len());
+        for beat in 0..count {
+            let mut edit = Edit {
+                track: &mut *track,
+                at: Address { voice, ..at },
+                beat,
+                bars: BTreeSet::new(),
+            };
+            let strings = edit.strings()?;
+            edit.remove_notes(&strings)?;
+            bars.extend(edit.bars);
+        }
+        let beats = &mut track.measures[at.bar].voices[voice].beats;
+        // Instrument and tempo changes stay on the bar.
+        let change = beats
+            .iter()
+            .find_map(|beat| beat.effect.mix_table_change.clone());
+        beats.clear();
+        let mut empty = Beat {
+            status: BeatStatus::Empty,
+            ..Beat::default()
+        };
+        empty.effect.mix_table_change = change;
+        beats.push(empty);
+    }
+    Ok(bars)
+}
+
+/// Bar `to` gets the beats of bar `from`: its notes, not its lyrics or its
+/// instrument and tempo changes.
+fn copy_bar(track: &mut Track, from: usize, to: Address) -> Result<BTreeSet<usize>, NoteEditError> {
+    let bars = empty_bar(track, to)?;
+    let mut voices: Vec<Vec<Beat>> = track
+        .measures
+        .get(from)
+        .ok_or(NoteEditError::BarRepeat(to))?
+        .voices
+        .iter()
+        .map(|voice| voice.beats.clone())
+        .collect();
+    let measure = &mut track.measures[to.bar];
+    measure.simile_mark = None;
+    if measure.voices.len() < voices.len() {
+        measure.voices.resize_with(voices.len(), Voice::default);
+    }
+    voices.resize_with(measure.voices.len(), Vec::new);
+    for (voice, mut beats) in measure.voices.iter_mut().zip(voices) {
+        let change = voice
+            .beats
+            .first()
+            .and_then(|beat| beat.effect.mix_table_change.clone());
+        for beat in &mut beats {
+            beat.effect.mix_table_change = None;
+            beat.lyrics.clear();
+        }
+        if let Some(first) = beats.first_mut() {
+            first.effect.mix_table_change = change;
+            voice.beats = beats;
+        }
+    }
+    Ok(bars)
+}
+
+/// How many bars back the bar with this repeat sign takes its notes from.
+fn repeated_back(mark: Option<&str>) -> Option<usize> {
+    match mark {
+        Some("Simple") => Some(1),
+        Some("FirstOfDouble" | "SecondOfDouble") => Some(2),
+        _ => None,
+    }
+}
+
+/// The bar holding the notes bar `bar` plays: itself, or the one its repeat
+/// signs lead back to.
+fn played_bar(track: &Track, mut bar: usize) -> Option<usize> {
+    while let Some(back) = repeated_back(track.measures.get(bar)?.simile_mark.as_deref()) {
+        bar = bar.checked_sub(back)?;
+    }
+    Some(bar)
+}
+
+/// The edits that aren't one voice's; `None` for the others.
+fn apply_bar_op(
+    song: &mut Song,
+    op: &Op,
+    target: Target,
+) -> Option<Result<BTreeSet<usize>, NoteEditError>> {
     let at = op.at();
-    let track = song
-        .tracks
-        .get_mut(at.track)
-        .ok_or(NoteEditError::NoTrack(at.track))?;
+    let done = || BTreeSet::from([at.bar]);
+    Some(match *op {
+        Op::RepeatStart { on, .. } => song
+            .measure_headers
+            .get_mut(at.bar)
+            .ok_or(NoteEditError::NoBeat(at))
+            .map(|header| {
+                header.repeat_open = on;
+                done()
+            }),
+        Op::RepeatEnd { count, .. } => match (count, song.measure_headers.get_mut(at.bar)) {
+            (1 | 100.., _) => Err(NoteEditError::Passes(count)),
+            (_, None) => Err(NoteEditError::NoBeat(at)),
+            (_, Some(header)) => {
+                header.repeat_close = match i8::try_from(count) {
+                    Ok(0) | Err(_) => -1,
+                    Ok(passes) if target.close_counts_passes => passes,
+                    Ok(passes) => passes - 1,
+                };
+                Ok(done())
+            }
+        },
+        Op::BarRepeat { bars, .. } => {
+            let track = &mut song.tracks[at.track];
+            let count = track.measures.len();
+            let marks: &[&str] = match bars {
+                1 => &["Simple"],
+                2 => &["FirstOfDouble", "SecondOfDouble"],
+                _ => &[],
+            };
+            if usize::from(bars) > at.bar || at.bar + marks.len() > count || bars > 2 {
+                return Some(Err(NoteEditError::BarRepeat(at)));
+            }
+            // A double sign goes, or changes, whole.
+            let mut range = at.bar..at.bar + marks.len().max(1);
+            let mark = |bar: usize| {
+                track
+                    .measures
+                    .get(bar)
+                    .and_then(|m| m.simile_mark.as_deref())
+            };
+            if mark(at.bar) == Some("SecondOfDouble") && at.bar > 0 {
+                range.start -= 1;
+            }
+            if mark(range.end - 1) == Some("FirstOfDouble") && range.end < count {
+                range.end += 1;
+            }
+            let mut changed = BTreeSet::new();
+            for bar in range {
+                match empty_bar(track, Address { bar, ..at }) {
+                    Ok(bars) => changed.extend(bars),
+                    Err(err) => return Some(Err(err)),
+                }
+                track.measures[bar].simile_mark = bar
+                    .checked_sub(at.bar)
+                    .and_then(|place| marks.get(place))
+                    .map(|&mark| mark.to_owned());
+            }
+            Ok(changed)
+        }
+        Op::CopyBars { count, .. } => {
+            let track = &mut song.tracks[at.track];
+            let count = usize::from(count);
+            if count == 0 || count > at.bar || at.bar + count > track.measures.len() {
+                return Some(Err(NoteEditError::BarRepeat(at)));
+            }
+            let mut changed = BTreeSet::new();
+            for offset in 0..count {
+                let to = Address {
+                    bar: at.bar + offset,
+                    ..at
+                };
+                let Some(from) = played_bar(track, to.bar - count) else {
+                    return Some(Err(NoteEditError::BarRepeat(at)));
+                };
+                match copy_bar(track, from, to) {
+                    Ok(bars) => changed.extend(bars),
+                    Err(err) => return Some(Err(err)),
+                }
+            }
+            Ok(changed)
+        }
+        _ => return None,
+    })
+}
+
+/// Replace the repeat signs of the `edited` tracks by the bars they repeat,
+/// for a format without them. Returns whether there was one; the bars
+/// written join `edited`.
+pub fn write_out_bar_repeats(
+    song: &mut Song,
+    edited: &mut EditedBars,
+) -> Result<bool, NoteEditError> {
+    let mut written = false;
+    for (&index, bars) in edited.iter_mut() {
+        let Some(track) = song.tracks.get_mut(index) else {
+            continue;
+        };
+        // In order: a repeat of a repeat copies what was just written.
+        for bar in 0..track.measures.len() {
+            let Some(back) = repeated_back(track.measures[bar].simile_mark.as_deref()) else {
+                continue;
+            };
+            let at = Address {
+                track: index,
+                staff: 0,
+                bar,
+                voice: 0,
+                beat: 0,
+            };
+            let from = bar.checked_sub(back).ok_or(NoteEditError::BarRepeat(at))?;
+            bars.extend(copy_bar(track, from, at)?);
+            written = true;
+        }
+    }
+    Ok(written)
+}
+
+fn apply_op(song: &mut Song, op: &Op, target: Target) -> Result<BTreeSet<usize>, NoteEditError> {
+    let at = op.at();
+    if at.track >= song.tracks.len() {
+        return Err(NoteEditError::NoTrack(at.track));
+    }
     if at.staff != 0 {
         return Err(NoteEditError::Staff);
     }
-    let voice = track
+    if let Some(done) = apply_bar_op(song, op, target) {
+        return done;
+    }
+    if at.voice >= target.voices {
+        return Err(NoteEditError::Voices(target.voices));
+    }
+    let track = &mut song.tracks[at.track];
+    let measure = track
         .measures
         .get_mut(at.bar)
-        .and_then(|measure| measure.voices.get_mut(at.voice))
         .ok_or(NoteEditError::NoVoice(at))?;
+    if measure.voices.len() <= at.voice {
+        measure.voices.resize_with(at.voice + 1, Voice::default);
+    }
+    let voice = &mut measure.voices[at.voice];
     // The viewer draws a voice without beats as one empty beat.
     if voice.beats.is_empty() {
         voice.beats.push(Beat {
@@ -637,7 +1008,7 @@ fn apply_op(song: &mut Song, op: &Op, grace: GraceBeats) -> Result<BTreeSet<usiz
             ..Beat::default()
         });
     }
-    let beat = song_beat(voice, grace, at.beat).ok_or(NoteEditError::NoBeat(at))?;
+    let beat = song_beat(voice, target.grace, at.beat).ok_or(NoteEditError::NoBeat(at))?;
     let mut edit = Edit {
         track,
         at,
@@ -650,14 +1021,10 @@ fn apply_op(song: &mut Song, op: &Op, grace: GraceBeats) -> Result<BTreeSet<usiz
 
 /// Applies `ops` in order. Returns the bars they changed; on an error the
 /// song is left part edited.
-pub fn apply_ops(
-    song: &mut Song,
-    ops: &[Op],
-    grace: GraceBeats,
-) -> Result<EditedBars, NoteEditError> {
+pub fn apply_ops(song: &mut Song, ops: &[Op], target: Target) -> Result<EditedBars, NoteEditError> {
     let mut edited = EditedBars::new();
     for op in ops {
-        let bars = apply_op(song, op, grace)?;
+        let bars = apply_op(song, op, target)?;
         edited.entry(op.at().track).or_default().extend(bars);
     }
     Ok(edited)
@@ -707,6 +1074,32 @@ fn beat_notation(track: &Track, beat: &Beat) -> String {
     text
 }
 
+/// The repeat signs of a track's bar: `|:`, `:|3` (played three times),
+/// `%` and `%%` (of one bar, of two).
+pub fn bar_marks(song: &Song, track: usize, bar: usize, target: Target) -> String {
+    let mut marks = Vec::new();
+    if let Some(header) = song.measure_headers.get(bar) {
+        if header.repeat_open {
+            marks.push("|:".to_owned());
+        }
+        let passes = i16::from(header.repeat_close) + i16::from(!target.close_counts_passes);
+        if header.repeat_close >= 0 && passes > 1 {
+            marks.push(format!(":|{passes}"));
+        }
+    }
+    let simile = song
+        .tracks
+        .get(track)
+        .and_then(|track| track.measures.get(bar))
+        .and_then(|measure| measure.simile_mark.as_deref());
+    match simile {
+        Some("Simple") => marks.push("%".to_owned()),
+        Some("FirstOfDouble" | "SecondOfDouble") => marks.push("%%".to_owned()),
+        _ => {}
+    }
+    marks.join(" ")
+}
+
 /// What is written in a bar, voice by voice, grace beats left out. An empty
 /// beat counts as the quarter rest the formats without one write; voices
 /// holding only that are left out at the end.
@@ -748,6 +1141,9 @@ mod tests {
         ops: Vec<Op>,
         /// The bars afterwards: 0-based index and voices.
         bars: Vec<(usize, Vec<Vec<String>>)>,
+        /// [`bar_marks`] of some of them.
+        #[serde(default)]
+        marks: Vec<(usize, String)>,
     }
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -768,12 +1164,8 @@ mod tests {
         Ok(song)
     }
 
-    fn grace_of(name: &str) -> GraceBeats {
-        if name.ends_with(".gp") || name.ends_with(".gpx") {
-            GraceBeats::AsBeats
-        } else {
-            GraceBeats::OnNotes
-        }
+    fn target_of(name: &str) -> Target {
+        Target::of_extension(name.rsplit('.').next().unwrap_or_default())
     }
 
     #[test]
@@ -781,12 +1173,17 @@ mod tests {
         let cases: Vec<Case> = serde_json::from_str(include_str!("../../../test/note_edits.json"))?;
         for case in cases {
             let mut song = load(&case.file)?;
-            let grace = grace_of(&case.file);
-            let edited = apply_ops(&mut song, &case.ops, grace)?;
+            let target = target_of(&case.file);
+            let grace = target.grace;
+            let edited = apply_ops(&mut song, &case.ops, target)?;
             let track = case.ops.first().ok_or("a case without ops")?.at().track;
             for (bar, voices) in &case.bars {
                 let read = bar_notation(&song.tracks[track], *bar, grace);
                 assert_eq!(&read, voices, "{}: bar {bar}", case.name);
+            }
+            for (bar, marks) in &case.marks {
+                let read = bar_marks(&song, track, *bar, target);
+                assert_eq!(&read, marks, "{}: marks of bar {bar}", case.name);
             }
             let listed: BTreeSet<usize> = case.bars.iter().map(|(bar, _)| *bar).collect();
             assert!(
@@ -821,7 +1218,8 @@ mod tests {
     #[test]
     fn bad_addresses_and_values_are_refused() -> TestResult {
         let song = load("001_Funky_Guy.gp5")?;
-        let refused = |op: Op| apply_ops(&mut song.clone(), &[op], GraceBeats::OnNotes).err();
+        let target = Target::of_extension("gp5");
+        let refused = |op: Op| apply_ops(&mut song.clone(), &[op], target).err();
         let here = at(0, 0);
         assert_eq!(
             refused(fret(Address { track: 99, ..here }, 1)),
@@ -832,7 +1230,7 @@ mod tests {
             Some(NoteEditError::Staff)
         );
         let voice = Address { voice: 9, ..here };
-        assert_eq!(refused(fret(voice, 1)), Some(NoteEditError::NoVoice(voice)));
+        assert_eq!(refused(fret(voice, 1)), Some(NoteEditError::Voices(2)));
         let far = at(0, 999);
         assert_eq!(refused(fret(far, 1)), Some(NoteEditError::NoBeat(far)));
         assert_eq!(
@@ -871,6 +1269,79 @@ mod tests {
             }),
             Some(NoteEditError::NoTieSource(here))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn structure_refusals() -> TestResult {
+        let song = load("001_Funky_Guy.gp5")?;
+        let target = Target::of_extension("gp5");
+        let refused = |op: Op| apply_ops(&mut song.clone(), &[op], target).err();
+        let here = at(0, 0);
+        let third = Address { voice: 2, ..here };
+        assert_eq!(refused(fret(third, 1)), Some(NoteEditError::Voices(2)));
+        for bars in [1, 2, 3] {
+            assert_eq!(
+                refused(Op::BarRepeat { at: here, bars }),
+                Some(NoteEditError::BarRepeat(here))
+            );
+        }
+        assert_eq!(
+            refused(Op::CopyBars { at: here, count: 4 }),
+            Some(NoteEditError::BarRepeat(here))
+        );
+        assert_eq!(
+            refused(Op::RepeatEnd { at: here, count: 1 }),
+            Some(NoteEditError::Passes(1))
+        );
+        let far = at(99, 0);
+        for op in [
+            Op::RepeatStart { at: far, on: true },
+            Op::RepeatEnd { at: far, count: 2 },
+        ] {
+            assert_eq!(refused(op), Some(NoteEditError::NoBeat(far)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn repeat_signs_are_written_out() -> TestResult {
+        let mut song = load("001_Funky_Guy.gp5")?;
+        let target = Target::of_extension("gp5");
+        let before = bar_notation(&song.tracks[0], 0, target.grace);
+        let op = Op::BarRepeat {
+            at: at(1, 0),
+            bars: 1,
+        };
+        let mut edited = apply_ops(&mut song, &[op], target)?;
+        assert_eq!(bar_marks(&song, 0, 1, target), "%");
+        assert!(write_out_bar_repeats(&mut song, &mut edited)?);
+        assert_eq!(bar_marks(&song, 0, 1, target), "");
+        assert_eq!(bar_notation(&song.tracks[0], 1, target.grace), before);
+        assert!(!write_out_bar_repeats(&mut song, &mut edited)?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_repeated_bar_is_copied_as_what_it_plays() -> TestResult {
+        let mut song = load("keysig.gp")?;
+        let target = Target::of_extension("gp");
+        let first = bar_notation(&song.tracks[0], 0, target.grace);
+        let ops = [
+            Op::BarRepeat {
+                at: at(1, 0),
+                bars: 1,
+            },
+            Op::CopyBars {
+                at: at(2, 0),
+                count: 2,
+            },
+        ];
+        apply_ops(&mut song, &ops, target)?;
+        for bar in [2, 3] {
+            assert_eq!(bar_notation(&song.tracks[0], bar, target.grace), first);
+            assert_eq!(bar_marks(&song, 0, bar, target), "");
+        }
         Ok(())
     }
 

@@ -20,7 +20,7 @@ use crate::model::mscz::{
 };
 use crate::model::optimized::{
     LoadedScore,
-    beat::{Beat, Duration, GraceNote, Slur, SlurKind, Voice},
+    beat::{Beat, Duration, GraceNote, Slur, SlurKind, Tuplet, Voice},
     effect::{BeatEvent, HairpinEvent, HairpinKind, RehearsalEnclosure, RehearsalEvent},
     global::{
         Instrument, InstrumentId, InstrumentKind, MeasureIndex, PartGroup, SCORE_FORMAT_VERSION,
@@ -812,7 +812,17 @@ fn is_measure_rest(beat: &MscxBeat) -> bool {
 fn beat_ticks(beat: &MscxBeat, measure_ticks: Option<u32>) -> u32 {
     match measure_ticks {
         Some(ticks) if is_measure_rest(beat) => ticks,
-        _ => duration_ticks(beat.duration),
+        _ => in_tuplet(duration_ticks(beat.duration), beat.tuplet),
+    }
+}
+
+/// The time `ticks` take in a tuplet.
+fn in_tuplet(ticks: u32, tuplet: Option<(u8, u8)>) -> u32 {
+    match tuplet {
+        Some((actual, normal)) if actual > 0 => {
+            ticks.saturating_mul(u32::from(normal)) / u32::from(actual)
+        }
+        _ => ticks,
     }
 }
 
@@ -1432,7 +1442,10 @@ fn convert_voice(
             continue;
         };
         let mut optimized_beat = convert_beat(beat, tick_offset, slur_at(beat_idx), report);
-        optimized_beat.duration = convert_duration(first);
+        optimized_beat.duration = Duration {
+            tuplet: optimized_beat.duration.tuplet,
+            ..convert_duration(first)
+        };
         // A rest takes no grace notes: they wait for the next chord, as
         // in MuseScore, and what was written before them with them.
         if matches!(beat.kind, MscxBeatKind::Chord(_)) {
@@ -1456,7 +1469,7 @@ fn convert_voice(
             ends
         };
         beats.push(optimized_beat);
-        tick_offset = tick_offset.saturating_add(duration_ticks(first));
+        tick_offset = tick_offset.saturating_add(in_tuplet(duration_ticks(first), beat.tuplet));
         for &duration in more {
             let rest = MscxBeat::new(duration, MscxBeatKind::Rest);
             beats.push(convert_beat(&rest, tick_offset, None, report));
@@ -1550,7 +1563,12 @@ fn convert_beat(
     slur: Option<Slur>,
     report: &mut LossReport,
 ) -> Beat {
-    let duration = convert_duration(beat.duration);
+    let duration = Duration {
+        tuplet: beat
+            .tuplet
+            .map(|(actual, normal)| Tuplet { actual, normal }),
+        ..convert_duration(beat.duration)
+    };
     let (mut notes, gp_rest) = match &beat.kind {
         MscxBeatKind::Rest => (Vec::new(), true),
         MscxBeatKind::Chord(mscx_notes) => (convert_notes(mscx_notes, report), false),

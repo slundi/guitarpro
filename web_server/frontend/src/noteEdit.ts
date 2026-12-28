@@ -18,9 +18,18 @@ export interface TrackNotes {
 
 export interface NotesEdited {
   tracks: TrackNotes[];
+  /** Bar repeat signs became the bars they repeat: the format has none. */
+  written_out: boolean;
 }
 
 export type NotesSaved = NotesEdited & EditSavedBase;
+
+/** The voices a bar of the file at `path` can hold. */
+export function maxVoices(path: string): number {
+  const extension = /\.(\w+)$/.exec(path)?.[1].toLowerCase();
+  if (extension === "gp3" || extension === "gp4") return 1;
+  return extension === "gp5" ? 2 : 4;
+}
 
 /** One track's part of the confirmation: its name and bars ("1–3, 7"). */
 export function noteLines(tracks: readonly TrackNotes[], unnamed: (track: number) => string): { name: string; bars: string }[] {

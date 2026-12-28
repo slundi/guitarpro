@@ -33,6 +33,7 @@ export async function saveNoteEdits(deps: NoteSaveDeps, id: string, ops: Op[]): 
     const check = await checked.json() as EditCheck<NotesEdited>;
     const details = noteLines(check.tracks, (track) => t("setups.track", { number: track + 1 }))
       .map((line) => t("noteEdit.trackLine", line));
+    if (check.written_out) details.push(t("noteEdit.writtenOut"));
     const title = t("noteEdit.confirm", { count: ops.length });
     if (!await confirmFileEdit({ title, details, check })) return null;
     const res = await post("/notes", { ops, accept: acceptedOf(check) });

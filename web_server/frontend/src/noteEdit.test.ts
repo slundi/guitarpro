@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { noteLines } from "./noteEdit";
+import { maxVoices, noteLines } from "./noteEdit";
 
 describe("the save's lines", () => {
   it("names each track and its bars, 1-based", () => {
@@ -13,4 +13,8 @@ describe("the save's lines", () => {
       { name: "Track 2", bars: "5" },
     ]);
   });
+});
+
+it("knows the voices a file's bars hold", () => {
+  expect(["/a.gp3", "/a.GP4", "/a.gp5", "/a.gp", "/a.gpx", "C:\\a.mscz"].map(maxVoices)).toEqual([1, 1, 2, 4, 4, 4]);
 });

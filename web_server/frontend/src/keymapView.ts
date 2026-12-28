@@ -93,6 +93,7 @@ const LABELS: Record<ShortcutId, MessageKey> = {
   editOctaveDown: "shortcuts.editOctaveDown",
   editStringUp: "shortcuts.editStringUp",
   editStringDown: "shortcuts.editStringDown",
+  editTriplet: "shortcuts.editTriplet",
 };
 
 /** The editor's digit and letter keys: fixed. Digits are matched by their
@@ -102,6 +103,9 @@ const FIXED_KEYS = {
   editChord: { label: "shortcuts.editChord", keys: ["keys.name.shift", "A–G"] },
   editFrets: { label: "shortcuts.editFrets", keys: ["0–9"] },
   editDurations: { label: "shortcuts.editDurations", keys: ["keys.name.alt", "1–7"] },
+  editVoices: { label: "shortcuts.editVoices", keys: ["keys.name.ctrl", "1–4"] },
+  editRepeats: { label: "shortcuts.editRepeats", keys: ["|:  :|"] },
+  editBarRepeats: { label: "shortcuts.editBarRepeats", keys: ["%"] },
 } as const;
 
 const isFixedKey = (id: string): id is keyof typeof FIXED_KEYS => id in FIXED_KEYS;
@@ -141,6 +145,9 @@ const ORDER: readonly (ShortcutId | "escape" | "editorHeading" | keyof typeof FI
   "editDurations",
   "editLetters",
   "editChord",
+  "editVoices",
+  "editRepeats",
+  "editBarRepeats",
   ...EDITOR_ACTIONS,
 ];
 

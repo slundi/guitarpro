@@ -4,7 +4,7 @@ Goal: enter and change notes on the standard staff and on tab, in the web
 viewer, mostly from the keyboard, with fewer keystrokes and fewer modes than
 existing software.
 
-Status (2026-12-28): phases 0 to 4 done, decisions settled. Next: phase 5.
+Status (2026-12-28): phases 0 to 5 done, decisions settled. Next: phase 6.
 
 ## What alphaTab gives (1.9)
 
@@ -103,6 +103,9 @@ Notes:
 | MSCZ / MusicXML | yes                         | yes                    | yes           |
 | Rust model      | `MeasureRepeatKind::Single` | `Double`               | `Fourth`      |
 | alphaTab draws  | yes                         | yes                    | no            |
+
+Our MuseScore writer writes no measure repeat: a save to MSCZ writes the bars
+out, like GP3–5.
 
 ## Phase 0 — Spike
 
@@ -244,6 +247,11 @@ MIDI after a short pause in typing, not at each key.
 
 - Repeats with count, bar repeats (1 / 2 / 4; written out on save where the
   format lacks them, and say so in the dialog), triplets, voices 1–4.
+  - Done. Triplet (`t`): a beat splits into three of half its value, or its
+    triplet becomes one beat again. `%4` copies the four bars before (no
+    sign). A repeated bar takes no notes until its sign is removed (`%`).
+    Voices: GP3/4 one, GP5 two, others four.
+  - The MuseScore reader now reads tuplets (it ignored them).
 - Later: voltas, time / key signature and tempo changes, insert / remove
   bars.
 

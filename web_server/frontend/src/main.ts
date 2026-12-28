@@ -3,7 +3,9 @@ import type { Letter } from "./editPitch";
 import { EditHistory } from "./editOps";
 import { saveNoteEdits } from "./noteSave";
 import { askUnsaved } from "./unsavedDialog";
+import { isSignKey } from "./editEntry";
 import { type EditCommand, initEditor } from "./editorView";
+import { maxVoices } from "./noteEdit";
 import { abcUrl, lickAbcUrl, lossLabel, lossSummary, pastedFileName, type AbcText } from "./abc";
 import * as alphaTab from "@coderline/alphatab";
 
@@ -5548,6 +5550,27 @@ document.addEventListener("keydown", (e) => {
   // not a digit (AZERTY's `-` and `'` are on the digit row).
   const own = editingHere ? actionFor(keymap, pressed, true) : null;
   const taken = editor.row() === "score" && !e.altKey && !!e.code.startsWith("Digit") && own !== null && isEditorAction(own);
+  // A repeat sign's keys (AZERTY types `|` with AltGr), and the digit after
+  // one, before anything else a digit does.
+  const modified = e.metaKey || (!pressed.altGraph && (e.ctrlKey || e.altKey));
+  if (editingHere && isSignKey(e.key) && !modified && !(own !== null && isEditorAction(own))) {
+    e.preventDefault();
+    editor.sign(e.key);
+    return;
+  }
+  if (editingHere && digit && !modified && !pressed.altGraph && editor.signDigit(Number(digit[1]))) {
+    e.preventDefault();
+    return;
+  }
+  // Voices, by the digits' places too.
+  if (editingHere && digit && e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !pressed.altGraph && own === null) {
+    const voice = Number(digit[1]);
+    if (voice >= 1 && voice <= 4) {
+      e.preventDefault();
+      editor.voice(voice);
+      return;
+    }
+  }
   if (
     editingHere && digit && !taken && !e.ctrlKey && !e.metaKey && !e.getModifierState("AltGraph") &&
     // Shift only where it is what types the digit.
@@ -5560,6 +5583,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   // Space ends a fret waiting for its second digit, rather than playing.
+  // (A sign waiting for more, too.)
   if (editingHere && e.key === " " && editor.commit()) {
     e.preventDefault();
     return;
@@ -5600,6 +5624,7 @@ document.addEventListener("keydown", (e) => {
     case "editOctaveDown":
     case "editStringUp":
     case "editStringDown":
+    case "editTriplet":
       e.preventDefault();
       editor.command(EDITOR_COMMANDS[action]);
       return;
@@ -5755,9 +5780,19 @@ const EDITOR_COMMANDS = {
   editOctaveDown: "octaveDown",
   editStringUp: "stringUp",
   editStringDown: "stringDown",
+  editTriplet: "triplet",
 } as const satisfies Partial<Record<EditorAction, EditCommand>>;
 
 const editDurationOutput = document.getElementById("edit-duration") as HTMLOutputElement;
+
+/** What the toolbar says new notes get: their length, and the voice past the
+ * first. */
+const editStatus = { duration: 3, voice: 1 };
+
+function showEditStatus(): void {
+  const voice = editStatus.voice > 1 ? ` · ${t("editor.voice", { number: editStatus.voice })}` : "";
+  editDurationOutput.textContent = `1/${2 ** (editStatus.duration - 1)}${voice}`;
+}
 
 /** The MIDI waits for a pause in the typing (making it stops the player). */
 const EDIT_MIDI_DELAY_MS = 600;
@@ -5856,11 +5891,19 @@ const editor = initEditor({
   },
   refused: (why) => {
     if (why === "noStrings") showToast("info", t("editor.noStrings"), t("editor.noStrings.detail"));
-    else showToast("info", t("editor.outOfRange"));
+    else if (why === "voices") showToast("info", t("editor.voices"), t("editor.voices.detail"));
+    else if (why === "repeatedBar") showToast("info", t("editor.repeatedBar"), t("editor.repeatedBar.detail"));
+    else showToast("info", t(`editor.${why}`));
   },
   duration: (index) => {
-    editDurationOutput.textContent = `1/${2 ** (index - 1)}`;
+    editStatus.duration = index;
+    showEditStatus();
   },
+  voice: (number) => {
+    editStatus.voice = number;
+    showEditStatus();
+  },
+  maxVoices: () => maxVoices(currentScorePath ?? ""),
 });
 
 /** Enter or leave edit mode, on the track last pressed (else the first shown). */

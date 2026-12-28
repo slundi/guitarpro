@@ -718,8 +718,15 @@ impl SongGpifOps for Song {
                     let voice_ids = parse_ids(&bar.voices);
                     measure.voices.clear();
 
-                    for &vid in &voice_ids {
+                    // A voice the bar doesn't have (-1) before one it
+                    // has keeps its place, so voices keep their numbers.
+                    let used = voice_ids
+                        .iter()
+                        .rposition(|&vid| vid >= 0)
+                        .map_or(0, |last| last + 1);
+                    for &vid in &voice_ids[..used] {
                         if vid < 0 {
+                            measure.voices.push(SongVoice::default());
                             continue;
                         }
                         let mut s_voice = SongVoice::default();

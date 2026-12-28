@@ -1,5 +1,6 @@
-// Typing on the editor's cursor (docs/Roadmap-editor.md, phase 2): digits
-// into frets, and whether a bar holds what its time signature says.
+// Typing on the editor's cursor (docs/Roadmap-editor.md, phases 2 and 5):
+// digits into frets, the repeat signs, and whether a bar holds what its time
+// signature says.
 //
 // Pure functions: no DOM, no alphaTab objects.
 
@@ -29,6 +30,50 @@ export function typeDigit(pending: Typed | null, at: string, digit: number): Typ
   }
   const waits = digit > 0 && digit * 10 <= MAX_FRET;
   return { fret: digit, second: false, pending: waits ? { at, fret: digit } : null };
+}
+
+/** The keys the repeat signs are typed with: `|:`, `:|`, `%`. */
+export type SignKey = "|" | ":" | "%";
+
+export const isSignKey = (key: string): key is SignKey => key === "|" || key === ":" || key === "%";
+
+/** A sign a next key may complete or change. */
+export interface PendingSign {
+  /** Where it was typed. */
+  at: string;
+  keys: "|" | ":" | ":|" | "%";
+}
+
+export interface TypedSign {
+  /** The sign just completed. */
+  sign: "repeatStart" | "repeatEnd" | "barRepeat" | null;
+  pending: PendingSign | null;
+}
+
+export function typeSign(pending: PendingSign | null, at: string, key: SignKey): TypedSign {
+  const before = pending?.at === at ? pending.keys : null;
+  if (key === "%") return { sign: "barRepeat", pending: { at, keys: "%" } };
+  if (key === ":" && before === "|") return { sign: "repeatStart", pending: null };
+  if (key === "|" && before === ":") return { sign: "repeatEnd", pending: { at, keys: ":|" } };
+  return { sign: null, pending: { at, keys: key } };
+}
+
+export type SignDigit =
+  /** `:|3`: how many times the closed repeat plays. */
+  | { sign: "passes"; count: number }
+  /** `%2`: a repeat of two bars. */
+  | { sign: "doubleBar" }
+  /** `%4`: the four bars before, again. */
+  | { sign: "fourBars" };
+
+/** What `digit` makes of the sign typed just before; `null`: it isn't one of
+ * its digits. */
+export function signDigit(pending: PendingSign | null, at: string, digit: number): SignDigit | null {
+  if (pending?.at !== at) return null;
+  if (pending.keys === ":|") return digit >= 2 ? { sign: "passes", count: digit } : null;
+  if (pending.keys !== "%") return null;
+  if (digit === 2) return { sign: "doubleBar" };
+  return digit === 4 ? { sign: "fourBars" } : null;
 }
 
 export type BarFill = "full" | "incomplete" | "overfull";

@@ -334,6 +334,9 @@ pub struct MscxBarLine {
 pub struct MscxBeat {
     pub duration: MscxDuration,
     pub kind: MscxBeatKind,
+    /// The ratio of the tuplets the beat is in, as `(actual, normal)`:
+    /// that many notes in the time of so many, nested ones multiplied.
+    pub tuplet: Option<(u8, u8)>,
     /// The chord's `<Spanner type="Slur">` elements, in file order.
     pub slurs: Vec<MscxSlurEnd>,
     /// A voice-level `<location>` right before the beat: a gap MuseScore
@@ -360,6 +363,7 @@ impl MscxBeat {
         Self {
             duration,
             kind,
+            tuplet: None,
             slurs: Vec::new(),
             gap_before: None,
             grace: None,

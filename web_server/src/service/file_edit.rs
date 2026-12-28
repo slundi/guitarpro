@@ -76,6 +76,9 @@ pub struct Edited<T> {
     /// by the track's index after: the edit checks them itself, the rest of
     /// the track is checked against the file read back.
     pub edited_bars: BTreeMap<usize, BTreeSet<usize>>,
+    /// The edit changes the bars' timeline (repeat barlines): the file read
+    /// back is checked against the edited song's, not the file's.
+    pub edits_timeline: bool,
 }
 
 impl<T> Edited<T> {
@@ -90,6 +93,7 @@ impl<T> Edited<T> {
             origins,
             remap: None,
             edited_bars: BTreeMap::new(),
+            edits_timeline: false,
         }
     }
 
@@ -108,6 +112,7 @@ impl<T> Edited<T> {
             origins,
             remap: Some(remap),
             edited_bars: BTreeMap::new(),
+            edits_timeline: false,
         }
     }
 }
@@ -320,6 +325,7 @@ fn changed_tracks(
     file: &LoadedFile,
     origins: &[Option<usize>],
     edited_bars: &BTreeMap<usize, BTreeSet<usize>>,
+    edited_timeline: Option<&Song>,
     reread: &LoadedFile,
 ) -> (Vec<TrackChange>, bool) {
     // The session's song as the edit sees it: what its writer can say of
@@ -352,7 +358,11 @@ fn changed_tracks(
         })
         .collect();
     changed.sort_by_key(|change| change.track);
-    (changed, timeline_hash(&before) != timeline_hash(after))
+    let timeline = edited_timeline.map_or_else(
+        || timeline_hash(&before),
+        |song| timeline_hash(&legacy_song_to_loaded_score(song).score),
+    );
+    (changed, timeline != timeline_hash(after))
 }
 
 /// Whether `file` has a track of several staves, which the song keeps only
@@ -430,8 +440,13 @@ fn trial<E: FileEdit>(
     edit.verify(&edited.outcome, &reread).map_err(|reason| {
         ServiceError::Encode(format!("the edited file reads back wrong: {reason}"))
     })?;
-    let (changed, timeline_changed) =
-        changed_tracks(file, &edited.origins, &edited.edited_bars, &reread);
+    let (changed, timeline_changed) = changed_tracks(
+        file,
+        &edited.origins,
+        &edited.edited_bars,
+        edited.edits_timeline.then_some(&song),
+        &reread,
+    );
     Ok(Trial {
         outcome: edited.outcome,
         data,

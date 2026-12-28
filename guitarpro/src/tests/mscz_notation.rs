@@ -1471,3 +1471,36 @@ fn span_line_export_produces_text_line_spanner() -> GpResult<()> {
     );
     Ok(())
 }
+
+#[test]
+fn tuplets_are_read_nested_ones_multiplied() -> GpResult<()> {
+    let note = "<Note><pitch>64</pitch><tpc>18</tpc></Note>";
+    let eighth = format!("<Chord><durationType>eighth</durationType>{note}</Chord>");
+    let sixteenth = format!("<Chord><durationType>16th</durationType>{note}</Chord>");
+    let open = "<Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes></Tuplet>";
+    // A triplet of an eighth, another, and a triplet of sixteenths in the third.
+    let tuplet = format!(
+        "{open}{eighth}{eighth}{open}{sixteenth}{sixteenth}{sixteenth}<endTuplet/><endTuplet/>{eighth}"
+    );
+    let xml = MSCX_NOTATION.replacen(
+        r#"<Rest><durationType>half</durationType></Rest>"#,
+        &tuplet,
+        1,
+    );
+    assert_ne!(xml, MSCX_NOTATION);
+    let outcome = mscx_to_loaded_score(&parse_mscx(&xml)?);
+    let bar = beats(&outcome.score, 0, 0)?;
+    let ratios: Vec<_> = bar
+        .iter()
+        .map(|beat| beat.duration.tuplet.map(|t| (t.actual, t.normal)))
+        .collect();
+    let (one, two) = (Some((3, 2)), Some((9, 4)));
+    assert_eq!(ratios, [None, one, one, two, two, two, None]);
+    // After the half note, at 960 ticks a quarter.
+    let quarter = bar[0].duration.base.ticks(960) / 2;
+    let starts: Vec<_> = bar.iter().map(|beat| beat.tick_offset).collect();
+    let half = 2 * quarter;
+    assert_eq!(starts[1], half);
+    assert_eq!(starts[3], half + 2 * (quarter / 3));
+    Ok(())
+}
