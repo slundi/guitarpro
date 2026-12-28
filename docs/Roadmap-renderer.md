@@ -519,7 +519,8 @@ later. They are handled the same way:
    - Not done: drums drawn as drums by our renderer (still pitched notes,
      so in PDF, Typst and LaTeX too); MusicXML input in the CLI.
    - Audit: `svg2pdf` brings `rustybuzz` and `ttf-parser`, both flagged
-     unmaintained (no vulnerability). No release of it avoids them yet.
+     unmaintained (no vulnerability). No release of it avoids them yet, so
+     `deny.toml` ignores the two notices.
 
 ## Testing
 

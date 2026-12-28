@@ -9,7 +9,13 @@ db-urls = ["https://github.com/rustsec/advisory-db"]
 # flag crates we depend on directly.
 unmaintained = "all"
 yanked = "warn"
-ignore = []
+ignore = [
+  # Unmaintained, not vulnerable. Both come with svg2pdf (the renderer's PDF
+  # export), and no release of it avoids them (checked 2026-12-27, 0.13.0).
+  # Remove these once svg2pdf moves to harfrust and skrifa.
+  { id = "RUSTSEC-2026-0206", reason = "rustybuzz, through svg2pdf; no release avoids it" },
+  { id = "RUSTSEC-2026-0192", reason = "ttf-parser, through svg2pdf; no release avoids it" },
+]
 
 [licenses]
 # Adjust this list to match the licenses your project accepts.
