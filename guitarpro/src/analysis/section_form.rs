@@ -26,7 +26,7 @@ use serde::Serialize;
 
 use crate::model::legacy::enums::NoteType;
 use crate::model::legacy::headers::MeasureHeader;
-use crate::model::legacy::{song::Song, track::Track};
+use crate::model::legacy::{measure::Measure, song::Song, track::Track};
 
 /// How a song is cut into sections and how alike sections must be.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -93,7 +93,8 @@ impl TrackForm {
 
 /// The form of each track of `song` whose name contains `track_filter`
 /// (any case; every track without one). Empty for a song without measures.
-/// The thresholds are clamped into range.
+/// The thresholds are clamped into range. Sections where a track plays
+/// nothing are left out of its form.
 pub fn section_form(
     song: &Song,
     options: &SectionFormOptions,
@@ -116,12 +117,16 @@ pub fn section_form(
                 .is_none_or(|filter| track.name.to_lowercase().contains(filter))
         })
         .map(|track| {
-            let fingerprints: Vec<SectionFingerprint> = sections
+            let (played, fingerprints): (Vec<Section>, Vec<SectionFingerprint>) = sections
                 .iter()
-                .map(|section| fingerprint(track, section.start, section.end))
-                .collect();
+                .filter(|section| !is_silent(track, section.start, section.end))
+                .map(|section| {
+                    let print = fingerprint(track, section.start, section.end);
+                    (section.clone(), print)
+                })
+                .unzip();
             let similarities = similarity_matrix(&fingerprints);
-            let sections = assign_labels(&sections, &similarities, threshold, variant_threshold);
+            let sections = assign_labels(&played, &similarities, threshold, variant_threshold);
             let mut form = TrackForm {
                 name: track.name.clone(),
                 form: String::new(),
@@ -247,11 +252,27 @@ struct SectionFingerprint {
     len: usize,
 }
 
+/// The bars `start..end` of `track`, as far as it has them.
+fn bars_of(track: &Track, start: usize, end: usize) -> &[Measure] {
+    &track.measures[start.min(track.measures.len())..end.min(track.measures.len())]
+}
+
+/// Whether nothing sounds in the bars: no note but rests (a held, tied note
+/// does sound).
+fn is_silent(track: &Track, start: usize, end: usize) -> bool {
+    bars_of(track, start, end)
+        .iter()
+        .flat_map(|measure| &measure.voices)
+        .flat_map(|voice| &voice.beats)
+        .flat_map(|beat| &beat.notes)
+        .all(|note| note.kind == NoteType::Rest)
+}
+
 fn fingerprint(track: &Track, start: usize, end: usize) -> SectionFingerprint {
     let mut counts = [0u32; 12];
     let mut note_count = 0usize;
 
-    for measure in &track.measures[start.min(track.measures.len())..end.min(track.measures.len())] {
+    for measure in bars_of(track, start, end) {
         for voice in &measure.voices {
             for beat in &voice.beats {
                 for note in &beat.notes {
@@ -442,7 +463,9 @@ fn assign_labels(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::legacy::beat::{Beat, Voice};
     use crate::model::legacy::headers::Marker;
+    use crate::model::legacy::note::Note;
 
     fn headers(count: usize) -> Vec<MeasureHeader> {
         (0..count).map(|_| MeasureHeader::default()).collect()
@@ -544,6 +567,81 @@ mod tests {
             .map(|section| section.label)
             .collect();
         assert_eq!(labels, ["A", "A", "A'", "B"]);
+    }
+
+    /// A track of one-beat bars: a note of the kind given, or none.
+    fn track_of(bars: &[Option<NoteType>]) -> Track {
+        Track {
+            measures: bars
+                .iter()
+                .map(|kind| Measure {
+                    voices: vec![Voice {
+                        beats: vec![Beat {
+                            notes: kind
+                                .iter()
+                                .map(|kind| Note {
+                                    kind: kind.clone(),
+                                    ..Note::default()
+                                })
+                                .collect(),
+                            ..Beat::default()
+                        }],
+                        ..Voice::default()
+                    }],
+                    ..Measure::default()
+                })
+                .collect(),
+            ..Track::default()
+        }
+    }
+
+    /// The `(label, first bar, last bar)` of a one-track song cut every 2 bars.
+    fn form_of(bars: &[Option<NoteType>]) -> Vec<(String, usize, usize)> {
+        let song = Song {
+            measure_headers: headers(bars.len()),
+            tracks: vec![track_of(bars)],
+            ..Song::default()
+        };
+        let options = SectionFormOptions {
+            window: 2,
+            ..SectionFormOptions::default()
+        };
+        section_form(&song, &options, None)
+            .into_iter()
+            .flat_map(|form| form.sections)
+            .map(|section| (section.label, section.bar_start, section.bar_end))
+            .collect()
+    }
+
+    #[test]
+    fn silent_sections_are_left_out() {
+        let note = Some(NoteType::Normal);
+        let rest = Some(NoteType::Rest);
+        let bars = [
+            None,
+            rest,
+            note.clone(),
+            note.clone(),
+            None,
+            None,
+            note.clone(),
+            note,
+        ];
+        assert_eq!(
+            form_of(&bars),
+            [("A".to_owned(), 3, 4), ("A".to_owned(), 7, 8)]
+        );
+    }
+
+    #[test]
+    fn a_silent_track_has_no_sections() {
+        assert!(form_of(&vec![None; 8]).is_empty());
+    }
+
+    #[test]
+    fn a_tied_note_is_not_silence() {
+        let bars = [Some(NoteType::Normal), None, Some(NoteType::Tie), None];
+        assert_eq!(form_of(&bars).len(), 2);
     }
 
     #[test]

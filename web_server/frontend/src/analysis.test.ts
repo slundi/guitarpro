@@ -27,6 +27,7 @@ import {
   parseFingeringStyle,
   repeatsSummary,
   sectionBadgeText,
+  sectionsAround,
   simileBars,
   simileHeading,
   simileLabel,
@@ -229,6 +230,22 @@ describe("form", () => {
 
   it("skips bars that weren't rendered", () => {
     expect(buildFormBands([section("A", 1, 2)], new Map())).toEqual([]);
+  });
+});
+
+describe("section navigation", () => {
+  const span = (start: number, end: number): FormSection => ({ label: "A", bar_start: start, bar_end: end });
+  const sections = [span(3, 4), span(7, 8)];
+
+  it("finds the neighbours of the section holding the bar", () => {
+    expect(sectionsAround(sections, 3)).toEqual({ current: 0, previous: null, next: 1 });
+    expect(sectionsAround(sections, 8)).toEqual({ current: 1, previous: 0, next: null });
+  });
+
+  it("still steps out of a silent stretch", () => {
+    expect(sectionsAround(sections, 1)).toEqual({ current: null, previous: null, next: 0 });
+    expect(sectionsAround(sections, 5)).toEqual({ current: null, previous: 0, next: 1 });
+    expect(sectionsAround(sections, 9)).toEqual({ current: null, previous: 1, next: null });
   });
 });
 

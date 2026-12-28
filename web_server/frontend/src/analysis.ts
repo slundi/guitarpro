@@ -252,6 +252,24 @@ export function formTrackAt(report: FormReport | null, index: number): FormTrack
   return report.tracks[index] ?? report.tracks[0];
 }
 
+/** Where bar `measure` (1-based) is among the sections, which leave gaps
+ * where the track is silent: the section holding it and the ones before and
+ * after, as indexes (`null` when there's none). */
+export function sectionsAround(
+  sections: readonly FormSection[],
+  measure: number,
+): { current: number | null; previous: number | null; next: number | null } {
+  const found = (index: number): number | null => (index >= 0 && index < sections.length ? index : null);
+  const after = sections.findIndex((section) => section.bar_start > measure);
+  const started = (after < 0 ? sections.length : after) - 1;
+  const inside = started >= 0 && measure <= sections[started].bar_end;
+  return {
+    current: inside ? started : null,
+    previous: found(inside ? started - 1 : started),
+    next: found(after),
+  };
+}
+
 /** One sidebar line per label, in order of first appearance, with all its bars. */
 export function formLabelSummary(track: FormTrack): Array<{ label: string; ranges: string }> {
   const ranges = new Map<string, string[]>();

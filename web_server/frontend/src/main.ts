@@ -416,6 +416,7 @@ import {
   parseFingeringStyle,
   repeatsSummary,
   sectionBadgeText,
+  sectionsAround,
   simileBars,
   simileHeading,
   simileLabel,
@@ -4188,11 +4189,6 @@ const prevSectionBtn   = document.getElementById("prev-section-btn") as HTMLButt
 const sectionIndicator = document.getElementById("section-indicator")!;
 const nextSectionBtn   = document.getElementById("next-section-btn") as HTMLButtonElement;
 
-function findSectionIndex(measure: number): number {
-  const sections = activeFormTrack()?.sections ?? [];
-  return sections.findIndex((s) => measure >= s.bar_start && measure <= s.bar_end);
-}
-
 function updateSectionNav(): void {
   const sections = activeFormTrack()?.sections ?? [];
   if (!sections.length) {
@@ -4201,26 +4197,27 @@ function updateSectionNav(): void {
   }
   sectionNav.classList.add("visible");
 
-  const idx = findSectionIndex(currentMeasure);
-  sectionIndicator.textContent = idx >= 0 ? sections[idx].label : "–";
-  sectionIndicator.title = idx >= 0
-    ? `${sections[idx].label}: bars ${sections[idx].bar_start}–${sections[idx].bar_end}`
-    : "";
+  const { current, previous, next } = sectionsAround(sections, currentMeasure);
+  const section = current === null ? null : sections[current];
+  sectionIndicator.textContent = section?.label ?? "–";
+  sectionIndicator.title = section ? `${section.label}: bars ${section.bar_start}–${section.bar_end}` : "";
 
-  prevSectionBtn.disabled = idx <= 0;
-  nextSectionBtn.disabled = idx < 0 || idx >= sections.length - 1;
+  prevSectionBtn.disabled = previous === null;
+  nextSectionBtn.disabled = next === null;
+}
+
+function jumpToSection(direction: "previous" | "next"): void {
+  const sections = activeFormTrack()?.sections ?? [];
+  const index = sectionsAround(sections, currentMeasure)[direction];
+  if (index !== null) jumpToMeasure(sections[index].bar_start);
 }
 
 function prevSection(): void {
-  const sections = activeFormTrack()?.sections ?? [];
-  const idx = findSectionIndex(currentMeasure);
-  if (idx > 0) jumpToMeasure(sections[idx - 1].bar_start);
+  jumpToSection("previous");
 }
 
 function nextSection(): void {
-  const sections = activeFormTrack()?.sections ?? [];
-  const idx = findSectionIndex(currentMeasure);
-  if (idx >= 0 && idx < sections.length - 1) jumpToMeasure(sections[idx + 1].bar_start);
+  jumpToSection("next");
 }
 
 prevSectionBtn.addEventListener("click", prevSection);
