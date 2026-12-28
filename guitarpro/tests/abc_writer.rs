@@ -249,7 +249,13 @@ fn what_is_left_out_is_reported() {
     }
     assert!(text.contains("\nV:2"));
     // One track only.
-    let (one, _) = loaded_score_to_abc(&source, &AbcOptions { track: Some(0) });
+    let (one, _) = loaded_score_to_abc(
+        &source,
+        &AbcOptions {
+            track: Some(0),
+            ..AbcOptions::default()
+        },
+    );
     assert!(!one.contains("\nV:"));
     assert_eq!(melody(&read_lenient(&one)).len(), 1);
 }
@@ -286,4 +292,42 @@ fn every_test_file_writes() {
         "{}/{checked}: {differing:?}",
         differing.len()
     );
+}
+
+fn excerpt(score: &LoadedScore, first: usize, last: usize) -> String {
+    let options = AbcOptions {
+        bars: Some((first, last)),
+        ..AbcOptions::default()
+    };
+    loaded_score_to_abc(score, &options).0
+}
+
+#[test]
+fn an_excerpt_starts_with_what_is_in_force() {
+    let source = read(
+        "X:1\nM:4/4\nL:1/4\nQ:1/4=100\nK:C\nCDEF|[M:3/4][K:D clef=bass][Q:1/4=80]FGA|FFF|d3|]\n",
+    );
+    assert_eq!(
+        excerpt(&source, 2, 2),
+        "X:1\nT:Untitled\nM:3/4\nL:1/8\nQ:1/4=80\nK:D clef=bass\nF2 F2 F2 |]\n"
+    );
+    // Past the end: only what the score has.
+    assert!(excerpt(&source, 3, 99).ends_with("d6 |]\n"));
+    let none = excerpt(&source, 9, 12);
+    assert!(none.ends_with("K:D clef=bass\n"), "{none}");
+}
+
+/// The bars of an excerpt read back as those bars.
+#[test]
+fn excerpts_of_guitar_pro_files_read_back() {
+    for name in ["Demo v5.gp5", "keysig.gp5", "001_Funky_Guy.gp5"] {
+        let source = test_file(name);
+        let whole = melody(&source);
+        let bars = source.score.timeline.len();
+        let (first, last) = (2.min(bars - 1), 5.min(bars - 1));
+        let back = melody(&read_lenient(&excerpt(&source, first, last)));
+        for (track, (all, part)) in whole.iter().zip(&back).enumerate() {
+            assert_eq!(&all[first..=last], &part[..], "{name}: track {track}");
+        }
+    }
 }

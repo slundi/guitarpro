@@ -90,7 +90,7 @@
 .extract-label { color: var(--text-muted); min-width: 5ch; }
 
 /* ── MIDI export (Part 18.1) — laid out like the extract dialog ── */
-#midi-dialog, #tab-dialog, #image-dialog, #practice-dialog {
+#midi-dialog, #tab-dialog, #abc-dialog, #paste-abc-dialog, #image-dialog, #practice-dialog {
   display: none;
   position: fixed;
   bottom: 28px;
@@ -109,7 +109,20 @@
   min-width: 260px;
   max-width: min(92vw, 360px);
 }
-#midi-dialog.visible, #tab-dialog.visible, #image-dialog.visible, #practice-dialog.visible { display: flex; }
+#midi-dialog.visible, #tab-dialog.visible, #abc-dialog.visible, #paste-abc-dialog.visible, #image-dialog.visible, #practice-dialog.visible { display: flex; }
+/* ── ABC export and paste — wider, for lines of music ─────────────── */
+#abc-dialog, #paste-abc-dialog { width: min(92vw, 520px); max-width: none; max-height: 80vh; overflow-y: auto; }
+#abc-text, #paste-abc-text {
+  font-family: ui-monospace, monospace;
+  font-size: 0.78rem;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 6px;
+  resize: vertical;
+}
+#abc-losses ul { margin: 2px 0 0; padding-left: 18px; columns: 2; }
 #practice-dialog .image-place { font-weight: 600; color: var(--text); }
 #practice-dialog .practice-grid { display: grid; grid-template-columns: auto auto; align-items: center; gap: 6px 10px; justify-content: start; }
 #practice-dialog .practice-grid input { width: 7ch; }

@@ -4,7 +4,7 @@ Goal: read ABC files (folk and trad tunes, `.abc`) into the optimized model,
 and write a melody-only ABC text from it. ABC is a notation format with no
 tab model, so it never counts as a lossless roundtrip format.
 
-Status (2026-12-28): phases 1–3 done (`convert::abc`); phases 4 and 5 to do. MNX was
+Status (2026-12-28): phases 1–4 done (`convert::abc`); phase 5 to do. MNX was
 looked at and left out for now (draft spec, no tools reading it); see "Not
 planned".
 
@@ -128,9 +128,19 @@ Notes on phase 3:
 
 ### Phase 4 — Web
 
-- [ ] Export dialog: "ABC (melody only)" with the loss list shown.
-- [ ] Licks and riffs: "Copy as ABC" on a saved lick.
-- [ ] Optional: paste ABC text to open it (no file).
+- [x] Export dialog: "ABC (melody only)" with the loss list shown.
+- [x] Licks and riffs: "Copy as ABC" on a saved lick.
+- [x] Optional: paste ABC text to open it (no file).
+
+Notes on phase 4:
+
+- ⋯ › Export ABC… shows the text and the loss list for all pitched tracks or
+  one, then downloads or copies it (`GET /api/score/{id}/abc[?track=]`). View
+  transposition and changed chords are not included.
+- "Copy ABC" on a lick or riff writes its bars of its track
+  (`GET /api/licks/abc?id=`, `AbcOptions::bars`). Repeat signs and volta
+  numbers inside those bars are kept as written.
+- "Paste ABC" beside "Open file" uploads the text as a `.abc` file.
 
 ### Phase 5 — Web: a library entry per tune
 

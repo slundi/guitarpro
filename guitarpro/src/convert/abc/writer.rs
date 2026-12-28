@@ -3,6 +3,7 @@
 //! is counted in a [`LossReport`].
 
 use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
 
 use super::header;
 use crate::convert::loss::LossReport;
@@ -29,6 +30,9 @@ const STANDARD_TUNINGS: [&[i32]; 2] = [&[64, 59, 55, 50, 45, 40], &[43, 38, 33, 
 pub struct AbcOptions {
     /// The one track to write, from 0; `None`: every pitched track.
     pub track: Option<usize>,
+    /// Only these bars (from 0, both ends included), as an excerpt; `None`:
+    /// the whole score.
+    pub bars: Option<(usize, usize)>,
 }
 
 /// The score as one ABC tune, and what of it isn't written.
@@ -51,7 +55,9 @@ pub fn loaded_score_to_abc(score: &LoadedScore, options: &AbcOptions) -> (String
         .collect();
 
     let single = tracks.len() == 1;
-    let mut text = header_fields(score);
+    let range = bar_range(score.score.timeline.len(), options.bars);
+    let opening = Opening::at(score, range.start);
+    let mut text = header_fields(score, &opening);
     for (number, &(track, instrument)) in tracks.iter().enumerate() {
         if !single {
             text.push_str(&format!("V:{}", number + 1));
@@ -61,7 +67,7 @@ pub fn loaded_score_to_abc(score: &LoadedScore, options: &AbcOptions) -> (String
                     clean(&track.name).replace('"', "'")
                 ));
             }
-            if let Some(clef) = clef_name(staff_clef(score, track))
+            if let Some(clef) = clef_name(clef_at(score, track, range.start))
                 && clef != "treble"
             {
                 text.push_str(&format!(" clef={clef}"));
@@ -76,14 +82,10 @@ pub fn loaded_score_to_abc(score: &LoadedScore, options: &AbcOptions) -> (String
         }
     }
 
-    let first = score.score.timeline.first();
-    let key = first
-        .and_then(|measure| measure.key_signature)
-        .unwrap_or(score.score.metadata.key_signature);
-    let mut key_field = key_name(key);
+    let mut key_field = key_name(opening.key);
     if single
         && let Some(&(track, _)) = tracks.first()
-        && let Some(clef) = clef_name(staff_clef(score, track))
+        && let Some(clef) = clef_name(clef_at(score, track, range.start))
         && clef != "treble"
     {
         key_field.push_str(&format!(" clef={clef}"));
@@ -94,9 +96,72 @@ pub fn loaded_score_to_abc(score: &LoadedScore, options: &AbcOptions) -> (String
         if !single {
             text.push_str(&format!("V:{}\n", number + 1));
         }
-        VoiceWriter::new(score, track, instrument, key, &mut losses).write(&mut text);
+        VoiceWriter::new(score, track, instrument, &opening, &mut losses)
+            .over(range.clone())
+            .write(&mut text);
     }
     (text, losses)
+}
+
+/// The bars written: the ones asked for that the score has.
+fn bar_range(length: usize, bars: Option<(usize, usize)>) -> Range<usize> {
+    match bars {
+        Some((first, last)) => first.min(length)..last.saturating_add(1).min(length),
+        None => 0..length,
+    }
+}
+
+/// The meter, tempo and key in force at the first bar written.
+struct Opening {
+    time: Option<TimeSignature>,
+    tempo: f32,
+    key: KeySignature,
+}
+
+impl Opening {
+    fn at(score: &LoadedScore, bar: usize) -> Self {
+        let score = &score.score;
+        let mut opening = Opening {
+            time: None,
+            tempo: score.metadata.master_tempo,
+            key: score.metadata.key_signature,
+        };
+        for (position, measure) in score.timeline.iter().enumerate().take(bar + 1) {
+            opening.time = measure.time_signature.or(opening.time);
+            opening.tempo = measure.tempo.unwrap_or(opening.tempo);
+            opening.key = measure.key_signature.unwrap_or(opening.key);
+            // Guitar Pro also changes the tempo on a beat.
+            if position == bar {
+                break;
+            }
+            let index = MeasureIndex(position as u16);
+            for beat in score
+                .tracks
+                .iter()
+                .filter_map(|track| track.measures.get(&index))
+                .flat_map(|data| data.voices.values())
+                .flat_map(|voice| &voice.beats)
+            {
+                if let Some(tempo) = beat
+                    .gp_mix_table
+                    .as_ref()
+                    .and_then(|mix| mix.tempo.as_ref())
+                {
+                    opening.tempo = f32::from(tempo.value);
+                }
+            }
+        }
+        opening
+    }
+}
+
+/// The clef of the track at a bar: its staff's, or the last change.
+fn clef_at(score: &LoadedScore, track: &Track, bar: usize) -> Clef {
+    (1..=bar)
+        .rev()
+        .filter_map(|position| track.measures.get(&MeasureIndex(position as u16)))
+        .find_map(|data| data.clef.filter(|&clef| clef_name(clef).is_some()))
+        .unwrap_or_else(|| staff_clef(score, track))
 }
 
 /// A field's value on its one line, without what would start a comment.
@@ -105,7 +170,7 @@ fn clean(value: &str) -> String {
 }
 
 /// `X:` to the last header field before the voices and the key.
-fn header_fields(score: &LoadedScore) -> String {
+fn header_fields(score: &LoadedScore, opening: &Opening) -> String {
     let metadata = &score.score.metadata;
     let identification = metadata.identification.as_ref();
     let misc = |name: String| {
@@ -171,17 +236,13 @@ fn header_fields(score: &LoadedScore) -> String {
     ] {
         misc(format!("abc.{name}")).for_each(|value| field(letter, value));
     }
-    let first = score.score.timeline.first();
-    match first.and_then(|measure| measure.time_signature) {
+    match opening.time {
         Some(time) => field('M', &meter(time)),
         None => field('M', "none"),
     }
     field('L', "1/8");
-    let tempo = first
-        .and_then(|measure| measure.tempo)
-        .unwrap_or(metadata.master_tempo);
-    if tempo > 0.0 {
-        field('Q', &format!("1/4={tempo}"));
+    if opening.tempo > 0.0 {
+        field('Q', &format!("1/4={}", opening.tempo));
     }
     text
 }
@@ -278,6 +339,8 @@ fn length(ticks: u32, unit: u32) -> String {
 
 /// What the writer keeps along one track, as the reader will along its voice.
 struct VoiceWriter<'a> {
+    /// The bars written.
+    range: Range<usize>,
     score: &'a LoadedScore,
     track: &'a Track,
     losses: &'a mut LossReport,
@@ -319,7 +382,7 @@ impl<'a> VoiceWriter<'a> {
         score: &'a LoadedScore,
         track: &'a Track,
         instrument: Option<&Instrument>,
-        key: KeySignature,
+        opening: &Opening,
         losses: &'a mut LossReport,
     ) -> Self {
         let capo = match instrument.map(|found| &found.kind) {
@@ -327,31 +390,40 @@ impl<'a> VoiceWriter<'a> {
             _ => 0,
         };
         let mut writer = VoiceWriter {
+            range: 0..score.score.timeline.len(),
             score,
             track,
             losses,
             capo,
             respell: score.score.is_gp_sourced(),
-            key,
+            key: opening.key,
             alters: [0; 7],
             accidentals: HashMap::new(),
             tied: HashMap::new(),
             slur: false,
             dynamic: None,
-            time: score
-                .score
-                .timeline
-                .first()
-                .and_then(|measure| measure.time_signature),
-            tempo: score
-                .score
-                .timeline
-                .first()
-                .and_then(|measure| measure.tempo)
-                .unwrap_or(score.score.metadata.master_tempo),
+            time: opening.time,
+            tempo: opening.tempo,
         };
-        writer.set_key(key);
+        writer.set_key(opening.key);
         writer
+    }
+
+    fn over(mut self, range: Range<usize>) -> Self {
+        self.range = range;
+        self
+    }
+
+    /// The bars written, with their positions in the score.
+    fn measures(&self) -> impl Iterator<Item = (usize, &'a MeasureDef)> + use<'a> {
+        let range = self.range.clone();
+        self.score
+            .score
+            .timeline
+            .iter()
+            .enumerate()
+            .skip(range.start)
+            .take(range.len())
     }
 
     fn set_key(&mut self, key: KeySignature) {
@@ -385,7 +457,7 @@ impl<'a> VoiceWriter<'a> {
     fn timed(&mut self) -> Vec<Timed<'a>> {
         let mut timed = Vec::new();
         let mut graces: Vec<(&Note, bool)> = Vec::new();
-        for (bar, measure) in self.score.score.timeline.iter().enumerate() {
+        for (bar, measure) in self.measures() {
             let Some(voice) = self.voice(bar) else {
                 continue;
             };
@@ -679,7 +751,7 @@ impl<'a> VoiceWriter<'a> {
     /// The fields and signs at the start of a bar.
     fn opening(&mut self, position: usize, measure: &MeasureDef) -> String {
         let mut text = String::new();
-        if position > 0 {
+        if position > self.range.start {
             if let Some(time) = measure.time_signature
                 && Some(time) != self.time
             {
@@ -753,10 +825,9 @@ impl<'a> VoiceWriter<'a> {
 
     /// Every bar's music.
     fn bars(&mut self, timed: &[Timed<'a>]) -> Vec<WrittenBar> {
-        let timeline = &self.score.score.timeline;
-        let mut written = Vec::with_capacity(timeline.len());
+        let mut written = Vec::with_capacity(self.range.len());
         let mut at = 0;
-        for (position, measure) in timeline.iter().enumerate() {
+        for (position, measure) in self.measures() {
             let quarter = measure.quarter();
             let unit = quarter / 2;
             let mut bar = WrittenBar {
@@ -841,7 +912,7 @@ impl<'a> VoiceWriter<'a> {
                 in_tuplet = in_tuplet.saturating_sub(1);
                 cursor = item.start.saturating_add(beat.duration.ticks(quarter));
             }
-            if position + 1 == timeline.len() && self.slur {
+            if position + 1 == self.range.end && self.slur {
                 bar.music.push(')');
             }
             bar.music.push_str(&self.closing(measure));
@@ -854,7 +925,7 @@ impl<'a> VoiceWriter<'a> {
         let timed = self.timed();
         let bars = self.bars(&timed);
         let timeline = &self.score.score.timeline;
-        let lines = Barlines::new(timeline);
+        let lines = Barlines::new(&timeline[self.range.clone()]);
         let mut verses = Verses::new(self.score, &timed);
         for (number, chunk) in bars.chunks(BARS_PER_LINE).enumerate() {
             let start = number * BARS_PER_LINE;

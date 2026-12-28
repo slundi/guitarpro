@@ -135,6 +135,7 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/score/open", post(open::handler))
         .route(SOUNDFONT_URL, get(soundfont::file))
         .route("/api/soundfont/info", get(soundfont::info))
+        .route("/api/score/{id}/abc", get(score::abc))
         .route("/api/score/{id}/extract", post(score::extract))
         .route("/api/score/{id}/merge", post(merge::save))
         .route("/api/score/{id}/merge/check", post(merge::check))
@@ -264,6 +265,7 @@ pub fn api_routes() -> Router<AppState> {
         .route("/api/licks/add", post(userdata::add_lick))
         .route("/api/licks/remove", post(userdata::remove_lick))
         .route("/api/licks/find", get(userdata::find_lick))
+        .route("/api/licks/abc", get(userdata::lick_abc))
         .route("/api/licks/move", post(userdata::move_licks))
         .route(
             "/api/settings",

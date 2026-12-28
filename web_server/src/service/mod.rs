@@ -10,6 +10,7 @@ pub mod error;
 
 pub use error::ServiceError;
 
+pub mod abc;
 pub mod analysis;
 pub mod bands;
 pub mod chord_edit;

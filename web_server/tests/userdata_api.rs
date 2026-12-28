@@ -466,6 +466,16 @@ async fn save_list_find_move_and_remove_licks() {
     assert_eq!(listed.as_array().map(Vec::len), Some(2));
     assert_eq!(listed[0]["kind"], "riff", "newest first");
 
+    let (status, written) = get(&setup.state, &format!("/api/licks/abc?id={}", saved["id"])).await;
+    assert_eq!(status, StatusCode::OK, "{written}");
+    assert!(
+        written["text"]
+            .as_str()
+            .is_some_and(|abc| abc.starts_with("X:1\n"))
+    );
+    let (status, _) = get(&setup.state, "/api/licks/abc?id=999").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
     // Bad requests: unknown kind, a track the score hasn't, a file outside the root.
     let (status, _) = post(
         &setup.state,

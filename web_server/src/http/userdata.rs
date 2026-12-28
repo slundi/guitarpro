@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::http::error::ApiError;
 use crate::http::musicbrainz::{queue_in_background, row_covers, row_matches};
+use crate::service::abc::AbcText;
 use crate::service::favorites::{Candidate, FavoriteView, RecentView};
 use crate::service::licks::{LickView, NewLick};
 use crate::service::musicbrainz::FileToLookUp;
@@ -169,6 +170,19 @@ pub async fn remove_recent(
 pub async fn clear_recents(State(state): State<AppState>) -> Result<Json<Cleared>, ApiError> {
     let removed = state.favorites.clear_recents().await?;
     Ok(Json(Cleared { removed }))
+}
+
+#[derive(Deserialize)]
+pub struct LickAbcRequest {
+    id: i64,
+}
+
+/// `GET /api/licks/abc?id=`: a lick's bars as ABC, with what it lacks.
+pub async fn lick_abc(
+    State(state): State<AppState>,
+    Query(query): Query<LickAbcRequest>,
+) -> Result<Json<AbcText>, ApiError> {
+    Ok(Json(state.favorites.lick_abc(query.id).await?))
 }
 
 /// `GET /api/licks`: the licks and riffs under the root, latest first.

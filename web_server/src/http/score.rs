@@ -11,12 +11,15 @@ use serde::Deserialize;
 use super::attachment;
 use super::extract::Session;
 use crate::http::error::ApiError;
+use crate::service::abc::{AbcText, abc_text};
+use crate::service::blocking;
 use crate::service::error::ServiceError;
 use crate::service::lyrics_export::{LyricsFrom, parse_pairs};
 use crate::service::score_file::ExportFormat;
 use crate::service::scores::{Download, ExportChoices};
 use crate::state::AppState;
 use guitarpro::audio::midi_export::ChannelMix;
+use guitarpro::convert::abc::AbcOptions;
 
 /// `GET /api/score/:id/raw`: the file for the viewer.
 pub async fn raw(State(state): State<AppState>, session: Session) -> Result<Response, ApiError> {
@@ -78,6 +81,27 @@ pub async fn download(
         )
         .await?;
     download_response(file)
+}
+
+#[derive(Deserialize)]
+pub struct AbcQuery {
+    /// The one track to write, 0-based; every pitched track without it.
+    track: Option<usize>,
+}
+
+/// `GET /api/score/:id/abc[?track=2]`: the melody as ABC text, with what
+/// of the score the tune doesn't have.
+pub async fn abc(
+    session: Session,
+    Query(query): Query<AbcQuery>,
+) -> Result<Json<AbcText>, ApiError> {
+    let file = session.into_inner();
+    let options = AbcOptions {
+        track: query.track,
+        ..AbcOptions::default()
+    };
+    let written = blocking(move || abc_text(&file.score, &options)).await?;
+    Ok(Json(written))
 }
 
 /// Comma-separated 0-based track indices.
@@ -506,6 +530,42 @@ mod tests {
             .await
             .unwrap_or_else(|never| match never {});
         assert_eq!(bad_link.status(), StatusCode::BAD_REQUEST);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn abc_of_a_session_comes_with_its_losses()
+    -> Result<(), crate::service::error::ServiceError> {
+        let state = AppState::new("/".into());
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/Demo v5.gp5");
+        let id = state.scores.preload(&path).await?.id;
+        let get = |query: &str| {
+            let request = Request::get(format!("/api/score/{id}/abc{query}"))
+                .body(Body::empty())
+                .unwrap_or_default();
+            let app = crate::http::api_routes().with_state(state.clone());
+            async move {
+                app.oneshot(request)
+                    .await
+                    .unwrap_or_else(|never| match never {})
+            }
+        };
+        let all = get("").await;
+        assert_eq!(all.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_slice(&body_of(all).await).unwrap_or_default();
+        assert!(
+            body["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("\nV:2"))
+        );
+        assert!(
+            body["losses"]
+                .as_array()
+                .is_some_and(|losses| losses.iter().any(|loss| loss["name"] == "tab"))
+        );
+        assert_eq!(get("?track=0").await.status(), StatusCode::OK);
+        assert_eq!(get("?track=99").await.status(), StatusCode::BAD_REQUEST);
         Ok(())
     }
 }

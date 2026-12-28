@@ -4,8 +4,10 @@
 
 use std::path::Path;
 
+use guitarpro::convert::abc::AbcOptions;
 use serde::{Deserialize, Serialize};
 
+use super::abc::{AbcText, abc_text};
 use super::blocking;
 use super::error::ServiceError;
 use super::favorites::{
@@ -13,7 +15,7 @@ use super::favorites::{
     path_text,
 };
 use super::paths::RootedPath;
-use super::score_file::{parse_song, read_score_file};
+use super::score_file::{load_file_from_disk, parse_song, read_score_file};
 use crate::store::index::store::{AlbumYear, fingerprints_under};
 use crate::store::userdata::favorites::FavoriteInfo;
 use crate::store::userdata::licks::{self, Lick, LickKind, LickPlace};
@@ -189,6 +191,25 @@ impl FavoritesService {
     pub async fn remove_lick(&self, id: i64) -> Result<bool, ServiceError> {
         let userdata = self.userdata()?;
         blocking(move || Ok(licks::remove(&userdata.connect()?, id)?)).await
+    }
+
+    /// The bars of the lick `id`, of its track, as ABC.
+    pub async fn lick_abc(&self, id: i64) -> Result<AbcText, ServiceError> {
+        let userdata = self.userdata()?;
+        let root = self.root.clone();
+        blocking(move || {
+            let lick = licks::get(&userdata.connect()?, id)?
+                .ok_or_else(|| ServiceError::NotFound("No such lick".to_owned()))?;
+            let place = lick.place;
+            let path = RootedPath::score_file(&root, &place.path)?.into_path_buf();
+            let file = load_file_from_disk(&path)?;
+            let options = AbcOptions {
+                track: Some(usize::from(place.track)),
+                bars: Some((usize::from(place.first_bar), usize::from(place.last_bar))),
+            };
+            abc_text(&file.score, &options)
+        })
+        .await
     }
 
     /// Where the file of the lick `id` may be now, if it moved.
@@ -402,5 +423,27 @@ mod tests {
         let longest = "é".repeat(MAX_NAME_CHARS);
         assert_eq!(clean_name(Some(&longest)).ok(), Some(longest.clone()));
         assert!(clean_name(Some(&format!("{longest}é"))).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_lick_is_written_as_abc() -> Result<(), Box<dyn std::error::Error>> {
+        let setup = setup()?;
+        let saved = setup
+            .service
+            .add_lick(request(&setup.root, 2, (2, 3)))
+            .await?;
+        let written = setup.service.lick_abc(saved.id).await?;
+        // Two bars of the one track.
+        assert!(!written.text.contains("\nV:"), "{}", written.text);
+        let tunes = guitarpro::convert::abc::abc_to_loaded_score(&written.text)?;
+        assert_eq!(
+            tunes.first().map(|tune| tune.score.score.timeline.len()),
+            Some(2)
+        );
+        assert!(matches!(
+            setup.service.lick_abc(-1).await,
+            Err(ServiceError::NotFound(_))
+        ));
+        Ok(())
     }
 }

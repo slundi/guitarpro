@@ -1,3 +1,4 @@
+import { abcUrl, lickAbcUrl, lossLabel, lossSummary, pastedFileName, type AbcText } from "./abc";
 import * as alphaTab from "@coderline/alphatab";
 
 import {
@@ -1839,7 +1840,8 @@ function setFingering(choice: "off" | FingeringStyle): void {
 }
 
 // ── File loading ──────────────────────────────────────────────────────────────
-async function uploadFile(file: File): Promise<void> {
+/** Whether the file was opened. */
+async function uploadFile(file: File): Promise<boolean> {
   const form = new FormData();
   form.append("file", file);
 
@@ -1849,15 +1851,17 @@ async function uploadFile(file: File): Promise<void> {
     if (!res.ok) {
       const err = await parseApiError(res);
       showToast("error", `Upload failed: ${err.error}`, err.detail);
-      return;
+      return false;
     }
     const { id, name } = await res.json() as { id: string; name: string };
     showToast("success", "File loaded", name);
     // An upload has no path: always a tab of its own.
     const opened = openScoreTab(tabs, { sessionId: id, path: null, title: name });
     void switchTo({ kind: "score", key: opened.tab.key }, opened.state);
+    return true;
   } catch (e) {
     showToast("error", "Upload failed", e instanceof Error ? e.message : String(e));
+    return false;
   } finally {
     hideLoading();
   }
@@ -5293,6 +5297,8 @@ function dismissTopOverlay(): boolean {
   if (extractDialog.classList.contains("visible")) { closeExtractDialog(); return true; }
   if (midiDialog.classList.contains("visible")) { closeMidiDialog(); return true; }
   if (tabDialog.classList.contains("visible")) { closeTabDialog(); return true; }
+  if (abcDialog.classList.contains("visible")) { closeAbcDialog(); return true; }
+  if (pasteDialog.classList.contains("visible")) { closePasteDialog(); return true; }
   if (imageDialog.classList.contains("visible")) { closeImageDialog(); return true; }
   if (practiceDialog.classList.contains("visible")) { closePracticeDialog(); return true; }
   if (mbPicker.classList.contains("visible")) { closePicker(); return true; }
@@ -9308,6 +9314,9 @@ function buildLickRow(lick: LickView): HTMLDivElement {
     }
     row.append(findButton);
   }
+  if (lick.exists) {
+    row.append(savedAction(t("abc.lick"), t("abc.lick.title"), () => void copyLickAbc(lick)));
+  }
   row.append(savedAction(lick.exists ? "✕" : "Remove", `Remove this ${lick.kind}`, () => void removeLick(lick.id)));
   return row;
 }
@@ -9739,6 +9748,160 @@ tabDownload.addEventListener("click", () => {
 });
 // Its track list belongs to the score it was opened on.
 api.scoreLoaded.on(closeTabDialog);
+
+// ── ABC export and paste (Roadmap-abc phase 4) ───────────────────────────────
+// ⋯ › Export ABC…: the melody the server writes, shown with what it leaves
+// out. ＋ Paste ABC: a tune typed or pasted, opened like an uploaded file.
+const saveasAbcBtn  = document.getElementById("saveas-abc") as HTMLButtonElement;
+const abcDialog     = document.getElementById("abc-dialog")!;
+const abcTrackList  = document.getElementById("abc-track-list")!;
+const abcText       = document.getElementById("abc-text") as HTMLTextAreaElement;
+const abcLosses     = document.getElementById("abc-losses")!;
+const abcDownload   = document.getElementById("abc-download-btn") as HTMLButtonElement;
+const abcCopy       = document.getElementById("abc-copy-btn") as HTMLButtonElement;
+/** Only the latest request's answer is shown. */
+let abcRequest = 0;
+
+async function fetchAbc(url: string): Promise<AbcText | null> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      const err = await parseApiError(res);
+      showToast("error", `${t("abc.failed")}: ${err.error}`, err.detail);
+      return null;
+    }
+    return await res.json() as AbcText;
+  } catch (e) {
+    showToast("error", t("abc.failed"), e instanceof Error ? e.message : String(e));
+    return null;
+  }
+}
+
+async function copyAbc(text: string, detail?: string): Promise<boolean> {
+  try {
+    await copyText(text);
+    showToast("success", t("abc.copied"), detail);
+    return true;
+  } catch (e) {
+    showToast("error", t("abc.failed"), e instanceof Error ? e.message : String(e));
+    return false;
+  }
+}
+
+/** The picked track; `null` for all of them. */
+function pickedAbcTrack(): number | null {
+  const value = abcTrackList.querySelector<HTMLInputElement>("input:checked")?.value;
+  return value ? Number(value) : null;
+}
+
+async function showAbc(): Promise<void> {
+  if (!currentScoreId) return;
+  const request = ++abcRequest;
+  abcText.value = "";
+  abcLosses.replaceChildren();
+  abcDownload.disabled = abcCopy.disabled = true;
+  const written = await fetchAbc(abcUrl(currentScoreId, pickedAbcTrack()));
+  if (request !== abcRequest || !written) return;
+  abcText.value = written.text;
+  const heading = document.createElement("div");
+  heading.textContent = written.losses.length ? t("abc.export.losses") : t("abc.export.complete");
+  const list = document.createElement("ul");
+  list.replaceChildren(...written.losses.map((loss) => {
+    const item = document.createElement("li");
+    item.textContent = lossLabel(loss);
+    return item;
+  }));
+  abcLosses.replaceChildren(heading, list);
+  abcDownload.disabled = abcCopy.disabled = false;
+}
+
+function openAbcDialog(): void {
+  const score = api.score;
+  if (!score) return;
+  const choice = (value: string, text: string, disabled: boolean) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "abc-track";
+    input.value = value;
+    input.disabled = disabled;
+    input.checked = value === "";
+    const name = document.createElement("span");
+    name.textContent = text;
+    label.title = disabled ? t("abc.export.drums") : text;
+    label.append(input, name);
+    return label;
+  };
+  abcTrackList.replaceChildren(
+    choice("", t("abc.export.all"), false),
+    ...inOrder(score.tracks, trackOrder).map((track) =>
+      choice(String(track.index), track.name, track.staves.every((staff) => staff.isPercussion))),
+  );
+  abcDialog.classList.add("visible");
+  void showAbc();
+}
+
+function closeAbcDialog(): void {
+  abcRequest++;
+  abcDialog.classList.remove("visible");
+}
+
+saveasAbcBtn.addEventListener("click", openAbcDialog);
+abcTrackList.addEventListener("change", () => void showAbc());
+document.getElementById("abc-close-btn")!.addEventListener("click", closeAbcDialog);
+abcCopy.addEventListener("click", () => {
+  void copyAbc(abcText.value).then((copied) => { if (copied) closeAbcDialog(); });
+});
+abcDownload.addEventListener("click", () => {
+  const score = api.score;
+  if (!score) return;
+  const picked = pickedAbcTrack();
+  const title = score.title.trim() || (currentFileName ?? "").replace(/\.[^.]+$/, "");
+  const fileName = trackFileName(title, picked === null ? "" : score.tracks[picked]?.name ?? "", "abc");
+  saveBlob(new Blob([abcText.value], { type: "text/vnd.abc;charset=utf-8" }), fileName)
+    .then(() => {
+      showToast("success", t("abc.saved"), fileName);
+      closeAbcDialog();
+    })
+    .catch((e: unknown) => showToast("error", t("download.failed"), e instanceof Error ? e.message : String(e)));
+});
+// Its tracks belong to the score it was opened on.
+api.scoreLoaded.on(closeAbcDialog);
+
+async function copyLickAbc(lick: LickView): Promise<void> {
+  const written = await fetchAbc(lickAbcUrl(lick.id));
+  if (!written) return;
+  const lost = lossSummary(written.losses);
+  await copyAbc(written.text, lost ? `${t("abc.export.losses")} ${lost}` : t("abc.export.complete"));
+}
+
+const pasteDialog = document.getElementById("paste-abc-dialog") as HTMLFormElement;
+const pasteText   = document.getElementById("paste-abc-text") as HTMLTextAreaElement;
+
+function closePasteDialog(): void {
+  pasteDialog.classList.remove("visible");
+}
+
+document.getElementById("paste-abc-btn")!.addEventListener("click", () => {
+  pasteDialog.classList.add("visible");
+  pasteText.focus();
+});
+document.getElementById("paste-abc-close-btn")!.addEventListener("click", closePasteDialog);
+pasteDialog.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closePasteDialog();
+  // Typing isn't a shortcut.
+  event.stopPropagation();
+});
+pasteDialog.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = pasteText.value.trim();
+  if (!text) return;
+  void uploadFile(new File([`${text}\n`], pastedFileName(text))).then((opened) => {
+    if (!opened) return; // kept to be corrected
+    pasteText.value = "";
+    closePasteDialog();
+  });
+});
 
 // ── Format conversion download (Part 8.2) ────────────────────────────────────
 // Links in the score bar's ⋯ menu, pointed at the open score.

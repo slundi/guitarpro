@@ -339,7 +339,7 @@ fn abc_bytes(score: &LoadedScore, track: Option<usize>) -> anyhow::Result<Vec<u8
     if track.map_or_else(|| (0..tracks.len()).all(drums), drums) {
         anyhow::bail!("no pitched track to write as ABC");
     }
-    let (text, losses) = loaded_score_to_abc(score, &AbcOptions { track });
+    let (text, losses) = loaded_score_to_abc(score, &AbcOptions { track, bars: None });
     for (feature, count) in losses.iter() {
         eprintln!("warning: not written to ABC: {feature} ×{count}");
     }
