@@ -1,4 +1,4 @@
-//! ABC notation (folk and trad tunes) → [`LoadedScore`].
+//! ABC notation (folk and trad tunes) to and from [`LoadedScore`].
 //!
 //! The reader is forgiving: what it can't read gives an [`AbcWarning`] and is
 //! skipped. A file holds one tune per `X:`; a tune's voices (`V:`) become
@@ -12,12 +12,14 @@ mod lexer;
 mod merge;
 mod tune;
 mod voice;
+mod writer;
 
 use std::borrow::Cow;
 
 use crate::model::optimized::LoadedScore;
 
 pub use legacy::to_legacy_song;
+pub use writer::{AbcOptions, loaded_score_to_abc};
 
 /// Why a text holds no readable tune.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

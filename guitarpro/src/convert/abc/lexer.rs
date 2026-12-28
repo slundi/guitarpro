@@ -310,7 +310,9 @@ fn broken_count(cursor: &mut Cursor, symbol: char) -> i8 {
 fn tuplet(cursor: &mut Cursor) -> Token {
     let small = |value: Option<u32>| value.and_then(|v| u8::try_from(v).ok());
     let written = cursor.number();
-    let Some(p) = small(written).filter(|&p| (2..=9).contains(&p)) else {
+    // Past the standard's 9, only with its `q` written.
+    let largest = if cursor.peek() == Some(':') { 64 } else { 9 };
+    let Some(p) = small(written).filter(|&p| (2..=largest).contains(&p)) else {
         return Token::Invalid("tuplet out of range".to_string());
     };
     let mut q = None;

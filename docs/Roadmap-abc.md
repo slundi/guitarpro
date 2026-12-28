@@ -4,7 +4,7 @@ Goal: read ABC files (folk and trad tunes, `.abc`) into the optimized model,
 and write a melody-only ABC text from it. ABC is a notation format with no
 tab model, so it never counts as a lossless roundtrip format.
 
-Status (2026-12-28): phases 1 and 2 done (`convert::abc`); phases 3–5 to do. MNX was
+Status (2026-12-28): phases 1–3 done (`convert::abc`); phases 4 and 5 to do. MNX was
 looked at and left out for now (draft spec, no tools reading it); see "Not
 planned".
 
@@ -108,14 +108,23 @@ Notes on phase 2:
 
 ### Phase 3 — Writer
 
-- [ ] Header and body writer, bar lines every measure, a line break every
+- [x] Header and body writer, bar lines every measure, a line break every
       4 bars.
-- [ ] Repeats, voltas, tuplets, ties, chord symbols, lyrics.
-- [ ] `LossReport` entries for everything dropped.
-- [ ] Roundtrip tests: ABC → model → ABC → model gives the same notes and
+- [x] Repeats, voltas, tuplets, ties, chord symbols, lyrics.
+- [x] `LossReport` entries for everything dropped.
+- [x] Roundtrip tests: ABC → model → ABC → model gives the same notes and
       durations on every fixture. GP5 → ABC checked on melody only (pitches
       and durations of the first voice).
-- [ ] `score_tool convert --to abc`.
+- [x] `score_tool convert --to abc`.
+
+Notes on phase 3:
+
+- `score_tool convert --to abc` writes every pitched track as a `V:` voice
+  (decided); `--track N` picks one. Drum tracks are never written.
+- Notes are written as they sound (with the capo). Grace notes, decorations,
+  dynamics, markers and jumps are written too.
+- Tuplets above 9 (Guitar Pro's 13 in the time of 8) are written in full,
+  `(13:8:13`, which this reader takes; other ABC programs may not.
 
 ### Phase 4 — Web
 
@@ -146,8 +155,8 @@ Notes on phase 2:
    library entry per tune later (phase 5).
 3. **Default `L:`** (decided, the standard): 1/8 for meters of
    0.75 or more and 1/16 below.
-4. **Writer, several voices**: first voice only (proposed), or `V:` blocks
-   per voice.
+4. **Writer, several voices** (decided): the first voice of each bar (the
+   first with notes); the others are in the loss report.
 5. **Dialects** (decided): abcjs and abc2midi accept extensions (`%%MIDI`
    program and channel). Only `%%MIDI program` is read, to pick the
    instrument.

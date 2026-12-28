@@ -3,6 +3,7 @@ use std::path::Path;
 
 use bpaf::Bpaf;
 use guitarpro::Song;
+use guitarpro::convert::abc::{AbcOptions, loaded_score_to_abc};
 use guitarpro::convert::guitarpro::musicxml_to_legacy_song_with_losses;
 use guitarpro::convert::legacy::loaded_score_to_legacy_song_with_losses;
 use guitarpro::convert::mscz::{loaded_score_to_mscx, mscx_to_loaded_score};
@@ -10,13 +11,14 @@ use guitarpro::convert::musicxml::song_to_score_partwise;
 use guitarpro::convert::optimized::legacy::legacy_song_to_loaded_score;
 use guitarpro::io::mscz::{read_mscz_bytes, write_mscz};
 use guitarpro::model::musicxml::ScorePartwise;
-use guitarpro::model::optimized::global::Score;
+use guitarpro::model::optimized::LoadedScore;
+use guitarpro::model::optimized::global::{InstrumentKind, Score};
 use guitarpro::{Mscx, MsczArchive, MsczEntry, MsczFile};
 
 use crate::loader::{AbcChoice, is_abc_file, load_abc};
 
 /// Convert a score file between formats (GP3/4/5/GPX/GP, MusicXML, Optimized;
-/// ABC is read only)
+/// ABC: a melody, each pitched track a voice)
 #[derive(Bpaf, Debug)]
 #[bpaf(command("convert"))]
 pub struct ConvertArgs {
@@ -28,7 +30,7 @@ pub struct ConvertArgs {
     #[bpaf(short, long, argument("PATH"))]
     pub output: String,
 
-    /// Force output format: gp3, gp4, gp5, gpx, gp, xml, score
+    /// Force output format: gp3, gp4, gp5, gpx, gp, xml, score, mscz, abc
     #[bpaf(long("to"), argument("FORMAT"))]
     pub to: Option<String>,
 
@@ -47,6 +49,10 @@ pub struct ConvertArgs {
     /// ABC input: fail on anything skipped or guessed
     #[bpaf(long, switch)]
     pub strict: bool,
+
+    /// ABC output: write only this track, counted from 1
+    #[bpaf(long("track"), argument("N"))]
+    pub track: Option<usize>,
 }
 
 // ---------------------------------------------------------------------------
@@ -157,6 +163,9 @@ pub fn run(args: &ConvertArgs) -> anyhow::Result<()> {
 fn run_single(args: &ConvertArgs) -> anyhow::Result<()> {
     let src_fmt = resolve_input_format(args.from.as_deref(), &args.input)?;
     let dst_fmt = resolve_output_format(args.to.as_deref(), &args.output, false)?;
+    if args.track.is_some() && dst_fmt != Format::Abc {
+        anyhow::bail!("--track is for ABC output");
+    }
     let out_path = output_path_for(&args.input, &args.output, dst_fmt);
 
     if args.dry_run {
@@ -171,7 +180,7 @@ fn run_single(args: &ConvertArgs) -> anyhow::Result<()> {
     }
 
     eprintln!("Converting {} → {} ...", args.input, out_path);
-    convert_file(&args.input, &out_path, src_fmt, dst_fmt, abc_choice(args))?;
+    convert_file(&args.input, &out_path, src_fmt, dst_fmt, args)?;
     eprintln!("Done: {}", out_path);
     Ok(())
 }
@@ -232,7 +241,7 @@ fn run_batch(args: &ConvertArgs) -> anyhow::Result<()> {
         }
 
         eprint!("  {} → {} ... ", input_str, out_path);
-        match convert_file(&input_str, &out_path, src_fmt, dst_fmt, abc_choice(args)) {
+        match convert_file(&input_str, &out_path, src_fmt, dst_fmt, args) {
             Ok(()) => {
                 eprintln!("ok");
                 converted += 1;
@@ -263,27 +272,78 @@ fn convert_file(
     output: &str,
     src: Format,
     dst: Format,
-    abc: AbcChoice,
+    args: &ConvertArgs,
 ) -> anyhow::Result<()> {
-    let bytes = if src == Format::Abc {
-        let (song, score) = load_abc(input, abc)?;
+    let choice = AbcChoice {
+        tune: args.tune,
+        strict: args.strict,
+    };
+    let bytes = match (src, dst) {
         // The score as read keeps more than a way through the song would.
-        if dst == Format::Score {
-            score_json(&score.score)?
-        } else {
-            encode_song(&song, dst)?
-        }
-    } else {
-        encode_song(&load_as_song(input, src)?, dst)?
+        (_, Format::Abc) => abc_bytes(&load_as_score(input, src, choice)?, args.track)?,
+        (Format::Abc, Format::Score) => score_json(&load_abc(input, choice)?.1.score)?,
+        (Format::Abc, _) => encode_song(&load_abc(input, choice)?.0, dst)?,
+        _ => encode_song(&load_as_song(input, src)?, dst)?,
     };
     fs::write(output, &bytes).map_err(|e| anyhow::anyhow!("cannot write '{}': {}", output, e))
 }
 
-fn abc_choice(args: &ConvertArgs) -> AbcChoice {
-    AbcChoice {
-        tune: args.tune,
-        strict: args.strict,
+/// Read any supported input format as a `LoadedScore`.
+fn load_as_score(path: &str, fmt: Format, abc: AbcChoice) -> anyhow::Result<LoadedScore> {
+    match fmt {
+        Format::Abc => Ok(load_abc(path, abc)?.1),
+        Format::Score => read_score_json(path),
+        Format::Mscz => read_mscz(path),
+        _ => Ok(legacy_song_to_loaded_score(&load_as_song(path, fmt)?)),
     }
+}
+
+fn read_score_json(path: &str) -> anyhow::Result<LoadedScore> {
+    let text =
+        fs::read_to_string(path).map_err(|e| anyhow::anyhow!("cannot read '{}': {}", path, e))?;
+    let score: Score = serde_json::from_str(&text)
+        .map_err(|e| anyhow::anyhow!("cannot parse score '{}': {}", path, e))?;
+    Ok(LoadedScore {
+        score,
+        layout: None,
+    })
+}
+
+fn read_mscz(path: &str) -> anyhow::Result<LoadedScore> {
+    let data = read_bytes(path)?;
+    let file = read_mscz_bytes(&data)
+        .map_err(|e| anyhow::anyhow!("cannot read MSCZ '{}': {}", path, e))?;
+    let outcome = mscx_to_loaded_score(&file.mscx);
+    crate::loader::warn_import_losses(&outcome.report);
+    Ok(outcome.score)
+}
+
+/// The melody as ABC, warning of what it leaves out. `track` counts from 1.
+fn abc_bytes(score: &LoadedScore, track: Option<usize>) -> anyhow::Result<Vec<u8>> {
+    let tracks = &score.score.tracks;
+    let track = match track {
+        Some(number) if number == 0 || number > tracks.len() => {
+            anyhow::bail!("no track {number}: the score has {}", tracks.len())
+        }
+        number => number.map(|number| number - 1),
+    };
+    let drums = |index: usize| {
+        tracks.get(index).is_some_and(|found| {
+            score
+                .score
+                .instruments
+                .get(usize::from(found.instrument.0))
+                .is_some_and(|ins| matches!(ins.kind, InstrumentKind::Percussion))
+        })
+    };
+    if track.map_or_else(|| (0..tracks.len()).all(drums), drums) {
+        anyhow::bail!("no pitched track to write as ABC");
+    }
+    let (text, losses) = loaded_score_to_abc(score, &AbcOptions { track });
+    for (feature, count) in losses.iter() {
+        eprintln!("warning: not written to ABC: {feature} ×{count}");
+    }
+    Ok(text.into_bytes())
 }
 
 fn score_json(score: &Score) -> anyhow::Result<Vec<u8>> {
@@ -303,25 +363,8 @@ pub(crate) fn load_as_song(path: &str, fmt: Format) -> anyhow::Result<Song> {
             }
             Ok(song)
         }
-        Format::Score => {
-            let text = fs::read_to_string(path)
-                .map_err(|e| anyhow::anyhow!("cannot read '{}': {}", path, e))?;
-            let score: Score = serde_json::from_str(&text)
-                .map_err(|e| anyhow::anyhow!("cannot parse score '{}': {}", path, e))?;
-            let loaded = guitarpro::model::optimized::LoadedScore {
-                score,
-                layout: None,
-            };
-            Ok(to_legacy_song(&loaded))
-        }
-        Format::Mscz => {
-            let data = read_bytes(path)?;
-            let file = read_mscz_bytes(&data)
-                .map_err(|e| anyhow::anyhow!("cannot read MSCZ '{}': {}", path, e))?;
-            let outcome = mscx_to_loaded_score(&file.mscx);
-            crate::loader::warn_import_losses(&outcome.report);
-            Ok(to_legacy_song(&outcome.score))
-        }
+        Format::Score => Ok(to_legacy_song(&read_score_json(path)?)),
+        Format::Mscz => Ok(to_legacy_song(&read_mscz(path)?)),
         Format::Abc => Ok(load_abc(path, AbcChoice::default())?.0),
         _ => {
             let (song, _) = crate::loader::load_song(path)?;
@@ -364,7 +407,7 @@ pub(crate) fn encode_song(song: &Song, dst: Format) -> anyhow::Result<Vec<u8>> {
             serialize_musicxml(&sp)
         }
         Format::Score => score_json(&legacy_song_to_loaded_score(song).score),
-        Format::Abc => anyhow::bail!("writing ABC isn't supported yet"),
+        Format::Abc => abc_bytes(&legacy_song_to_loaded_score(song), None),
         Format::Mscz => {
             let loaded = legacy_song_to_loaded_score(song);
             let mscx = loaded_score_to_mscx(&loaded);
